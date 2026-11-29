@@ -42,14 +42,26 @@ import { searchExternalFinancialData } from '@/lib/externalFinancialSearch';
 import { CONSULT_BEHAVIOR, CONSULT_ROLE, buildExternalFinancialBlock } from '@/lib/agentPrompt';
 import { withConsultTone } from '@/lib/ceoChat/consultInstruction';
 import {
-  OPERATION_OFFER_BLOCK,
+  OPERATION_PROPOSAL_BLOCK,
   allowConsultCandidate,
-  consultOfferKeyOf,
+  asksProposalQuestion,
   extractConsultOperation,
-  parseConsultOffer,
-  type ConsultOffer,
+  withoutUnbackedProposal,
   type ConsultOperationCandidate,
 } from '@/lib/aiOperations/consultOperation';
+import {
+  CONSENT_WITHOUT_PROPOSAL_NOTE,
+  consentWithoutProposal,
+  proposalKeyOf,
+  type ProposedOp,
+} from '@/lib/aiOperations/proposal';
+import {
+  allowStage2Candidate,
+  buildStage2OperationBlock,
+  parseStage2Context,
+  stage2ExtraParser,
+  type Stage2Op,
+} from '@/lib/stage2/stage2Input';
 import { computeStage1ValueAnalysis } from '@/utils/valueAnalysis';
 import { selectCanonicalStory } from '@/lib/ceoChat/strategyRationale';
 import {
@@ -156,9 +168,12 @@ type RequestBody = {
   userId: string;
   strategyId: string;
   companyId: string;
-  /** 直前の回答で示した操作の提案（画面が保持する。候補の許可は人の発言と役割で判断する） */
-  priorOffer?: unknown;
-  consultThread?: unknown;
+  /** STAGE2の文脈（業績目標・SWOT・回答・質問）。管理者の相談で、STAGE2の操作の提案・直接の操作の検証に使う */
+  stage2Context?: unknown;
+  /** 同じ相談で否定された提案の鍵（同じ内容を繰り返し提案しない） */
+  declinedProposalKeys?: unknown;
+  /** 直前の回答で操作の提案が開いているか（「それを」など指示語の依頼を、提案への指示として扱う） */
+  proposalOpen?: unknown;
   screen?: unknown;
   execution?: unknown;
   consult?: unknown;
@@ -1058,17 +1073,23 @@ export async function POST(req: Request) {
 
     // 経営課題の操作候補：管理職以上・会社の情報を使う通常相談のときだけ、1回の応答に候補の印を書かせる（追加の呼び出しはしない）。
     // 回答スタイルの指示より前に入れ、回答スタイルは system の末尾に残す
-    const operationOfferEnabled =
+    const operationProposalEnabled =
       isManual && companyContextUsed && !!strategy && (membership.role === 'admin' || membership.role === 'manager');
-    const offerThread = {
-      userId: authUserId,
-      companyId,
-      strategyId: typeof strategyId === 'string' ? strategyId : '',
-      thread: typeof body?.consultThread === 'string' ? body.consultThread : '',
-    };
-    const offered = parseConsultOffer(body?.priorOffer);
-    const priorOffer = offered && offered.key === consultOfferKeyOf(offerThread) ? offered.kind : null;
-    if (operationOfferEnabled) systemBase += '\n\n' + OPERATION_OFFER_BLOCK;
+    if (operationProposalEnabled) systemBase += '\n\n' + OPERATION_PROPOSAL_BLOCK;
+    const declinedKeys = new Set(
+      (Array.isArray(body?.declinedProposalKeys) ? body.declinedProposalKeys : [])
+        .filter((k: unknown): k is string => typeof k === 'string' && /^[0-9a-f]{16}$/.test(k))
+        .slice(0, 50),
+    );
+    // STAGE2の操作（管理者の相談に限る。どの画面からでも提案・直接の反映ができる）
+    const stage2Ctx = isManual && companyContextUsed && !!strategy && membership.role === 'admin' ? parseStage2Context(body?.stage2Context) : null;
+    if (stage2Ctx) systemBase += '\n\n' + buildStage2OperationBlock(stage2Ctx);
+    const proposalOpen = body?.proposalOpen === true;
+    const priorAssistant = [...(messages || [])].reverse().find((m) => m.role === 'assistant')?.content ?? '';
+    if (operationProposalEnabled && consentWithoutProposal({ lastUser, previousAssistant: priorAssistant, openProposal: proposalOpen })) {
+      systemBase += '\n\n' + CONSENT_WITHOUT_PROPOSAL_NOTE;
+      console.log('[ask-ceo-agent]', requestId, 'consent_without_proposal');
+    }
 
     const askMessages = sanitizeAskMessages(messages);
     if (
@@ -1224,15 +1245,39 @@ export async function POST(req: Request) {
       reviewMarker = review.diagnostics;
     }
     let consultOperation: ConsultOperationCandidate | null = null;
-    let consultOffer: ConsultOffer | null = null;
+    let consultStage2: Stage2Op | null = null;
+    let consultProposal: ProposedOp | null = null;
     if (output !== 'json') {
-      const op = extractConsultOperation(content);
-      content = op.content;
-      const allowed = allowConsultCandidate({ lastUser, priorOffer, role: membership.role, enabled: operationOfferEnabled });
+      const op = extractConsultOperation(content, stage2Ctx ? stage2ExtraParser(stage2Ctx) : undefined);
+      // 反映の問いかけに、実行できる提案の印が無いときは、問いかけを外す（同意しても反映できない提案を見せない）
+      const asked = asksProposalQuestion(op.content);
+      const unbacked = asked && !op.proposal && !op.candidate && !op.extra;
+      content = unbacked ? withoutUnbackedProposal(op.content) : op.content;
+      if (asked || op.proposal || op.rejected) {
+        console.log('[ask-ceo-agent]', requestId, 'consult_proposal_trace', {
+          proposal: !!op.proposal,
+          proposalKind: op.proposal?.kind ?? null,
+          candidate: !!op.candidate,
+          direct: !!op.extra,
+          rejected: op.rejected,
+          asked,
+          unbacked,
+        });
+      }
+      const stage2Allowed = allowStage2Candidate({ lastUser, role: membership.role, enabled: !!stage2Ctx });
+      if (op.extra && stage2Allowed) consultStage2 = op.extra as Stage2Op;
+      if (op.extra && !stage2Allowed) console.log('[ask-ceo-agent]', requestId, 'stage2_candidate_dropped', { role: membership.role });
+      const allowed = allowConsultCandidate({ lastUser, openProposal: proposalOpen, role: membership.role, enabled: operationProposalEnabled });
       if (op.candidate && allowed) consultOperation = op.candidate;
-      if (op.candidate && !allowed) console.log('[ask-ceo-agent]', requestId, 'operation_candidate_dropped', { role: membership.role, priorOffer });
+      if (op.candidate && !allowed) console.log('[ask-ceo-agent]', requestId, 'operation_candidate_dropped', { role: membership.role });
+      if (op.proposal) {
+        const isStage2 = op.proposal.kind !== 'stage1.issue';
+        const roleOk = isStage2 ? !!stage2Ctx : operationProposalEnabled;
+        const declined = declinedKeys.has(proposalKeyOf(op.proposal as ProposedOp));
+        if (roleOk && !declined) consultProposal = op.proposal as ProposedOp;
+        else console.log('[ask-ceo-agent]', requestId, 'operation_proposal_dropped', { role: membership.role, declined });
+      }
       if (op.rejected) console.log('[ask-ceo-agent]', requestId, 'operation_mark_rejected');
-      if (op.offer && operationOfferEnabled) consultOffer = { kind: op.offer, key: consultOfferKeyOf(offerThread) };
     }
     if (reviewRun.applicable) {
       console.log('[ask-ceo-agent]', requestId, 'stage4_review', classifyReviewRun({
@@ -1320,7 +1365,8 @@ export async function POST(req: Request) {
 
     response.reviewTargets = reviewTargets;
     if (consultOperation) response.operationCandidate = consultOperation;
-    if (consultOffer) response.operationOffer = consultOffer;
+    if (consultStage2) response.stage2Operation = consultStage2;
+    if (consultProposal) response.operationProposal = { op: consultProposal };
 
     // JSON出力時のみ optional フィールドを追加
     if (output === 'json') {

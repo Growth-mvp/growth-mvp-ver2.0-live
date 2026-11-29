@@ -28,10 +28,23 @@ import CEOChatCompanionCard from '@/components/CEOChatCompanionCard';
 import CEOChatVoiceControls, { type InputMode } from '@/components/CEOChatVoiceControls';
 import { resolveVoiceNavigation, type VoiceDepartment } from '@/lib/voice/navigationIntent';
 import { contextDepartments, issueProposalOf, resolveOperationInstruction, type OperationProposal } from '@/lib/aiOperations/instruction';
-import { parseConsultOffer, parseOperationCandidate } from '@/lib/aiOperations/consultOperation';
+import { parseOperationCandidate } from '@/lib/aiOperations/consultOperation';
+import {
+  decideProposalReply,
+  declinedProposalKeysOf,
+  openProposalMessageOf,
+  type ChatProposal,
+} from '@/lib/aiOperations/proposal';
+import { newChatProposal, proposalSignatureOf } from '@/lib/aiOperations/proposalState';
 import { applyDirectProposal, applyStageOp, isDirectProposal, planRemoval, planUndo } from '@/lib/aiOperations/applyDirect';
 import { useAiUndoStore } from '@/lib/aiOperations/aiUndoStore';
 import { resolveStage1Input } from '@/lib/aiOperations/stage1Input';
+import { resolveStage2Input } from '@/lib/stage2/stage2Input';
+import { applyStage2Op } from '@/lib/stage2/stage2Apply';
+import { applyUndoRecord } from '@/lib/aiOperations/undoDispatch';
+import type { Stage2Op } from '@/lib/stage2/stage2Input';
+import { useStage2CommandStore } from '@/lib/stage2/stage2Command';
+import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
 import { useAiHighlightStore } from '@/store/aiHighlightStore';
 import { OPERATION_ROLE_DENIED, proposalRequiredRole, roleMeetsRequirement } from '@/lib/aiOperations/guard';
 import { useStage3CommandStore } from '@/lib/aiOperations/stage3Command';
@@ -111,7 +124,8 @@ type AskResp = {
   error?: string;
   reviewTargets?: unknown;
   operationCandidate?: unknown;
-  operationOffer?: unknown;
+  stage2Operation?: unknown;
+  operationProposal?: { op?: unknown };
 };
 
 type Props = { embedded?: boolean };
@@ -281,6 +295,28 @@ function revenueYenByYear(rows: RevenueRow[] | undefined): Record<number, number
   return out;
 }
 
+const PROPOSAL_DISCARD_MESSAGE: Record<'expired' | 'scope' | 'changed', string> = {
+  expired: '提案の有効期限が切れたため、反映しませんでした。もう一度ご相談ください。',
+  scope: '企業・戦略が切り替わったため、提案を反映しませんでした。',
+  changed: '提案の後に対象の内容が変わったため、反映しませんでした。もう一度ご相談ください。',
+};
+
+/** 画面（STAGE2）の文脈。相談の操作候補の検証と、STAGE2の依頼の読み取りに使う */
+function stage2ContextOf(st: ReturnType<typeof useStrategyStore.getState>, focusQuestionId: string | null) {
+  return {
+    targets: (st.companyTargets ?? []) as Array<{ id: string; label: string; unit: string; base: number; dueYear?: number }>,
+    swot: {
+      strength: (st.strength ?? '').slice(0, 8000),
+      weakness: (st.weakness ?? '').slice(0, 8000),
+      opportunity: (st.opportunity ?? '').slice(0, 8000),
+      threat: (st.threat ?? '').slice(0, 8000),
+    },
+    answers: Object.fromEntries((st.answers12 ?? []).map((a) => [a.id, (a.answer ?? '').slice(0, 8000)])),
+    focusQuestionId,
+    questionIds: STAGE2_QUESTIONS_12.map((q) => q.id),
+  };
+}
+
 function proposalIntroText(p: OperationProposal): string {
   if (p.kind === 'stage1.issue') {
     return `経営課題「${p.title}」の入力案を作りました（まだ保存していません）。内容を確かめ、「承認して保存」を押すと追加して保存されます。`;
@@ -293,6 +329,9 @@ function proposalIntroText(p: OperationProposal): string {
   }
   if (p.kind === 'stage2.ceoIntent') {
     return '「経営者の思い」への入力案を作りました（まだ保存していません）。内容を確かめ、「承認して保存」を押すと保存されます。';
+  }
+  if (p.kind === 'stage2.remove' || p.kind === 'stage2.commit') {
+    return `${p.impact} 内容を確かめ、承認すると実行されます（まだ実行していません）。`;
   }
   if (p.kind === 'stage1.remove') {
     return `${p.impact} 内容を確かめ、「削除を承認」を押すと削除されます（まだ削除していません）。`;
@@ -313,6 +352,14 @@ const COMPACT_HEADER_CONTENT_WIDTH = 300;
 
 export default function CEOChatPanel({ embedded = true }: Props) {
   const { user } = useUserStore();
+  // 生成・確定の結果を、チャットに正確に伝える（画面の処理が結果を報告したとき）
+  const stage2Report = useStage2CommandStore((s) => s.lastReport);
+  const stage2ReportSince = useRef(Date.now());
+  useEffect(() => {
+    if (!stage2Report || stage2Report.at < stage2ReportSince.current) return;
+    const ticket = openCeoChatRequest(useCeoChatStore.getState().ownerKey);
+    updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: stage2Report.message }]);
+  }, [stage2Report]);
   // 会社切替の検知用。会話履歴と進行中の応答はこの会社に紐づける
   const companyId = useUserStore((s) => s.companyId);
   const pathname = usePathname();
@@ -611,6 +658,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     const selNow = useSelectedProjectStore.getState().selection;
     const execKey = selNow && selNow.companyId === activeCompanyIdRef.current ? consultKeyOf(selNow) : '';
     const userMsg: Msg = { role: 'user', content: trimmed, ...(execKey ? { execKey } : {}) };
+    const openMessage = openProposalMessageOf(current, execKey);
     const requestCompanyId = activeCompanyIdRef.current;
     const isStale = () =>
       activeCompanyIdRef.current !== requestCompanyId ||
@@ -677,6 +725,141 @@ export default function CEOChatPanel({ embedded = true }: Props) {
 
       const latestStrategyId = useStrategyStore.getState().strategyId;
 
+      // 直前の回答が示した操作の提案への返事。同意なら、提案時の内容のまま反映する（AIは呼ばない）。
+      // 否定・話題変更は提案を閉じ、通常の相談として続ける
+      if (openMessage?.operationProposal && requestCompanyId && latestStrategyId && user?.id) {
+        const proposal = openMessage.operationProposal;
+        const decision = decideProposalReply({
+          proposal,
+          text: trimmed,
+          now: Date.now(),
+          identity: { userId: user.id, companyId: requestCompanyId, strategyId: latestStrategyId },
+          signatureNow: proposalSignatureOf(proposal.op, useStrategyStore.getState()),
+        });
+        const reply = (content: string) => updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content }]);
+        const setStatus = (status: ChatProposal['status']) =>
+          updateCeoChatMessages(ticket, (msgs) =>
+            msgs.map((m) => (m === openMessage ? { ...m, operationProposal: { ...proposal, status } } : m)),
+          );
+        if (decision.kind === 'discard') {
+          setStatus('closed');
+          reply(PROPOSAL_DISCARD_MESSAGE[decision.reason]);
+          return true;
+        }
+        if (decision.kind === 'accept') {
+          setStatus('accepted');
+          const op = proposal.op;
+          const goTo = (path: string) => {
+            if (window.location.pathname !== path) router.push(path);
+          };
+          const required = op.kind === 'stage1.issue' ? 'manager' : 'admin';
+          if (!roleMeetsRequirement(useUserStore.getState().role ?? null, required)) {
+            reply(OPERATION_ROLE_DENIED);
+            return true;
+          }
+          if (op.kind === 'stage1.issue') {
+            const st = useStrategyStore.getState();
+            const instruction = issueProposalOf(op.title, op.description, {
+              companyId: requestCompanyId,
+              strategyId: latestStrategyId,
+              ceoIntent: st.ceoIntent ?? '',
+              revenueYenByYear: revenueYenByYear(st.financePL as RevenueRow[] | undefined),
+              stage1IssueTitles: ((st.stage1Issues ?? []) as Array<{ title?: string }>).map((i) => i.title ?? ''),
+            });
+            if (instruction.kind === 'clarify') {
+              reply(instruction.message);
+            } else {
+              const applied = await applyDirectProposal(instruction.proposal);
+              if (applied.ok) goTo(instruction.proposal.pathname);
+              reply(applied.message);
+            }
+          } else if (op.kind === 'target.remove') {
+            // 削除は、利用者が承認カードで確かめてから行う（同意だけでは削除しない）
+            useOperationProposalStore.getState().setPending({
+              kind: 'stage2.remove',
+              pathname: '/stage2',
+              companyId: requestCompanyId,
+              strategyId: latestStrategyId,
+              op,
+              impact: `業績目標「${op.label}」を削除します。削除した目標は、画面の一覧から消えます。`,
+            });
+            goTo('/stage2');
+            reply(`業績目標「${op.label}」の削除は、内容を確かめて「削除を承認」を押した時に行います（まだ削除していません）。`);
+          } else {
+            const applied = await applyStage2Op(op);
+            if (applied.ok) goTo('/stage2');
+            reply(applied.message);
+          }
+          return true;
+        }
+        setStatus(decision.kind === 'decline' ? 'declined' : 'closed');
+      }
+
+      // STAGE2の入力・生成・確定の依頼（管理者）：入力欄へ直接反映し、生成は画面の既存の処理に任せる。確定は本人のボタンで行う
+      if (requestCompanyId && latestStrategyId) {
+        const stage2Now = useStrategyStore.getState();
+        const focus = useConsultFocusStore.getState().entries['stage2-questions'];
+        const stage2Input = resolveStage2Input(trimmed, stage2ContextOf(stage2Now, focus && focus.pathname === '/stage2' ? (focus.question?.id ?? null) : null));
+        if (stage2Input) {
+          const reply = (content: string) => updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content }]);
+          const goStage2 = () => {
+            if (window.location.pathname !== '/stage2') router.push('/stage2');
+          };
+          if (stage2Input.kind === 'clarify') {
+            reply(stage2Input.message);
+          } else if (!roleMeetsRequirement(useUserStore.getState().role ?? null, 'admin')) {
+            reply('この操作は管理者が行えます。内容は、管理者に依頼してください。');
+          } else if (stage2Input.kind === 'action') {
+            const action = stage2Input.action;
+            if (action.kind === 'commit') {
+              // 確定は明示の承認（カード）を必要とする。承認されるまで何もしない
+              useOperationProposalStore.getState().setPending({
+                kind: 'stage2.commit',
+                pathname: '/stage2',
+                companyId: requestCompanyId,
+                strategyId: latestStrategyId,
+                impact: '全社戦略を確定し、STAGE3へ引き渡します。確定した内容は、STAGE3の事業別戦略の基になります。',
+              });
+              goStage2();
+              reply('全社戦略の確定とSTAGE3への引き渡しは、内容を確かめて「確定を承認」を押した時に行います（まだ確定していません）。');
+            } else if (action.kind === 'final' && (stage2Now.finalStoryEdited ?? []).length > 0) {
+              useAiHighlightStore.getState().flash('stage2.final');
+              goStage2();
+              reply('編集済みの経営戦略書があるため、再生成すると編集内容が置き換わります。内容を確かめたうえで、STAGE2の「最終確定」の画面の再生成ボタンで実行してください。');
+            } else {
+              useStage2CommandStore.getState().request({ kind: action.kind, companyId: requestCompanyId, strategyId: latestStrategyId, userId: user?.id ?? '' });
+              goStage2();
+              reply(
+                action.kind === 'draft'
+                  ? '戦略のたたき台を作成します。完了すると、戦略議論の画面に表示されます。'
+                  : '経営戦略書を作成します。完了すると、最終確定の画面に表示されます。',
+              );
+            }
+          } else if (stage2Input.kind === 'focus') {
+            useAiHighlightStore.getState().flash(`stage2.question.${stage2Input.questionId}`);
+            goStage2();
+            reply('質問を表示しました。回答は、この質問を選んだ状態で指示してください。');
+          } else if (stage2Input.kind === 'approval') {
+            // 業績目標の削除は明示の承認（カード）を必要とする
+            useOperationProposalStore.getState().setPending({
+              kind: 'stage2.remove',
+              pathname: '/stage2',
+              companyId: requestCompanyId,
+              strategyId: latestStrategyId,
+              op: stage2Input.op,
+              impact: `業績目標「${stage2Input.op.label}」を削除します。削除した目標は、画面の一覧から消えます。`,
+            });
+            goStage2();
+            reply(`業績目標「${stage2Input.op.label}」の削除は、内容を確かめて「削除を承認」を押した時に行います（まだ削除していません）。`);
+          } else {
+            const applied = await applyStage2Op(stage2Input.op);
+            if (applied.ok) goStage2();
+            reply(applied.message);
+          }
+          return true;
+        }
+      }
+
       // STAGE1の入力・修正の依頼：承認カードを出さず、入力欄へ直接反映する（保存は画面の保存で行う）
       if (requestCompanyId && latestStrategyId) {
         const stage1Now = useStrategyStore.getState();
@@ -711,7 +894,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
               if (!plan.ok) {
                 reply(plan.message);
               } else {
-                const undone = await applyStageOp(plan.record.undo, { recordUndo: false });
+                const undone = await applyUndoRecord(plan.record);
                 if (undone.ok) {
                   useAiUndoStore.getState().clear();
                   if (window.location.pathname !== '/stage1') router.push('/stage1');
@@ -870,9 +1053,8 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       const screenId = screenIdForPathname(pathname ?? '');
       const consult = consultPayloadFor(useConsultFocusStore.getState().entries, pathname ?? '', latestStrategyId ?? null);
 
-      // 直前の回答で示した操作の提案（同じ相談の中だけ）。次の発言が同意かどうかの判断に使う
-      const threadMessages = current.filter((m) => (m.execKey ?? '') === execKey);
-      const priorOffer = [...threadMessages].reverse().find((m) => m.role === 'assistant')?.operationOffer ?? null;
+      const declinedKeys = declinedProposalKeysOf(current, execKey);
+      const isAdminNow = roleMeetsRequirement(useUserStore.getState().role ?? null, 'admin');
 
       const doAsk = async () => {
         // ★ Sprint 3A': meta を付与する場合と付与しない場合に対応
@@ -880,7 +1062,13 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           userId: user!.id,
           strategyId: latestStrategyId,
           companyId: requestCompanyId,
-          ...(priorOffer ? { priorOffer, consultThread: execKey } : {}),
+          ...(declinedKeys.length > 0 ? { declinedProposalKeys: declinedKeys } : {}),
+          ...(openMessage ? { proposalOpen: true } : {}),
+          ...(isAdminNow
+            ? {
+                stage2Context: stage2ContextOf(useStrategyStore.getState(), useConsultFocusStore.getState().entries['stage2-questions']?.question?.id ?? null),
+              }
+            : {}),
           ...(screenId ? { screen: { screenId } } : {}),
           ...(consult ? { consult } : {}),
           ...(execKey && selNow && selNow.strategyId === latestStrategyId
@@ -929,7 +1117,16 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       // ← 先に送信フラグを落としてからメッセージを追加（UI固着防止）
       setCeoChatPending(ticket, false);
       const reviewTargets = parseReviewTargets(data?.reviewTargets);
-      const operationOffer = parseConsultOffer(data?.operationOffer) ?? undefined;
+      const operationProposal =
+        requestCompanyId && latestStrategyId && user?.id
+          ? newChatProposal(
+              data?.operationProposal?.op,
+              { userId: user.id, companyId: requestCompanyId, strategyId: latestStrategyId },
+              useStrategyStore.getState(),
+              useUserStore.getState().role ?? null,
+              Date.now(),
+            )
+          : undefined;
       updateCeoChatMessages(ticket, (msgs) => [
         ...msgs,
         {
@@ -938,11 +1135,23 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           answered: true,
           ...(reviewTargets.length > 0 ? { reviewTargets } : {}),
           ...(execKey ? { consultKey: execKey } : {}),
-          ...(operationOffer ? { operationOffer } : {}),
+          ...(operationProposal ? { operationProposal } : {}),
         },
       ]);
 
       // 相談の中から検証された操作候補（経営課題の入力案）。保存はせず、承認カードで利用者が確かめる
+      // 相談の回答から検証された STAGE2 の入力操作。管理者の権限で入力欄へ直接反映する（承認カードは出さない）
+      if (data?.stage2Operation && requestCompanyId && latestStrategyId) {
+        const reply2 = (content: string) => updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content }]);
+        if (!roleMeetsRequirement(useUserStore.getState().role ?? null, 'admin')) {
+          reply2('この操作は管理者が行えます。内容は、管理者に依頼してください。');
+        } else {
+          const applied2 = await applyStage2Op(data.stage2Operation as Stage2Op);
+          if (applied2.ok && window.location.pathname !== '/stage2') router.push('/stage2');
+          reply2(applied2.message);
+        }
+      }
+
       const candidate = parseOperationCandidate(data?.operationCandidate);
       if (candidate && requestCompanyId && latestStrategyId) {
         const role = useUserStore.getState().role ?? null;
