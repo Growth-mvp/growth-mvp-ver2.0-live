@@ -21,7 +21,8 @@ describe('通常の相談の役割定義と振る舞い', () => {
     const p = buildAgentSystemPrompt({} as any, [], [], CONSULT_ROLE, CONSULT_BEHAVIOR);
     expect(p).toContain(CONSULT_BEHAVIOR);
     expect(p).not.toContain(LEGACY_BEHAVIOR_HEAD);
-    expect(p).toContain('出所「STAGE1登録」と明記');
+    expect(p).toContain('出所の説明は外部資料との違いや推定が必要な場合だけ「御社の登録データでは」と書く');
+    expect(p).toContain('「STAGE1」「登録データ」「登録値」「計算値」などの内部の呼び名は回答に使わず');
     expect(p).toContain('【外部決算情報の扱い】');
     expect(p.split('【振る舞い規範】').length - 1).toBe(1);
   });

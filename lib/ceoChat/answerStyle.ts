@@ -19,6 +19,21 @@ export function decideAnswerStyle(input: {
   return 'conversation_followup';
 }
 
+/* 人格・回答スタイル・開発者指示の適用条件。操作案内の有無では変えない（操作提案の許可は isManualAdvisorChat で別に判定する） */
+export function isConsultDialogue(input: {
+  resolvedMode: 'facilitator' | 'help' | 'advisor';
+  output: 'text' | 'json';
+  insights: 'none' | 'stage1';
+  hasCompanion: boolean;
+}): boolean {
+  return (
+    input.resolvedMode === 'advisor' &&
+    input.output === 'text' &&
+    input.insights === 'none' &&
+    !input.hasCompanion
+  );
+}
+
 export function isManualAdvisorChat(input: {
   resolvedMode: 'facilitator' | 'help' | 'advisor';
   output: 'text' | 'json';
@@ -82,7 +97,12 @@ const DETAILED_RULES = [
   '- 回答の最初の一文に結論を書く。画面の回答は詳しくてよいが、音声ではこの冒頭の文を要点として読み上げる。',
 ];
 
-export function buildAnswerStyleBlock(style: AnswerStyle): string {
+const OPERATION_GUIDE_RULE =
+  '- 操作案内が付いている場合は、操作案内の回答原則（目的・次の手順・権限・保存）に従い、手順は登録された範囲で番号付きに示してよい。上の番号付き手順の禁止より、こちらを優先する。';
+
+export function buildAnswerStyleBlock(style: AnswerStyle, options: { operationGuide?: boolean } = {}): string {
   if (style === 'detailed') return [TITLES.detailed, ...DETAILED_RULES].join('\n');
-  return [TITLES[style], ...CONVERSATION_BASE, ...CONVERSATION_EXTRA[style]].join('\n');
+  const rules = [...CONVERSATION_BASE, ...CONVERSATION_EXTRA[style]];
+  if (options.operationGuide) rules.push(OPERATION_GUIDE_RULE);
+  return [TITLES[style], ...rules].join('\n');
 }

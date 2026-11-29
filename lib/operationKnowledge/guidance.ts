@@ -19,10 +19,11 @@ const ROLE_LABEL: Record<OperationRole, string> = {
 export type QuestionKind = 'operation' | 'compound' | 'consult' | 'none';
 
 const ONBOARDING_CUE = /((初めて|はじめて)(使|利用|操作|登録|ログイン)|(GROWTH|アプリ|この画面)[^。？?]*何から)/i;
-const STRONG_OPERATION_CUE = /(この画面|使い方|操作方法|使う|ボタン|タブ|見当たら|保存)/;
-/* 「次は・次に」は一般語のため、操作語（入力・保存・出力など）と組み合わさった場合だけ操作の質問とする */
-const NEXT_STEP_OPERATION_CUE = /(次は|次に).{0,20}(入力|保存|出力|登録|入れ|押)|次は何を(すれば|やれば)(いい|よい)/;
-const WEAK_OPERATION_CUE = /(どうすれば|どうやって|どうしたら|やり方|進め方|手順|作りたい|作る|作成|生成|入力|追加|削除|編集|更新|共有|公開|依頼|何をす|何のため|目的|どこ|開く)/;
+const STRONG_OPERATION_CUE = /(この画面|使い方|操作方法|ボタン|タブ|見当たら|保存(ボタン|先|場所|は|でき|する(には|方法)|の(仕方|方法)))/;
+/* 「次は・次に」は一般語のため、操作語（入力・保存・出力など）と組み合わさった場合だけ操作の質問とする。意見を求める「と思う」は経営相談 */
+const NEXT_STEP_OPERATION_CUE = /(次は|次に).{0,20}(入力|保存|出力|登録|入れ|押)|次は何を(すれば|やれば)(いい|よい)(?!と思|と考|どう)/;
+const ISSUE_REGISTER_CUE = /(経営課題|論点)[^。？?]{0,12}(登録|追加|入力)|(登録|追加|入力)[^。？?]{0,12}(経営課題|論点)/;
+const WEAK_OPERATION_CUE =/(どうすれば|どうやって|どうしたら|やり方|進め方|手順|作りたい|作る|作成|生成|入力|追加|削除|編集|更新|共有|公開|依頼|何をす|何のため|目的|どこ|開く|使う|使い)/;
 const APP_OBJECT = /(画面|欄|部門|SWOT|たたき台|論点|計画書|ルーム|セグメント|財務データ|業績目標|メトリクス|分析|KPI|OKR|STAGE|ステージ|GROWTH|アプリ|違和感|プロジェクト|借入|返済|設備投資|達成率|招待|権限)/i;
 const OPERATION_ASK_CUE = /(修正|変更|どこ|招待|出力|PDF|ダウンロード|解消|公開|見られ|見え|知られ|再生成|中止|外す|表示されな)/;
 const OPERATION_TERM = /(招待|権限|達成率|PDF|違和感|公開)/;
@@ -73,6 +74,7 @@ export function classifyQuestion(text: string): QuestionKind {
     STRONG_OPERATION_CUE.test(text) ||
     NEXT_STEP_OPERATION_CUE.test(text) ||
     (WEAK_OPERATION_CUE.test(text) && object && !validityAsk) ||
+    ISSUE_REGISTER_CUE.test(text) ||
     (appTerm && APP_TERM_OPERATION_CUE.test(text)) ||
     (OPERATION_ASK_CUE.test(text) && (registryScore(text) >= REGISTRY_MATCH_MIN || OPERATION_TERM.test(text)));
   const consult = CONSULT_CUE.test(text.replace(APP_TERM_IN_CONSULT_CHECK, ''));
@@ -261,6 +263,7 @@ export function buildOperationGuidance(input: GuidanceInput): GuidanceResult {
   }
 
   if (focusScreens.length === 0) {
+    if (kind === 'compound') return EMPTY;
     const text = [
       HEADER,
       '現在の画面を特定できないため、画面ごとの操作は案内できません。どの画面についての質問かを一つだけ尋ねてください。',
@@ -271,6 +274,7 @@ export function buildOperationGuidance(input: GuidanceInput): GuidanceResult {
 
   const pool = buildPool(focusScreens);
   if (pool.length === 0) {
+    if (kind === 'compound') return EMPTY;
     const label = focusScreens.map((id) => findScreenById(id)?.label ?? id).join('、');
     const text = [
       HEADER,
@@ -291,11 +295,12 @@ export function buildOperationGuidance(input: GuidanceInput): GuidanceResult {
     .map((x) => x.op);
   const matchedIds = new Set(matched.map((op) => op.operationId));
   const overview = allowed.filter((op) => !matchedIds.has(op.operationId));
-  const limit = kind === 'compound' ? COMPOUND_MAX_OPERATIONS : GUIDANCE_MAX_OPERATIONS;
-  let picked = [...matched, ...overview].slice(0, limit);
+  const compound = kind === 'compound';
+  const limit = compound ? COMPOUND_MAX_OPERATIONS : GUIDANCE_MAX_OPERATIONS;
+  let picked = compound ? matched.slice(0, limit) : [...matched, ...overview].slice(0, limit);
+  if (compound && picked.length === 0) return EMPTY;
 
   const nextLine = nextScreenLine(focusScreens[0]);
-  const compound = kind === 'compound';
 
   let text = render(groupOps(picked, focusScreens), excludedByRole, nextLine, compound);
   while (text.length > GUIDANCE_CHAR_BUDGET && picked.length > 0) {
