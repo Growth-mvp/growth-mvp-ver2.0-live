@@ -36,7 +36,7 @@ const LAYER_FILLS = {
 };
 
 const FLOW_COLOR = '#3E6185';
-const CAPSULE = { w: 152, h: 38, fontSize: 31 };
+const STAGE_LINK = { w: 124, h: 32, fontSize: 25 };
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const TRI_H = TRI.right.y - TRI.apex.y;
@@ -56,14 +56,14 @@ const Y_L_MID = (Y_DIV1 + Y_DIV2) / 2 + TRI.label.midYOffset;
 const Y_L_BOT = (Y_DIV2 + TRI.right.y) / 2 + TRI.label.botYOffset;
 
 const stageLinks = [
-  { href: '/stage1', label: 'STAGE1｜会社の現状はどうか', title: '企業価値分析', cx: 500, cy: 189 },
-  { href: '/stage2', label: 'STAGE2｜会社は何を目指すのか', title: '全社戦略', cx: 500, cy: 237 },
+  { href: '/stage1', label: 'STAGE1｜会社の現状はどうか', title: '企業価値分析', cx: 500, cy: 200 },
+  { href: '/stage2', label: 'STAGE2｜会社は何を目指すのか', title: '全社戦略', cx: 500, cy: 244 },
   { href: '/cascade', label: 'STAGE3｜各部門の役割は何か', title: '事業・部門別戦略', cx: 500, cy: 461 },
   { href: '/okr', label: 'STAGE4｜現場は何をするのか', title: '実行計画策定', cx: 500, cy: 691 },
 ];
 
 const FLOW_ARROWS = [
-  { x: 500, startY: 264, tipY: 382 },
+  { x: 500, startY: 268, tipY: 382 },
   { x: 500, startY: 486, tipY: 618 },
 ];
 
@@ -228,30 +228,18 @@ export default function PyramidNavigator() {
             ))}
 
             {stageLinks.map((item) => (
-              <g key={item.href}>
-                <rect
-                  x={item.cx - CAPSULE.w / 2}
-                  y={item.cy - CAPSULE.h / 2}
-                  width={CAPSULE.w}
-                  height={CAPSULE.h}
-                  rx={CAPSULE.h / 2}
-                  fill="#ffffff"
-                  stroke={TRI.stroke.divider.color}
-                  strokeWidth={1.3}
-                />
-                <text
-                  x={item.cx}
-                  y={item.cy}
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fontSize={CAPSULE.fontSize}
-                  fontWeight={700}
-                  fill="#172C43"
-                  style={{ letterSpacing: '0.04em' }}
-                >
-                  {item.label.split('｜')[0]}
-                </text>
-              </g>
+              <text
+                key={item.href}
+                x={item.cx}
+                y={item.cy + STAGE_LINK.fontSize * 0.36}
+                textAnchor="middle"
+                fontSize={STAGE_LINK.fontSize}
+                fontWeight={700}
+                fill="#172C43"
+                style={{ letterSpacing: '0.04em', textDecoration: 'underline', textUnderlinePosition: 'under' }}
+              >
+                {item.label.split('｜')[0]}
+              </text>
             ))}
           </svg>
 
@@ -263,8 +251,8 @@ export default function PyramidNavigator() {
                 prefetch
                 title={item.title}
                 aria-label={item.label}
-                className="absolute rounded-full transition-colors hover:bg-bluegray-light/40 hover:ring-2 hover:ring-bluegray focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-                style={toPct(item.cx - CAPSULE.w / 2, item.cy - CAPSULE.h / 2, CAPSULE.w, CAPSULE.h)}
+                className="absolute rounded-md transition-colors hover:bg-bluegray-light/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+                style={toPct(item.cx - STAGE_LINK.w / 2, item.cy - STAGE_LINK.h / 2, STAGE_LINK.w, STAGE_LINK.h)}
               />
             ))}
           </div>
@@ -282,7 +270,7 @@ export default function PyramidNavigator() {
                 <div className="flex items-center gap-2 text-[12px] font-semibold text-neutral-700">
                   <Link
                     href={item.href}
-                    className="underline-offset-4 hover:text-bluegray-deep hover:underline focus:outline-none focus-visible:underline"
+                    className="text-neutral-800 underline-offset-4 hover:underline focus:outline-none focus-visible:underline"
                   >
                     {item.stage}｜{item.title}
                   </Link>
@@ -329,7 +317,7 @@ export default function PyramidNavigator() {
                 <div className="flex items-center gap-2 text-[12px] font-semibold text-neutral-700">
                   <Link
                     href={item.href}
-                    className="underline-offset-4 hover:text-bluegray-deep hover:underline focus:outline-none focus-visible:underline"
+                    className="text-neutral-800 underline-offset-4 hover:underline focus:outline-none focus-visible:underline"
                   >
                     {item.stage}｜{item.title}
                   </Link>
