@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
+import { Check, FileText, Settings } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { authFetchJson, AuthFetchError } from '@/utils/authFetch';
 import {
@@ -418,10 +419,10 @@ const PROJECT_DECISION_LABEL = { applied: '採用する', deferred: '保留す�
 
 /* 作業の手順。各STEPは内部の段階（phase）に対応する。STEP2は6問と再生成（phase 2・3）をまとめる */
 const STEPS: Array<{ phase: Phase; label: string; title: string }> = [
-  { phase: 1, label: 'STEP1', title: 'たたき台' },
+  { phase: 1, label: 'STEP1', title: '戦略書作成' },
   { phase: 2, label: 'STEP2', title: '6つの問い' },
-  { phase: 4, label: 'STEP3', title: '戦略書を編集' },
-  { phase: 5, label: 'STEP4', title: '重点プロジェクトを選ぶ' },
+  { phase: 4, label: 'STEP3', title: '戦略書編集' },
+  { phase: 5, label: 'STEP4', title: 'プロジェクト選択' },
 ];
 
 /* 同じ内容の計画か（空白と大文字小文字を無視して題名で比べる） */
@@ -485,7 +486,7 @@ const DEPT_PHASE_SECTION: Record<Phase, string> = {
   2: '6つの問い',
   3: '6つの問い（再生成）',
   4: 'STEP3 戦略書の確認・編集',
-  5: 'STEP4 重点プロジェクトを選ぶ',
+  5: 'STEP4 プロジェクト選択',
   6: '確定後の戦略書',
 };
 
@@ -2092,73 +2093,87 @@ export function StrategyBookDesk({
     const summaryClass = 'border-b border-zinc-100 px-4 py-3 text-sm font-semibold text-zinc-900';
     return (
       <section className="space-y-4">
-        <header className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-lg font-bold">{dept.name}の戦略書</h3>
-            <div className="flex flex-wrap items-center gap-2">
-              {!progress.deptConfirmed && (
-                <Chip tone={progress.hasRegen ? 'neutral' : 'warn'}>
-                  {progress.hasRegen ? '再生成版・未確定' : progress.hasInitial ? 'たたき台作成済み' : '未作成'}
-                </Chip>
-              )}
-              {progress.hasInitial && (
-                <Button
-                  variant="outline"
-                  onClick={exportDeptPdf}
-                  disabled={busy === 'confirm' || editingHere}
-                  className="rounded-full h-8 px-3 text-xs"
-                >
-                  {progress.deptConfirmed ? 'PDF出力（確定版）' : 'PDF出力（未確定版）'}
-                </Button>
-              )}
-            </div>
+        <header className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-[22px] font-semibold leading-tight text-zinc-900">{dept.name}の戦略書</h3>
+            {progress.hasInitial && (
+              <Button
+                variant="outline"
+                onClick={exportDeptPdf}
+                disabled={busy === 'confirm' || editingHere}
+                className="rounded-full h-8 px-3 text-xs"
+              >
+                {progress.deptConfirmed ? 'PDF出力（確定版）' : 'PDF出力（未確定版）'}
+              </Button>
+            )}
           </div>
           {editingHere && (
             <p className="rounded-lg bg-caution-soft px-3 py-2 text-xs text-caution">
               編集中のためPDFは出力できません。「編集を保存」か「編集をやめる」を押してから、出力してください。
             </p>
           )}
-          <nav className="grid grid-cols-2 gap-2 md:grid-cols-4" aria-label="戦略書の作業手順">
-            {STEPS.map((s) => {
-              const enabled =
-                s.phase === 1 ||
-                (s.phase === 2 && progress.hasInitial) ||
-                ((s.phase === 4 || s.phase === 5) && progress.hasRegen) ||
-                (s.phase === 5 && progress.deptConfirmed);
-              const active = s.phase === (effective === 6 ? 5 : effective);
-              return (
-                <button
-                  key={s.phase}
-                  type="button"
-                  disabled={!enabled}
-                  aria-current={active ? 'step' : undefined}
-                  onClick={() => showPhase(s.phase)}
-                  className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
-                    active
-                      ? 'border-accent-action bg-accent-action text-white'
-                      : enabled
-                        ? 'border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50'
-                        : 'cursor-not-allowed border-zinc-200 bg-zinc-100 text-zinc-400'
-                  }`}
-                >
-                  <span className="block font-semibold">{s.label}</span>
-                  <span className="block">{s.title}</span>
-                </button>
-              );
-            })}
+          <nav className="py-2" aria-label="戦略書の作業手順">
+            <ol className="flex items-start">
+              {STEPS.map((s, idx) => {
+                const enabled =
+                  s.phase === 1 ||
+                  (s.phase === 2 && progress.hasInitial) ||
+                  ((s.phase === 4 || s.phase === 5) && progress.hasRegen) ||
+                  (s.phase === 5 && progress.deptConfirmed);
+                const active = s.phase === (effective === 6 ? 5 : effective);
+                const done = !active && (s.phase === 1 ? progress.hasInitial : s.phase === 2 ? progress.hasRegen : progress.deptConfirmed);
+                const circleCls = active
+                  ? 'border-2 border-accent-action bg-white text-accent-action'
+                  : done
+                    ? 'border border-bluegray bg-bluegray text-white'
+                    : enabled
+                      ? 'border border-bluegray-light bg-white text-bluegray'
+                      : 'border border-zinc-200 bg-white text-zinc-400';
+                const labelCls = active
+                  ? 'font-semibold text-accent-action'
+                  : enabled
+                    ? 'text-bluegray'
+                    : 'text-zinc-400';
+                return (
+                  <li key={s.phase} className="relative flex min-w-0 flex-1 flex-col items-center">
+                    {idx < STEPS.length - 1 && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute left-1/2 top-4 h-px w-full ${done ? 'bg-bluegray' : 'bg-bluegray-light'}`}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      disabled={!enabled}
+                      aria-current={active ? 'step' : undefined}
+                      aria-label={`${s.label}：${s.title}`}
+                      onClick={() => showPhase(s.phase)}
+                      className="relative z-10 flex w-full flex-col items-center gap-2 px-1 transition-colors disabled:cursor-not-allowed"
+                    >
+                      <span className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold ${circleCls}`}>
+                        {done ? <Check className="h-4 w-4" aria-hidden="true" /> : idx + 1}
+                      </span>
+                      <span className={`text-center text-[13px] leading-5 ${labelCls}`}>
+                        {s.label}：{s.title}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
           </nav>
-          <p className="rounded-lg bg-accent-soft px-3 py-2 text-sm font-medium text-accent-ink">
-            次の操作：
-            {!progress.hasInitial
-              ? '「AIで戦略書のたたき台を作成」を押してください。'
-              : !progress.hasRegen
+          {progress.hasInitial && (
+            <p className="rounded-lg bg-accent-soft px-3 py-2 text-sm font-medium text-accent-ink">
+              次の操作：
+              {!progress.hasRegen
                 ? 'たたき台を読み、必要なら6問の回答を反映して戦略書を再生成してください。'
                 : judgments.blockers > 0
                   ? `${judgmentBlockerOf(judgments)}（STEP4で判断してください）`
                   : progress.deptConfirmed
                     ? '確定済みです。下の「確定版PDFを出力」と、確定した計画からのSTAGE4への移動を使えます。'
                     : 'STEP3で内容を確認・編集してから、「部門間の調整」タブの④で全体を確定してください。'}
-          </p>
+            </p>
+          )}
           {state.verification && state.verification.basisKey === planBasisKey(state) && state.verification.changeCount > 0 && (
             <p className="rounded-lg bg-zinc-50 px-3 py-2 text-sm text-zinc-800">
               調整後の再検証：
@@ -2170,44 +2185,44 @@ export function StrategyBookDesk({
         </header>
 
         {/* ① 初回のたたき台 */}
-        {isOpen(1) && (
+        {isOpen(1) && !(progress.hasInitial && initialDept) && (
+        <section className="flex flex-col items-center gap-6 py-6 text-center">
+          <p className="text-sm text-zinc-700">全社戦略をもとに、AIが事業・部門戦略の原案を作成します。</p>
+          <div className="flex flex-col items-center gap-2">
+            <Button
+              onClick={() => generateFor([i], 'initial')}
+              disabled={!!genBlocker}
+              className="h-12 min-w-[16rem] rounded-full px-8 text-base"
+            >
+              {busy === 'initial' ? '作成しています…' : 'AIで戦略書を作成'}
+            </Button>
+            {reasonLine(genBlocker)}
+          </div>
+        </section>
+        )}
+
+        {isOpen(1) && progress.hasInitial && initialDept && (
         <section className={sectionClass}>
-          <h4 className={summaryClass}>{progress.hasInitial ? 'AIによる戦略書のたたき台' : 'AIで戦略書のたたき台を作成'}</h4>
+          <h4 className={summaryClass}>AIが作成した戦略書</h4>
           <div className="space-y-3 border-t px-4 py-4">
-            {progress.hasInitial && initialDept ? (
-              <>
-                {progress.hasRegen ? (
-                  <p className="rounded-lg bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-800">
-                    これは最初のたたき台（過去の版）です。現在の戦略書はSTEP3で確認・編集できます。
-                  </p>
-                ) : (
-                  <p className="text-xs text-gray-600">読んでから、STEP2の6つの問いに進んでください。</p>
-                )}
-                {initialDoc && (
-                  <div className="rounded-xl border border-zinc-200 bg-white px-5 py-6 md:px-8">
-                    <StrategyBookDocument {...initialDoc} />
-                  </div>
-                )}
-                <Button
-                  onClick={() => showPhase(2)}
-                  className="rounded-full h-9 px-4"
-                >
-                  6つの問いへ進む
-                </Button>
-              </>
+            {progress.hasRegen ? (
+              <p className="rounded-lg bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-800">
+                これは最初の版です。現在の戦略書はSTEP3で確認・編集できます。
+              </p>
             ) : (
-              <>
-                <p className="text-sm text-gray-800">まず、AIがこの部門の戦略書のたたき台を作成します（未確定）。</p>
-                <Button
-                  onClick={() => generateFor([i], 'initial')}
-                  disabled={!!genBlocker}
-                  className="rounded-full h-9 px-4"
-                >
-                  {busy === 'initial' ? '作成しています…' : 'AIで戦略書のたたき台を作成'}
-                </Button>
-                {reasonLine(genBlocker)}
-              </>
+              <p className="text-xs text-gray-600">読んでから、STEP2の6つの問いに進んでください。</p>
             )}
+            {initialDoc && (
+              <div className="rounded-xl border border-zinc-200 bg-white px-5 py-6 md:px-8">
+                <StrategyBookDocument {...initialDoc} />
+              </div>
+            )}
+            <Button
+              onClick={() => showPhase(2)}
+              className="rounded-full h-9 px-4"
+            >
+              6つの問いへ進む
+            </Button>
           </div>
         </section>
         )}
@@ -2326,7 +2341,7 @@ export function StrategyBookDesk({
 
                 <div className="flex justify-end border-t pt-4">
                   <Button onClick={() => showPhase(5)} className="rounded-full h-9 px-5">
-                    重点プロジェクトを選ぶ（STEP4）へ進む
+                    プロジェクト選択（STEP4）へ進む
                   </Button>
                 </div>
               </>
@@ -2335,10 +2350,10 @@ export function StrategyBookDesk({
         </section>
         )}
 
-        {/* STEP4：重点プロジェクトを選ぶ（正式確定は「部門間の調整」タブの最後で行う） */}
+        {/* STEP4：プロジェクト選択（正式確定は「部門間の調整」タブの最後で行う） */}
         {isOpen(5) && (
         <section className={sectionClass}>
-          <h4 className={summaryClass}>STEP4：重点プロジェクトを選ぶ</h4>
+          <h4 className={summaryClass}>STEP4：プロジェクト選択</h4>
           {reasonLine(operateBlocker)}
           <div className="space-y-6 border-t px-4 py-4">
             <div className="space-y-3">
@@ -2627,7 +2642,21 @@ export function StrategyBookDesk({
   };
 
   return (
-    <article className="space-y-5 rounded-2xl border border-gray-200 bg-white p-6 text-slate-900 md:p-8">
+    <>
+    {stage2.status === 'confirmed' && (
+      <div className="flex justify-end">
+        <Link
+          href="/report/stage2-strategy"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-50"
+        >
+          <FileText className="h-4 w-4 text-zinc-500" aria-hidden="true" />
+          全社戦略PDF
+        </Link>
+      </div>
+    )}
+    <article className="space-y-6 rounded-2xl border border-gray-200 bg-white p-6 text-slate-900 md:p-8">
       {blockingError && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger">
           <span>{blockingError}</span>
@@ -2639,52 +2668,55 @@ export function StrategyBookDesk({
         </div>
       )}
 
-      {/* 全社戦略（STAGE2）の状態と、作業の状態 */}
-      <section className="flex flex-wrap items-center gap-2 rounded-xl bg-zinc-50 px-4 py-3 text-sm">
-        <span className="font-semibold">全社戦略（STAGE2）</span>
-        {stage2.status === 'confirmed' && <Chip tone="ok">確定済み</Chip>}
-        {stage2.status === 'loading' && <Chip tone="neutral">読み込み中</Chip>}
-        {(stage2.status === 'not_confirmed' || stage2.status === 'story_missing') && <Chip tone="warn">未確定</Chip>}
-        {stage2.status === 'error' && <Chip tone="warn">確認できません</Chip>}
-        {stage2.status === 'confirmed' && (
-          <Link
-            href="/report/stage2-strategy"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-xl bg-accent-action px-4 py-1.5 text-sm font-medium text-white hover:bg-accent-hover"
-          >
-            全社戦略書を読む
-          </Link>
-        )}
-      </section>
-
       {confirmed && renderCompletion()}
 
-      {/* 事業・部門別タブ（各部門・部門間調整） */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-        <nav className="flex flex-wrap gap-2" aria-label="事業・部門ごとのタブ">
-          {tabs.map((t) => (
+      {/* 事業・部門別タブ（各部門）と、全社的な「部門間調整」、管理の補助ボタン */}
+      <div className="flex items-center gap-2 border-b border-zinc-200 pb-2">
+        <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" aria-label="事業・部門ごとのタブ">
+          {tabs.filter((t) => t.id !== 'compare').map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`rounded-full px-4 py-1.5 text-sm font-semibold ${
-                tab === t.id ? 'bg-accent-action text-white' : 'bg-zinc-100 text-zinc-800 hover:bg-zinc-200'
+              className={`flex h-9 shrink-0 items-center whitespace-nowrap rounded-lg px-4 text-sm transition-colors ${
+                tab === t.id
+                  ? 'bg-accent-soft font-semibold text-accent-ink'
+                  : 'text-zinc-600 hover:bg-bluegray-mist hover:text-zinc-900'
               }`}
             >
               {t.label}
-              {t.id === 'compare' && analysis && analysis.candidates.length > 0 && (
-                <span className="ml-1 text-[11px] opacity-80">({analysis.candidates.length})</span>
-              )}
             </button>
           ))}
         </nav>
+        {tabs.filter((t) => t.id === 'compare').map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3.5 text-sm transition-colors ${
+              tab === t.id
+                ? 'border-accent-soft bg-accent-soft font-semibold text-accent-ink'
+                : 'border-bluegray-light bg-white text-bluegray-deep hover:bg-bluegray-mist'
+            }`}
+          >
+            {t.label}
+            {analysis && analysis.candidates.length > 0 && (
+              <span className="text-[11px] opacity-80">({analysis.candidates.length})</span>
+            )}
+          </button>
+        ))}
         {canManageDepartments ? (
-          <Button variant="outline" onClick={() => setMgmtOpen((o) => !o)} className="rounded-full h-8 px-3 text-xs">
+          <button
+            type="button"
+            onClick={() => setMgmtOpen((o) => !o)}
+            aria-expanded={mgmtOpen}
+            className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs text-zinc-500 transition-colors hover:bg-bluegray-mist hover:text-zinc-800"
+          >
+            <Settings className="h-4 w-4" aria-hidden="true" />
             {mgmtOpen ? '事業・部門の管理を閉じる' : '事業・部門の追加・管理'}
-          </Button>
+          </button>
         ) : (
-          <span className="text-xs text-gray-500">部門の追加・名称変更は管理者のみ行えます</span>
+          <span className="shrink-0 text-xs text-gray-500">部門の追加・名称変更は管理者のみ行えます</span>
         )}
       </div>
 
@@ -3262,5 +3294,6 @@ export function StrategyBookDesk({
         </section>
       )}
     </article>
+    </>
   );
 }

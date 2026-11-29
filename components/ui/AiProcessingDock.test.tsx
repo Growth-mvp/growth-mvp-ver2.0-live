@@ -44,8 +44,21 @@ describe('処理中の固定表示（AiProcessingDock）', () => {
     });
     const { container } = render(<AiProcessingDock belowMobileHeader={true} />);
     const wrapper = container.firstElementChild as HTMLElement;
-    expect(wrapper.className).toContain('sticky');
+    expect(wrapper.className).toContain('absolute');
     expect(wrapper.className).toContain('top-[4.25rem]');
     expect(wrapper.className).toContain('xl:top-0');
+  });
+
+  it('スクロール領域の外側に重ね、渡された左右の余白（サイドバー・右パネルの幅）に合わせる', () => {
+    act(() => {
+      beginAiProcess('stage3.verify', '調整後の計画の整合性を再検証しています…', 'analyze');
+    });
+    const { container } = render(
+      <AiProcessingDock belowMobileHeader={false} style={{ marginLeft: '16rem', marginRight: '24rem' }} />,
+    );
+    const wrapper = container.firstElementChild as HTMLElement;
+    expect(wrapper.className).not.toContain('sticky');
+    expect(wrapper.style.marginLeft).toBe('16rem');
+    expect(wrapper.style.marginRight).toBe('24rem');
   });
 });

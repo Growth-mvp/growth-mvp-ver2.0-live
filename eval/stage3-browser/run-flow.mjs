@@ -80,17 +80,17 @@ try {
     await page.goto(base + '/harness/state');
     await api('/harness/reset', {});
     await page.goto(base + '/');
-    await page.waitForSelector('text=全社戦略（STAGE2）', { timeout: 30000 });
+    await page.waitForSelector('text=事業・部門の追加・管理', { timeout: 30000 });
     await deptTab('営業部').waitFor({ timeout: 30000 });
     check('準備：部門タブが表示される', true);
   });
 
   await step('STEP1：営業部・マーケティング部のたたき台を作る（未確定）', async () => {
-    await savedOnClick(() => btn('AIで戦略書のたたき台を作成').click());
+    await savedOnClick(() => btn('AIで戦略書を作成').click());
     await page.getByText('たたき台作成済み').first().waitFor({ timeout: 30000 });
     check('STEP1：たたき台が作られ、STEP1が現在のSTEPになる', (await statusOf('STEP1')) === 'step', `aria-current=${await statusOf('STEP1')}`);
     await deptTab('マーケティング部').click();
-    await savedOnClick(() => btn('AIで戦略書のたたき台を作成').click());
+    await savedOnClick(() => btn('AIで戦略書を作成').click());
     await deptTab('営業部').click();
     check('STEP1：両部門のたたき台が保存される', true);
   });
@@ -109,7 +109,7 @@ try {
     const r = await api('/harness/legacy-pending', {});
     check('再現：旧方式の未判断の選択を作った', r.status === 200 && r.body?.pending > 0, `選択 ${r.body?.pending}件`);
     await page.reload();
-    await page.waitForSelector('text=全社戦略（STAGE2）', { timeout: 30000 });
+    await page.waitForSelector('text=事業・部門の追加・管理', { timeout: 30000 });
     await deptTab('営業部').waitFor({ timeout: 30000 });
     const sel = await api(`/api/stage3/strategy-book?companyId=${IDS.company}&strategyId=${IDS.strategy}`);
     const pendingLeft = (sel.body?.state?.selections ?? []).filter((s) => s.decision === 'pending').length;
@@ -273,19 +273,19 @@ try {
 
   await step('確定後の再読み込み：確定済みの事業・部門はSTEP5を初期表示し、上部は簡素な表示になる', async () => {
     await page.reload();
-    await page.waitForSelector('text=全社戦略（STAGE2）', { timeout: 30000 });
+    await page.waitForSelector('text=事業・部門の追加・管理', { timeout: 30000 });
     await page.getByRole('heading', { name: '事業・部門戦略が確定しました' }).waitFor({ timeout: 15000 });
     await btn('戦略書を読む・PDFを出力').click();
     check('再読み込み：確定の完了画面が出て、確定済みの戦略書のPDFを出せる', (await btn('確定版PDFを出力').count()) > 0);
-    check('上部：全社戦略の「確定済み」と「全社戦略書を読む」だけが出る', (await page.getByText('全社戦略書を読む').count()) > 0 && (await page.getByText(/作業版 d+/).count()) === 0 && (await page.getByText(/反映d+件/).count()) === 0);
+    check('上部：全社戦略の「確定済み」と「全社戦略PDF」だけが出る', (await page.getByText('全社戦略PDF').count()) > 0 && (await page.getByText(/作業版 d+/).count()) === 0 && (await page.getByText(/反映d+件/).count()) === 0);
     await stepBtn('STEP1').click();
     await page.waitForTimeout(200);
-    check('STEP1：過去のたたき台であることが分かる（確定後も戻れる）', (await page.getByText('これは最初のたたき台（過去の版）です').count()) > 0 && (await statusOf('STEP1')) === 'step');
+    check('STEP1：過去のたたき台であることが分かる（確定後も戻れる）', (await page.getByText('これは最初の版です').count()) > 0 && (await statusOf('STEP1')) === 'step');
   });
 
   await step('PDF：確定版PDFが出力され、開ける', async () => {
     await page.reload();
-    await page.waitForSelector('text=全社戦略（STAGE2）', { timeout: 30000 });
+    await page.waitForSelector('text=事業・部門の追加・管理', { timeout: 30000 });
     await deptTab('営業部').click();
     const [download] = await Promise.all([page.waitForEvent('download', { timeout: 90000 }), btn('確定版PDFを出力').click()]);
     const pdfPath = path.join(shots, 'confirmed-sales.pdf');

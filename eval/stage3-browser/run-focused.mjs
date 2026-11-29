@@ -106,13 +106,13 @@ async function step(name, fn) {
 try {
   fs.mkdirSync(shots, { recursive: true });
   await page.goto(base + '/');
-  await page.waitForSelector('text=全社戦略（STAGE2）', { timeout: 30000 });
+  await page.waitForSelector('text=事業・部門の追加・管理', { timeout: 30000 });
 
   await step('A たたき台：営業部のAIたたき台を作成する', async () => {
     await tabBtn('営業部').click();
     await Promise.all([
       page.waitForResponse((r) => r.url().includes('/api/stage3/strategy-book') && r.request().method() === 'PUT'),
-      btn('AIで戦略書のたたき台を作成').click(),
+      btn('AIで戦略書を作成').click(),
     ]);
     await text('初回のたたき台').waitFor({ timeout: 30000 });
     check('A たたき台が作られ、未確定として表示される', true);
@@ -236,7 +236,7 @@ try {
   const editTargets = () => page.getByRole('button', { name: /を修正する$/ });
   await step('G 戦略書の編集：通常表示に編集ボタンは並ばず、「戦略書を編集」で直して「編集を保存」すると作業版に残る', async () => {
     await page.reload();
-    await page.waitForSelector('text=全社戦略（STAGE2）', { timeout: 30000 });
+    await page.waitForSelector('text=事業・部門の追加・管理', { timeout: 30000 });
     await tabBtn('営業部').click();
     const readTargets = await editTargets().count();
     await btn('戦略書を編集').click();
@@ -248,7 +248,7 @@ try {
     await text('戦略書の編集を保存しました').waitFor({ timeout: 15000 });
     const backToRead = (await editTargets().count()) === 0 && (await btn('戦略書を編集').isVisible());
     await page.reload();
-    await page.waitForSelector('text=全社戦略（STAGE2）', { timeout: 30000 });
+    await page.waitForSelector('text=事業・部門の追加・管理', { timeout: 30000 });
     await tabBtn('営業部').click();
     await text('G編集した連携').waitFor({ timeout: 15000 });
     const shown = await text('G編集した連携').isVisible();

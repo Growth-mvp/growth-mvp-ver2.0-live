@@ -73,16 +73,16 @@ async function step(name, fn) {
 try {
   fs.mkdirSync(shots, { recursive: true });
   await page.goto(base + '/');
-  await page.waitForSelector('text=全社戦略（STAGE2）', { timeout: 30000 });
+  await page.waitForSelector('text=事業・部門の追加・管理', { timeout: 30000 });
 
-  await step('① 概要：STAGE2確定版は「全社戦略書を読む」で別タブに開き、本文は展開せず、誤った案内も出ない', async () => {
-    const link = page.getByRole('link', { name: '全社戦略書を読む', exact: true });
+  await step('① 概要：STAGE2確定版は「全社戦略PDF」で別タブに開き、本文は展開せず、誤った案内も出ない', async () => {
+    const link = page.getByRole('link', { name: '全社戦略PDF', exact: true });
     const href = (await link.getAttribute('href')) ?? '';
     const target = (await link.getAttribute('target')) ?? '';
     const expanded = await text('再発注の処理時間が半分になれば').count();
     const misleading = await page.getByText('STAGE2の確定版がありません').count();
     const alerts = await page.getByRole('alert').count();
-    check('① 概要：「全社戦略書を読む」は別タブで戦略書を開き、本文は展開されない', href === '/report/stage2-strategy' && target === '_blank' && expanded === 0 && misleading === 0 && alerts === 0, `href=${href} target=${target} 展開${expanded}件 誤表示${misleading}件 上部の案内${alerts}件`);
+    check('① 概要：「全社戦略PDF」は別タブで戦略書を開き、本文は展開されない', href === '/report/stage2-strategy' && target === '_blank' && expanded === 0 && misleading === 0 && alerts === 0, `href=${href} target=${target} 展開${expanded}件 誤表示${misleading}件 上部の案内${alerts}件`);
     await shot('01-overview');
   });
 
@@ -93,7 +93,7 @@ try {
     check('① 部門の削除：承認済みの計画がある部門は削除できず、理由が出る', disabled && reason > 0, `disabled=${disabled}`);
   });
 
-  await step('② 概要：AIで戦略書のたたき台を作成（全部門）→ 未確定の草案として保存される', async () => {
+  await step('② 概要：AIで戦略書を作成（全部門）→ 未確定の草案として保存される', async () => {
     await savedOnClick(() => btn('全部門のたたき台をAIで作成').click());
     await text('版 1：初回のたたき台').waitFor({ timeout: 30000 });
     const st = await harnessState();
@@ -235,7 +235,7 @@ try {
 
   await step('⑥ 再読み込みで、編集・採否が復元される（営業部タブ）', async () => {
     await page.reload();
-    await text('全社戦略（STAGE2）').waitFor();
+    await text('事業・部門の追加・管理').waitFor();
     await tabBtn('営業部').click();
     await text('編集後：書類作成の手間をなくし').waitFor({ state: 'attached', timeout: 15000 });
     check('⑥ 再読み込み後も、編集した項目と採否が残っている', true);
@@ -300,9 +300,9 @@ try {
     await page.getByLabel('新しい部門名').fill('研究開発部');
     await Promise.all([page.waitForResponse((r) => r.url().includes('/harness/department')), btn('部門を追加').click()]);
     await tabBtn('研究開発部').waitFor({ timeout: 15000 });
-    await text('① 初回のたたき台').waitFor({ timeout: 15000 });
+    await btn('AIで戦略書を作成').waitFor({ timeout: 15000 });
     const st = await harnessState();
-    const firstAction = await btn('AIで戦略書のたたき台を作成').isEnabled();
+    const firstAction = await btn('AIで戦略書を作成').isEnabled();
     check('⑪ 部門を追加すると、正式な部門一覧に入り、新しいタブが開き、主ボタンが押せる', st.departments.length === 3 && st.departments[2].name === '研究開発部' && firstAction);
     const close = btn('事業・部門の管理を閉じる');
     if ((await close.count()) > 0) await close.click();
@@ -310,7 +310,7 @@ try {
   });
 
   await step('⑪-a 新しい部門：たたき台をAIで作成できる', async () => {
-    await savedOnClick(() => btn('AIで戦略書のたたき台を作成').click());
+    await savedOnClick(() => btn('AIで戦略書を作成').click());
     await page.getByText('完了（開いて確認できます）').first().waitFor({ timeout: 30000 });
     const nextText = await text('6問は空欄のままでも構いません').count();
     check('⑪-a 新しい部門のたたき台が作成され、①は完了として折りたたまれ、次の操作（6問）が開く', nextText > 0);

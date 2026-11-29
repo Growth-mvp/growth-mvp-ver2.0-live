@@ -15,7 +15,7 @@ await page.goto(`${BASE}/cascade`, { waitUntil: 'networkidle', timeout: 120000 }
 await page.waitForTimeout(2500);
 await page.getByRole('button', { name: '新聞販売・配達事業', exact: true }).first().click();
 await page.waitForTimeout(2000);
-await page.getByRole('button', { name: /STEP4 重点プロジェクトを選ぶ/ }).first().click({ force: true });
+await page.getByRole('button', { name: /^STEP4：プロジェクト選択/ }).first().click({ force: true });
 await page.waitForTimeout(3000);
 for (let i = 0; i < 2 && !crashed; i++) {
   const btn = page.getByRole('button', { name: '採用する', exact: true }).nth(i);

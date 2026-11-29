@@ -887,6 +887,14 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
     );
   }
 
+  const mainAreaStyle: React.CSSProperties = {
+    marginLeft: !hideSidebar ? 'var(--left-w)' : undefined,
+    // 1280px以上: 常設パネルの分だけ中央画面を狭める
+    marginRight: !hideSidebar && ceoPanelDocked ? 'var(--right-w)' : undefined,
+    // 2xl で margin-right が変わる時の smooth transition（幅のドラッグ中は追従のため無効）
+    transition: ceoPanelResizing ? 'none' : 'margin-right 0.2s ease-in-out',
+  };
+
   return (
     <CeoDrawerCloseContext.Provider value={drawerCloseControl}>
     <div
@@ -1012,13 +1020,7 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
           'p-3 sm:p-4 md:p-6 lg:p-6 pb-[calc(2rem+env(safe-area-inset-bottom))]',
           'min-w-0',
         ].join(' ')}
-        style={{
-          marginLeft: !hideSidebar ? 'var(--left-w)' : undefined,
-          // 1280px以上: 常設パネルの分だけ中央画面を狭める
-          marginRight: !hideSidebar && ceoPanelDocked ? 'var(--right-w)' : undefined,
-          // 2xl で margin-right が変わる時の smooth transition（幅のドラッグ中は追従のため無効）
-          transition: ceoPanelResizing ? 'none' : 'margin-right 0.2s ease-in-out',
-        }}
+        style={mainAreaStyle}
       >
         {!hideSidebar && (
           <div className="xl:hidden sticky top-0 z-20 bg-white border-b border-black/5">
@@ -1040,9 +1042,9 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
         )}
 
         <MfaGate skip={isAuthPath(pathname)} pathname={pathname ?? ''} />
-        <AiProcessingDock belowMobileHeader={!hideSidebar} />
         {children}
       </div>
+      <AiProcessingDock belowMobileHeader={!hideSidebar} style={mainAreaStyle} />
     </div>
     </CeoDrawerCloseContext.Provider>
   );

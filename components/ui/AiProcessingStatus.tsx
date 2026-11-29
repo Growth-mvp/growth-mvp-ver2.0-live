@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { latestStalledWithPrefix, useAiProcessingStore } from '@/store/aiProcessingStore';
 
 type Props = {
@@ -63,15 +63,17 @@ export function AiStalledNotice({ prefix = '' }: { prefix?: string }) {
   );
 }
 
-/* 処理中の表示は、メインのスクロール領域の上部に固定する（下にスクロールしても見え続ける）。処理中だけ出し、終わったら消す。
- * belowMobileHeader: モバイルの固定ヘッダーの下に置く（xl未満で表示される） */
-export function AiProcessingDock({ belowMobileHeader }: { belowMobileHeader: boolean }) {
+/* 処理中の表示は、スクロール領域の外側の上部に重ねて固定する（下にスクロールしても見え続ける）。処理中だけ出し、終わったら消す。
+ * belowMobileHeader: モバイルの固定ヘッダーの下に置く（xl未満で表示される）
+ * style: スクロール領域と同じ左右の余白（左サイドバー・右パネルに重ねないため） */
+export function AiProcessingDock({ belowMobileHeader, style }: { belowMobileHeader: boolean; style?: CSSProperties }) {
   const task = useAiProcessingStore((s) => (s.tasks.length > 0 ? s.tasks[s.tasks.length - 1] : null));
   if (!task) return null;
   return (
     <div
+      style={style}
       className={[
-        'sticky z-30 px-3 pt-3 sm:px-4 md:px-6 pointer-events-none',
+        'absolute inset-x-0 z-30 px-3 pt-3 sm:px-4 md:px-6 pointer-events-none',
         belowMobileHeader ? 'top-[4.25rem] xl:top-0' : 'top-0',
       ].join(' ')}
     >
