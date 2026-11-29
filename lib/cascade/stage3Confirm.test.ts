@@ -116,10 +116,10 @@ describe('planConfirm（一括確定の検証）', () => {
     if (!plan.ok) return;
     const projects = plan.departments[0].projects as Array<Record<string, unknown>>;
     expect(projects[0]).toEqual(official()[0].projects[0]);
-    expect(projects[1]).toMatchObject({ id: 'p-test-1', title: '新しい案', reason: '理由', sourceCandidateId: 'np-00000001' });
+    expect(projects[1]).toMatchObject({ id: 'p-np-00000001', title: '新しい案', reason: '理由', sourceCandidateId: 'np-00000001' });
     expect(projects[1]).not.toHaveProperty('approvedAt');
     expect((projects[1].okrs as Array<Record<string, unknown>>)[0]).not.toHaveProperty('id');
-    expect(plan.adoptedProjectIds).toEqual(['p-test-1']);
+    expect(plan.adoptedProjectIds).toEqual(['p-np-00000001']);
   });
 
   it('採用するプロジェクトに題名が無い場合は、全体を止める', () => {

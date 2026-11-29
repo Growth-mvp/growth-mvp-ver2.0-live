@@ -95,7 +95,7 @@ export async function POST(req: Request) {
       projectProposals: [],
       confirmed: { confirmedAt, appliedCount: plan.appliedCount },
     };
-    const finalCheck = verifyWorkspaceState(confirmedState, who.departments);
+    const finalCheck = verifyWorkspaceState(confirmedState, plan.departments);
     if (!finalCheck.ok) return failResponse(409, finalCheck.error);
 
     const saved = await confirmAtomically(admin, {

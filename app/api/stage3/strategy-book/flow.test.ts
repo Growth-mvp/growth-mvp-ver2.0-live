@@ -183,7 +183,7 @@ async function verifyNow(reply: unknown) {
 
 async function confirmNow(): Promise<Response> {
   const { version } = await readState();
-  return confirm(
+  const res = await confirm(
     req('stage3/strategy-book/confirm', {
       companyId: C1,
       strategyId: S1,
@@ -191,6 +191,7 @@ async function confirmNow(): Promise<Response> {
       expectedVersion: version,
     }),
   );
+  return res;
 }
 
 beforeEach(() => {
@@ -392,5 +393,192 @@ describe('STAGE3 部門間調整から確定までの一連の流れ', () => {
     const { state } = await readState();
     expect(state.status).toBe('confirmed');
     expect(state.confirmed).not.toBeNull();
+  });
+});
+
+describe('確定前に採用した新規プロジェクトを対象にする分析（本番不具合の回帰テスト）', () => {
+  const newProjectDraft = {
+    draftId: 'draft-r1',
+    kind: 'regenerated' as const,
+    version: 1,
+    createdAt: '2026-11-12T00:00:00.000Z',
+    departments: [
+      { id: 'd-sales', name: '営業部', projects: [{ id: 'p-1', title: '既存顧客の再受注施策' }] },
+      { id: 'd-mkt', name: 'マーケティング部', projects: [{ id: 'p-2', title: '既存顧客向けセミナー' }] },
+    ],
+    newProjects: [
+      { departmentKey: 'id:d-sales', candidateId: 'np-1a2b3c4d', project: { title: '新規の配送施策', reason: '理由', hypothesis: null, description: null } },
+    ],
+  };
+  const adoptedNewProject = {
+    departmentKey: 'id:d-sales',
+    departmentName: '営業部',
+    candidateId: 'np-1a2b3c4d',
+    title: '新規の配送施策',
+    decision: 'applied' as const,
+  };
+  const withAdoptedNewProject = (): WorkspaceState => ({
+    ...emptyWorkspaceState(),
+    drafts: [newProjectDraft],
+    projectSelections: [adoptedNewProject],
+  });
+
+  /* 分析のAIは、プロンプトに載った計画IDを使って候補を返す（実際のAIと同じ参照のしかた） */
+  function analysisReplyUsingPromptIds(title: string, refs: (plannedId: string) => Array<{ departmentKey: string; projectId: string }>) {
+    return (params: { messages: Array<{ content: unknown }> }) => {
+      const sent = String(params.messages[1].content);
+      const hit = new RegExp(`計画ID=(\\S+): ${title}`).exec(sent);
+      if (!hit) throw new Error(`計画ID（${title}）がAIに渡されていない`);
+      return llmReply({ candidates: [candidateReply({ planRefs: refs(hit[1]) })] });
+    };
+  }
+
+  it('採用した新規プロジェクトを指す候補を、実際の保存APIで保存でき、読み直しても残る', async () => {
+    await save(withAdoptedNewProject());
+    mockCreate.mockImplementationOnce(
+      analysisReplyUsingPromptIds('新規の配送施策', (id) => [
+        { departmentKey: 'id:d-sales', projectId: id },
+        { departmentKey: 'id:d-mkt', projectId: 'id:p-2' },
+      ]),
+    );
+    const analyzed = await analyze(req('stage3/adjustment/analyze', { companyId: C1, strategyId: S1 }));
+    expect(analyzed.status).toBe(200);
+    const candidates: Candidate[] = (await analyzed.json()).candidates;
+    expect(candidates).toHaveLength(1);
+    const plannedId = candidates[0].planRefs[0].projectId;
+
+    await save({ ...withAdoptedNewProject(), analysis: analysisOf(candidates), candidateDecisions: { [candidates[0].id]: 'rejected' } });
+    const reread = (await readState()).state;
+    expect(reread.analysis?.candidates[0].planRefs[0].projectId).toBe(plannedId);
+    expect(reread.candidateDecisions).toEqual({ [candidates[0].id]: 'rejected' });
+  });
+
+  it('再検証と確定を経ても、分析が指した新規プロジェクトのIDは変わらず、正式データに同じIDで入る', async () => {
+    await save(withAdoptedNewProject());
+    mockCreate.mockImplementationOnce(
+      analysisReplyUsingPromptIds('新規の配送施策', (id) => [
+        { departmentKey: 'id:d-sales', projectId: id },
+        { departmentKey: 'id:d-mkt', projectId: 'id:p-2' },
+      ]),
+    );
+    const candidates: Candidate[] = (await (await analyze(req('stage3/adjustment/analyze', { companyId: C1, strategyId: S1 }))).json()).candidates;
+    const plannedId = candidates[0].planRefs[0].projectId;
+    await save({ ...withAdoptedNewProject(), analysis: analysisOf(candidates), candidateDecisions: { [candidates[0].id]: 'rejected' } });
+
+    await verifyNow({ candidates: [] });
+    expect((await confirmNow()).status).toBe(200);
+
+    const sales = (tables.strategy_data[0].departments as Array<{ id: string; projects: Array<{ id: string; title: string; sourceCandidateId?: string }> }>)[0];
+    const added = sales.projects.find((p) => p.title === '新規の配送施策');
+    expect(`id:${added?.id}`).toBe(plannedId);
+    expect(added?.sourceCandidateId).toBe('np-1a2b3c4d');
+  });
+
+  it('新規プロジェクトを指す候補は、調整案の生成・再検証・判断の保存を経て確定できる', async () => {
+    await save(withAdoptedNewProject());
+    const refsFor = (id: string) => [
+      { departmentKey: 'id:d-sales', projectId: id },
+      { departmentKey: 'id:d-mkt', projectId: 'id:p-2' },
+    ];
+    mockCreate.mockImplementationOnce(analysisReplyUsingPromptIds('新規の配送施策', refsFor));
+    const [candidate]: Candidate[] = (await (await analyze(req('stage3/adjustment/analyze', { companyId: C1, strategyId: S1 }))).json()).candidates;
+    const plannedId = candidate.planRefs[0].projectId;
+    await save({ ...withAdoptedNewProject(), analysis: analysisOf([candidate]), candidateDecisions: { [candidate.id]: 'adopted' } });
+
+    mockCreate.mockResolvedValueOnce(
+      llmReply({
+        proposals: [
+          {
+            candidateId: candidate.id,
+            proposal: '営業部が新規の配送施策を担当し、マーケ部はリストを渡す。',
+            changes: [{ departmentKey: 'id:d-sales', projectId: plannedId, item: 'project', change: '新規の配送施策の対象顧客を絞る' }],
+          },
+        ],
+      }),
+    );
+    const proposed = await propose(req('stage3/adjustment/propose', { companyId: C1, strategyId: S1, candidates: [candidate] }));
+    expect(proposed.status).toBe(200);
+    const proposals = (await proposed.json()).proposals;
+    expect(proposals).toHaveLength(1);
+    const { state: afterPropose } = await readState();
+    await save({ ...afterPropose, adjustmentProposals: proposals });
+
+    mockCreate.mockImplementationOnce(analysisReplyUsingPromptIds('新規の配送施策', refsFor));
+    const verifiedRes = await verify(req('stage3/adjustment/verify', { companyId: C1, strategyId: S1 }));
+    expect(verifiedRes.status).toBe(200);
+    const verified = await verifiedRes.json();
+    expect(verified.persisted).toBe(true);
+    expect(verified.verification.candidates).toHaveLength(1);
+    const found = verified.verification.candidates[0];
+
+    const { state } = await readState();
+    await save({ ...state, verificationDecisions: { [verificationIssueKey(found)]: 'rejected' } });
+    expect((await confirmNow()).status).toBe(200);
+    expect(JSON.stringify(tables.strategy_data[0].departments)).toContain('新規の配送施策');
+  });
+
+  it('分析結果が0件でも、分析済みとして保存でき、確定できる', async () => {
+    await save({ ...withAdoptedNewProject(), analysis: analysisOf([]) });
+    await verifyNow({ candidates: [] });
+    expect((await confirmNow()).status).toBe(200);
+  });
+
+  it('存在しない新規プロジェクトのIDを指す候補は、引き続き拒否する', async () => {
+    await save(withAdoptedNewProject());
+    mockCreate.mockImplementationOnce(
+      analysisReplyUsingPromptIds('新規の配送施策', (id) => [
+        { departmentKey: 'id:d-sales', projectId: id },
+        { departmentKey: 'id:d-mkt', projectId: 'id:p-2' },
+      ]),
+    );
+    const [valid]: Candidate[] = (await (await analyze(req('stage3/adjustment/analyze', { companyId: C1, strategyId: S1 }))).json()).candidates;
+    const forged: Candidate = { ...valid, planRefs: [{ ...valid.planRefs[0], projectId: 'id:p-np-ffffffff' }, valid.planRefs[1]] };
+    const { version } = await readState();
+    const res = await PUT(
+      putReq({
+        companyId: C1,
+        strategyId: S1,
+        expectedVersion: version,
+        state: { ...withAdoptedNewProject(), analysis: analysisOf([forged]) },
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: 'analysis_candidates_invalid' });
+  });
+
+  it('旧形式（草案の版を指す分析）の保存データは、今まで通り保存と確定ができる', async () => {
+    const legacyDraft = {
+      ...newProjectDraft,
+      newProjects: [],
+      departments: [
+        { id: 'd-sales', name: '営業部', projects: [{ id: 'p-1', title: '既存顧客の再受注施策' }] },
+        { id: 'd-mkt', name: 'マーケティング部', projects: [{ id: 'p-2', title: '既存顧客向けセミナー' }] },
+      ],
+    };
+    const legacyCandidate: Candidate = {
+      id: 'adj-1',
+      kind: 'duplicate',
+      title: '既存顧客への重複施策',
+      summary: '営業とマーケが同じ既存顧客を対象にしている。',
+      departments: [
+        { departmentKey: 'id:d-sales', name: '営業部' },
+        { departmentKey: 'id:d-mkt', name: 'マーケティング部' },
+      ],
+      planRefs: [
+        { departmentKey: 'id:d-sales', projectId: 'id:p-1', departmentName: '営業部', projectTitle: '既存顧客の再受注施策' },
+        { departmentKey: 'id:d-mkt', projectId: 'id:p-2', departmentName: 'マーケティング部', projectTitle: '既存顧客向けセミナー' },
+      ],
+      dialogueTopics: ['既存顧客の担当をどちらが持つか'],
+    } as Candidate;
+    const legacyAnalysis = { ...analysisOf([legacyCandidate]), draftId: 'draft-r1', draftVersion: 1 };
+    const res = await PUT(
+      putReq({
+        companyId: C1,
+        strategyId: S1,
+        expectedVersion: 0,
+        state: { ...emptyWorkspaceState(), drafts: [legacyDraft], analysis: legacyAnalysis, candidateDecisions: { 'adj-1': 'rejected' } },
+      }),
+    );
+    expect(res.status).toBe(200);
   });
 });

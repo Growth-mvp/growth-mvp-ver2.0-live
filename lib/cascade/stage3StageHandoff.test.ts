@@ -39,7 +39,7 @@ const listing = (departments: unknown[]) =>
   });
 
 describe('確定後のSTAGE4への引き継ぎ', () => {
-  const plan = planConfirm({ departments: before(), changes: [], adoptions: [adoption], mintId: () => 'p-new-1', nowIso: '2026-11-17T00:00:00.000Z', actorUserId: 'u-admin' });
+  const plan = planConfirm({ departments: before(), changes: [], adoptions: [adoption], mintId: () => 'p-random-1', nowIso: '2026-11-17T00:00:00.000Z', actorUserId: 'u-admin' });
   if (!plan.ok) throw new Error('adoption must succeed in this fixture');
   const after = plan.departments;
 
@@ -60,7 +60,7 @@ describe('確定後のSTAGE4への引き継ぎ', () => {
   it('採用した新規プロジェクトは、新しいIDで、営業部の末尾に見える', () => {
     const rows = listing(after).filter((r) => r.departmentName === '営業部');
     expect(rows.map((r) => r.projectTitle)).toEqual(['既存顧客の再受注施策', '6問を反映した新しい案']);
-    expect(rows[1]).toMatchObject({ stableId: 'p-new-1', projectKey: 'id:p-new-1', projectIndex: 1 });
+    expect(rows[1]).toMatchObject({ stableId: 'p-np-0000abcd', projectKey: 'id:p-np-0000abcd', projectIndex: 1 });
     expect(rows[1].projectKey).not.toBe(rows[0].projectKey);
   });
 

@@ -81,6 +81,11 @@ export function projectTextOf(project: AnyRecord): ProjectTextFields {
 
 const sameProjectText = (a: ProjectTextFields, b: ProjectTextFields) => JSON.stringify(a) === JSON.stringify(b);
 
+/** 採用する新規プロジェクトのID。候補IDから決まるので、分析・再検証・確定の間で変わらない（既存と重なれば別のIDを発行する） */
+export function plannedProjectIdOf(candidateId: string): string {
+  return `p-${candidateId}`;
+}
+
 /**
  * 確定する変更と採用するプロジェクトを、正式データの全体に対して先に検証し、すべて通った時だけ次の departments を返す。
  * 1件でも失敗すれば何も返さない（書き込みはしない）。入力は変えない。
@@ -188,7 +193,8 @@ export function planConfirm(args: {
       continue;
     }
     if (typeof a.project.title !== 'string' || a.project.title.trim() === '') return fail('invalid_project');
-    const prepared = prepareAdoptedProject(a.project, args.mintId, taken);
+    const planned = plannedProjectIdOf(a.candidateId);
+    const prepared = prepareAdoptedProject(a.project, taken.has(planned) ? args.mintId : () => planned, taken);
     if (!prepared.ok) return fail('invalid_project');
     const id = String(prepared.project.id);
     taken.add(id);

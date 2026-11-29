@@ -10,6 +10,7 @@ import {
   verifyCandidates,
 } from '@/lib/cascade/stage3Adjustment';
 import { DEPT_PROPOSAL_ITEM_NAMES } from '@/lib/cascade/stage3Candidates';
+import { previewPlannedDepartments } from '@/lib/cascade/stage3PlannedDepartments';
 
 type AnyRecord = Record<string, unknown>;
 
@@ -351,7 +352,8 @@ export function stableIdText(value: unknown): string | null {
 
 /**
  * 保存しようとする作業状態を、保存済みの正式データ（departments）と照合する。
- * 草案は既存の部門だけを指せる。候補の部門・計画は、分析に使った版（草案または正式データ）に実在する必要がある。
+ * 草案は既存の部門だけを指せる。候補の部門・計画は、分析に使った版（草案、または確定前の計画）に実在する必要がある。
+ * 確定前の計画には、採用済みの新規プロジェクトを含む（その計画IDは候補IDから決まり、分析・再検証・確定で変わらない）。
  */
 export function verifyWorkspaceState(
   raw: unknown,
@@ -360,6 +362,8 @@ export function verifyWorkspaceState(
   const parsed = WorkspaceStateSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, error: 'invalid_state' };
   const state = parsed.data;
+  const planned = previewPlannedDepartments(state, Array.isArray(officialDepartments) ? officialDepartments : []);
+  const planDepartments = planned.ok ? planned.departments : officialDepartments;
 
   const officialDeptKeys = new Set(
     (Array.isArray(officialDepartments) ? officialDepartments : [])
@@ -409,7 +413,7 @@ export function verifyWorkspaceState(
       if (!draft || a.draftVersion !== draft.version) return { ok: false, error: 'analysis_draft_unknown' };
       units = collectPlanUnits(draft.departments);
     } else {
-      units = collectPlanUnits(officialDepartments);
+      units = collectPlanUnits(planDepartments);
     }
     const candidates = verifyCandidates(a.candidates, units);
     if (a.candidates.length > 0 && !candidates) return { ok: false, error: 'analysis_candidates_invalid' };
@@ -439,11 +443,18 @@ export function verifyWorkspaceState(
   }
 
   const officialProjects = new Map<string, Set<string>>();
-  for (const d of Array.isArray(officialDepartments) ? officialDepartments : []) {
+  const projectSources = [...(Array.isArray(officialDepartments) ? officialDepartments : []), ...(Array.isArray(planDepartments) ? planDepartments : [])];
+  for (const d of projectSources) {
     if (!d || typeof d !== 'object') continue;
     const dept = d as AnyRecord;
+    const key = departmentKeyOf(dept);
+    const ids = officialProjects.get(key) ?? new Set<string>();
     const list = Array.isArray(dept.projects) ? (dept.projects as AnyRecord[]) : [];
-    officialProjects.set(departmentKeyOf(dept), new Set(list.map((p) => stableIdText(p?.id)).filter((id): id is string => id !== null)));
+    for (const p of list) {
+      const id = stableIdText(p?.id);
+      if (id !== null) ids.add(id);
+    }
+    officialProjects.set(key, ids);
   }
   const editedKeys = new Set<string>();
   for (const e of state.projectEdits) {
