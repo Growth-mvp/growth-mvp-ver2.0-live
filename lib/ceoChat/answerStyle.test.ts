@@ -1,4 +1,4 @@
-import { buildAnswerStyleBlock, decideAnswerStyle, isManualAdvisorChat } from './answerStyle';
+import { buildAnswerStyleBlock, decideAnswerStyle, isConsultDialogue, isManualAdvisorChat } from './answerStyle';
 
 const MANUAL = {
   resolvedMode: 'advisor' as const,
@@ -36,6 +36,27 @@ describe('回答スタイル指示の適用条件', () => {
     expect(isManualAdvisorChat({ ...MANUAL, hasCompanion: true })).toBe(false);
     expect(isManualAdvisorChat({ ...MANUAL, hasOperationGuidance: true })).toBe(false);
     expect(isManualAdvisorChat({ ...MANUAL, insights: 'stage1' })).toBe(false);
+  });
+});
+
+describe('人格・回答スタイルの適用条件（操作案内の有無で外さない）', () => {
+  const CONSULT = { resolvedMode: 'advisor' as const, output: 'text' as const, insights: 'none' as const, hasCompanion: false };
+
+  it('操作案内が付いても、通常の経営相談の人格・回答スタイルを適用する', () => {
+    expect(isConsultDialogue(CONSULT)).toBe(true);
+  });
+
+  it('help・facilitator・JSON・自律伴走・insights には適用しない', () => {
+    expect(isConsultDialogue({ ...CONSULT, resolvedMode: 'help' })).toBe(false);
+    expect(isConsultDialogue({ ...CONSULT, resolvedMode: 'facilitator' })).toBe(false);
+    expect(isConsultDialogue({ ...CONSULT, output: 'json' })).toBe(false);
+    expect(isConsultDialogue({ ...CONSULT, hasCompanion: true })).toBe(false);
+    expect(isConsultDialogue({ ...CONSULT, insights: 'stage1' })).toBe(false);
+  });
+
+  it('操作案内が付くときだけ、操作案内の手順を許す一文を加える', () => {
+    expect(buildAnswerStyleBlock('conversation', { operationGuide: true })).toContain('操作案内の回答原則');
+    expect(buildAnswerStyleBlock('conversation')).not.toContain('操作案内の回答原則');
   });
 });
 

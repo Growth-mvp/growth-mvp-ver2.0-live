@@ -53,6 +53,34 @@ describe('質問の分類（操作・経営・複合）', () => {
   it('対象のない、どうすれば は操作にしない（経営の悩みとして扱う）', () => {
     expect(classifyQuestion('どうすればいい？')).toBe('none');
   });
+
+  it.each([
+    ['うちの会社は何から手を付けるべきだろう？'],
+    ['次は何をすればよいと思う？'],
+    ['限られた予算を何に使うべきだろう？'],
+    ['宅配事業は本当に儲かるのかな？'],
+    ['社員がなかなか主体的に動いてくれないんだよ。'],
+    ['でも、社員は今の仕事で手一杯なんですよ。'],
+    ['上司になかなか自分の意見を言えません。'],
+    ['詳細に分析して、根拠も示してください。'],
+  ])('日常語（何から・次は・使う）だけでは操作にしない：%s', (q) => {
+    expect(classifyQuestion(q)).not.toBe('operation');
+    expect(buildOperationGuidance({ screenId: 'home', query: q, role: 'admin' }).text).toBe('');
+  });
+
+  it('経営課題の登録の質問は、操作案内として扱う', () => {
+    expect(classifyQuestion('御社の経営課題をどこから登録すればよいですか？')).toBe('operation');
+  });
+
+  it('複合の質問は、関係のない操作を補足に入れない（トップ画面の成果グラフを混ぜない）', () => {
+    const r = buildOperationGuidance({
+      screenId: 'home',
+      query: '今の経営課題についてどう思う？ 必要なら修正したい。',
+      role: 'admin',
+    });
+    expect(r.text).not.toContain('STAGE6｜成果を確かめる');
+    expect(r.text).not.toContain('登録されていません');
+  });
 });
 
 describe('対象が特定できない操作（推測しない）', () => {

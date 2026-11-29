@@ -245,11 +245,18 @@ describe('手動チャット advisor の回答スタイル（OpenAI へ送る最
     expect(sentRequest().system).not.toContain(STYLE_MARK);
   });
 
-  it('操作案内が付く質問には適用しない', async () => {
+  it('操作案内が付く質問にも適用し、操作案内の手順を許す一文を加える', async () => {
     await POST(req({ ...body([{ role: 'user', content: 'この画面では何をすればいい？' }]), screen: { screenId: 'stage1' } }));
     const sent = sentRequest();
     expect(sent.system).toContain('【操作案内（登録簿に基づく）】');
-    expect(sent.system).not.toContain(STYLE_MARK);
+    expect(sent.system).toContain(STYLE_MARK);
+    expect(sent.system).toContain('操作案内の回答原則（目的・次の手順・権限・保存）に従い');
+    expect(sent.messages.at(-1)).toEqual(DEVELOPER_TONE);
+  });
+
+  it('操作案内が付かない相談には、操作案内の一文を加えない', async () => {
+    await POST(req(body([{ role: 'user', content: Q_PROFIT }])));
+    expect(sentRequest().system).not.toContain('操作案内の回答原則（目的・次の手順・権限・保存）に従い');
   });
 });
 
@@ -303,9 +310,9 @@ describe('役割定義は通常の手動相談だけ置き換える', () => {
     expect(roleArg()).toBeUndefined();
   });
 
-  it('操作案内が付く質問では役割定義を置き換えない', async () => {
+  it('操作案内が付く質問でも役割定義を置き換える（人格は操作案内の有無で外さない）', async () => {
     await POST(req({ ...body([{ role: 'user', content: 'この画面では何をすればいい？' }]), screen: { screenId: 'stage1' } }));
-    expect(roleArg()).toBeUndefined();
+    expect(roleArg()).toBe('CONSULT_ROLE_TEST');
   });
 });
 

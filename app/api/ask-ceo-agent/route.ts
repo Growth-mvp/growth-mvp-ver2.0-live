@@ -11,7 +11,7 @@ import OpenAI from 'openai';
 import { sanitizeAskMessages } from '@/lib/ceoChat/askPolicy';
 import { buildConsultingReasoningBlock, consultingEffort, selectConsultingPlan, type ConsultingPlan } from '@/lib/ceoChat/consultingReasoning';
 import { consultationQueryOf } from '@/lib/ceoChat/followUpContext';
-import { buildAnswerStyleBlock, decideAnswerStyle, isManualAdvisorChat } from '@/lib/ceoChat/answerStyle';
+import { buildAnswerStyleBlock, decideAnswerStyle, isConsultDialogue, isManualAdvisorChat } from '@/lib/ceoChat/answerStyle';
 import { CONSULTANT_PERSONA, HELP_TONE } from '@/lib/ceoChat/consultantPersona';
 import { composeExtraBlock, isExecutionQuestion, type ExtraParts } from '@/lib/ceoChat/extraContext';
 import { stage6PlanDepartments } from '@/lib/cascade/projectLifecycle';
@@ -625,6 +625,12 @@ export async function POST(req: Request) {
       hasCompanion: !!meta?.companion,
       hasOperationGuidance: !!guidance.text,
     });
+    const isConsultPersona = isConsultDialogue({
+      resolvedMode,
+      output: meta?.output ?? 'text',
+      insights: meta?.insights ?? 'none',
+      hasCompanion: !!meta?.companion,
+    });
     const extraBlock = extraParts
       ? composeExtraBlock(
           extraParts,
@@ -756,10 +762,10 @@ export async function POST(req: Request) {
 
       systemBase =
         (shouldUseAgentPrompt
-          ? agentPrompt(strategy as any, answers2 as any, finalStory as any, isManual ? CONSULT_ROLE : undefined, isManual ? CONSULT_BEHAVIOR : undefined) +
+          ? agentPrompt(strategy as any, answers2 as any, finalStory as any, isConsultPersona ? CONSULT_ROLE : undefined, isConsultPersona ? CONSULT_BEHAVIOR : undefined) +
             (externalFinancialBlock ? '\n\n' + externalFinancialBlock : '') +
             '\n' + extraBlock + '\n\n' + GROWTH_SHIFT_FOUNDATION
-          : (isManual
+          : (isConsultPersona
               ? CONSULTANT_PERSONA + '\n\n一般的な経営知識の質問です。自社の登録情報は使わず、推測は推測と明記して、日本語で簡潔かつ正確に回答します。'
               : 'あなたは博識なアシスタントです。日本語で簡潔かつ正確に回答します。推測は推測と明記してください。') + '\n\n' + GROWTH_SHIFT_FOUNDATION) +
         '\n' +
@@ -797,7 +803,7 @@ export async function POST(req: Request) {
       }
 
       // 重要な個社の経営相談だけ、判断に必要な情報を追加する。
-      consultingPlan = selectConsultingPlan(consultationQuery, isManual && shouldUseAgentPrompt && !!strategy);
+      consultingPlan = selectConsultingPlan(consultationQuery, isConsultPersona && shouldUseAgentPrompt && !!strategy);
       const baselineContext = selectContextSources(consultationQuery);
       const contextSelection = consultingPlan ? {
         ...baselineContext,
@@ -1071,21 +1077,13 @@ export async function POST(req: Request) {
     if (operationOfferEnabled) systemBase += '\n\n' + OPERATION_OFFER_BLOCK;
 
     const askMessages = sanitizeAskMessages(messages);
-    if (
-      isManualAdvisorChat({
-        resolvedMode,
-        output,
-        insights: insightsMode,
-        hasCompanion: !!meta?.companion,
-        hasOperationGuidance: !!guidance.text,
-      })
-    ) {
+    if (isConsultPersona) {
       const answerStyle = decideAnswerStyle({
         userText: lastUser,
         hasPriorAssistantTurn: askMessages.some((m) => m.role === 'assistant'),
         priorUserTexts: askMessages.slice(0, -1).filter((m) => m.role === 'user').map((m) => m.content),
       });
-      systemBase += '\n\n' + buildAnswerStyleBlock(answerStyle);
+      systemBase += '\n\n' + buildAnswerStyleBlock(answerStyle, { operationGuide: !!guidance.text });
       console.log('[ask-ceo-agent]', requestId, 'persona_route', { resolved_mode: resolvedMode, persona: 'consultant', answer_style: answerStyle });
     }
 
@@ -1096,7 +1094,7 @@ export async function POST(req: Request) {
       max_completion_tokens: 6000,
       messages: [
         { role: 'system', content: systemBase },
-        ...(isManual && companyContextUsed ? withConsultTone(askMessages) : askMessages),
+        ...(isConsultPersona ? withConsultTone(askMessages) : askMessages),
       ] as any,
     };
 
