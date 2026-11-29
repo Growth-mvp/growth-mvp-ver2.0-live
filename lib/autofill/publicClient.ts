@@ -2,12 +2,17 @@
 import type { Stage1ImportCandidate } from '@/types/strategy';
 import type { DocumentProfile } from '@/utils/stage1/importers/profileExtract';
 import { buildDocumentCandidate, type PublicCandidate, type PublicCandidateResult } from './publicCandidate';
+import { runAiProcess } from '@/store/aiProcessingStore';
 
 export type PublicProfileResponse =
   | { status: 'FOUND'; candidate: PublicCandidate; fetchedAt: string }
   | { status: 'NOT_FOUND' | 'SEARCH_TIMEOUT' | 'SEARCH_FAILED' | 'NOT_CONFIRMED' | 'QUERY_UNCLEAR'; message?: string };
 
-export async function runPublicProfile(args: {
+export function runPublicProfile(args: Parameters<typeof runPublicProfileInner>[0]): Promise<PublicProfileResponse> {
+  return runAiProcess({ kind: 'stage1.autofill', label: '公開情報から会社概要を取得しています…' }, () => runPublicProfileInner(args));
+}
+
+async function runPublicProfileInner(args: {
   name: string;
   companyId: string;
   strategyId: string;
@@ -26,7 +31,11 @@ export async function runPublicProfile(args: {
   return json as PublicProfileResponse;
 }
 
-export async function runDocumentFinance(args: {
+export function runDocumentFinance(args: Parameters<typeof runDocumentFinanceInner>[0]): Promise<PublicCandidateResult> {
+  return runAiProcess({ kind: 'stage1.import', label: '資料から財務情報を読み取っています…' }, () => runDocumentFinanceInner(args));
+}
+
+async function runDocumentFinanceInner(args: {
   files: File[];
   token: string;
   now?: () => string;

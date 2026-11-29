@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useRouter } from 'next/navigation';
 import { useStrategyStore } from '@/store/strategyStore';
 import { useUserStore } from '@/store/userStore';
+import { runAiProcess } from '@/store/aiProcessingStore';
 import {
   buildStage3Tree,
   pickPlanStrategyFields,
@@ -400,7 +401,9 @@ function Stage3ProjectBrowser({
       setSelected(movedSel);
       setGen((prev) => ({ ...prev, [targetId]: { status: 'BUSY' } }));
     }
-    const out = await ops.generate({ companyId: sel.companyId, strategyId: sel.strategyId, projectId });
+    const out = await runAiProcess({ kind: 'stage4.plandoc', label: '実行計画の計画書を作成しています…' }, () =>
+      ops.generate({ companyId: sel.companyId, strategyId: sel.strategyId, projectId }),
+    );
     if (out.status === 'CREATED' || out.status === 'EXISTS') {
       setEntries((p) => ({ ...p, [targetId]: entryFromRecord(out.record) }));
       setGen((prev) => {

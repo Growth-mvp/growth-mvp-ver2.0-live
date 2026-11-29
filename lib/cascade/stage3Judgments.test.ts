@@ -71,10 +71,13 @@ describe('analysisBlockerOf（確定の前に、分析が今の計画に対し�
 
   it('分析が今の計画に対して有効なら確定できる', () => {
     expect(analysisBlockerOf(2, { outdated: false })).toBeNull();
-    expect(analysisBlockerOf(2, {})).toBeNull();
   });
 
   it('分析の後に計画が変わった分析は旧版として確定できない', () => {
     expect(analysisBlockerOf(2, { outdated: true })).toMatch(/分析し直し/);
+  });
+
+  it('旧形式の分析（鮮度の印がない）は、既存データでも再分析するまで確定できない', () => {
+    expect(analysisBlockerOf(2, {})).toMatch(/分析し直し/);
   });
 });

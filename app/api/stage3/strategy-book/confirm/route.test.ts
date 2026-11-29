@@ -158,6 +158,7 @@ const analyzedWithoutCandidates = {
   candidates: [],
   rejectedCandidates: 0,
   rejectedReferences: 0,
+  outdated: false,
 };
 
 const decidedAll: Partial<WorkspaceState> = {

@@ -17,6 +17,7 @@ import {
 } from '@/store/ceoChatStore';
 import AbstractCoachAvatar from '@/components/AbstractCoachAvatar';
 import { useAiProcessingStore } from '@/store/aiProcessingStore';
+import { aiFetch } from '@/utils/aiFetch';
 import CEOChatMarkdown from '@/components/CEOChatMarkdown';
 import CEOChatReviewTargets from '@/components/CEOChatReviewTargets';
 import CEOChatStage5Reflect from '@/components/CEOChatStage5Reflect';
@@ -586,11 +587,18 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const showVoice = !voiceOff && userOK && !!user?.id;
   const showTextInput = !showVoice || inputMode === 'text';
 
-  const aiTask = useAiProcessingStore((s) => s.tasks[s.tasks.length - 1] ?? null);
+  const aiTask = useAiProcessingStore((s) => {
+    for (let i = s.tasks.length - 1; i >= 0; i -= 1) {
+      if (s.tasks[i].mode !== 'export') return s.tasks[i];
+    }
+    return null;
+  });
+  const aiDone = useAiProcessingStore((s) => s.doneAt !== null);
   const avatarStatus =
     !userOK ? ('loading' as const)
     : sending ? ('thinking' as const)
-    : aiTask ? (aiTask.kind === 'analyze' || aiTask.kind === 'verify' ? ('thinking' as const) : ('loading' as const))
+    : aiTask ? (aiTask.mode === 'analyze' ? ('thinking' as const) : ('loading' as const))
+    : aiDone ? ('responding' as const)
     : ctxUpdated ? ('responding' as const)
     : ('idle' as const);
   const avatarFrozen = (voice.status === 'off' || voice.status === 'paused') && avatarStatus === 'idle';
@@ -1083,7 +1091,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           payload.meta = overrideMeta;  // AI診断時のみ meta を付与
         }
 
-        const res = await fetch('/api/ask-ceo-agent', {
+        const res = await aiFetch({ kind: 'ceo.chat', label: '回答を考えています…' }, '/api/ask-ceo-agent', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

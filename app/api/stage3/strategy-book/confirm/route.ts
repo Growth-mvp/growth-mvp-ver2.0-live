@@ -49,7 +49,7 @@ export async function POST(req: Request) {
     if (!verified.ok) return failResponse(409, verified.error);
     if (verified.state.status === 'confirmed') return failResponse(409, 'already_confirmed');
     if (analysisBlockerOf(who.departments.length, verified.state.analysis) !== null) {
-      return failResponse(409, verified.state.analysis?.outdated ? 'analysis_outdated' : 'analysis_required');
+      return failResponse(409, verified.state.analysis === null ? 'analysis_required' : 'analysis_outdated');
     }
     const current = settleLegacySelections(verified.state, who.departments).state;
 

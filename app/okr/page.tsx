@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 
 import { useStrategyStore, type SaveResult } from '@/store/strategyStore';
+import { aiFetch } from '@/utils/aiFetch';
+import { AiProcessingBar } from '@/components/ui/AiProcessingStatus';
 import { krSaveOutcome } from '@/lib/strategy/krSaveOutcome';
 import { useUserStore } from '@/store/userStore';
 import { useAccess } from '@/utils/access';
@@ -1769,7 +1771,7 @@ const keyFor = (dIdx: number, pIdx: number) => `${dIdx}:${pIdx}`;
 
         let response;
         try {
-          response = await fetch('/api/stage4/generate-execution-draft', {
+          response = await aiFetch({ kind: 'stage4.draft', label: '実行計画のたたき台を作成しています…' }, '/api/stage4/generate-execution-draft', {
             method: 'POST',
             headers,
             body: JSON.stringify(projectInfo),
@@ -3829,6 +3831,7 @@ const aggregateMilestones = (okrsV2: any[] | undefined) => {
               >
                 {isGenerating ? '生成中...' : '✨ AIで実行計画のたたき台を作る'}
               </button>
+              <AiProcessingBar prefix="stage4.draft" />
 
               {/* AI生成結果プレビューパネル */}
               {generatedDraft && (

@@ -180,6 +180,7 @@ function stateWithAnalysis(options: { withProposal: boolean; analysis: boolean }
           candidates: [candidate],
           rejectedCandidates: 0,
           rejectedReferences: 0,
+          outdated: false,
         }
       : null,
     adjustmentProposals: options.withProposal

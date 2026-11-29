@@ -17,6 +17,7 @@ import {
 } from '@/lib/plans/planDocumentState';
 import { GenerationController } from '@/lib/plans/generationController';
 import { supabase } from '@/utils/supabase/client';
+import { aiFetch } from '@/utils/aiFetch';
 
 type PlanTarget = {
   companyId: string | null | undefined;
@@ -149,7 +150,7 @@ export function usePlanDocument(target: PlanTarget, role: PlanRole) {
     try {
       let response: Response;
       try {
-        response = await fetch(`/api/plans/${scope.audience}/generate`, {
+        response = await aiFetch({ kind: 'report.plan', label: '計画書の本文を作成しています…' }, `/api/plans/${scope.audience}/generate`, {
           method: 'POST',
           headers: await authHeaders(),
           body: JSON.stringify({ companyId: scope.companyId, strategyId: scope.strategyId }),

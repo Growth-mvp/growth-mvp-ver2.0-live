@@ -4,6 +4,7 @@ import type { FilingCandidate } from './filingCandidates';
 import { buildMultiYearCandidate, type FilerInfo, type ReportExtract } from './assemble';
 import type { ExtractedFacts } from './xbrlFacts';
 import type { SegmentExtract } from './segments';
+import { runAiProcess } from '@/store/aiProcessingStore';
 
 export type PipelineProgress = { step: number; total: number; label: string };
 
@@ -16,7 +17,11 @@ export type PipelineResult =
 
 type Post = (path: string, body: unknown) => Promise<{ ok: boolean; status: number; json: Record<string, any> }>;
 
-export async function runAutofillPipeline(args: {
+export function runAutofillPipeline(args: Parameters<typeof runAutofillPipelineInner>[0]): Promise<PipelineResult> {
+  return runAiProcess({ kind: 'stage1.autofill', label: '公開資料から会社情報を取得しています…' }, () => runAutofillPipelineInner(args));
+}
+
+async function runAutofillPipelineInner(args: {
   text: string;
   companyId: string;
   strategyId: string;

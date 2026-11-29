@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { supabase } from '@/utils/supabase/client';
 import { planCeoIntentReflect } from '@/lib/stage2/ceoIntent';
+import { aiFetch } from '@/utils/aiFetch';
 import { useIntentReflectStore } from '@/lib/stage2/intentReflectStore';
 import { useStrategyStore } from '@/store/strategyStore';
 
@@ -37,7 +38,7 @@ export default function CEOChatStage2Reflect({ question, answer, companyId, stra
       const { data } = await supabase.auth.getSession();
       const token = data.session?.access_token;
       if (!token) throw new Error('no session');
-      const res = await fetch('/api/stage2/consult-intent', {
+      const res = await aiFetch({ kind: 'stage2.consult', label: '経営者の思いを作成しています…' }, '/api/stage2/consult-intent', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ companyId, strategyId, question, answer }),

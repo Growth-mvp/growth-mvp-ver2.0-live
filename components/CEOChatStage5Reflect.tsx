@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/utils/supabase/client';
 import { consultKeyOf, useSelectedProjectStore } from '@/lib/stage5/selectedProjectStore';
+import { aiFetch } from '@/utils/aiFetch';
 
 type Props = {
   question: string;
@@ -55,7 +56,7 @@ export default function CEOChatStage5Reflect({ question, answer, execKey, compan
       const { data } = await supabase.auth.getSession();
       const token = data.session?.access_token;
       if (!token) throw new Error('no session');
-      const res = await fetch('/api/stage5/consult-draft', {
+      const res = await aiFetch({ kind: 'stage5.consult', label: '入力案を作成しています…' }, '/api/stage5/consult-draft', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({

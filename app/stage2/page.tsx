@@ -49,6 +49,8 @@ import { restoreWithAudit } from '@/utils/persist/restoreWithAudit';
 import type { IssueBlock, MetricsSummary, StoryChapter, WinPatternCandidate, Stage2State, Stage2Answer, Stage2FinalDocumentEdits, Stage2DeepDive } from '@/types/strategy';
 import { commitFinalStoryDraft, FINAL_STORY_INVALID_MESSAGE, FINAL_STORY_SAVE_FAILED_MESSAGE, isSameStoryChapters } from '@/lib/stage2/finalStoryDraft';
 import { authFetchJson, AuthFetchError } from '@/utils/authFetch';
+import { aiFetchJson } from '@/utils/aiFetch';
+import { AiProcessingBar } from '@/components/ui/AiProcessingStatus';
 import { AutoResizeTextarea } from '@/components/ui/AutoResizeTextarea';
 import { buildDeepDiveApplyPatch, isDeepDiveApplicable, isDeepDiveUnreflected } from '@/components/stage2/deepDiveApply';
 import { stage2NextActionLine } from '@/lib/nextAction';
@@ -1746,10 +1748,10 @@ function Questions12Section({
         answer: a.answer?.substring(0, 200),
       }));
 
-      const result = await authFetchJson<{
+      const result = await aiFetchJson<{
         question: string;
         rationale?: string;
-      }>('/api/stage2/deep-dive', {
+      }>({ kind: 'stage2.deepdive', label: '6問の内容を深掘る質問を考えています…' }, '/api/stage2/deep-dive', {
         method: 'POST',
         json: {
           questionId: selectedId,
@@ -1851,10 +1853,10 @@ function Questions12Section({
         answer: a.answer?.substring(0, 200),
       }));
 
-      const result = await authFetchJson<{
+      const result = await aiFetchJson<{
         question: string;
         rationale?: string;
-      }>('/api/stage2/deep-dive', {
+      }>({ kind: 'stage2.deepdive', label: '6問の内容を深掘る質問を考えています…' }, '/api/stage2/deep-dive', {
         method: 'POST',
         json: {
           questionId: selectedId,
@@ -3058,7 +3060,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
     };
 
     try {
-      const data = await authFetchJson<any>('/api/generate-ot', {
+      const data = await aiFetchJson<any>({ kind: 'stage2.ot', label: '機会・脅威の候補を考えています…' }, '/api/generate-ot', {
         method: 'POST',
         json: buildOtRequestBody(),
         cache: 'no-store',
@@ -3118,7 +3120,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
     setExtendMessage(null);
     setExtendError(null);
     try {
-      const data = await authFetchJson<{ insights?: { opportunity?: OpportunityItem[] } }>('/api/generate-ot', {
+      const data = await aiFetchJson<{ insights?: { opportunity?: OpportunityItem[] } }>({ kind: 'stage2.ot', label: '機会・脅威の候補を考えています…' }, '/api/generate-ot', {
         method: 'POST',
         json: {
           ...buildOtRequestBody(),
@@ -3288,7 +3290,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
 
         let data: any;
         try {
-          data = await authFetchJson<any>(url, {
+          data = await aiFetchJson<any>({ kind: 'stage2.draft', label: '全社戦略のたたき台を作成しています…' }, url, {
             method: 'POST',
             signal: controller.signal,
             json: payload,
@@ -3586,7 +3588,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
 
       let data: any;
       try {
-        const res = await authFetchJson<any>('/api/stage2/generate-final', {
+        const res = await aiFetchJson<any>({ kind: 'stage2.final', label: '経営戦略の最終ストーリーを作成しています…' }, '/api/stage2/generate-final', {
           method: 'POST',
           signal: controller.signal,
           json: payload,
@@ -3738,7 +3740,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
         console.warn('[Stage2] Failed to set conclusion save flag:', e);
       }
       try {
-        const conclusionRes = await authFetchJson<any>('/api/stage2/generate-conclusion', {
+        const conclusionRes = await aiFetchJson<any>({ kind: 'stage2.final', label: '結論の文章を作成しています…' }, '/api/stage2/generate-conclusion', {
           method: 'POST',
           json: {
             strategyDataId: strategyId,
@@ -3871,7 +3873,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
 
       let bridgeResult: any;
       try {
-        bridgeResult = await authFetchJson('/api/stage3/generate-strategy-bridge', {
+        bridgeResult = await aiFetchJson({ kind: 'stage2.bridge', label: 'STAGE3へ渡す戦略展開ブリッジを作成しています…' }, '/api/stage3/generate-strategy-bridge', {
           method: 'POST',
           json: {
             finalStoryFinal: finalStoryToSave,
@@ -4090,7 +4092,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
         midtermStrategy,
       );
 
-      const bridgeResult = await authFetchJson('/api/stage3/generate-strategy-bridge', {
+      const bridgeResult = await aiFetchJson({ kind: 'stage2.bridge', label: 'STAGE3へ渡す戦略展開ブリッジを作成しています…' }, '/api/stage3/generate-strategy-bridge', {
         method: 'POST',
         json: {
           finalStoryFinal: latestFinalStory,
@@ -4194,6 +4196,10 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
           </div>
         </div>
       </header>
+
+      <div className="max-w-6xl mx-auto px-4 md:px-6 pt-4">
+        <AiProcessingBar prefix="stage2." />
+      </div>
 
       {loading && (
         <div className="flex items-center justify-center py-20">

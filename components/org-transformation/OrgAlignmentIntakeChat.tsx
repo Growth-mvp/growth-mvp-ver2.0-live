@@ -3,6 +3,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { safeGetSession } from '@/utils/supabase/client';
 import { type CounterpartyType } from '@/types/org-alignment';
+import { aiFetch } from '@/utils/aiFetch';
+import { AiProcessingBar } from '@/components/ui/AiProcessingStatus';
 
 type IntakeDraft = {
   situation_text?: string;
@@ -75,7 +77,7 @@ export default function OrgAlignmentIntakeChat({ onComplete, isLoading: external
       }
 
       // intake APIを呼び出し
-      const response = await fetch('/api/org-alignment/intake', {
+      const response = await aiFetch({ kind: 'org.chat', label: '回答を考えています…' }, '/api/org-alignment/intake', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -176,6 +178,8 @@ export default function OrgAlignmentIntakeChat({ onComplete, isLoading: external
             disabled={isLoading || externalLoading}
             className="min-h-[100px] w-full resize-none rounded-xl border border-slate-300 px-4 py-3 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-400 disabled:bg-slate-100"
           />
+
+          <AiProcessingBar prefix="org.chat" />
 
           <button
             type="button"

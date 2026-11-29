@@ -9,6 +9,7 @@ import {
   type OrgAlignmentCaseListItem,
 } from "@/utils/supabase";
 import { safeGetSession } from "@/utils/supabase/client";
+import { aiFetch } from '@/utils/aiFetch';
 import { useUserStore } from "@/store/userStore";
 import { useStrategyStore } from "@/store/strategyStore";
 import OrgAlignmentFixedIntakeForm from "@/components/org-transformation/OrgAlignmentFixedIntakeForm";
@@ -175,7 +176,7 @@ export default function OrgTransformationPage() {
       }
 
       // OpenAI APIでAI整理を実行
-      const response = await fetch("/api/org-alignment/generate", {
+      const response = await aiFetch({ kind: 'org.intake', label: '認識のズレを整理しています…' }, "/api/org-alignment/generate", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

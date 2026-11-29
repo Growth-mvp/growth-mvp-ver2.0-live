@@ -57,6 +57,6 @@ export function judgmentBlockerOf(summary: JudgmentSummary): string | null {
 export function analysisBlockerOf(departmentCount: number, analysis: { outdated?: boolean } | null): string | null {
   if (departmentCount < 2) return null;
   if (!analysis) return '部門間の調整がまだ分析されていません。「部門間の調整」で計画案を分析してから、確定してください。';
-  if (analysis.outdated) return '分析の後に戦略書やプロジェクトが変わりました。「部門間の調整」で計画案を分析し直してから、確定してください。';
-  return null;
+  if (analysis.outdated === false) return null;
+  return '分析の後に戦略書やプロジェクトが変わった可能性があります。「部門間の調整」で計画案を分析し直してから、確定してください。';
 }

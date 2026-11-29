@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { type CounterpartyType, type VisibilityMode } from '@/types/org-alignment';
+import { AiProcessingBar } from '@/components/ui/AiProcessingStatus';
 
 type FormSubmitData = {
   situationText: string;
@@ -232,6 +233,8 @@ export default function OrgAlignmentFixedIntakeForm({ onSubmit }: OrgAlignmentFi
           })}
         </div>
       </div>
+
+      <AiProcessingBar prefix="org.intake" />
 
       {/* サブミットボタン */}
       <button

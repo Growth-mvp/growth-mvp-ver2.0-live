@@ -650,7 +650,8 @@ export function StrategyBookDesk({
       busyTaskRef.current = null;
     }
     const label = kind ? BUSY_TEXT[kind] : undefined;
-    if (kind && label) busyTaskRef.current = beginAiProcess(kind, label);
+    const mode = kind === 'analyze' || kind === 'verify' ? 'analyze' : 'generate';
+    if (kind && label) busyTaskRef.current = beginAiProcess(kind, label, mode);
     setBusyState(kind);
     setBusyStartedAt(kind ? Date.now() : null);
   };
@@ -968,7 +969,7 @@ export function StrategyBookDesk({
     const g = gate();
     if (!g) return;
     const existing = state.analysis;
-    if (existing && !existing.outdated && draftRef && existing.draftId === draftRef.draftId && existing.draftVersion === draftRef.version) {
+    if (existing && existing.outdated === false && draftRef && existing.draftId === draftRef.draftId && existing.draftVersion === draftRef.version) {
       setNotice('部門間の調整は、この計画案で分析済みです。');
       return;
     }
@@ -991,6 +992,7 @@ export function StrategyBookDesk({
           candidates: res.candidates,
           rejectedCandidates: res.rejectedCandidates,
           rejectedReferences: res.rejectedReferences,
+          outdated: false,
         },
         candidateDecisions: {},
         adjustmentProposals: [],
@@ -1627,7 +1629,7 @@ export function StrategyBookDesk({
         ? '処理が終わるまでお待ちください。'
         : writeBlocker;
   const analysis = state.analysis;
-  const staleAnalysis = !!analysis && (analysis.outdated === true || !latest || analysis.draftVersion !== latest.version);
+  const staleAnalysis = !!analysis && (analysis.outdated !== false || !latest || analysis.draftVersion !== latest.version);
   const undecidedCandidateCount = (analysis?.candidates ?? []).filter((c) => !state.candidateDecisions[c.id]).length;
   const genBlocker = blockerFor(isBusy);
   const idNames = internalIdNamesOf(departments, state.drafts.flatMap((d) => d.newProjects));

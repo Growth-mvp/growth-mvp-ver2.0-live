@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { latestTaskWithPrefix, useAiProcessingStore } from '@/store/aiProcessingStore';
 
 type Props = {
   label: string | null;
@@ -43,4 +44,10 @@ export default function AiProcessingStatus({ label, startedAt }: Props) {
       {note && <p className="mt-2 text-xs">{note}</p>}
     </div>
   );
+}
+
+/* 画面の処理箇所に置く。接頭辞（例：'stage2.'）の処理のうち最新のものを表示し、無ければ何も出さない */
+export function AiProcessingBar({ prefix }: { prefix: string }) {
+  const task = useAiProcessingStore((s) => latestTaskWithPrefix(s.tasks, prefix));
+  return <AiProcessingStatus label={task?.label ?? null} startedAt={task?.startedAt ?? null} />;
 }

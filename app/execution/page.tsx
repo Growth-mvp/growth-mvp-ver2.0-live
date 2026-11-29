@@ -2,6 +2,8 @@
 'use client';
 import StrategyGuard from '@/app/StrategyGuard';
 import { isProjectStopped } from '@/lib/cascade/projectLifecycle';
+import { aiFetch } from '@/utils/aiFetch';
+import { AiProcessingBar } from '@/components/ui/AiProcessingStatus';
 import { actualMaxYmOf, actualMonthRefusal, isListedOnExecution } from '@/lib/stage5/stoppedActuals';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -900,7 +902,7 @@ function ExecPanel(props: {
         supportRequest: helpRequest.trim() || undefined,
       };
 
-      const response = await fetch('/api/stage5/assist-execution', {
+      const response = await aiFetch({ kind: 'stage5.assist', label: '実行の相談に対する案を作成しています…' }, '/api/stage5/assist-execution', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -2807,6 +2809,9 @@ function ExecutionPageContent() {
 
   return (
     <main className="min-h-screen bg-gray-50 avoid-agent-dock">
+      <div className="px-4 pt-3">
+        <AiProcessingBar prefix="stage5." />
+      </div>
       {/* Header */}
       <ExecutionHeader
         isHydrating={isHydrating}

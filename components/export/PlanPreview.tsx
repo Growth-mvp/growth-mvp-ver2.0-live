@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { PlanData, AudienceType } from '@/utils/export/buildPlanData';
+import { AiProcessingBar } from '@/components/ui/AiProcessingStatus';
 
 /**
  * /components/export/PlanPreview.tsx
@@ -124,7 +125,7 @@ export default function PlanPreview({
 
         {/* ===== 生成ボタン ===== */}
         {onGenerate && !generatedSections && (
-          <div className="flex gap-4 justify-center py-6 print:hidden">
+          <div className="flex flex-col gap-4 items-center py-6 print:hidden">
             <button
               onClick={onGenerate}
               disabled={isGenerating}
@@ -132,6 +133,9 @@ export default function PlanPreview({
             >
               {isGenerating ? '生成中...' : 'AI本文を生成'}
             </button>
+            <div className="w-full max-w-md">
+              <AiProcessingBar prefix="report." />
+            </div>
           </div>
         )}
 

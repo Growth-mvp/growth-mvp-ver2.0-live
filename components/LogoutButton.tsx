@@ -7,6 +7,7 @@ import { LogOut } from 'lucide-react';
 import { supabase, clearDisplayCookies } from '@/utils/supabase/client';
 import { useUserStore } from '@/store/userStore';
 import { useStrategyStore } from '@/store/strategyStore';
+import { clearAiProcesses } from '@/store/aiProcessingStore';
 import { clearInviteCookie } from '@/lib/auth/inviteCookieClient';
 
 /* ---------------- helpers ---------------- */
@@ -130,6 +131,7 @@ export default function LogoutButton() {
     setBusy(true);
 
     // 1) まずUI側を即時クリーン（ハングしても戻れる）
+    clearAiProcesses();
     hardCleanup();
 
     try {

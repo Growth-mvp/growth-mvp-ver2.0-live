@@ -2,6 +2,7 @@
 // /store/userStore.ts
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { clearAiProcesses } from '@/store/aiProcessingStore';
 
 /* =========================================================
  * 型定義（互換維持 + RBAC拡張）
@@ -124,7 +125,11 @@ export const useUserStore = create<UserState>()(
         set(next as UserState);
       },
 
-      setCompanyId: (companyId) => set({ companyId: companyId ?? null }),
+      setCompanyId: (companyId) => {
+        const next = companyId ?? null;
+        if (next !== useUserStore.getState().companyId) clearAiProcesses();
+        set({ companyId: next });
+      },
       setDepartmentId: (departmentId) => set({ departmentId: departmentId ?? null }),
 
       /* ---------- setRole ----------
