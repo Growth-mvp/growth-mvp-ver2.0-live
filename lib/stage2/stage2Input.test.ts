@@ -114,6 +114,14 @@ describe('STAGE2の依頼の読み取り：画面の操作（質問・承認・�
     });
   });
 
+  it('経営者の思いの欄への入力の依頼は、入力する文を読み取り、明確な指示として許可する', () => {
+    expect(resolveStage2Input('経営者の思いの欄に『地域の仕事を守り続ける会社』と入力してください。', ctx())).toEqual({
+      kind: 'op',
+      op: { kind: 'ceo.set', text: '地域の仕事を守り続ける会社' },
+    });
+    expect(allowStage2Candidate({ lastUser: '経営者の思いの欄に『地域の仕事を守り続ける会社』と入力してください。', role: 'admin', enabled: true })).toBe(true);
+  });
+
   it('経営者の思いの全文の置き換えは、変更の依頼として読み取る', () => {
     expect(resolveStage2Input('経営者の思いを「地域の暮らしを支える会社です」に変更してください', ctx())).toEqual({
       kind: 'op',

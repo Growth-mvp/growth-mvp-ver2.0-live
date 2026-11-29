@@ -19,7 +19,10 @@ const ROLE_LABEL: Record<OperationRole, string> = {
 export type QuestionKind = 'operation' | 'compound' | 'consult' | 'none';
 
 const ONBOARDING_CUE = /((初めて|はじめて)(使|利用|操作|登録|ログイン)|(GROWTH|アプリ|この画面)[^。？?]*何から)/i;
-const STRONG_OPERATION_CUE = /(この画面|使い方|操作方法|ボタン|タブ|見当たら|保存(ボタン|先|場所|は|でき|する(には|方法)|の(仕方|方法)))/;
+const STRONG_OPERATION_CUE = /(この画面|使い方|操作方法|入力方法|記入方法|ボタン|タブ|見当たら|保存(ボタン|先|場所|は|でき|する(には|方法)|の(仕方|方法)))/;
+/* 「〜を入力してください」「〜を追加して」のような明確な依頼は、操作の説明ではなく実行の依頼（経営相談の経路で実行する） */
+const EXECUTION_REQUEST_CUE = /(?:入力|追加|登録|記入|修正|変更|削除|追記)(?:して|しておいて|してください)[。.!！]*$/;
+const QUESTION_FORM_CUE = /[?？]$|か[。.!！]*$|教えて|方法|やり方|手順|どこ|どう/;
 /* 「次は・次に」は一般語のため、操作語（入力・保存・出力など）と組み合わさった場合だけ操作の質問とする。意見を求める「と思う」は経営相談 */
 const NEXT_STEP_OPERATION_CUE = /(次は|次に).{0,20}(入力|保存|出力|登録|入れ|押)|次は何を(すれば|やれば)(いい|よい)(?!と思|と考|どう)/;
 /* 経営課題の登録は、登録の「やり方・場所」を尋ねる質問だけ操作とする。「〇〇を追加して」という依頼は経営相談の経路で扱う */
@@ -67,6 +70,7 @@ function registryScore(text: string): number {
 }
 
 export function classifyQuestion(text: string): QuestionKind {
+  if (EXECUTION_REQUEST_CUE.test(text) && !QUESTION_FORM_CUE.test(text)) return 'none';
   const mentioned = detectMentionedScreenIds(text).length > 0;
   const object = mentioned || APP_OBJECT.test(text);
   const appTerm = APP_TERM.test(text);

@@ -55,6 +55,23 @@ describe('質問の分類（操作・経営・複合）', () => {
   });
 
   it.each([
+    ['経営者の思いの欄に『地域の仕事を守り続ける会社』と入力してください。'],
+    ['経営課題として「新規顧客の獲得力が弱い」を追加して'],
+    ['STAGE2の経営者の思いを「地域の仕事を守り続ける会社」に変更してください'],
+  ])('明確な入力・追加の依頼は、操作の説明ではなく実行の依頼として扱う：%s', (q) => {
+    expect(classifyQuestion(q)).not.toBe('operation');
+    expect(buildOperationGuidance({ screenId: 'stage1', query: q, role: 'admin' }).text).toBe('');
+  });
+
+  it.each([
+    ['経営者の思いの欄の入力方法を教えて'],
+    ['入力方法を教えて'],
+    ['STAGE2の入力方法は？'],
+  ])('入力方法の質問は、操作の説明として扱う：%s', (q) => {
+    expect(classifyQuestion(q)).toBe('operation');
+  });
+
+  it.each([
     ['うちの会社は何から手を付けるべきだろう？'],
     ['次は何をすればよいと思う？'],
     ['限られた予算を何に使うべきだろう？'],

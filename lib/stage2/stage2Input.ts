@@ -50,7 +50,7 @@ const LABEL_MAX = 40;
 // 仮定・検討の語は常に除外する。「〜したい」は、明確な依頼の語尾がある時は本文の内容なので除外しない
 const HYPOTHETICAL = /もし|かも|かな|べき|検討|考え|でしょう|ではないか|どうか/;
 const WISH = /たい/;
-const EXPLICIT_DIRECTIVE = /(?:追記|追加|入れ|設定|変更|修正|登録|削除|消去)(?:して|しておいて|してください)$|にします$|にしよう$/;
+const EXPLICIT_DIRECTIVE = /(?:追記|追加|入れ|入力|設定|変更|修正|登録|削除|消去)(?:して|しておいて|してください)$|にします$|にしよう$/;
 const TARGET_VALUE = /^([0-9][0-9,]*(?:\.[0-9]+)?)\s*(億円|百万円|万円|千円|円|%|件|人|回)$/;
 const SWOT_FIELD: Record<string, SwotField> = { 強み: 'strength', 弱み: 'weakness', 機会: 'opportunity', 脅威: 'threat' };
 const SWOT_LABEL: Record<SwotField, string> = { strength: '強み', weakness: '弱み', opportunity: '機会', threat: '脅威' };
@@ -117,6 +117,12 @@ export function resolveStage2Input(raw: string, ctx: Stage2InputContext): Stage2
   const ceoSet = text.match(/^経営者の思い(?:を|は)[「『]?(.+?)[」』]?に(?:変更|修正|書き換え)(?:して)?(?:ください)?$/);
   if (ceoSet) {
     const body = unquote(ceoSet[1]);
+    if (!body || body.length > CEO_MAX) return clarify(`経営者の思いは1〜${CEO_MAX}字で指示してください。`);
+    return { kind: 'op', op: { kind: 'ceo.set', text: body } };
+  }
+  const ceoInput = text.match(/^経営者の思い(?:の欄)?(?:に|へ)[「『]?(.+?)[」』]?(?:と|を)?入力(?:して|してください|しておいて)?$/);
+  if (ceoInput) {
+    const body = unquote(ceoInput[1]);
     if (!body || body.length > CEO_MAX) return clarify(`経営者の思いは1〜${CEO_MAX}字で指示してください。`);
     return { kind: 'op', op: { kind: 'ceo.set', text: body } };
   }
