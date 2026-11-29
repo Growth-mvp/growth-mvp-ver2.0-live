@@ -22,8 +22,10 @@ const ONBOARDING_CUE = /((初めて|はじめて)(使|利用|操作|登録|ロ�
 const STRONG_OPERATION_CUE = /(この画面|使い方|操作方法|ボタン|タブ|見当たら|保存(ボタン|先|場所|は|でき|する(には|方法)|の(仕方|方法)))/;
 /* 「次は・次に」は一般語のため、操作語（入力・保存・出力など）と組み合わさった場合だけ操作の質問とする。意見を求める「と思う」は経営相談 */
 const NEXT_STEP_OPERATION_CUE = /(次は|次に).{0,20}(入力|保存|出力|登録|入れ|押)|次は何を(すれば|やれば)(いい|よい)(?!と思|と考|どう)/;
+/* 経営課題の登録は、登録の「やり方・場所」を尋ねる質問だけ操作とする。「〇〇を追加して」という依頼は経営相談の経路で扱う */
 const ISSUE_REGISTER_CUE = /(経営課題|論点)[^。？?]{0,12}(登録|追加|入力)|(登録|追加|入力)[^。？?]{0,12}(経営課題|論点)/;
-const WEAK_OPERATION_CUE =/(どうすれば|どうやって|どうしたら|やり方|進め方|手順|作りたい|作る|作成|生成|入力|追加|削除|編集|更新|共有|公開|依頼|何をす|何のため|目的|どこ|開く|使う|使い)/;
+const ISSUE_REGISTER_HOW_CUE = /どこ|方法|やり方|手順|どう(すれば|したら)/;
+const WEAK_OPERATION_CUE = /(どうすれば|どうやって|どうしたら|やり方|進め方|手順|作りたい|作る|作成|生成|入力|追加|削除|編集|更新|共有|公開|依頼|何をす|何のため|目的|どこ|開く|使う|使い)/;
 const APP_OBJECT = /(画面|欄|部門|SWOT|たたき台|論点|計画書|ルーム|セグメント|財務データ|業績目標|メトリクス|分析|KPI|OKR|STAGE|ステージ|GROWTH|アプリ|違和感|プロジェクト|借入|返済|設備投資|達成率|招待|権限)/i;
 const OPERATION_ASK_CUE = /(修正|変更|どこ|招待|出力|PDF|ダウンロード|解消|公開|見られ|見え|知られ|再生成|中止|外す|表示されな)/;
 const OPERATION_TERM = /(招待|権限|達成率|PDF|違和感|公開)/;
@@ -74,7 +76,7 @@ export function classifyQuestion(text: string): QuestionKind {
     STRONG_OPERATION_CUE.test(text) ||
     NEXT_STEP_OPERATION_CUE.test(text) ||
     (WEAK_OPERATION_CUE.test(text) && object && !validityAsk) ||
-    ISSUE_REGISTER_CUE.test(text) ||
+    (ISSUE_REGISTER_CUE.test(text) && ISSUE_REGISTER_HOW_CUE.test(text)) ||
     (appTerm && APP_TERM_OPERATION_CUE.test(text)) ||
     (OPERATION_ASK_CUE.test(text) && (registryScore(text) >= REGISTRY_MATCH_MIN || OPERATION_TERM.test(text)));
   const consult = CONSULT_CUE.test(text.replace(APP_TERM_IN_CONSULT_CHECK, ''));
