@@ -708,8 +708,8 @@ export async function POST(req: Request) {
         '\n' +
         FEATURE_CLAIM_RULE +
         '\n' +
-        INPUT_AND_IMAGE_RULE + '\n\n' + HELP_TONE;
-      console.log('[ask-ceo-agent]', requestId, 'persona_route', { resolved_mode: 'help', persona: 'help_tone' });
+        INPUT_AND_IMAGE_RULE + '\n\n' + CONSULTANT_PERSONA + '\n\n' + HELP_TONE;
+      console.log('[ask-ceo-agent]', requestId, 'persona_route', { resolved_mode: 'help', persona: 'consultant_help_tone' });
     } else {
       // advisor/facilitator モード: 既存ロジック（agent-based systemPrompt）
       // ③ 検査: どの経路が選ばれるか + 企業データ参照の判定

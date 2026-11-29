@@ -8,8 +8,8 @@ const LIVE = process.env.PERSONA_LIVE === '1';
 const LABEL = process.env.PERSONA_LABEL || 'run';
 const ANSWER_MODEL = 'gpt-5.6-luna';
 const INTENT_MODEL = 'gpt-4o-mini';
-const MAX_ANSWER_CALLS = 12;
-const MAX_INTENT_CALLS = 12;
+const MAX_ANSWER_CALLS = 20;
+const MAX_INTENT_CALLS = 20;
 const OUT_DIR = path.join(__dirname, 'results', LABEL);
 
 const USER = 'eval-user';
@@ -110,6 +110,10 @@ const SCENARIOS: Scenario[] = [
   { id: 'q9-issue-review', role: 'admin', turns: [{ text: '今の経営課題についてどう思う？ 必要なら修正したい。', screenId: HOME }] },
   { id: 'q10-detail', role: 'admin', turns: [{ text: '詳細に分析して、根拠も示してください。', screenId: HOME }] },
   { id: 'q9-member', role: 'member', turns: [{ text: '今の経営課題についてどう思う？ 必要なら修正したい。', screenId: HOME }] },
+  { id: 'help-stage1-screen', role: 'admin', turns: [{ text: 'この画面では何をすればいい？', screenId: 'stage1' }] },
+  { id: 'help-swot', role: 'admin', turns: [{ text: 'SWOT分析って何？ どうすればいいの？', screenId: 'stage2' }] },
+  { id: 'proposal-admin', role: 'admin', turns: [{ text: '経営課題として「新規顧客の獲得力が弱い」を追加して', screenId: 'stage1' }] },
+  { id: 'proposal-member', role: 'member', turns: [{ text: '経営課題として「新規顧客の獲得力が弱い」を追加して', screenId: 'stage1' }] },
 ];
 
 const MOCK_STRATEGY = {
@@ -279,6 +283,7 @@ const INTERNAL_TERMS = ['STAGE1登録', '登録データ', '登録値', '計算�
             scenario: scenario.id,
             role: scenario.role,
             turn: t + 1,
+            operationCandidate: json?.operationCandidate ?? null,
             question: turn.text,
             screenId: turn.screenId,
             httpStatus: res.status,

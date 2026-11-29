@@ -220,9 +220,13 @@ describe('手動チャット advisor の回答スタイル（OpenAI へ送る最
     expect(sent.system.split('ツールが使えるとき').length - 1).toBe(0);
   });
 
-  it('help モードには適用しない', async () => {
+  it('help モードには経営相談の回答スタイルを適用せず、共通人格を話し方として入れ、禁則より後ろに置く', async () => {
     await POST(req(body([{ role: 'user', content: Q_PROFIT }], { meta: { mode: 'help' } })));
-    expect(sentRequest().system).not.toContain(STYLE_MARK);
+    const system = sentRequest().system;
+    expect(system).not.toContain(STYLE_MARK);
+    expect(system).toContain('【人柄（利用者との対話はすべて共通）】');
+    expect(system).toContain('【操作案内での話し方】');
+    expect(system.indexOf('【操作案内での話し方】')).toBeGreaterThan(system.indexOf('【人柄（利用者との対話はすべて共通）】'));
   });
 
   it('facilitator モードには適用しない', async () => {
