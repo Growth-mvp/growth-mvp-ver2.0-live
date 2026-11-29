@@ -301,8 +301,8 @@ describe('手動でプロジェクトを追加（課題No.13）と離脱時の�
   });
 });
 
-describe('再生成の後は、部門間の分析を待たずに戦略書を見られる（課題No.3・18・29）', () => {
-  it('保存が済んだら再生成した戦略書を表示し、分析中であることを示す。分析は保存した内容に対して行われる', async () => {
+describe('再生成の後は、部門間の分析を自動で始めない（課題No.3・18・29）', () => {
+  it('保存が済んだら再生成した戦略書を表示し、部門間の分析は利用者が「部門間の調整」タブから行うと案内する', async () => {
     const state = stateWithRegeneratedDraft();
     (state as unknown as { drafts: unknown[] }).drafts = [state.drafts[0]];
     mockAuthFetchJson.mockReset();
@@ -332,12 +332,11 @@ describe('再生成の後は、部門間の分析を待たずに戦略書を見�
     fireEvent.click(await screen.findByRole('button', { name: '6つの問いへ進む' }));
     fireEvent.click(await screen.findByRole('button', { name: '6問を反映して戦略書を再生成' }));
 
-    expect(await screen.findByText(/部門間の調整を分析しています/)).toBeTruthy();
-    expect(screen.queryByText(/戦略書を作り直しています/)).toBeNull();
     expect(await screen.findByText(/6問反映後の再生成版/)).toBeTruthy();
+    expect(await screen.findByText(/「部門間の調整」タブで分析できます/)).toBeTruthy();
+    expect(screen.queryByText(/部門間の戦略や役割の整合性を確認しています/)).toBeNull();
     const analyzeCalls = mockAuthFetchJson.mock.calls.filter(([url]) => String(url).includes('/adjustment/analyze'));
-    expect(analyzeCalls).toHaveLength(1);
-    expect(analyzeCalls[0][1].json.draft.version).toBe(2);
+    expect(analyzeCalls).toHaveLength(0);
   });
 });
 

@@ -385,6 +385,26 @@ a:hover {
   animation: ceo-voice-speak 0.9s ease-in-out infinite;
 }
 
+@keyframes ai-process-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.ai-process-bar {
+  animation: ai-process-slide 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-process-bar {
+    animation: none;
+    transform: translateX(100%);
+  }
+}
+
 @keyframes ceo-voice-listen {
   0%,
   100% {

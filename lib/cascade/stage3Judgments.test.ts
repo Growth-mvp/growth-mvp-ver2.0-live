@@ -1,4 +1,4 @@
-import { judgmentBlockerOf, judgmentSummaryOf } from './stage3Judgments';
+import { analysisBlockerOf, judgmentBlockerOf, judgmentSummaryOf } from './stage3Judgments';
 import { emptyWorkspaceState, type WorkspaceState } from './stage3StrategyBook';
 
 const project = (candidateId: string, decision: 'pending' | 'applied' | 'discarded' | 'deferred') => ({
@@ -57,5 +57,24 @@ describe('judgmentSummaryOf（判断件数の集計）', () => {
     expect(summary.appliedItems).toBe(1);
     expect(summary.blockers).toBe(0);
     expect(judgmentBlockerOf(summary)).toBeNull();
+  });
+});
+
+describe('analysisBlockerOf（確定の前に、分析が今の計画に対して有効か）', () => {
+  it('1部門なら分析は不要', () => {
+    expect(analysisBlockerOf(1, null)).toBeNull();
+  });
+
+  it('2部門以上で分析が無い場合は確定できない', () => {
+    expect(analysisBlockerOf(2, null)).toMatch(/まだ分析されていません/);
+  });
+
+  it('分析が今の計画に対して有効なら確定できる', () => {
+    expect(analysisBlockerOf(2, { outdated: false })).toBeNull();
+    expect(analysisBlockerOf(2, {})).toBeNull();
+  });
+
+  it('分析の後に計画が変わった分析は旧版として確定できない', () => {
+    expect(analysisBlockerOf(2, { outdated: true })).toMatch(/分析し直し/);
   });
 });

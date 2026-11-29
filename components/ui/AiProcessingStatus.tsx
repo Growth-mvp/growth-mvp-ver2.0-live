@@ -1,0 +1,46 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+
+type Props = {
+  label: string | null;
+  startedAt: number | null;
+};
+
+/* 処理中の表示。実際の進み具合は示さず（架空の進捗率を出さない）、処理内容と経過時間だけを示す */
+export default function AiProcessingStatus({ label, startedAt }: Props) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (startedAt === null) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+
+  if (!label || startedAt === null) return null;
+
+  const elapsed = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const note =
+    elapsed >= 60
+      ? '引き続き応答を待っています。完了まで時間がかかることがあります。画面を閉じずにお待ちください。'
+      : elapsed >= 30
+        ? '通常より時間がかかっています。画面を閉じずにお待ちください。'
+        : null;
+
+  return (
+    <div role="status" aria-live="polite" className="rounded-xl border border-[#0071E3]/20 bg-accent-soft px-4 py-3 text-sm text-accent-ink">
+      <div className="flex items-center gap-3">
+        <span
+          aria-hidden="true"
+          className="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[#0071E3] border-t-transparent motion-reduce:animate-none"
+        />
+        <span className="font-medium">{label}</span>
+        {elapsed >= 10 && <span className="ml-auto text-xs tabular-nums">{elapsed}秒経過</span>}
+      </div>
+      <div aria-hidden="true" className="mt-2 h-1 overflow-hidden rounded-full bg-[#0071E3]/15">
+        <div className="ai-process-bar h-full w-1/3 rounded-full bg-[#0071E3]" />
+      </div>
+      {note && <p className="mt-2 text-xs">{note}</p>}
+    </div>
+  );
+}

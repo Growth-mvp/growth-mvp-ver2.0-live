@@ -16,6 +16,7 @@ import {
   useCeoChatStore,
 } from '@/store/ceoChatStore';
 import AbstractCoachAvatar from '@/components/AbstractCoachAvatar';
+import { useAiProcessingStore } from '@/store/aiProcessingStore';
 import CEOChatMarkdown from '@/components/CEOChatMarkdown';
 import CEOChatReviewTargets from '@/components/CEOChatReviewTargets';
 import CEOChatStage5Reflect from '@/components/CEOChatStage5Reflect';
@@ -585,9 +586,11 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const showVoice = !voiceOff && userOK && !!user?.id;
   const showTextInput = !showVoice || inputMode === 'text';
 
+  const aiTask = useAiProcessingStore((s) => s.tasks[s.tasks.length - 1] ?? null);
   const avatarStatus =
     !userOK ? ('loading' as const)
     : sending ? ('thinking' as const)
+    : aiTask ? (aiTask.kind === 'analyze' || aiTask.kind === 'verify' ? ('thinking' as const) : ('loading' as const))
     : ctxUpdated ? ('responding' as const)
     : ('idle' as const);
   const avatarFrozen = (voice.status === 'off' || voice.status === 'paused') && avatarStatus === 'idle';
@@ -1621,6 +1624,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
             <div className="leading-tight min-w-0 break-words">
               <div className="text-[length:clamp(18px,calc(var(--right-w,480px)*0.05),24px)] font-bold tracking-[-0.01em] text-[#172C43]">AI経営コンサルタント</div>
               <div className="mt-0.5 text-[14px] font-normal text-[#64748B]">あなたの挑戦と成長を支える戦略パートナー</div>
+              {aiTask && <div role="status" className="mt-1 text-[12px] font-medium text-accent-ink">{aiTask.label}</div>}
             </div>
           </div>
           {ctxUpdated && (

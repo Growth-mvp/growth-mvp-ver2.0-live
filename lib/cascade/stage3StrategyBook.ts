@@ -89,6 +89,8 @@ const AnalysisSchema = z.object({
   candidates: z.array(AdjustmentCandidateSchema).max(8),
   rejectedCandidates: z.number().int().min(0).max(1000),
   rejectedReferences: z.number().int().min(0).max(1000),
+  /** 分析の後に、利用者が戦略書やプロジェクトを変えた印。true の分析は旧版として扱い、確定の前に分析し直す */
+  outdated: z.boolean().optional(),
 });
 
 export const SELECTION_DECISIONS = ['pending', 'applied', 'discarded', 'deferred'] as const;

@@ -53,8 +53,10 @@ export function judgmentBlockerOf(summary: JudgmentSummary): string | null {
   return `部門間調整の判断が${summary.blockers}件残っています。採用・保留・不採用のいずれかを選んでください。`;
 }
 
-/** 2部門以上では、部門間調整を分析してから確定する。1部門なら分析は不要。分析済みで候補0件なら確定できる。 */
-export function analysisBlockerOf(departmentCount: number, analyzed: boolean): string | null {
-  if (departmentCount < 2 || analyzed) return null;
-  return '部門間の調整がまだ分析されていません。「部門間の調整」で計画案を分析してから、確定してください。';
+/** 2部門以上では、部門間調整を分析してから確定する。1部門なら分析は不要。分析済みで候補0件なら確定できる。分析の後に計画が変わった分析は旧版として再分析を求める。 */
+export function analysisBlockerOf(departmentCount: number, analysis: { outdated?: boolean } | null): string | null {
+  if (departmentCount < 2) return null;
+  if (!analysis) return '部門間の調整がまだ分析されていません。「部門間の調整」で計画案を分析してから、確定してください。';
+  if (analysis.outdated) return '分析の後に戦略書やプロジェクトが変わりました。「部門間の調整」で計画案を分析し直してから、確定してください。';
+  return null;
 }

@@ -48,6 +48,8 @@ import type { Department } from '@/types/strategy';
 import { StrategyBookDocument, type DocProject, type SectionEdit, type StrategyDocumentProps, type TextItemKey } from '@/components/stage3/StrategyBookDocument';
 import { projectDetailOf, type DraftProjectInput } from '@/lib/cascade/stage3ProjectDetail';
 import { analysisBlockerOf, judgmentBlockerOf, judgmentSummaryOf } from '@/lib/cascade/stage3Judgments';
+import AiProcessingStatus from '@/components/ui/AiProcessingStatus';
+import { beginAiProcess, endAiProcess } from '@/store/aiProcessingStore';
 import { confirmedJudgmentOf } from '@/lib/cascade/stage3ConfirmedJudgments';
 import { replayDecisions, settleSentDecisions, type DecisionEntry } from '@/lib/cascade/stage3DecisionQueue';
 import type { SettleCounts } from '@/lib/cascade/stage3Settle';
@@ -236,6 +238,7 @@ const ERROR_MESSAGE: Record<string, string> = {
   project_proposal_duplicated: '同じ計画への変更候補が重複しています。画面を再読み込みしてください。',
   confirmed_with_undecided_candidate: '未判断の調整候補が残っています。採用・保留・不採用のいずれかを選んでください。',
   analysis_required: '部門間の調整がまだ分析されていないため、確定できません。「部門間の調整」で計画案を分析してから、確定してください。',
+  analysis_outdated: '分析の後に戦略書やプロジェクトが変わったため、確定できません。「部門間の調整」で計画案を分析し直してから、確定してください。',
   already_confirmed: 'この内容はすでに確定済みです。',
   current_value_changed:
     '正式データの値が変更案を作った後に変わっていたため、この変更は反映していません。回答と判断は残っています。該当部門の「6問を反映して戦略書を再生成」で変更案を作り直してから、もう一度確定してください。',
@@ -275,13 +278,13 @@ const DEFAULT_ERROR = '処理に失敗しました。時間をおいて再度お
 const DECISIONS_UNSAVED_MESSAGE = '採否の保存が終わっていません。保存が終わってから操作してください。';
 /* 処理中の進行状態。AIの処理は時間がかかるため、何をしているかを利用者に示す */
 const BUSY_TEXT: Record<string, string> = {
-  initial: '戦略書のたたき台を作っています。数分かかることがあります。画面を閉じずにお待ちください。',
-  regenerated: '6問の回答を反映して、戦略書を作り直しています。',
-  analyze: '部門間の調整を分析しています。終わるまで、戦略書は閲覧できます。',
-  proposal: 'AI調整案を作っています。',
-  regenerate: '採用した調整案から、変更案を作っています。',
-  verify: '調整後の計画を再検証しています。',
-  confirm: '戦略書を確定しています。',
+  initial: '事業・部門戦略を作成しています…',
+  regenerated: '回答を反映して戦略書を作り直しています…',
+  analyze: '部門間の戦略や役割の整合性を確認しています…',
+  proposal: '部門間の調整案を作成しています…',
+  regenerate: '採用した調整案を反映した変更案を作成しています…',
+  verify: '調整後の計画の整合性を再検証しています…',
+  confirm: '戦略書を確定し、正式データへ反映しています…',
 };
 
 function linkedProjectOf(departments: readonly unknown[], candidateId: string): AnyRecord | undefined {
@@ -370,6 +373,9 @@ function ChoiceButton({
 }
 
 const reopen = (state: WorkspaceState): WorkspaceState => ({ ...state, status: 'draft', confirmed: null });
+/* 分析の後に、戦略書・プロジェクトを利用者が変えた。分析結果は旧版になり、確定の前に分析し直す必要がある */
+const outdateAnalysis = (state: WorkspaceState): WorkspaceState =>
+  state.analysis ? { ...state, analysis: { ...state.analysis, outdated: true } } : state;
 const nextDraftVersion = (state: WorkspaceState) => Math.max(0, ...state.drafts.map((d) => d.version)) + 1;
 const newDraftId = () => `draft-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
@@ -634,7 +640,26 @@ export function StrategyBookDesk({
   const [docDraft, setDocDraft] = useState<{ deptKey: string; texts: TextDraft; projects: Record<string, ProjectTextDraft> } | null>(null);
   const [candEdit, setCandEdit] = useState<{ candidateId: string; title: string; reason: string; hypothesis: string; description: string } | null>(null);
   const [manualAdd, setManualAdd] = useState<{ deptKey: string; title: string; purpose: string } | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusyState] = useState<string | null>(null);
+  const [busyStartedAt, setBusyStartedAt] = useState<number | null>(null);
+  const busyTaskRef = useRef<string | null>(null);
+  // 処理の表示は、画面を離れたときに残さない。終了の処理は各操作の finally で行う
+  const setBusy = (kind: string | null) => {
+    if (busyTaskRef.current) {
+      endAiProcess(busyTaskRef.current);
+      busyTaskRef.current = null;
+    }
+    const label = kind ? BUSY_TEXT[kind] : undefined;
+    if (kind && label) busyTaskRef.current = beginAiProcess(kind, label);
+    setBusyState(kind);
+    setBusyStartedAt(kind ? Date.now() : null);
+  };
+  useEffect(
+    () => () => {
+      if (busyTaskRef.current) endAiProcess(busyTaskRef.current);
+    },
+    [],
+  );
   const [notice, setNotice] = useState('');
   const [confirmResult, setConfirmResult] = useState<{ tone: 'ok' | 'error'; message: string } | null>(null);
   const [legacySettled, setLegacySettled] = useState<SettleCounts | null>(null);
@@ -822,7 +847,6 @@ export function StrategyBookDesk({
     }
     setBusy(kind);
     setNotice('');
-    let analyzeAfter: { draftRef: { draftId: string; version: number }; base: WorkspaceState } | null = null;
     try {
       // 未保存の回答は、書き込みゲートの判定より先に保存する（保存後にゲートを確認する）
       if (kind === 'regenerated' && prepareRegeneration) {
@@ -906,17 +930,15 @@ export function StrategyBookDesk({
       setNotice(
         [
           `${label}を保存しました（版 ${draft.version}・未確定）。正式な部門戦略は変わっていません。`,
+          departments.length >= 2 ? '部門間の調整は、戦略書の編集と採否のあとに「部門間の調整」タブで分析できます。' : '',
           failed.length > 0 ? `作れなかった部門：${failed.join('・')}` : '',
         ]
           .filter(Boolean)
           .join(' '),
       );
-      // 保存が済んだ戦略書は、部門間の分析を待たずに閲覧できる。分析は保存した内容に対して、後から行う
-      if (departments.length >= 2) analyzeAfter = { draftRef: { draftId: draft.draftId, version: draft.version }, base: next };
     } finally {
       setBusy(null);
     }
-    if (analyzeAfter) await analyze(analyzeAfter.draftRef, analyzeAfter.base);
   };
 
   const stage3Command = useStage3CommandStore((s) => s.pendingDepartmentName);
@@ -946,7 +968,7 @@ export function StrategyBookDesk({
     const g = gate();
     if (!g) return;
     const existing = state.analysis;
-    if (existing && draftRef && existing.draftId === draftRef.draftId && existing.draftVersion === draftRef.version) {
+    if (existing && !existing.outdated && draftRef && existing.draftId === draftRef.draftId && existing.draftVersion === draftRef.version) {
       setNotice('部門間の調整は、この計画案で分析済みです。');
       return;
     }
@@ -1336,7 +1358,7 @@ export function StrategyBookDesk({
       );
       return;
     }
-    if (await save(reopen(result.state), '重点プロジェクトを追加できませんでした。')) setManualAdd(null);
+    if (await save(reopen(outdateAnalysis(result.state)), '重点プロジェクトを追加できませんでした。')) setManualAdd(null);
   };
 
   const decideProject = (target: ProjectSelection, decision: ProjectSelection['decision']) =>
@@ -1344,10 +1366,10 @@ export function StrategyBookDesk({
       `proj:${target.candidateId}`,
       decision,
       (s) =>
-        reopen({
+        reopen(outdateAnalysis({
           ...s,
           projectSelections: s.projectSelections.map((p) => (p.candidateId === target.candidateId ? { ...p, decision } : p)),
-        }),
+        })),
       '採否を保存できませんでした。',
     );
 
@@ -1420,7 +1442,7 @@ export function StrategyBookDesk({
       const existing = selections.find((s) => s.departmentKey === key && s.item === item);
       selections = existing ? selections.map((s) => (s === existing ? selection : s)) : [...selections, selection];
     }
-    const ok = await save(reopen({ ...state, selections, projectEdits }));
+    const ok = await save(reopen(outdateAnalysis({ ...state, selections, projectEdits })));
     if (ok) {
       setDocDraft(null);
       setNotice('戦略書の編集を保存しました（作業版・未確定）。確定すると、戦略書に反映されます。');
@@ -1438,13 +1460,13 @@ export function StrategyBookDesk({
       return;
     }
     const ok = await save(
-      reopen({
+      reopen(outdateAnalysis({
         ...state,
         projectRemovals: [
           ...state.projectRemovals.filter((r) => !(r.departmentKey === key && r.projectId === projectId)),
           { departmentKey: key, projectId, base: { title: projectTextOf(official as unknown as AnyRecord).title } },
         ],
-      }),
+      })),
     );
     if (ok) {
       setDocDraft((prev) => (prev ? { ...prev, projects: Object.fromEntries(Object.entries(prev.projects).filter(([id]) => id !== projectId)) } : prev));
@@ -1454,10 +1476,10 @@ export function StrategyBookDesk({
 
   const restoreProject = async (key: string, projectId: string, title: string) => {
     const ok = await save(
-      reopen({
+      reopen(outdateAnalysis({
         ...state,
         projectRemovals: state.projectRemovals.filter((r) => !(r.departmentKey === key && r.projectId === projectId)),
-      }),
+      })),
     );
     if (ok) setNotice(`「${title}」を元に戻しました。`);
   };
@@ -1475,7 +1497,7 @@ export function StrategyBookDesk({
       description: candEdit.description,
     });
     setCandEdit(null);
-    const ok = await save(reopen(next));
+    const ok = await save(reopen(outdateAnalysis(next)));
     if (ok) setNotice('新規プロジェクトの内容を保存しました（未確定）。');
   };
 
@@ -1535,7 +1557,7 @@ export function StrategyBookDesk({
       setConfirmResult({ tone: 'error', message: blocker });
       return;
     }
-    const analysisBlock = analysisBlockerOf(departments.length, !!state.analysis);
+    const analysisBlock = analysisBlockerOf(departments.length, state.analysis);
     if (analysisBlock) {
       setConfirmResult({ tone: 'error', message: analysisBlock });
       return;
@@ -1605,7 +1627,7 @@ export function StrategyBookDesk({
         ? '処理が終わるまでお待ちください。'
         : writeBlocker;
   const analysis = state.analysis;
-  const staleAnalysis = !!analysis && (!latest || analysis.draftVersion !== latest.version);
+  const staleAnalysis = !!analysis && (analysis.outdated === true || !latest || analysis.draftVersion !== latest.version);
   const undecidedCandidateCount = (analysis?.candidates ?? []).filter((c) => !state.candidateDecisions[c.id]).length;
   const genBlocker = blockerFor(isBusy);
   const idNames = internalIdNamesOf(departments, state.drafts.flatMap((d) => d.newProjects));
@@ -1697,7 +1719,7 @@ export function StrategyBookDesk({
       ? (stage2.status === 'loading' ? '読み込み中です' : 'STAGE2の確定後に確定できます')
       : state.drafts.length === 0
         ? '先に、部門の戦略書のたたき台を作成してください'
-        : analysisBlockerOf(departments.length, !!state.analysis) ??
+        : analysisBlockerOf(departments.length, state.analysis) ??
           (decisionsUnsaved ? DECISIONS_UNSAVED_MESSAGE : judgmentBlockerOf(judgments));
 
   const confirmResultNote = confirmResult && (
@@ -1942,7 +1964,7 @@ export function StrategyBookDesk({
                 <Button
                   variant="outline"
                   onClick={exportDeptPdf}
-                  disabled={isBusy || editingHere}
+                  disabled={busy === 'confirm' || editingHere}
                   className="rounded-full h-8 px-3 text-xs"
                 >
                   {progress.deptConfirmed ? 'PDF出力（確定版）' : 'PDF出力（未確定版）'}
@@ -2080,7 +2102,7 @@ export function StrategyBookDesk({
                 <p className="text-xs text-gray-600">
                   {progress.hasRegen
                     ? '再生成済みです。④で文書を確認できます。回答を直したら、もう一度再生成できます。'
-                    : '6問の回答を反映した戦略書を作ります（未確定）。作成後は、部門間の調整が自動で分析されます。'}
+                    : '6問の回答を反映した戦略書を作ります（未確定）。部門間の調整は、戦略書の編集と採否のあとに分析します。'}
                 </p>
                 <Button
                   onClick={() => generateFor([i], 'regenerated')}
@@ -2340,7 +2362,7 @@ export function StrategyBookDesk({
 
             <div className="space-y-3 border-t pt-4">
               <h4 className="text-sm font-semibold">他の事業・部門との調整候補（全社）</h4>
-              {!analysis && <p className="text-xs text-gray-600">部門間の調整はまだ分析されていません（STEP2で6問を反映して再生成すると、自動で分析されます）。</p>}
+              {!analysis && <p className="text-xs text-gray-600">部門間の調整はまだ分析されていません（戦略書の編集と採否のあとに「部門間の調整」タブで分析できます）。</p>}
               {analysis && analysis.candidates.length === 0 && <p className="text-xs text-gray-600">部門間の調整候補はありません。</p>}
               {(analysis?.candidates ?? []).map((c) => {
                 const decision = candidateChoice(c.id);
@@ -2398,7 +2420,7 @@ export function StrategyBookDesk({
           <div className="space-y-4 border-t px-4 py-4">
             {confirmResultNote}
             <div className="flex flex-wrap items-center gap-3">
-              <Button onClick={exportDeptPdf} disabled={isBusy} className="rounded-full h-9 px-4">
+              <Button onClick={exportDeptPdf} disabled={busy === 'confirm'} className="rounded-full h-9 px-4">
                 確定版PDFを出力
               </Button>
               <span className="text-xs text-zinc-600">確定した内容だけを出力します（未確定の内容は含みません）</span>
@@ -2605,11 +2627,7 @@ export function StrategyBookDesk({
         </section>
       )}
 
-      {busy && BUSY_TEXT[busy] && (
-        <p role="status" className="rounded-lg bg-accent-soft px-4 py-2 text-sm text-accent-ink">
-          {BUSY_TEXT[busy]}
-        </p>
-      )}
+      <AiProcessingStatus label={busy ? (BUSY_TEXT[busy] ?? null) : null} startedAt={busyStartedAt} />
       {notice && <p className="rounded-lg bg-gray-50 px-4 py-2 text-sm text-gray-800">{notice}</p>}
       {decisionError && (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-danger-soft px-4 py-2 text-sm text-danger">
@@ -2640,7 +2658,7 @@ export function StrategyBookDesk({
             </p>
             {departments.length < 2 && <p className="text-xs text-zinc-600">部門が2つ以上あると分析できます（部門間の調整対象はありません）。</p>}
             {!latest && departments.length >= 2 && <p className="text-xs text-zinc-600">先に、部門のたたき台を作成してください。</p>}
-            {staleAnalysis && <p className="text-xs text-caution">分析の後に計画が変わっています。補助操作から分析し直してください。</p>}
+            {staleAnalysis && <p className="text-xs text-caution">分析の後に戦略書やプロジェクトが変わりました。「最新の計画案をもう一度分析する」から分析し直してください（確定には分析し直しが必要です）。</p>}
             {reasonLine(operateBlocker)}
           </div>
 

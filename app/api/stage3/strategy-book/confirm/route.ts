@@ -48,8 +48,8 @@ export async function POST(req: Request) {
     const verified = verifyWorkspaceState(loaded.workspace.state, who.departments);
     if (!verified.ok) return failResponse(409, verified.error);
     if (verified.state.status === 'confirmed') return failResponse(409, 'already_confirmed');
-    if (analysisBlockerOf(who.departments.length, verified.state.analysis !== null) !== null) {
-      return failResponse(409, 'analysis_required');
+    if (analysisBlockerOf(who.departments.length, verified.state.analysis) !== null) {
+      return failResponse(409, verified.state.analysis?.outdated ? 'analysis_outdated' : 'analysis_required');
     }
     const current = settleLegacySelections(verified.state, who.departments).state;
 
