@@ -82,7 +82,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage1.recompute-analysis',
     screenIds: ['stage1'],
     label: '分析を更新',
-    source: { file: 'components/stage1/MetricsPanel.tsx', line: 973 },
+    source: { file: 'components/stage1/MetricsPanel.tsx', line: 984 },
     purpose: '財務データから企業価値指標を再計算する。',
     steps: ['「分析・論点」タブを開く', '「① 財務指標」を開く', '「分析を更新」を押す'],
     conditions: '全社PLが未入力だとエラー「財務データ（全社PL）が入力されていません」が出る',
