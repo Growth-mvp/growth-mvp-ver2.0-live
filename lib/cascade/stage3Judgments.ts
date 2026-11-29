@@ -1,6 +1,31 @@
 import { planBasisKey, type WorkspaceState } from './stage3StrategyBook';
 import { MAX_CANDIDATES, type AdjustmentCandidate } from './stage3Adjustment';
 
+/** 未判断の候補だけを不採用にする判断の一覧。判断済みの候補は変えない */
+export function rejectUndecidedCandidates(
+  candidates: ReadonlyArray<{ id: string }>,
+  decisions: Record<string, string | undefined>,
+): Record<string, 'rejected'> {
+  const picks: Record<string, 'rejected'> = {};
+  for (const c of candidates) {
+    if (!decisions[c.id]) picks[c.id] = 'rejected';
+  }
+  return picks;
+}
+
+/** 再検証の結果のうち、未判断のものだけを不採用にする判断の一覧（具体的な対応策の無い指摘も含む）。判断済みは変えない */
+export function rejectUndecidedVerifications(
+  candidates: ReadonlyArray<IssueCandidate>,
+  decisions: VerificationDecisions | undefined,
+): VerificationDecisions {
+  const picks: VerificationDecisions = {};
+  for (const c of candidates) {
+    const key = verificationIssueKey(c);
+    if (!decisions?.[key] && !(key in picks)) picks[key] = 'rejected';
+  }
+  return picks;
+}
+
 export type JudgmentCounts = {
   total: number;
   adopted: number;

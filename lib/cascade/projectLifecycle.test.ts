@@ -96,7 +96,7 @@ describe('採用・不採用・再採用と重複防止（STAGE3の確定）', (
   it('採用→再確定→不採用→再採用。重複せず、同じIDで戻る', () => {
     const first = adopt(official(), 'np-00000001', 'p-1');
     if (!first.ok) throw new Error('adopt');
-    expect(first.adoptedProjectIds).toEqual(['p-1']);
+    expect(first.adoptedProjectIds).toEqual(['p-np-00000001']);
 
     const again = adopt(first.departments, 'np-00000001', 'p-dup');
     if (!again.ok) throw new Error('re-confirm');
@@ -106,28 +106,28 @@ describe('採用・不採用・再採用と重複防止（STAGE3の確定）', (
     const removed = planConfirm({
       departments: again.departments,
       changes: [],
-      projectRemovals: [{ departmentKey: 'id:d-sales', departmentName: '営業部', projectId: 'p-1', base: { title: '新しい案' } }],
+      projectRemovals: [{ departmentKey: 'id:d-sales', departmentName: '営業部', projectId: 'p-np-00000001', base: { title: '新しい案' } }],
       mintId: () => 'p-x',
       nowIso: NOW,
       actorUserId: 'u-admin',
     });
     if (!removed.ok) throw new Error('exclude');
-    expect(removed.excludedProjectIds).toEqual(['p-1']);
+    expect(removed.excludedProjectIds).toEqual(['p-np-00000001']);
     expect(isProjectActive((removed.departments[0].projects as unknown[])[0])).toBe(false);
 
     const readopted = adopt(removed.departments, 'np-00000001', 'p-new');
     if (!readopted.ok) throw new Error('re-adopt');
     const projects = readopted.departments[0].projects as Array<Record<string, unknown>>;
-    expect(readopted.adoptedProjectIds).toEqual(['p-1']);
+    expect(readopted.adoptedProjectIds).toEqual(['p-np-00000001']);
     expect(projects.length).toBe(1);
-    expect(projects[0].id).toBe('p-1');
+    expect(projects[0].id).toBe('p-np-00000001');
     expect(projects[0].lifecycle).toBeUndefined();
   });
 
   it('計画から外した施策は、次の草案で同じ候補IDの候補として出る（採用し直せる）', () => {
     const adopted = adopt(official(), 'np-00000002', 'p-7');
     if (!adopted.ok) throw new Error('adopt');
-    const excluded = setProjectLifecycle(adopted.departments, { projectId: 'p-7', status: 'EXCLUDED', changedAt: NOW, changedBy: null });
+    const excluded = setProjectLifecycle(adopted.departments, { projectId: 'p-np-00000002', status: 'EXCLUDED', changedAt: NOW, changedBy: null });
     if (!excluded.ok) throw new Error('exclude');
     const candidates = newProjectCandidatesFrom(excluded.departments as Array<Record<string, unknown>>, {});
     expect(candidates.map((c) => c.candidateId)).toEqual(['np-00000002']);

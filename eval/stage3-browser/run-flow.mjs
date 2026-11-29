@@ -11,6 +11,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 3919);
 const shots = path.join(here, 'out', 'shots-flow');
 
+const REJECT_ALL = process.env.REJECT_ALL === '1';
+process.env.STUB_AI_DELAY_MS ??= '3000';
+let regenerateRequests = 0;
 const results = [];
 const check = (name, ok, detail = '') => {
   results.push({ name, ok, detail });
@@ -30,6 +33,9 @@ const apiFailures = [];
 page.on('pageerror', (e) => pageErrors.push(e.message));
 page.on('console', (m) => {
   if (m.type() === 'error') pageErrors.push(`console: ${m.text()}`);
+});
+page.on('request', (r) => {
+  if (r.url().includes('/api/stage3/adjustment/regenerate')) regenerateRequests += 1;
 });
 page.on('response', (r) => {
   if (r.url().includes('/api/stage3/') && r.status() >= 400) apiFailures.push(`${r.request().method()} ${new URL(r.url()).pathname} ${r.status()}`);
@@ -172,26 +178,77 @@ try {
     const afterAdopt = await api(`/api/stage3/strategy-book?companyId=${IDS.company}&strategyId=${IDS.strategy}`);
     const adopted = (afterAdopt.body?.state?.projectSelections ?? []).filter((p) => p.decision === 'applied').length;
     check('新規候補：採用した1件が、確定の前に保存される', adopted === 1, `採用 ${adopted}件`);
-    const adjustButtons = btn('採用する');
-    const adjustN = (await adjustButtons.count()) - 1;
-    for (let i = 1; i <= adjustN; i += 1) await savedOnClick(() => adjustButtons.nth(i).click());
-    check('STEP4：部門間調整の候補に、採否を選んだ', adjustN > 0, `候補 ${adjustN}件`);
-    const afterAdj = await api(`/api/stage3/strategy-book?companyId=${IDS.company}&strategyId=${IDS.strategy}`);
-    const decided = Object.values(afterAdj.body?.state?.candidateDecisions ?? {}).filter((d) => d === 'adopted').length;
-    check('部門間調整：採用の判断が、確定の前に保存される', decided === adjustN, `採用 ${decided}件`);
+    await page.getByRole('navigation', { name: '事業・部門ごとのタブ' }).getByRole('button', { name: /^部門間調整/ }).click();
+    await page.evaluate(() => {
+      const el = document.getElementById('app-scroll');
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+    await btn('計画案を分析する').click();
+    await page.getByText(/候補 \d+件/).first().waitFor({ timeout: 90000 });
+    const dockGone = await page.waitForFunction(() => !document.querySelector('[role="status"]'), null, { timeout: 15000 }).then(() => true).catch(() => false);
+    check('処理完了：処理中の表示が残らない', dockGone);
+    if (REJECT_ALL) {
+      await savedOnClick(() => btn('未判断を一括で不採用にする').first().click());
+      const afterReject = await api(`/api/stage3/strategy-book?companyId=${IDS.company}&strategyId=${IDS.strategy}`);
+      const rejected = Object.values(afterReject.body?.state?.candidateDecisions ?? {}).filter((d) => d === 'rejected').length;
+      check('全件不採用：未判断の候補を一括で不採用にできた', rejected === 1, `不採用 ${rejected}件`);
+    } else {
+      const adjustButtons = btn('採用する');
+      const adjustN = await adjustButtons.count();
+      await savedOnClick(() => adjustButtons.first().click());
+      check('部門間調整：候補に採否を選んだ', adjustN > 0, `候補 ${adjustN}件`);
+      const afterAdj = await api(`/api/stage3/strategy-book?companyId=${IDS.company}&strategyId=${IDS.strategy}`);
+      const decided = Object.values(afterAdj.body?.state?.candidateDecisions ?? {}).filter((d) => d === 'adopted').length;
+      check('部門間調整：採用の判断が、確定の前に保存される', decided === 1, `採用 ${decided}件`);
+    }
+    await page.evaluate(() => {
+      const el = document.getElementById('app-scroll');
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+    const verifyDone = page.waitForResponse((r) => r.url().includes('/api/stage3/adjustment/verify') && r.request().method() === 'POST', { timeout: 120000 });
+    await btn('最終確認へ進む').click();
+    await page.waitForTimeout(800);
+    const dockState = await page.evaluate(() => {
+      const el = document.getElementById('app-scroll');
+      const s = document.querySelector('[role="status"]');
+      const r = s ? s.getBoundingClientRect() : null;
+      return {
+        scrollTop: el ? Math.round(el.scrollTop) : -1,
+        scrollable: el ? el.scrollHeight - el.clientHeight : -1,
+        statusTop: r ? Math.round(r.top) : null,
+        statusHeight: r ? Math.round(r.height) : 0,
+      };
+    });
+    const dockVisible = dockState.statusTop !== null && dockState.statusHeight > 0 && dockState.statusTop >= 0 && dockState.statusTop < 140 && dockState.scrollTop > 0;
+    check('処理中：下にスクロールしていても、処理中の表示が上部に残る', dockVisible, JSON.stringify(dockState));
+    await verifyDone;
+    const dockCleared = await page.waitForFunction(() => !document.querySelector('[role="status"]'), null, { timeout: 15000 }).then(() => true).catch(() => false);
+    check('処理完了：最終確認の後に、処理中の表示が残らない', dockCleared);
+    const bulkReject = page.getByRole('button', { name: '未判断を一括で不採用にする' });
+    await bulkReject.last().waitFor({ timeout: 15000 }).catch(() => {});
+    if ((await bulkReject.count()) > 0) await savedOnClick(() => bulkReject.last().click());
+    const afterBulk = await api(`/api/stage3/strategy-book?companyId=${IDS.company}&strategyId=${IDS.strategy}`);
+    const vrUndecided = (afterBulk.body?.state?.verification?.candidates ?? []).filter(
+      (c) => !(afterBulk.body?.state?.verificationDecisions ?? {})[`${c.kind}|${[...new Set(c.planRefs.map((r) => `${r.departmentKey}/${r.projectId}`))].sort().join(',')}`],
+    ).length;
+    check('再検証の結果：未判断を一括で不採用にできた', vrUndecided === 0, `未判断 ${vrUndecided}件`);
     const confirmBtn = btn('戦略書を確定する');
-    check('STEP4：確定ボタンが押せる', await confirmBtn.isEnabled());
+    await confirmBtn.waitFor({ timeout: 30000 });
+    check('最終確認：確定ボタンが押せる', await confirmBtn.isEnabled());
+    if (REJECT_ALL) check('全件不採用：変更案の生成は省略された（regenerateの呼び出しなし）', regenerateRequests === 0, `regenerate ${regenerateRequests}回`);
     await shot('flow-step4-before-confirm');
   });
 
-  await step('確定：確定APIが成功し、「事業・部門戦略書が確定しました」とSTEP5が出る', async () => {
+  await step('確定：確定APIが成功し、「事業・部門戦略が確定しました」とSTEP5が出る', async () => {
     const [res] = await Promise.all([
       page.waitForResponse((r) => r.url().includes('/api/stage3/strategy-book/confirm') && r.request().method() === 'POST'),
       btn('戦略書を確定する').click(),
     ]);
     check('確定：確定APIの応答が200', res.status() === 200, `status=${res.status()}`);
-    await page.getByText('事業・部門戦略書が確定しました').first().waitFor({ timeout: 20000 });
+    await page.getByText('事業・部門戦略が確定しました').first().waitFor({ timeout: 20000 });
     check('確定：成功の表示が出る', true);
+    check('完了画面：見出しと確定した事業・部門数が出る', (await page.getByRole('heading', { name: '事業・部門戦略が確定しました' }).count()) > 0 && (await page.getByText('2件').count()) > 0);
+    await btn('戦略書を読む・PDFを出力').click();
     check('STEP5：確定版PDFの出力ボタンが出る', (await btn('確定版PDFを出力').count()) > 0);
     const link = page.locator('a', { hasText: 'STAGE4で実行計画書を作る' }).first();
     const href = (await link.count()) > 0 ? await link.getAttribute('href') : '';
@@ -217,22 +274,19 @@ try {
   await step('確定後の再読み込み：確定済みの事業・部門はSTEP5を初期表示し、上部は簡素な表示になる', async () => {
     await page.reload();
     await page.waitForSelector('text=全社戦略（STAGE2）', { timeout: 30000 });
-    await page.getByText('事業・部門戦略書が確定しました').first().waitFor({ timeout: 15000 });
-    check('再読み込み：確定済みの事業・部門はSTEP5が初期表示される', (await statusOf('STEP5')) === 'step');
+    await page.getByRole('heading', { name: '事業・部門戦略が確定しました' }).waitFor({ timeout: 15000 });
+    await btn('戦略書を読む・PDFを出力').click();
+    check('再読み込み：確定の完了画面が出て、確定済みの戦略書のPDFを出せる', (await btn('確定版PDFを出力').count()) > 0);
     check('上部：全社戦略の「確定済み」と「全社戦略書を読む」だけが出る', (await page.getByText('全社戦略書を読む').count()) > 0 && (await page.getByText(/作業版 d+/).count()) === 0 && (await page.getByText(/反映d+件/).count()) === 0);
     await stepBtn('STEP1').click();
     await page.waitForTimeout(200);
     check('STEP1：過去のたたき台であることが分かる（確定後も戻れる）', (await page.getByText('これは最初のたたき台（過去の版）です').count()) > 0 && (await statusOf('STEP1')) === 'step');
-    await stepBtn('STEP5').click();
-    await page.waitForTimeout(200);
-    check('STEP5へ戻れる', (await statusOf('STEP5')) === 'step');
   });
 
   await step('PDF：確定版PDFが出力され、開ける', async () => {
     await page.reload();
     await page.waitForSelector('text=全社戦略（STAGE2）', { timeout: 30000 });
     await deptTab('営業部').click();
-    await stepBtn('STEP5').click();
     const [download] = await Promise.all([page.waitForEvent('download', { timeout: 90000 }), btn('確定版PDFを出力').click()]);
     const pdfPath = path.join(shots, 'confirmed-sales.pdf');
     await download.saveAs(pdfPath);

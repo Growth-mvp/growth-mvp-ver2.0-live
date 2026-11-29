@@ -64,6 +64,8 @@ export const openai = {
   chat: {
     completions: {
       create: async (params: { messages: Msg[] }) => {
+        const delayMs = Number(process.env.STUB_AI_DELAY_MS ?? 0);
+        if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
         const system = params.messages[0].content;
         const user = params.messages[1].content;
         const { depts, plans } = parseUnits(user);

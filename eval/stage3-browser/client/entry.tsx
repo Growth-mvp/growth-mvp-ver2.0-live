@@ -5,6 +5,7 @@ import { StrategyBookDesk, type StrategyBookGate, type StrategyBookGenerateResul
 import type { StrategyDocumentProps } from '@/components/stage3/StrategyBookDocument';
 import DepartmentQuestionStepper from '@/components/guide/QuestionStepper.dept';
 import { useStage3PdfExport } from '@/hooks/useStage3PdfExport';
+import { AiProcessingDock } from '@/components/ui/AiProcessingStatus';
 import { buildStage3ReportData } from '@/utils/export/buildStage3ReportData';
 
 type Dept = {
@@ -119,6 +120,8 @@ function App() {
           finalStory: undefined,
         }}
       />
+      <div id="app-scroll" style={{ height: '100vh', overflowY: 'auto', position: 'relative' }}>
+      <AiProcessingDock belowMobileHeader={false} />
       <StrategyBookDesk
         departments={st.departments as never}
         canEdit
@@ -154,6 +157,7 @@ function App() {
           return res.ok;
         }}
       />
+      </div>
     </>
   );
 }

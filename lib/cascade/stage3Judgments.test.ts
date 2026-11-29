@@ -7,6 +7,8 @@ import {
   judgmentSummaryOf,
   markAnalysisOutdatedIfPlanChanged,
   MAX_VERIFICATION_ROUNDS,
+  rejectUndecidedCandidates,
+  rejectUndecidedVerifications,
   verificationBlockerOf,
   verificationMayRun,
   verificationIssueKey,
@@ -242,5 +244,24 @@ describe('分析の旧版判定（確定前の計画の内容が実際に変わ�
   it('分析がなければ何もしない', () => {
     const none: WorkspaceState = { ...emptyWorkspaceState(), selections: [applied] };
     expect(markAnalysisOutdatedIfPlanChanged(emptyWorkspaceState(), none).analysis).toBeNull();
+  });
+});
+
+describe('一括不採用（未判断だけを不採用にする）', () => {
+  it('調整候補：未判断だけを不採用にし、判断済みは変えない', () => {
+    const picks = rejectUndecidedCandidates([{ id: 'adj-1' }, { id: 'adj-2' }, { id: 'adj-3' }], { 'adj-1': 'adopted', 'adj-2': 'deferred' });
+    expect(picks).toEqual({ 'adj-3': 'rejected' });
+  });
+
+  it('再検証の結果：未判断（問題提起のみを含む）だけを不採用にし、判断済みは変えない', () => {
+    const a = { kind: 'duplicate', planRefs: [{ departmentKey: 'id:d-sales', projectId: 'id:p-1' }], summary: '重なり' };
+    const b = { kind: 'inconsistency', planRefs: [{ departmentKey: 'id:d-mkt', projectId: 'id:p-2' }], summary: 'ずれ' };
+    const decided = { [verificationIssueKey(a)]: 'adopted' as const };
+    const picks = rejectUndecidedVerifications([a, b], decided);
+    expect(picks).toEqual({ [verificationIssueKey(b)]: 'rejected' });
+  });
+
+  it('未判断が無ければ、何も変えない', () => {
+    expect(rejectUndecidedCandidates([{ id: 'adj-1' }], { 'adj-1': 'rejected' })).toEqual({});
   });
 });

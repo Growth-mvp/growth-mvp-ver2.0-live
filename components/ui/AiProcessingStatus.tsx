@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { latestStalledWithPrefix, latestTaskWithPrefix, useAiProcessingStore } from '@/store/aiProcessingStore';
+import { latestStalledWithPrefix, useAiProcessingStore } from '@/store/aiProcessingStore';
 
 type Props = {
   label: string | null;
@@ -63,13 +63,26 @@ export function AiStalledNotice({ prefix = '' }: { prefix?: string }) {
   );
 }
 
-/* 画面の処理箇所に置く。接頭辞（例：'stage2.'）の処理のうち最新のものを表示し、無ければ何も出さない */
-export function AiProcessingBar({ prefix }: { prefix: string }) {
-  const task = useAiProcessingStore((s) => latestTaskWithPrefix(s.tasks, prefix));
+/* 処理中の表示は、メインのスクロール領域の上部に固定する（下にスクロールしても見え続ける）。処理中だけ出し、終わったら消す。
+ * belowMobileHeader: モバイルの固定ヘッダーの下に置く（xl未満で表示される） */
+export function AiProcessingDock({ belowMobileHeader }: { belowMobileHeader: boolean }) {
+  const task = useAiProcessingStore((s) => (s.tasks.length > 0 ? s.tasks[s.tasks.length - 1] : null));
+  if (!task) return null;
   return (
-    <>
-      <AiProcessingStatus label={task?.label ?? null} startedAt={task?.startedAt ?? null} />
-      <AiStalledNotice prefix={prefix} />
-    </>
+    <div
+      className={[
+        'sticky z-30 px-3 pt-3 sm:px-4 md:px-6 pointer-events-none',
+        belowMobileHeader ? 'top-[4.25rem] xl:top-0' : 'top-0',
+      ].join(' ')}
+    >
+      <div className="pointer-events-auto">
+        <AiProcessingStatus label={task.label} startedAt={task.startedAt} />
+      </div>
+    </div>
   );
+}
+
+/* 画面の処理箇所に置く。処理中の表示はメインの固定表示（AiProcessingDock）に任せ、ここでは接頭辞の処理の応答確認の案内だけを出す */
+export function AiProcessingBar({ prefix }: { prefix: string }) {
+  return <AiStalledNotice prefix={prefix} />;
 }

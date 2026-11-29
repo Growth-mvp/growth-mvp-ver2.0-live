@@ -20,6 +20,7 @@ import { CompanyProvider } from '@/context/CompanyContext';
 import { pickCurrentMembership } from '@/lib/companyMembership';
 import CeoPanelResizeHandle from '@/components/CeoPanelResizeHandle';
 import { CeoDrawerCloseContext } from '@/components/CeoDrawerCloseContext';
+import { AiProcessingDock } from '@/components/ui/AiProcessingStatus';
 import {
   CEO_PANEL_DOCK_MIN_VIEWPORT,
   CEO_PANEL_OPEN_STORAGE_KEY,
@@ -1039,6 +1040,7 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
         )}
 
         <MfaGate skip={isAuthPath(pathname)} pathname={pathname ?? ''} />
+        <AiProcessingDock belowMobileHeader={!hideSidebar} />
         {children}
       </div>
     </div>

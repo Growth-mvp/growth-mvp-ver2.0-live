@@ -11,6 +11,7 @@ import { POST as referencesPost } from '@/app/api/stage3/strategy-book/project-r
 import { POST as analyzePost } from '@/app/api/stage3/adjustment/analyze/route';
 import { POST as regeneratePost } from '@/app/api/stage3/adjustment/regenerate/route';
 import { POST as proposePost } from '@/app/api/stage3/adjustment/propose/route';
+import { POST as verifyPost } from '@/app/api/stage3/adjustment/verify/route';
 import { buildDeptProposals } from '@/lib/cascade/stage3Candidates';
 
 const root = process.cwd();
@@ -226,6 +227,7 @@ const ROUTES: Record<string, (req: Request) => Promise<Response>> = {
   'POST /api/stage3/adjustment/analyze': analyzePost,
   'POST /api/stage3/adjustment/regenerate': regeneratePost,
   'POST /api/stage3/adjustment/propose': proposePost,
+  'POST /api/stage3/adjustment/verify': verifyPost,
   /* 6問のテーマ（検証用の固定の問い。実際のAI生成は行わない） */
   'POST /api/generate-department-question': async (req) => {
     const body = (await req.json()) as { afterStepIndex?: number };

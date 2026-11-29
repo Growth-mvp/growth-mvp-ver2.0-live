@@ -394,7 +394,7 @@ describe('確定後の表示', () => {
     renderDesk();
     await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4/ }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: /^STEP4/ }));
-    expect(await screen.findByText('事業・部門戦略書が確定しました')).toBeTruthy();
+    expect(await screen.findByText('事業・部門戦略が確定しました')).toBeTruthy();
     expect(screen.queryByText(/採用するプロジェクトが0件です/)).toBeNull();
     expect(screen.getByText('新規A')).toBeTruthy();
     expect(screen.getByText(/：採用$/)).toBeTruthy();
@@ -407,7 +407,7 @@ describe('確定後の表示', () => {
     fireEvent.click(screen.getByRole('button', { name: /^STEP3/ }));
     expect(await screen.findByText(/版 2・確定版/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /^STEP4/ }));
-    expect(await screen.findByText('事業・部門戦略書が確定しました')).toBeTruthy();
+    expect(await screen.findByText('事業・部門戦略が確定しました')).toBeTruthy();
     expect(putBodies()).toHaveLength(0);
   });
 
