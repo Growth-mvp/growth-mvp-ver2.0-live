@@ -309,6 +309,8 @@ const STARTER_QUESTIONS = [
   'この画面の使い方を教えて',
 ];
 
+const COMPACT_HEADER_CONTENT_WIDTH = 300;
+
 export default function CEOChatPanel({ embedded = true }: Props) {
   const { user } = useUserStore();
   // 会社切替の検知用。会話履歴と進行中の応答はこの会社に紐づける
@@ -321,6 +323,17 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     process.env.NEXT_PUBLIC_CEO_VOICE_DISABLED,
     process.env.NEXT_PUBLIC_CEO_VOICE_DISABLED_COMPANY_IDS,
   );
+
+  const headerRef = useRef<HTMLElement>(null);
+  const [headerContentWidth, setHeaderContentWidth] = useState(0);
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || !('ResizeObserver' in window)) return;
+    const ro = new ResizeObserver(([entry]) => setHeaderContentWidth(entry.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const headerAvatarSize = headerContentWidth > 0 && headerContentWidth < COMPACT_HEADER_CONTENT_WIDTH ? 64 : 80;
 
   // === Strategy Store ===
   const strategyId = useStrategyStore((s: StrategyState) => s.strategyId);
@@ -1390,15 +1403,15 @@ export default function CEOChatPanel({ embedded = true }: Props) {
 
   return (
     <div className={rootCls} data-embedded={embedded ? 'true' : 'false'}>
-      <header className="shrink-0 px-5 pt-5 pb-3 border-b">
+      <header ref={headerRef} className="shrink-0 bg-bluegray-mist px-5 pt-5 pb-3 border-b">
         <div className="flex items-start justify-between">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="ceo-voice-aura" data-voice-state={voice.status}>
-              <AbstractCoachAvatar size={64} frozen={avatarFrozen} status={avatarStatus} />
+            <div className="ceo-voice-aura shrink-0" data-voice-state={voice.status}>
+              <AbstractCoachAvatar size={headerAvatarSize} frozen={avatarFrozen} status={avatarStatus} />
             </div>
             <div className="leading-tight min-w-0 break-words">
-              <div className="text-[16px] font-semibold tracking-[-0.01em]">AI経営コンサルタント</div>
-              <div className="mt-0.5 text-[12px] font-normal text-zinc-500">あなたの挑戦と成長を支える戦略パートナー</div>
+              <div className="text-[length:clamp(18px,calc(var(--right-w,480px)*0.05),24px)] font-bold tracking-[-0.01em] text-[#172C43]">AI経営コンサルタント</div>
+              <div className="mt-0.5 text-[14px] font-normal text-[#64748B]">あなたの挑戦と成長を支える戦略パートナー</div>
             </div>
           </div>
           {ctxUpdated && (
@@ -1452,7 +1465,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
                 'rounded-2xl px-4 text-[15px]',
                 greetingBubble(m) ? 'py-2.5 leading-normal' : 'py-3 leading-7',
                 m.role === 'user'
-                  ? 'whitespace-pre-wrap bg-zinc-100 text-zinc-900'
+                  ? 'whitespace-pre-wrap bg-bluegray-light/50 text-zinc-900'
                   : greetingBubble(m)
                     ? 'border border-zinc-200 bg-white text-zinc-900 shadow-sm [&_li]:my-1 [&_ol]:my-2 [&_p]:my-0 [&_p]:leading-normal [&_p+p]:mt-1 [&_ul]:my-2'
                     : 'border border-zinc-200 bg-white text-zinc-900 shadow-sm [&_li]:my-1 [&_ol]:my-2 [&_p+p]:mt-3 [&_ul]:my-2',

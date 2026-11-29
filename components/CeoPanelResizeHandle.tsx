@@ -4,8 +4,8 @@ import type { KeyboardEvent, PointerEvent } from 'react';
 import { useRef } from 'react';
 import {
   CEO_PANEL_WIDTH_MIN,
-  clampCeoPanelWidth,
-  maxCeoPanelWidth,
+  clampResizableCeoPanelWidth,
+  maxResizableCeoPanelWidth,
 } from '@/lib/layout/ceoPanelWidth';
 
 const KEY_STEP = 16;
@@ -39,7 +39,7 @@ export default function CeoPanelResizeHandle({
   const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
-    const next = clampCeoPanelWidth(drag.startWidth + (drag.startX - e.clientX), window.innerWidth);
+    const next = clampResizableCeoPanelWidth(drag.startWidth + (drag.startX - e.clientX), window.innerWidth);
     drag.last = next;
     onChange(next);
   };
@@ -56,7 +56,7 @@ export default function CeoPanelResizeHandle({
     const delta = e.key === 'ArrowLeft' ? KEY_STEP : e.key === 'ArrowRight' ? -KEY_STEP : 0;
     if (delta === 0) return;
     e.preventDefault();
-    const next = clampCeoPanelWidth(width + delta, window.innerWidth);
+    const next = clampResizableCeoPanelWidth(width + delta, window.innerWidth);
     onChange(next);
     onCommit(next);
   };
@@ -68,7 +68,7 @@ export default function CeoPanelResizeHandle({
       aria-label="AI経営コンサルタントの幅"
       aria-valuenow={width}
       aria-valuemin={CEO_PANEL_WIDTH_MIN}
-      aria-valuemax={maxCeoPanelWidth(window.innerWidth)}
+      aria-valuemax={maxResizableCeoPanelWidth(window.innerWidth)}
       tabIndex={0}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -76,10 +76,15 @@ export default function CeoPanelResizeHandle({
       onPointerCancel={endDrag}
       onKeyDown={handleKeyDown}
       className={[
-        'absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize touch-none select-none',
-        'hover:bg-zinc-300/50 focus:outline-none focus-visible:bg-zinc-300/70',
+        'group absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize touch-none select-none',
+        'hover:bg-bluegray-light/40 focus:outline-none focus-visible:bg-bluegray-light/60',
         className ?? '',
       ].join(' ')}
-    />
+    >
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute left-1/2 top-1/2 h-12 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-bluegray-light transition-colors group-hover:bg-bluegray group-focus-visible:bg-bluegray"
+      />
+    </div>
   );
 }

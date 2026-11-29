@@ -64,7 +64,7 @@ export default function Home() {
       </section>
 
       {/* ===== Overview Panels ===== */}
-      <section className="container mx-auto px-6 pt-0 pb-8 sm:pt-0 lg:pt-0 lg:pb-10">
+      <section className="home-overview container mx-auto px-6 pt-0 pb-8 sm:pt-0 lg:pt-0 lg:pb-10">
         <h2 className="sr-only">GROWTHトップ概要</h2>
 
         <motion.div
@@ -74,16 +74,16 @@ export default function Home() {
           transition={{ duration: 0.6 }}
           className="motion-reduce:transition-none motion-reduce:transform-none"
         >
-          <div className="grid grid-cols-1 gap-3 sm:gap-4 xl:grid-cols-2 xl:items-stretch xl:gap-4">
+          <div className="home-overview-grid">
             {/* LEFT: STRATEGY */}
-            <div className="flex h-full flex-col">
+            <div className="flex h-full min-w-0 flex-col">
               <div className="mb-1.5 px-1">
                 <h3 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-900 xl:dark:text-white">
                   戦略をつくる
                 </h3>
               </div>
 
-              <div className="h-full overflow-hidden rounded-2xl border border-zinc-200 bg-white xl:dark:bg-neutral-950">
+              <div className="h-full rounded-2xl border border-zinc-200 bg-white xl:dark:bg-neutral-950">
                 <div className="px-5 pt-3 pb-0">
                   <p className="text-[13px] leading-5 text-zinc-600 dark:text-neutral-400">
                     会社の現状を捉え、目指す方向を定め、各部門の役割と実行テーマまで一気通貫で設計します。
@@ -96,14 +96,14 @@ export default function Home() {
             </div>
 
             {/* RIGHT: EXECUTION */}
-            <div className="flex h-full flex-col">
+            <div className="flex h-full min-w-0 flex-col">
               <div className="mb-1.5 px-1">
                 <h3 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-900 xl:dark:text-white">
                   戦略を動かす
                 </h3>
               </div>
 
-              <div className="h-full overflow-hidden rounded-2xl border border-zinc-200 bg-white xl:dark:bg-neutral-950">
+              <div className="h-full rounded-2xl border border-zinc-200 bg-white xl:dark:bg-neutral-950">
                 <div className="px-5 pt-3 pb-0">
                   <p className="text-[13px] leading-5 text-zinc-600 dark:text-neutral-400">
                     進捗と変化を捉えながら、戦略を現場の行動につなぎ、成果につなげていきます。

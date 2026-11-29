@@ -6,17 +6,22 @@ import {
   CENTER_MIN_WIDTH,
   ceoPanelLeftWidth,
   clampCeoPanelWidth,
+  clampResizableCeoPanelWidth,
   displayedCeoPanelWidth,
   maxCeoPanelWidth,
+  maxDisplayedCeoPanelWidth,
+  maxResizableCeoPanelWidth,
   parseStoredCeoPanelWidth,
   restoredCeoPanelOpen,
 } from './ceoPanelWidth';
 
 describe('ceoPanelWidth', () => {
-  it('既定幅は380pxで、最小幅より広い（1280pxでも中央画面の最低幅を確保できる）', () => {
-    expect(CEO_PANEL_WIDTH_DEFAULT).toBe(380);
+  it('既定幅は480pxで、最小幅より広い（1280pxでは中央画面の最低幅に合わせて制限される）', () => {
+    expect(CEO_PANEL_WIDTH_DEFAULT).toBe(480);
     expect(CEO_PANEL_WIDTH_DEFAULT).toBeGreaterThan(CEO_PANEL_WIDTH_MIN);
-    expect(displayedCeoPanelWidth(CEO_PANEL_WIDTH_DEFAULT, 1280)).toBe(380);
+    expect(displayedCeoPanelWidth(CEO_PANEL_WIDTH_DEFAULT, 1280)).toBe(1280 - 256 - CENTER_MIN_WIDTH);
+    expect(displayedCeoPanelWidth(CEO_PANEL_WIDTH_DEFAULT, 1366)).toBe(1366 - 256 - CENTER_MIN_WIDTH);
+    expect(displayedCeoPanelWidth(CEO_PANEL_WIDTH_DEFAULT, 1536)).toBe(480);
   });
 
   it('1280px以上で右ペインを常設表示する', () => {
@@ -55,13 +60,28 @@ describe('ceoPanelWidth', () => {
   });
 
   it('表示幅は中央画面の最低幅を確保する範囲に制限する（保存値は変えない）', () => {
-    // 1280px: 1280 − 256 − 640 = 384 が上限。保存値 560 は表示上 384 になる
-    expect(displayedCeoPanelWidth(560, 1280)).toBe(1280 - 256 - CENTER_MIN_WIDTH);
+    // 1280px: 1280 − 256 − 640 = 384 が上限。保存値 800 は表示上 384 になる
+    expect(displayedCeoPanelWidth(CEO_PANEL_WIDTH_MAX, 1280)).toBe(1280 - 256 - CENTER_MIN_WIDTH);
     // 1920px: 制限に届かないので保存値のまま
     expect(displayedCeoPanelWidth(560, 1920)).toBe(560);
-    // 既定幅・最小幅はそのまま
-    expect(displayedCeoPanelWidth(CEO_PANEL_WIDTH_DEFAULT, 1280)).toBe(380);
+    expect(displayedCeoPanelWidth(CEO_PANEL_WIDTH_MAX, 1920)).toBe(CEO_PANEL_WIDTH_MAX);
     expect(displayedCeoPanelWidth(10, 1280)).toBe(CEO_PANEL_WIDTH_MIN);
+  });
+
+  it('常設時のドラッグ上限は表示上限と一致する（操作しても見た目が変わらない領域を作らない）', () => {
+    expect(maxResizableCeoPanelWidth(1280)).toBe(maxDisplayedCeoPanelWidth(1280));
+    expect(maxResizableCeoPanelWidth(1366)).toBe(maxDisplayedCeoPanelWidth(1366));
+    expect(maxResizableCeoPanelWidth(1920)).toBe(CEO_PANEL_WIDTH_MAX);
+    expect(clampResizableCeoPanelWidth(900, 1280)).toBe(maxDisplayedCeoPanelWidth(1280));
+    expect(displayedCeoPanelWidth(clampResizableCeoPanelWidth(900, 1280), 1280)).toBe(
+      clampResizableCeoPanelWidth(900, 1280),
+    );
+  });
+
+  it('1280px未満のドロワーは中央画面の制限を受けず、画面幅の半分まで操作できる', () => {
+    expect(maxResizableCeoPanelWidth(1024)).toBe(512);
+    expect(clampResizableCeoPanelWidth(500, 1024)).toBe(500);
+    expect(clampResizableCeoPanelWidth(10, 1024)).toBe(CEO_PANEL_WIDTH_MIN);
   });
 
   it('1280px以上は保存された閉じた状態を復元しない（常設表示）', () => {

@@ -935,7 +935,7 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
         <aside
           className={[
             'hidden xl:flex fixed top-0 right-0 z-20 h-dvh',
-            'border-l border-black/5 bg-white/70 backdrop-blur-md supports-[backdrop-filter]:bg-white/60',
+            'border-l border-bluegray-light bg-bluegray-mist',
             'shadow-[0_0_24px_rgba(0,0,0,0.04)]',
             'flex-col box-border overflow-hidden',
             'w-[var(--right-w)]',
@@ -968,8 +968,8 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
           />
           <div
             className={[
-              'absolute right-0 top-0 flex h-dvh w-[16rem] max-w-[90vw] flex-col sm:w-[var(--right-w)]',
-              'bg-white shadow-xl border-l border-black/5',
+              'absolute right-0 top-0 flex h-dvh w-[16rem] max-w-[90vw] flex-col sm:w-[min(var(--right-w),50vw)]',
+              'bg-bluegray-mist shadow-xl border-l border-bluegray-light',
               'transition-transform duration-200',
               ceoPanelOpen ? 'translate-x-0' : 'translate-x-full',
             ].join(' ')}
