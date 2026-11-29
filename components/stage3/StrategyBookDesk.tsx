@@ -259,7 +259,7 @@ const ERROR_MESSAGE: Record<string, string> = {
   verification_undecided: '再検証で見つかった重複・不整合の候補に、採用するか・採用しないかの判断が残っています。判断してから確定してください。',
   already_confirmed: 'この内容はすでに確定済みです。',
   current_value_changed:
-    '正式データの値が変更案を作った後に変わっていたため、この変更は反映していません。回答と判断は残っています。該当部門の「6問を反映して戦略書を再生成」で変更案を作り直してから、もう一度確定してください。',
+    '正式データの値が変更案を作った後に変わっていたため、この変更は反映していません。回答と判断は残っています。該当部門で戦略書を作り直して変更案を作ってから、もう一度確定してください。',
   confirm_failed: '確定できませんでした。正式データも作業内容も変わっていません。',
   insufficient_role: '確定は管理者・管理職のみ行えます。',
   reference_check_failed: '計画からの参照を確認できず、外す処理を止めました。時間をおいて再度お試しください。',
@@ -2162,14 +2162,17 @@ export function StrategyBookDesk({
               </Button>
             </div>
           )}
-          {progress.hasRegen && (
+          {isOpen(5) && !progress.deptConfirmed && (
+            <div className="flex flex-wrap items-center justify-between gap-4 border-y border-zinc-200 py-4">
+              <p className="text-sm font-semibold text-zinc-900">実行する重点プロジェクトを選んでください。</p>
+              <Button onClick={() => setTab('compare')} className="h-10 rounded-full px-5">
+                部門間調整へ進む
+              </Button>
+            </div>
+          )}
+          {progress.deptConfirmed && (
             <p className="rounded-lg bg-accent-soft px-3 py-2 text-sm font-medium text-accent-ink">
-              次の操作：
-              {judgments.blockers > 0
-                ? `${judgmentBlockerOf(judgments)}（STEP4で判断してください）`
-                : progress.deptConfirmed
-                  ? '確定済みです。下の「確定版PDFを出力」と、確定した計画からのSTAGE4への移動を使えます。'
-                  : 'STEP3で内容を確認・編集してから、「部門間の調整」タブの④で全体を確定してください。'}
+              次の操作：確定済みです。下の「確定版PDFを出力」と、確定した計画からのSTAGE4への移動を使えます。
             </p>
           )}
           {state.verification && state.verification.basisKey === planBasisKey(state) && state.verification.changeCount > 0 && (
@@ -2211,25 +2214,20 @@ export function StrategyBookDesk({
 
         {/* ② 戦略書を読みながら6つの問いに答える → ③ 再生成 */}
         {isOpen(2, 3) && (
-        <section className={sectionClass}>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-4 py-3">
-            <h4 className="text-sm font-semibold text-zinc-900">戦略書を読みながら、6つの問いに答える</h4>
+        <section className="space-y-4">
+          <div className="flex justify-end lg:hidden">
             <button
               type="button"
               onClick={() => setQuestionsOpen((v) => !v)}
               aria-expanded={questionsOpen}
-              className="rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 lg:hidden"
+              className="rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50"
             >
               {questionsOpen ? '6つの問いを閉じて戦略書を読む' : '6つの問いを開く'}
             </button>
           </div>
-          <div className="grid gap-6 p-4 lg:grid-cols-2 lg:items-start">
+          <div className="grid gap-8 lg:grid-cols-2 lg:items-start">
             <div className="min-w-0 lg:sticky lg:top-4 lg:max-h-[80vh] lg:overflow-y-auto lg:pr-2">
-              {currentDoc && (
-                <div className="rounded-xl border border-zinc-200 bg-white px-5 py-6">
-                  <StrategyBookDocument {...currentDoc} />
-                </div>
-              )}
+              {currentDoc && <StrategyBookDocument {...currentDoc} />}
             </div>
             <div className={`min-w-0 space-y-6 ${questionsOpen ? 'block' : 'hidden'} lg:block`}>
               {renderSixQuestions(i, (flush) => {
@@ -2237,17 +2235,13 @@ export function StrategyBookDesk({
                 else delete sixFlushRef.current[key];
               })}
               <div className="space-y-3 border-t pt-4">
-                <p className="text-xs text-gray-600">
-                  {progress.hasRegen
-                    ? '再生成済みです。④で文書を確認できます。回答を直したら、もう一度再生成できます。'
-                    : '6問の回答を反映した戦略書を作ります（未確定）。部門間の調整は、戦略書の編集と採否のあとに分析します。'}
-                </p>
+                <p className="text-xs text-gray-600">必要に応じて6つの問いに回答してください。回答は任意です。</p>
                 <Button
                   onClick={() => generateFor([i], 'regenerated')}
                   disabled={!!genBlocker || !progress.hasInitial}
                   className="rounded-full h-9 px-4"
                 >
-                  6問を反映して戦略書を再生成
+                  戦略書を再生成
                 </Button>
                 {reasonLine(genBlocker ?? (!progress.hasInitial ? '先に①の初回のたたき台を作成してください' : null))}
               </div>
@@ -2256,79 +2250,81 @@ export function StrategyBookDesk({
         </section>
         )}
 
-        {/* ④ 文書の編集・採否 */}
+        {/* ④ 文書の編集（STEP3）。STEP4へ進む導線は、案内の横と本文の最後の2か所に置く */}
         {isOpen(4) && (
-        <section className={sectionClass}>
-          <h4 className={summaryClass}>再生成された戦略書を確認・編集する</h4>
-          <div className="space-y-6 border-t px-4 py-4">
-            {regenDoc && (
-              <>
-                {editingHere && <style>{PLAN_DOC_CSS}</style>}
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  {editingHere ? (
-                    <>
-                      <p className="text-xs text-bluegray-deep">
-                        修正中です。文章やプロジェクトの内容をクリックすると直せます。KPIは変わりません。「編集を保存」を押すまで、作業版には反映されません。
-                      </p>
-                      <div className="flex gap-2">
-                        <Button
-                          onClick={() => docDraft && void saveDocEdits(dept, textDraftOf(regenDoc), docDraft.texts, editableProjectDraftsOf(regenDoc), docDraft.projects)}
-                          disabled={isBusy}
-                          className="rounded-full h-9 px-4"
-                        >
-                          編集を保存
-                        </Button>
-                        <Button variant="outline" onClick={() => setDocDraft(null)} disabled={isBusy} className="rounded-full h-9 px-4">
-                          編集をやめる
-                        </Button>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <Button
-                        variant="outline"
-                        onClick={startDocEdit}
-                        disabled={!canOperate || docDraft !== null}
-                        className="rounded-full h-9 px-4"
-                      >
-                        戦略書を編集
-                      </Button>
-                    </>
-                  )}
-                </div>
-                <div className="rounded-xl border border-zinc-200 bg-white px-5 py-6 md:px-8">
-                  <StrategyBookDocument {...(regenShown as StrategyDocumentProps)} edit={regenEdit} />
-                </div>
-              </>
-            )}
-            {!progress.hasRegen ? (
-              <p className="text-sm text-gray-600">③で再生成すると、ここに戦略書の変更案が表示されます。</p>
-            ) : (
-              <>
-                {oldVersionRows.length > 0 && (
-                  <div className="flex justify-end">
-                    <details className="w-full rounded-lg bg-zinc-50 px-3 py-2 text-xs">
-                      <summary className="cursor-pointer font-semibold">旧版（現在の戦略）と比べる</summary>
-                      <div className="mt-2 space-y-2">
-                        {oldVersionRows.map(({ f, text }) => (
-                          <div key={f.item}>
-                            <div className="font-semibold text-gray-700">{f.label}</div>
-                            <div className="whitespace-pre-wrap text-gray-700">{text}</div>
-                          </div>
-                        ))}
-                      </div>
-                    </details>
-                  </div>
-                )}
-
-                <div className="flex justify-end border-t pt-4">
-                  <Button onClick={() => showPhase(5)} className="rounded-full h-9 px-5">
-                    プロジェクト選択（STEP4）へ進む
+        <section className="space-y-6">
+          {progress.hasRegen && (
+            <div className="flex flex-wrap items-center justify-between gap-4 border-y border-zinc-200 py-4">
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-zinc-900">戦略書の再生成が完了しました。</p>
+                <p className="text-sm text-zinc-700">内容を確認し、必要に応じて編集してください。</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {!editingHere && (
+                  <Button
+                    variant="outline"
+                    onClick={startDocEdit}
+                    disabled={!canOperate || docDraft !== null}
+                    className="h-10 rounded-full px-5"
+                  >
+                    戦略書を編集
                   </Button>
+                )}
+                <Button onClick={() => showPhase(5)} className="h-10 rounded-full px-5">
+                  STEP4へ進む
+                </Button>
+              </div>
+            </div>
+          )}
+          {regenDoc && (
+            <>
+              {editingHere && <style>{PLAN_DOC_CSS}</style>}
+              {editingHere && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs text-bluegray-deep">
+                    修正中です。文章やプロジェクトの内容をクリックすると直せます。KPIは変わりません。「編集を保存」を押すまで、作業版には反映されません。
+                  </p>
+                  <div className="flex gap-2">
+                    <Button
+                      onClick={() => docDraft && void saveDocEdits(dept, textDraftOf(regenDoc), docDraft.texts, editableProjectDraftsOf(regenDoc), docDraft.projects)}
+                      disabled={isBusy}
+                      className="rounded-full h-9 px-4"
+                    >
+                      編集を保存
+                    </Button>
+                    <Button variant="outline" onClick={() => setDocDraft(null)} disabled={isBusy} className="rounded-full h-9 px-4">
+                      編集をやめる
+                    </Button>
+                  </div>
                 </div>
-              </>
-            )}
-          </div>
+              )}
+              <StrategyBookDocument {...(regenShown as StrategyDocumentProps)} edit={regenEdit} />
+            </>
+          )}
+          {!progress.hasRegen ? (
+            <p className="text-sm text-gray-600">③で再生成すると、ここに戦略書の変更案が表示されます。</p>
+          ) : (
+            <>
+              {oldVersionRows.length > 0 && (
+                <details className="rounded-lg bg-zinc-50 px-3 py-2 text-xs">
+                  <summary className="cursor-pointer font-semibold">旧版（現在の戦略）と比べる</summary>
+                  <div className="mt-2 space-y-2">
+                    {oldVersionRows.map(({ f, text }) => (
+                      <div key={f.item}>
+                        <div className="font-semibold text-gray-700">{f.label}</div>
+                        <div className="whitespace-pre-wrap text-gray-700">{text}</div>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+              <div className="flex justify-end border-t pt-4">
+                <Button onClick={() => showPhase(5)} className="rounded-full h-9 px-5">
+                  STEP4へ進む
+                </Button>
+              </div>
+            </>
+          )}
         </section>
         )}
 
@@ -2539,7 +2535,7 @@ export function StrategyBookDesk({
                 次の操作：重点プロジェクトを選んだら、「部門間の調整」へ進んでください。全部門をまとめた正式確定は、そのタブの最後（④）で1回だけ行います。
               </p>
               <Button onClick={() => setTab('compare')} className="rounded-full h-9 px-4">
-                部門間の調整へ進む
+                部門間調整へ進む
               </Button>
             </div>
             <div>

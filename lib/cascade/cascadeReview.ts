@@ -288,7 +288,7 @@ export async function generateSlotProjects(opts: {
   return projects;
 }
 
-const SLOT_CONCURRENCY = 3;
+const SLOT_CONCURRENCY = 5;
 
 /** 事業セグメントに対応しない部門（人事部など）へ渡す指示。顧客・市場の根拠を創作させず、支援・協働の成果で設計させる。 */
 export const INDIRECT_DEPARTMENT_GUIDANCE =

@@ -571,7 +571,7 @@ export default function DepartmentQuestionStepper(props: DeptQuestionStepperProp
       {/* 6つのテーマの一覧。テーマ名が見え、現在の問いだけを開いて回答する */}
       <div className="space-y-3">
         <div className="flex items-baseline justify-between">
-          <h3 className="text-base font-semibold text-gray-900">6つのディスカッションテーマ</h3>
+          <h3 className="text-base font-semibold text-gray-900">6つの問い</h3>
           <span className="text-xs text-gray-500">回答 {answers.filter(a => a.answer?.trim()).length}/6</span>
         </div>
         <div className="divide-y divide-gray-200 rounded-2xl border border-gray-300 bg-white">
@@ -654,7 +654,7 @@ export default function DepartmentQuestionStepper(props: DeptQuestionStepperProp
                               {savedHere === 'saved' && !answerDirty && (
                                 <span className="text-xs text-gray-500">
                                   {isLastStep
-                                    ? '保存済み。下の「6問を反映して戦略書を再生成」で戦略書に反映できます'
+                                    ? '保存済み。下の「戦略書を再生成」で戦略書に反映できます'
                                     : '保存済み'}
                                 </span>
                               )}
@@ -689,7 +689,7 @@ export default function DepartmentQuestionStepper(props: DeptQuestionStepperProp
                         type="button"
                         onClick={() => { setShouldFetchQuestion(true); setErrorMsg(''); }}
                         disabled={loading || isCompletedAll6}
-                        className="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-black disabled:bg-gray-100 disabled:text-gray-400"
+                        className="rounded-lg bg-accent-action px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-hover disabled:bg-gray-100 disabled:text-gray-400"
                         title={isCompletedAll6 ? '6テーマすべて入力済みです' : 'このテーマを生成します'}
                       >
                         このテーマを生成

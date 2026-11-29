@@ -107,8 +107,8 @@ describe('STEP4の重点プロジェクトの採否', () => {
     mockServer(stateWithRegeneratedDraft());
     renderDesk();
 
-    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4/ }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: /^STEP4/ }));
+    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4：/ }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: /^STEP4：/ }));
 
     const title = await screen.findByText('新規A');
     const card = title.closest('div.rounded-xl') as HTMLElement;
@@ -137,8 +137,8 @@ describe('STEP4の重点プロジェクトの採否', () => {
         onDeleteDepartment={jest.fn(async () => true)}
       />,
     );
-    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4/ }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: /^STEP4/ }));
+    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4：/ }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: /^STEP4：/ }));
     const card = (await screen.findByText('新規A')).closest('div.rounded-xl') as HTMLElement;
     expect((within(card).getByRole('button', { name: '採用する' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/未保存の変更があるため、保存を完了してから操作してください/)).toBeTruthy();
@@ -263,7 +263,7 @@ describe('6問の未回答・回答変更後の再生成（課題4）', () => {
       />,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'STEP2へ進む' }));
-    fireEvent.click(await screen.findByRole('button', { name: '6問を反映して戦略書を再生成' }));
+    fireEvent.click(await screen.findByRole('button', { name: '戦略書を再生成' }));
 
     await waitFor(() => expect(generateDepartment).toHaveBeenCalledTimes(1));
     expect(prepareRegeneration).toHaveBeenCalledTimes(1);
@@ -274,8 +274,8 @@ describe('手動でプロジェクトを追加（課題No.13）と離脱時の�
   it('名称を入れて追加すると、候補として保存され、採否は未判断になる', async () => {
     mockServer(stateWithRegeneratedDraft());
     renderDesk();
-    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4/ }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: /^STEP4/ }));
+    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4：/ }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: /^STEP4：/ }));
     fireEvent.click(await screen.findByRole('button', { name: '＋ プロジェクトを追加' }));
     const nameInput = screen.getByLabelText(/プロジェクト名（必須）/) as HTMLInputElement;
     fireEvent.change(nameInput, { target: { value: '手動の新規案' } });
@@ -291,8 +291,8 @@ describe('手動でプロジェクトを追加（課題No.13）と離脱時の�
   it('未保存の編集があるとき、ページを離れる前に警告する', async () => {
     mockServer(stateWithRegeneratedDraft());
     renderDesk();
-    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4/ }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: /^STEP4/ }));
+    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4：/ }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: /^STEP4：/ }));
     fireEvent.click(await screen.findByRole('button', { name: '＋ プロジェクトを追加' }));
     fireEvent.change(screen.getByLabelText(/プロジェクト名（必須）/), { target: { value: '入力途中' } });
 
@@ -331,9 +331,9 @@ describe('再生成の後は、部門間の分析を自動で始めない（課�
       />,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'STEP2へ進む' }));
-    fireEvent.click(await screen.findByRole('button', { name: '6問を反映して戦略書を再生成' }));
+    fireEvent.click(await screen.findByRole('button', { name: '戦略書を再生成' }));
 
-    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP3/ }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP3：/ }) as HTMLButtonElement).disabled).toBe(false));
     expect(screen.queryByText(/「部門間の調整」タブで分析できます/)).toBeNull();
     expect(screen.queryByText(/部門間の戦略や役割の整合性を確認しています/)).toBeNull();
     const analyzeCalls = mockAuthFetchJson.mock.calls.filter(([url]) => String(url).includes('/adjustment/analyze'));
@@ -392,8 +392,8 @@ describe('確定後の表示', () => {
   it('確定済みのSTEP4は確定完了画面を出し、採用0件の誤った警告を出さない', async () => {
     mockServer(confirmedState());
     renderDesk();
-    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4/ }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: /^STEP4/ }));
+    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4：/ }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: /^STEP4：/ }));
     expect(await screen.findByText('事業・部門戦略が確定しました')).toBeTruthy();
     expect(screen.queryByText(/採用するプロジェクトが0件です/)).toBeNull();
     expect(screen.getByText('新規A')).toBeTruthy();
@@ -403,10 +403,10 @@ describe('確定後の表示', () => {
   it('STEP3を行き来しても、確定版と過去の草案を区別して表示し、確定状態は変えない', async () => {
     mockServer(confirmedState());
     renderDesk();
-    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP3/ }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: /^STEP3/ }));
+    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP3：/ }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: /^STEP3：/ }));
     expect(await screen.findByText(/版 2・確定版/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /^STEP4/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^STEP4：/ }));
     expect(await screen.findByText('事業・部門戦略が確定しました')).toBeTruthy();
     expect(putBodies()).toHaveLength(0);
   });
@@ -414,8 +414,8 @@ describe('確定後の表示', () => {
   it('採否を変更する操作で採否画面を開き、既存の採否ボタンを使える', async () => {
     mockServer(confirmedState());
     renderDesk();
-    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4/ }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: /^STEP4/ }));
+    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4：/ }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: /^STEP4：/ }));
     fireEvent.click(await screen.findByRole('button', { name: '採否を変更する' }));
     const card = (await screen.findByText('新規A')).closest('div.rounded-xl') as HTMLElement;
     fireEvent.click(within(card).getByRole('button', { name: '採用しない' }));
