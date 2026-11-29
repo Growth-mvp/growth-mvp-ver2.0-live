@@ -529,6 +529,15 @@ describe('取り消し情報の記録（自動保存の待機との前後関係�
     expect(plan.ok ? '' : plan.message).toContain('利用者が変わった');
   });
 
+  it('自動保存で保存先の形（キーの順・空の説明の省略）に変わっても、追加した経営課題を取り消せる', async () => {
+    const state = setStore({ stage1Issues: [] });
+    allowAuthorize();
+    await applyStageOp({ kind: 'issue.add', title: '新規顧客', description: '' }, { settleMs: 0 });
+    state.stage1Issues = [{ scope: 'company', title: '新規顧客', linkedMetrics: [] }] as never;
+    const plan = planUndo();
+    expect(plan.ok).toBe(true);
+  });
+
   it('追加した経営課題の題名が同じでも、後から説明文を手動で編集したら取り消さない', async () => {
     const state = setStore({ stage1Issues: [] });
     allowAuthorize();

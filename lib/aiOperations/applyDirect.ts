@@ -104,6 +104,12 @@ function financeValueOf(op: FinanceOp, st: StrategyState): number | null {
 }
 
 /** 入力対象の現在の値。権限確認の前後で比べ、確認中に同じ項目が変わっていれば上書きしない */
+/* 自動保存で保存先の形（キーの順・空の説明の省略）に変わっても同じ項目と判定できるよう、題名と説明だけで比べる */
+function issueSignatureOf(issue: { title?: string; description?: unknown } | undefined): string {
+  if (!issue) return 'null';
+  return JSON.stringify({ title: issue.title ?? null, description: issue.description ?? '' });
+}
+
 function valueSignatureOf(op: StageOp, st: StrategyState): string {
   const segments = (st.businessSegments ?? []) as Array<{ name: string } & Record<string, unknown>>;
   const issues = (st.stage1Issues ?? []) as Array<{ title?: string } & Record<string, unknown>>;
@@ -124,9 +130,8 @@ function valueSignatureOf(op: StageOp, st: StrategyState): string {
       return JSON.stringify((st as unknown as { stage1Benchmarks?: { waccManual?: number } }).stage1Benchmarks?.waccManual ?? null);
     case 'issue.add':
     case 'issue.remove':
-      return JSON.stringify(issues.find((i) => i.title === op.title) ?? null);
     case 'issue.edit':
-      return JSON.stringify(issues.find((i) => i.title === op.title) ?? null);
+      return issueSignatureOf(issues.find((i) => i.title === op.title));
     case 'valuation':
       return '';
   }
