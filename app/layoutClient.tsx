@@ -1010,18 +1010,19 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* メイン */}
-      <div
-        id="app-scroll"
-        ref={mainRef}
-        className={[
-          'absolute inset-0 overflow-y-auto overflow-x-hidden',
-          'bg-gradient-to-b from-white to-slate-50/60',
-          'p-3 sm:p-4 md:p-6 lg:p-6 pb-[calc(2rem+env(safe-area-inset-bottom))]',
-          'min-w-0',
-        ].join(' ')}
-        style={mainAreaStyle}
-      >
+      {/* メイン：処理中表示はスクロールしない上端の帯に置き、本文はその下でスクロールする */}
+      <div className="absolute inset-0 flex min-w-0 flex-col" style={mainAreaStyle}>
+        <AiProcessingDock />
+        <div
+          id="app-scroll"
+          ref={mainRef}
+          className={[
+            'relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden',
+            'bg-gradient-to-b from-white to-slate-50/60',
+            'p-3 sm:p-4 md:p-6 lg:p-6 pb-[calc(2rem+env(safe-area-inset-bottom))]',
+            'min-w-0',
+          ].join(' ')}
+        >
         {!hideSidebar && (
           <div className="xl:hidden sticky top-0 z-20 bg-white border-b border-black/5">
             <div className="px-3 sm:px-4 md:px-6 py-3 sm:py-3 flex items-center justify-between gap-2">
@@ -1043,8 +1044,8 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
 
         <MfaGate skip={isAuthPath(pathname)} pathname={pathname ?? ''} />
         {children}
+        </div>
       </div>
-      <AiProcessingDock belowMobileHeader={!hideSidebar} style={mainAreaStyle} />
     </div>
     </CeoDrawerCloseContext.Provider>
   );

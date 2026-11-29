@@ -11,7 +11,7 @@ afterEach(() => {
 
 describe('処理中の固定表示（AiProcessingDock）', () => {
   it('処理中のときだけ表示し、処理が終われば消える', () => {
-    const { container } = render(<AiProcessingDock belowMobileHeader={false} />);
+    const { container } = render(<AiProcessingDock />);
     expect(container.innerHTML).toBe('');
 
     let id = '';
@@ -27,7 +27,7 @@ describe('処理中の固定表示（AiProcessingDock）', () => {
   });
 
   it('失敗で終わった処理も残らない', () => {
-    const { container } = render(<AiProcessingDock belowMobileHeader={true} />);
+    const { container } = render(<AiProcessingDock />);
     let id = '';
     act(() => {
       id = beginAiProcess('stage3.regenerate', '採用した調整案を反映した変更案を作成しています…', 'generate');
@@ -38,27 +38,14 @@ describe('処理中の固定表示（AiProcessingDock）', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  it('モバイルのヘッダーの下に置く（xl未満で固定ヘッダーの高さ分だけ下げる）', () => {
+  it('スクロール領域の上に帯として置き、重ねない（縮まない）', () => {
     act(() => {
       beginAiProcess('stage3.verify', '調整後の計画の整合性を再検証しています…', 'analyze');
     });
-    const { container } = render(<AiProcessingDock belowMobileHeader={true} />);
+    const { container } = render(<AiProcessingDock />);
     const wrapper = container.firstElementChild as HTMLElement;
-    expect(wrapper.className).toContain('absolute');
-    expect(wrapper.className).toContain('top-[4.25rem]');
-    expect(wrapper.className).toContain('xl:top-0');
-  });
-
-  it('スクロール領域の外側に重ね、渡された左右の余白（サイドバー・右パネルの幅）に合わせる', () => {
-    act(() => {
-      beginAiProcess('stage3.verify', '調整後の計画の整合性を再検証しています…', 'analyze');
-    });
-    const { container } = render(
-      <AiProcessingDock belowMobileHeader={false} style={{ marginLeft: '16rem', marginRight: '24rem' }} />,
-    );
-    const wrapper = container.firstElementChild as HTMLElement;
+    expect(wrapper.className).toContain('shrink-0');
+    expect(wrapper.className).not.toContain('absolute');
     expect(wrapper.className).not.toContain('sticky');
-    expect(wrapper.style.marginLeft).toBe('16rem');
-    expect(wrapper.style.marginRight).toBe('24rem');
   });
 });

@@ -121,7 +121,7 @@ function App() {
         }}
       />
       <div id="app-scroll" style={{ height: '100vh', overflowY: 'auto', position: 'relative' }}>
-      <AiProcessingDock belowMobileHeader={false} />
+      <AiProcessingDock />
       <StrategyBookDesk
         departments={st.departments as never}
         canEdit

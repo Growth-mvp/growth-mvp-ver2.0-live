@@ -262,7 +262,7 @@ describe('6問の未回答・回答変更後の再生成（課題4）', () => {
         onDeleteDepartment={jest.fn(async () => true)}
       />,
     );
-    fireEvent.click(await screen.findByRole('button', { name: '6つの問いへ進む' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'STEP2へ進む' }));
     fireEvent.click(await screen.findByRole('button', { name: '6問を反映して戦略書を再生成' }));
 
     await waitFor(() => expect(generateDepartment).toHaveBeenCalledTimes(1));
@@ -330,11 +330,11 @@ describe('再生成の後は、部門間の分析を自動で始めない（課�
         onDeleteDepartment={jest.fn(async () => true)}
       />,
     );
-    fireEvent.click(await screen.findByRole('button', { name: '6つの問いへ進む' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'STEP2へ進む' }));
     fireEvent.click(await screen.findByRole('button', { name: '6問を反映して戦略書を再生成' }));
 
-    expect(await screen.findByText(/6問反映後の再生成版/)).toBeTruthy();
-    expect(await screen.findByText(/「部門間の調整」タブで分析できます/)).toBeTruthy();
+    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP3/ }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByText(/「部門間の調整」タブで分析できます/)).toBeNull();
     expect(screen.queryByText(/部門間の戦略や役割の整合性を確認しています/)).toBeNull();
     const analyzeCalls = mockAuthFetchJson.mock.calls.filter(([url]) => String(url).includes('/adjustment/analyze'));
     expect(analyzeCalls).toHaveLength(0);

@@ -173,14 +173,10 @@ function ProjectCard({ project }: { project: DocProject }) {
  * 内容のある項目だけを表示する（無い項目を補完しない）。編集中の項目は編集欄に置き換える。
  */
 export function StrategyBookDocument(props: StrategyDocumentProps) {
-  const { departmentName, versionLabel, texts, projects, edit } = props;
+  const { versionLabel, texts, projects, edit } = props;
   return (
-    <article className="mx-auto max-w-[72ch] space-y-8 text-zinc-900">
-      <header className="space-y-1 border-b border-zinc-200 pb-4">
-        <p className="text-xs text-zinc-500">{versionLabel}</p>
-        <h3 className="text-xl font-bold">{departmentName}の戦略書</h3>
-        <p className="text-sm text-zinc-600">AIたたき台</p>
-      </header>
+    <article className="mx-auto max-w-[88ch] space-y-8 text-zinc-900">
+      {versionLabel && <p className="text-xs text-zinc-500">{versionLabel}</p>}
 
       {CHAPTERS.map((chapter) => {
         if ('projects' in chapter) {

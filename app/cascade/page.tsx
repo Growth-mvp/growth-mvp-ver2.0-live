@@ -3671,9 +3671,6 @@ useEffect(() => {
         [dept.name]: { scope: regenScope, projects: candidateProjects, proposals },
       }));
       setActiveStepByDept((prev) => ({ ...prev, [dept.name]: 'step1' }));
-      setNotice(
-        `✅ ${dept.name}：未採用のプロジェクト案${candidateProjects.length}件・部門戦略の変更案${proposals.length}件を表示しました。反映・追加は選んだ項目だけです。既存の計画は変更していません。`,
-      );
       return { projects: candidateProjects as unknown as Record<string, unknown>[], proposals };
     } catch (e: any) {
       // ★ TRACE POINT 10b: Function error

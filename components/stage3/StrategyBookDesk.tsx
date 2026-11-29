@@ -952,16 +952,7 @@ export function StrategyBookDesk({
           return acc;
         }, {}),
       }));
-      const label = kind === 'initial' ? '戦略書のたたき台' : '再生成した戦略書';
-      setNotice(
-        [
-          `${label}を保存しました（版 ${draft.version}・未確定）。正式な部門戦略は変わっていません。`,
-          departments.length >= 2 ? '部門間の調整は、戦略書の編集と採否のあとに「部門間の調整」タブで分析できます。' : '',
-          failed.length > 0 ? `作れなかった部門：${failed.join('・')}` : '',
-        ]
-          .filter(Boolean)
-          .join(' '),
-      );
+      if (failed.length > 0) setNotice(`作れなかった部門：${failed.join('・')}`);
     } finally {
       setBusy(null);
     }
@@ -1721,7 +1712,7 @@ export function StrategyBookDesk({
               : null;
 
   const reasonLine = (reason: string | null) =>
-    reason && !blockingError ? <p className="text-xs text-caution">※ {reason}</p> : null;
+    reason && !blockingError && !isBusy ?<p className="text-xs text-caution">※ {reason}</p> : null;
 
   const tabs: Array<{ id: Tab; label: string }> = [
     ...departments.map((d, i) => ({ id: `dept:${i}` as Tab, label: d.name })),
@@ -1918,7 +1909,7 @@ export function StrategyBookDesk({
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <Button onClick={confirm} disabled={!canOperate || confirmBlocker !== null} className="rounded-full h-9 px-4">
-          {busy === 'confirm' ? '確定しています…' : confirmed ? '変更内容を再確定する' : '戦略書を確定する'}
+          {confirmed ? '変更内容を再確定する' : '戦略書を確定する'}
         </Button>
         {reasonLine(confirmBlocker)}
       </div>
@@ -1997,9 +1988,7 @@ export function StrategyBookDesk({
           ? draft === latestRegen
             ? `版 ${draft.version}・確定版`
             : `版 ${draft.version}・過去の草案（確定版ではありません）`
-          : draft.kind === 'initial'
-            ? `版 ${draft.version}・AIたたき台・未確定`
-            : `版 ${draft.version}・6問反映後の再生成版・未確定`,
+          : '',
         texts: {
           mission: docText('mission'),
           missionDescription: docText('missionDescription'),
@@ -2162,16 +2151,25 @@ export function StrategyBookDesk({
               })}
             </ol>
           </nav>
-          {progress.hasInitial && (
+          {isOpen(1) && progress.hasInitial && initialDept && !progress.hasRegen && (
+            <div className="flex flex-wrap items-center justify-between gap-4 border-y border-zinc-200 py-4">
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-zinc-900">戦略書の原案が完成しました。</p>
+                <p className="text-sm text-zinc-700">内容を確認し、STEP2へ進んでください。</p>
+              </div>
+              <Button onClick={() => showPhase(2)} className="h-10 rounded-full px-5">
+                STEP2へ進む
+              </Button>
+            </div>
+          )}
+          {progress.hasRegen && (
             <p className="rounded-lg bg-accent-soft px-3 py-2 text-sm font-medium text-accent-ink">
               次の操作：
-              {!progress.hasRegen
-                ? 'たたき台を読み、必要なら6問の回答を反映して戦略書を再生成してください。'
-                : judgments.blockers > 0
-                  ? `${judgmentBlockerOf(judgments)}（STEP4で判断してください）`
-                  : progress.deptConfirmed
-                    ? '確定済みです。下の「確定版PDFを出力」と、確定した計画からのSTAGE4への移動を使えます。'
-                    : 'STEP3で内容を確認・編集してから、「部門間の調整」タブの④で全体を確定してください。'}
+              {judgments.blockers > 0
+                ? `${judgmentBlockerOf(judgments)}（STEP4で判断してください）`
+                : progress.deptConfirmed
+                  ? '確定済みです。下の「確定版PDFを出力」と、確定した計画からのSTAGE4への移動を使えます。'
+                  : 'STEP3で内容を確認・編集してから、「部門間の調整」タブの④で全体を確定してください。'}
             </p>
           )}
           {state.verification && state.verification.basisKey === planBasisKey(state) && state.verification.changeCount > 0 && (
@@ -2184,7 +2182,6 @@ export function StrategyBookDesk({
           )}
         </header>
 
-        {/* ① 初回のたたき台 */}
         {isOpen(1) && !(progress.hasInitial && initialDept) && (
         <section className="flex flex-col items-center gap-6 py-6 text-center">
           <p className="text-sm text-zinc-700">全社戦略をもとに、AIが事業・部門戦略の原案を作成します。</p>
@@ -2194,7 +2191,7 @@ export function StrategyBookDesk({
               disabled={!!genBlocker}
               className="h-12 min-w-[16rem] rounded-full px-8 text-base"
             >
-              {busy === 'initial' ? '作成しています…' : 'AIで戦略書を作成'}
+              AIで戦略書を作成
             </Button>
             {reasonLine(genBlocker)}
           </div>
@@ -2202,28 +2199,13 @@ export function StrategyBookDesk({
         )}
 
         {isOpen(1) && progress.hasInitial && initialDept && (
-        <section className={sectionClass}>
-          <h4 className={summaryClass}>AIが作成した戦略書</h4>
-          <div className="space-y-3 border-t px-4 py-4">
-            {progress.hasRegen ? (
-              <p className="rounded-lg bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-800">
-                これは最初の版です。現在の戦略書はSTEP3で確認・編集できます。
-              </p>
-            ) : (
-              <p className="text-xs text-gray-600">読んでから、STEP2の6つの問いに進んでください。</p>
-            )}
-            {initialDoc && (
-              <div className="rounded-xl border border-zinc-200 bg-white px-5 py-6 md:px-8">
-                <StrategyBookDocument {...initialDoc} />
-              </div>
-            )}
-            <Button
-              onClick={() => showPhase(2)}
-              className="rounded-full h-9 px-4"
-            >
-              6つの問いへ進む
-            </Button>
-          </div>
+        <section className="space-y-4">
+          {progress.hasRegen && (
+            <p className="rounded-lg bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-800">
+              これは最初の版です。現在の戦略書はSTEP3で確認・編集できます。
+            </p>
+          )}
+          {initialDoc && <StrategyBookDocument {...initialDoc} />}
         </section>
         )}
 
@@ -2265,7 +2247,7 @@ export function StrategyBookDesk({
                   disabled={!!genBlocker || !progress.hasInitial}
                   className="rounded-full h-9 px-4"
                 >
-                  {busy === 'regenerated' ? '再生成しています…' : '6問を反映して戦略書を再生成'}
+                  6問を反映して戦略書を再生成
                 </Button>
                 {reasonLine(genBlocker ?? (!progress.hasInitial ? '先に①の初回のたたき台を作成してください' : null))}
               </div>
@@ -2846,7 +2828,7 @@ export function StrategyBookDesk({
                   disabled={!!genBlocker || !latest || departments.length < 2}
                   className="rounded-full h-9 px-4"
                 >
-                  {busy === 'analyze' ? '分析しています…' : '最新の計画案をもう一度分析する'}
+                  最新の計画案をもう一度分析する
                 </Button>
                 {reasonLine(genBlocker)}
               </div>
@@ -2864,7 +2846,7 @@ export function StrategyBookDesk({
                 disabled={!!genBlocker || !latest || departments.length < 2}
                 className="rounded-full h-9 px-4"
               >
-                {busy === 'analyze' ? '分析しています…' : '計画案を分析する'}
+                計画案を分析する
               </Button>
               {reasonLine(genBlocker)}
             </div>
@@ -2895,7 +2877,7 @@ export function StrategyBookDesk({
                         disabled={!!genBlocker || busy === 'proposal'}
                         className="rounded-full h-8 px-3 text-xs"
                       >
-                        {busy === 'proposal' ? 'AI調整案を作っています…' : 'AI調整案を作る'}
+                        AI調整案を作る
                       </Button>
                       {reasonLine(genBlocker)}
                     </>
@@ -3079,7 +3061,7 @@ export function StrategyBookDesk({
                 </div>
                 <div className="flex flex-col items-end gap-1">
                   <Button onClick={applyAdjustments} disabled={!canOperate || !!genBlocker} className="rounded-full h-10 px-5">
-                    {busy === 'regenerate' || busy === 'verify' ? '最終確認へ進んでいます…' : '最終確認へ進む'}
+                    最終確認へ進む
                   </Button>
                   {reasonLine(genBlocker)}
                 </div>
@@ -3237,12 +3219,12 @@ export function StrategyBookDesk({
                     disabled={!!genBlocker || !latest || departments.length < 2}
                     className="rounded-full h-9 px-4"
                   >
-                    {busy === 'analyze' ? '分析しています…' : '最新の計画案をもう一度分析する'}
+                    最新の計画案をもう一度分析する
                   </Button>
                 )}
                 {analysis && analysis.candidates.length > 0 && canEdit && state.adjustmentProposals.length > 0 && (
                   <Button variant="outline" onClick={() => generateProposalsFor(state)} disabled={!!genBlocker || busy === 'proposal'} className="rounded-full h-9 px-4">
-                    {busy === 'proposal' ? 'AI調整案を作っています…' : 'AI調整案をもう一度作る'}
+                    AI調整案をもう一度作る
                   </Button>
                 )}
               </div>
