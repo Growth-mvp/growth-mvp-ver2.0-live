@@ -268,7 +268,7 @@ describe('POST /api/stage3/adjustment/analyze', () => {
     expect(body.rejectedReferences).toBe(1);
   });
 
-  it('保存された草案の版が違えば、分析せずに拒否する', async () => {
+  it('分析の対象は確定前の計画で、草案にだけ残っている計画は入れない', async () => {
     tables.stage3_strategy_books.push({
       strategy_id: S1,
       company_id: C1,
@@ -282,7 +282,7 @@ describe('POST /api/stage3/adjustment/analyze', () => {
             kind: 'regenerated',
             version: 2,
             createdAt: '2026-11-12T00:00:00.000Z',
-            departments: [{ id: 'd-sales', name: '営業部', projects: [{ id: 'p-1', title: '既存顧客の再受注施策' }] }],
+            departments: [{ id: 'd-sales', name: '営業部', projects: [{ id: 'p-draft-only', title: '草案だけの施策' }] }],
           },
         ],
         analysis: null,
@@ -291,9 +291,12 @@ describe('POST /api/stage3/adjustment/analyze', () => {
         confirmed: null,
       },
     });
-    const res = await analyze(req('analyze', { companyId: C1, strategyId: S1, draft: { draftId: 'draft-r1', version: 1 } }));
-    expect(res.status).toBe(409);
-    expect(mockCreate).not.toHaveBeenCalled();
+    mockCreate.mockResolvedValueOnce(llmReply(llmAnalysis));
+    const res = await analyze(req('analyze', { companyId: C1, strategyId: S1 }));
+    expect(res.status).toBe(200);
+    const sent = mockCreate.mock.calls[0][0].messages[1].content as string;
+    expect(sent).toContain('既存顧客の再受注施策');
+    expect(sent).not.toContain('草案だけの施策');
   });
 
   it('AIの出力が読めない場合は内部情報を返さず502', async () => {

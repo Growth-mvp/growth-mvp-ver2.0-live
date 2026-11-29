@@ -12,6 +12,7 @@ import {
   type ConfirmProjectRemoval,
 } from '@/lib/cascade/stage3Confirm';
 import { findExecutingProjectIds } from '@/lib/server/stage3ProjectReferences';
+import { settleLegacySelections } from '@/lib/cascade/stage3Settle';
 
 type AnyRecord = Record<string, unknown>;
 export type ConfirmPlanOk = Extract<ConfirmPlan, { ok: true }>;
@@ -146,4 +147,16 @@ export async function buildConfirmPlan(
   });
   if (!plan.ok) return { kind: 'failed', failure: plan };
   return { kind: 'ok', plan };
+}
+
+/** 部門間の分析・調整案の基準にする、確定前の計画の部門データ（作業版を正式データに当てたもの。書き込みはしない） */
+export async function plannedDepartmentsOf(
+  admin: SupabaseClient,
+  args: { companyId: string; strategyId: string; state: WorkspaceState; departments: unknown[]; actorUserId: string },
+): Promise<{ ok: true; departments: unknown[] } | { ok: false; status: number; error: string }> {
+  const settled = settleLegacySelections(args.state, args.departments).state;
+  const built = await buildConfirmPlan(admin, { ...args, state: settled });
+  if (built.kind === 'error') return { ok: false, status: built.status, error: built.error };
+  if (built.kind === 'failed') return { ok: false, status: 409, error: built.failure.error };
+  return { ok: true, departments: built.plan.departments };
 }

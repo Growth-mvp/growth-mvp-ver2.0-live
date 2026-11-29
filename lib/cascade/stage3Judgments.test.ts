@@ -1,4 +1,16 @@
-import { analysisBlockerOf, judgmentBlockerOf, judgmentSummaryOf } from './stage3Judgments';
+import {
+  analysisBlockerOf,
+  carryJudgmentsToCandidates,
+  decideVerificationCandidate,
+  freshVerificationCandidates,
+  judgmentBlockerOf,
+  judgmentSummaryOf,
+  markAnalysisOutdatedIfPlanChanged,
+  MAX_VERIFICATION_ROUNDS,
+  verificationBlockerOf,
+  verificationMayRun,
+  verificationIssueKey,
+} from './stage3Judgments';
 import { emptyWorkspaceState, type WorkspaceState } from './stage3StrategyBook';
 
 const project = (candidateId: string, decision: 'pending' | 'applied' | 'discarded' | 'deferred') => ({
@@ -79,5 +91,156 @@ describe('analysisBlockerOf（確定の前に、分析が今の計画に対し�
 
   it('旧形式の分析（鮮度の印がない）は、既存データでも再分析するまで確定できない', () => {
     expect(analysisBlockerOf(2, {})).toMatch(/分析し直し/);
+  });
+});
+
+const verifyCandidate = (id: string, deptKeys: [string, string], projectIds: [string, string], summary = '同じ顧客に二つの部門が別の施策を当てている') =>
+  ({
+    id,
+    kind: 'duplicate',
+    title: `重複の候補${id}`,
+    summary,
+    dialogueTopics: [],
+    departments: deptKeys.map((k) => ({ departmentKey: k, name: k })),
+    planRefs: deptKeys.map((k, i) => ({ departmentKey: k, projectId: projectIds[i], departmentName: k, projectTitle: `計画${i}` })),
+  }) as unknown as NonNullable<WorkspaceState['analysis']>['candidates'][number];
+
+describe('再検証の候補の確定条件（課題 検証の採否）', () => {
+  const first = verifyCandidate('adj-1', ['id:d-a', 'id:d-b'], ['id:p-1', 'id:p-2']);
+  const second = verifyCandidate('adj-2', ['id:d-a', 'id:d-c'], ['id:p-3', 'id:p-4']);
+  const verification = { basisKey: 'k1', candidates: [first, second] };
+
+  it('判断が残っている候補があれば確定を止め、全部を不採用にすれば確定できる', () => {
+    expect(verificationBlockerOf({ departmentCount: 2, verification, basisKey: 'k1', decisions: {} })?.code).toBe('verification_undecided');
+    const rejectedAll = { [verificationIssueKey(first)]: 'rejected' as const, [verificationIssueKey(second)]: 'rejected' as const };
+    expect(verificationBlockerOf({ departmentCount: 2, verification, basisKey: 'k1', decisions: rejectedAll })).toBeNull();
+  });
+
+  it('再検証が無い・計画が変わった・古い結果は、確定前の再検証を求める', () => {
+    expect(verificationBlockerOf({ departmentCount: 2, verification: null, basisKey: 'k1', decisions: {} })?.code).toBe('verification_required');
+    expect(verificationBlockerOf({ departmentCount: 2, verification, basisKey: 'k2', decisions: {} })?.code).toBe('verification_outdated');
+  });
+
+  it('1部門の会社は、再検証を求めない', () => {
+    expect(verificationBlockerOf({ departmentCount: 1, verification: null, basisKey: 'k1', decisions: {} })).toBeNull();
+  });
+
+  it('論点は、AIの言い回しや候補番号が変わっても同じ鍵になる', () => {
+    const renamed = { ...first, id: 'adj-7', title: '言い換えた題名', summary: '別の書き方の要約' };
+    expect(verificationIssueKey(renamed)).toBe(verificationIssueKey(first));
+  });
+
+  it('不採用は判断だけを残し、採用は部門間調整の候補に加える（候補番号は重ならない）', () => {
+    const base = emptyWorkspaceState();
+    const analysis = {
+      draftId: 'draft-1',
+      draftVersion: 1,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      candidates: [verifyCandidate('adj-1', ['id:d-x', 'id:d-y'], ['id:p-9', 'id:p-8'])],
+      rejectedCandidates: 0,
+      rejectedReferences: 0,
+    };
+    const withAnalysis = { ...base, analysis } as WorkspaceState;
+
+    const rejected = decideVerificationCandidate(withAnalysis, first, 'rejected');
+    expect(rejected?.analysis?.candidates).toHaveLength(1);
+    expect(rejected?.verificationDecisions?.[verificationIssueKey(first)]).toBe('rejected');
+
+    const adopted = decideVerificationCandidate(withAnalysis, first, 'adopted');
+    expect(adopted?.analysis?.candidates.map((c) => c.id)).toEqual(['adj-1', 'adj-2']);
+    expect(adopted?.candidateDecisions['adj-2']).toBe('adopted');
+    const again = decideVerificationCandidate(adopted as WorkspaceState, first, 'adopted');
+    expect(again?.analysis?.candidates).toHaveLength(2);
+  });
+
+  it('候補が上限に達していれば、採用はできない', () => {
+    const full = Array.from({ length: 8 }, (_, i) => ({ ...first, id: `adj-${i + 1}`, planRefs: [{ ...first.planRefs[0], projectId: `id:z-${i}` }] }));
+    const state = { ...emptyWorkspaceState(), analysis: { draftId: null, draftVersion: null, createdAt: '2026-01-01T00:00:00.000Z', candidates: full, rejectedCandidates: 0, rejectedReferences: 0 } } as WorkspaceState;
+    expect(decideVerificationCandidate(state, second, 'adopted')).toBeNull();
+  });
+});
+
+describe('再検証の繰り返し防止', () => {
+  const a = { kind: 'duplicate', planRefs: [{ departmentKey: 'id:d-a', projectId: 'id:p-1' }, { departmentKey: 'id:d-b', projectId: 'id:p-2' }], summary: 's' };
+  const sameIssueLaterWording = { ...a, summary: '言い換え', planRefs: [{ departmentKey: 'id:d-b', projectId: 'id:p-2' }, { departmentKey: 'id:d-a', projectId: 'id:p-1' }] };
+  const other = { kind: 'inconsistency', planRefs: [{ departmentKey: 'id:d-c', projectId: 'id:p-3' }], summary: 'x' };
+
+  it('判断済みの論点は判断を尊重して再び出さず、新しい論点だけを残す', () => {
+    const decisions = { [verificationIssueKey(a)]: 'rejected' as const };
+    const result = freshVerificationCandidates([a, other], decisions);
+    expect(result.fresh.map((c) => c.kind)).toEqual(['inconsistency']);
+    expect(result.alreadyJudged).toBe(1);
+  });
+
+  it('同じ回答の中で同じ論点が二度出ても、1件にまとめる', () => {
+    const result = freshVerificationCandidates([a, sameIssueLaterWording], undefined);
+    expect(result.fresh).toHaveLength(1);
+  });
+
+  it('再検証の回数が上限に達したら、AIに候補を作らせない', () => {
+    expect(verificationMayRun(0)).toBe(true);
+    expect(verificationMayRun(MAX_VERIFICATION_ROUNDS - 1)).toBe(true);
+    expect(verificationMayRun(MAX_VERIFICATION_ROUNDS)).toBe(false);
+  });
+});
+
+describe('再分析の判断の引き継ぎ（論点で結ぶ）', () => {
+  const cand = (id: string, projectId: string, kind = 'duplicate') => ({
+    id,
+    kind,
+    summary: '重なり',
+    planRefs: [{ departmentKey: 'id:d-sales', projectId }, { departmentKey: 'id:d-mkt', projectId: 'id:p-2' }],
+  });
+
+  it('同じ論点の候補は、IDが変わっても判断・調整案・話し合いを引き継ぐ', () => {
+    const prior: WorkspaceState = {
+      ...emptyWorkspaceState(),
+      analysis: { draftId: null, draftVersion: null, createdAt: 'x', candidates: [cand('adj-1', 'id:p-1')] as never, rejectedCandidates: 0, rejectedReferences: 0 },
+      candidateDecisions: { 'adj-1': 'adopted' },
+      adjustmentProposals: [{ candidateId: 'adj-1', proposal: '案', changes: [] }],
+      dialogue: [{ candidateId: 'adj-1', topic: '担当', result: '営業が担当' }],
+    };
+    const carried = carryJudgmentsToCandidates(prior, [cand('adj-3', 'id:p-9'), cand('adj-2', 'id:p-1')]);
+    expect(carried.candidateDecisions).toEqual({ 'adj-2': 'adopted' });
+    expect(carried.adjustmentProposals).toEqual([{ candidateId: 'adj-2', proposal: '案', changes: [] }]);
+    expect(carried.dialogue).toEqual([{ candidateId: 'adj-2', topic: '担当', result: '営業が担当' }]);
+  });
+
+  it('対象の計画が変わった論点は引き継がず、判断を求め直す', () => {
+    const prior: WorkspaceState = {
+      ...emptyWorkspaceState(),
+      analysis: { draftId: null, draftVersion: null, createdAt: 'x', candidates: [cand('adj-1', 'id:p-1')] as never, rejectedCandidates: 0, rejectedReferences: 0 },
+      candidateDecisions: { 'adj-1': 'rejected' },
+    };
+    const carried = carryJudgmentsToCandidates(prior, [cand('adj-1', 'id:p-7')]);
+    expect(carried.candidateDecisions).toEqual({});
+  });
+});
+
+describe('分析の旧版判定（確定前の計画の内容が実際に変わったときだけ）', () => {
+  const analysis = { draftId: null, draftVersion: null, createdAt: 'x', candidates: [], rejectedCandidates: 0, rejectedReferences: 0, outdated: false };
+  const base: WorkspaceState = { ...emptyWorkspaceState(), analysis };
+  const applied = {
+    departmentKey: 'id:d-sales',
+    departmentName: '営業部',
+    item: 'mission' as const,
+    proposed: { mission: '新しい使命' },
+    base: { mission: '古い使命' },
+    decision: 'applied' as const,
+  };
+
+  it('採否・話し合い・未採用の候補の追加では旧版にしない', () => {
+    const decided: WorkspaceState = { ...base, candidateDecisions: { 'adj-1': 'rejected' }, dialogue: [{ candidateId: 'adj-1', topic: 't', result: 'r' }] };
+    expect(markAnalysisOutdatedIfPlanChanged(base, decided).analysis?.outdated).toBe(false);
+  });
+
+  it('確定前の計画の内容が変われば旧版にする', () => {
+    const edited: WorkspaceState = { ...base, selections: [applied] };
+    expect(markAnalysisOutdatedIfPlanChanged(base, edited).analysis?.outdated).toBe(true);
+  });
+
+  it('分析がなければ何もしない', () => {
+    const none: WorkspaceState = { ...emptyWorkspaceState(), selections: [applied] };
+    expect(markAnalysisOutdatedIfPlanChanged(emptyWorkspaceState(), none).analysis).toBeNull();
   });
 });

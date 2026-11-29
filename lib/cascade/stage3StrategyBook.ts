@@ -207,15 +207,28 @@ export const WorkspaceStateSchema = z.object({
       changeCount: z.number().int().min(0).max(100_000),
       rejectedCount: z.number().int().min(0).max(1000),
       candidates: z.array(AdjustmentCandidateSchema).max(MAX_CANDIDATES),
+      /** この検証の回数（AIで候補を作った回数）。上限に達すると、以降は追加の候補を作らない */
+      round: z.number().int().min(0).max(100).optional(),
+      capped: z.boolean().optional(),
     })
     .nullable()
     .default(null),
   confirmed: z.object({ confirmedAt: z.string().max(40), appliedCount: z.number().int().min(0) }).nullable(),
   confirmedJudgments: z.array(ConfirmedJudgmentSchema).max(MAX_CONFIRMED_JUDGMENTS).optional(),
+  /** 再検証の候補への採否。同じ論点（課題キー）は、再検証のたびに判断を尊重する */
+  verificationDecisions: z.record(z.string().min(1).max(300), z.enum(['adopted', 'rejected'])).optional(),
 });
 
 export type WorkspaceState = z.infer<typeof WorkspaceStateSchema>;
 export type Verification = NonNullable<WorkspaceState['verification']>;
+
+function candidateProjectOf(state: WorkspaceState, candidateId: string): unknown {
+  for (let i = state.drafts.length - 1; i >= 0; i -= 1) {
+    const hit = state.drafts[i].newProjects.find((np) => np.candidateId === candidateId);
+    if (hit) return hit.project;
+  }
+  return null;
+}
 
 /**
  * 確定前の計画の内容を表すキー。検証結果がこのキーと一致する間だけ、検証結果は有効とみなす。
@@ -226,7 +239,9 @@ export function planBasisKey(state: WorkspaceState): string {
     selections: state.selections
       .filter((s) => s.decision === 'applied')
       .map((s) => [s.departmentKey, s.item, s.proposed]),
-    projectSelections: state.projectSelections.filter((p) => p.decision === 'applied').map((p) => p.candidateId),
+    projectSelections: state.projectSelections
+      .filter((p) => p.decision === 'applied')
+      .map((p) => [p.candidateId, candidateProjectOf(state, p.candidateId)]),
     projectEdits: state.projectEdits.map((e) => [e.departmentKey, e.projectId, e.fields]),
     projectRemovals: state.projectRemovals.map((r) => [r.departmentKey, r.projectId]),
     projectProposals: state.projectProposals
@@ -466,16 +481,4 @@ export function verifyWorkspaceState(
   }
 
   return { ok: true, state };
-}
-
-/** 分析・再生成に使う部門データ。草案を指定された場合は、その草案の版だけを使う。 */
-export function sourceDepartments(
-  state: WorkspaceState,
-  draftRef: { draftId: string; version: number } | null,
-  officialDepartments: unknown,
-): { ok: true; departments: unknown[] } | { ok: false; error: 'draft_version_mismatch' } {
-  if (!draftRef) return { ok: true, departments: Array.isArray(officialDepartments) ? officialDepartments : [] };
-  const draft = state.drafts.find((d) => d.draftId === draftRef.draftId);
-  if (!draft || draft.version !== draftRef.version) return { ok: false, error: 'draft_version_mismatch' };
-  return { ok: true, departments: draft.departments };
 }

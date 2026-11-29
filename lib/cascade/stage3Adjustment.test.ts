@@ -522,3 +522,31 @@ describe('internalIdNamesOf（表示用の名称の対応表）', () => {
     expect(map.get('np-1a2b3c4d')).toBe('新規の配送施策');
   });
 });
+
+describe('内部IDの名称変換（部門の番号・部門と計画の組み合わせ・保存済みの計画参照）', () => {
+  const departments = [
+    { id: 'd-sales', name: '営業部', projects: [{ id: 'proj-abc123', title: '既存顧客の再受注施策' }] },
+    { name: '製造部', projects: [{ id: 'proj-def456', title: '工程の見直し' }] },
+  ];
+
+  it('部門の番号（dept_N）と、部門と計画の組み合わせ（dept_N/proj-…）を名称に変換する', () => {
+    const names = internalIdNamesOf(departments, [], []);
+    expect(displayTextOf('dept_1 が工程を見直す', names)).toBe('製造部 が工程を見直す');
+    expect(displayTextOf('dept_1/proj-def456 を優先する', names)).toBe('工程の見直し を優先する');
+    expect(displayTextOf('dept_0/proj-abc123 の計画', names)).toBe('既存顧客の再受注施策 の計画');
+  });
+
+  it('分からない組み合わせは推測せず取り除く', () => {
+    const names = internalIdNamesOf(departments, [], []);
+    const cleaned = displayTextOf('dept_9/proj-zzz999 の見直し', names);
+    expect(cleaned).not.toMatch(/dept_|proj-/);
+    expect(cleaned).toContain('の見直し');
+  });
+
+  it('保存済みの候補が指す計画の名称で、組み合わせも変換できる', () => {
+    const names = internalIdNamesOf([], [], [
+      { departmentKey: 'name:販売部', departmentName: '販売部', projectId: 'title:新規の配送施策', projectTitle: '新規の配送施策' },
+    ]);
+    expect(displayTextOf('name:販売部/title:新規の配送施策 を進める', names)).toBe('新規の配送施策 を進める');
+  });
+});

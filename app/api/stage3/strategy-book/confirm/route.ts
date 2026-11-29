@@ -13,9 +13,9 @@ import { logAuditEvent } from '@/lib/server/auditLog';
 import { failResponse } from '@/lib/server/stage3DepartmentWrite';
 import { loadStrategyAccess } from '@/lib/server/stage3Adjustment';
 import { confirmAtomically, loadWorkspace } from '@/lib/server/stage3StrategyBook';
-import { latestDraft, verifyWorkspaceState, type WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
+import { latestDraft, planBasisKey, verifyWorkspaceState, type WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 import { judgmentItemsOf, mergeConfirmedJudgments } from '@/lib/cascade/stage3ConfirmedJudgments';
-import { analysisBlockerOf } from '@/lib/cascade/stage3Judgments';
+import { analysisBlockerOf, verificationBlockerOf } from '@/lib/cascade/stage3Judgments';
 import { buildConfirmPlan } from '@/lib/server/stage3ConfirmPlan';
 import { settleLegacySelections } from '@/lib/cascade/stage3Settle';
 
@@ -51,6 +51,13 @@ export async function POST(req: Request) {
     if (analysisBlockerOf(who.departments.length, verified.state.analysis) !== null) {
       return failResponse(409, verified.state.analysis === null ? 'analysis_required' : 'analysis_outdated');
     }
+    const verificationBlock = verificationBlockerOf({
+      departmentCount: who.departments.length,
+      verification: verified.state.verification,
+      basisKey: planBasisKey(verified.state),
+      decisions: verified.state.verificationDecisions,
+    });
+    if (verificationBlock) return failResponse(409, verificationBlock.code);
     const current = settleLegacySelections(verified.state, who.departments).state;
 
     const built = await buildConfirmPlan(admin, {

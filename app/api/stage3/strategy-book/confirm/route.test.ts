@@ -18,8 +18,9 @@ jest.mock('@/lib/server/auditLog', () => ({ logAuditEvent: jest.fn(async () => t
 
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { POST } from './route';
-import { emptyWorkspaceState, type WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
+import { emptyWorkspaceState, planBasisKey, type WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 import { buildDeptProposals } from '@/lib/cascade/stage3Candidates';
+import { verificationIssueKey } from '@/lib/cascade/stage3Judgments';
 
 const C1 = '11111111-1111-4111-8111-111111111111';
 const S1 = '22222222-2222-4222-8222-222222222222';
@@ -94,11 +95,22 @@ function fakeAdmin() {
 }
 
 function workspaceWith(state: Partial<WorkspaceState>, version = 2) {
+  const merged: WorkspaceState = { ...emptyWorkspaceState(), ...state };
+  // 下書きは、確定の前に今の計画での再検証を済ませている（変更がない検証結果）を既定にする
+  if (!('verification' in state) && merged.status === 'draft') {
+    merged.verification = {
+      basisKey: planBasisKey(merged),
+      createdAt: '2026-01-03T00:00:00.000Z',
+      changeCount: 0,
+      rejectedCount: 0,
+      candidates: [],
+    };
+  }
   return {
     strategy_id: S1,
     company_id: C1,
     version,
-    state: { ...emptyWorkspaceState(), ...state },
+    state: merged,
     updated_by: 'user-1',
   };
 }
@@ -444,12 +456,71 @@ describe('確定時の採否の記録（confirmedJudgments）', () => {
     const first = tables.stage3_strategy_books[0].state as WorkspaceState;
     const countAfterFirst = (tables.strategy_data[0].departments as Array<{ projects: unknown[] }>)[0].projects.length;
 
-    tables.stage3_strategy_books[0] = workspaceWith({ ...first, status: 'draft', confirmed: null }, 3);
+    const reopened: Partial<WorkspaceState> = { ...first, status: 'draft', confirmed: null };
+    delete reopened.verification;
+    tables.stage3_strategy_books[0] = workspaceWith(reopened, 3);
     const res = await POST(post({ ...body, expectedRevision: 6, expectedVersion: 3 }));
     expect(res.status).toBe(200);
     const sales = (tables.strategy_data[0].departments as Array<{ projects: unknown[] }>)[0];
     expect(sales.projects).toHaveLength(countAfterFirst);
     const saved = tables.stage3_strategy_books[0].state as WorkspaceState;
     expect(saved.confirmedJudgments).toEqual(first.confirmedJudgments);
+  });
+});
+
+describe('再検証の候補の採否（サーバーでも確定条件を確かめる）', () => {
+  const verifyFinding = {
+    id: 'adj-1',
+    kind: 'duplicate',
+    title: '同じ顧客に二つの施策',
+    summary: '営業部とマーケ部が同じ顧客層に別々の施策を当てている',
+    dialogueTopics: ['どちらの施策を優先するか'],
+    departments: [
+      { departmentKey: 'id:d-sales', name: '営業部' },
+      { departmentKey: 'id:d-mkt', name: 'マーケ部' },
+    ],
+    planRefs: [
+      { departmentKey: 'id:d-sales', projectId: 'id:p-1', departmentName: '営業部', projectTitle: '既存顧客の再受注施策' },
+      { departmentKey: 'id:d-mkt', projectId: 'id:p-2', departmentName: 'マーケ部', projectTitle: '新規顧客の開拓施策' },
+    ],
+  };
+
+  const withFinding = (decisions?: Record<string, 'adopted' | 'rejected'>): Partial<WorkspaceState> => {
+    const base: Partial<WorkspaceState> = { ...decidedAll };
+    const basisKey = planBasisKey({ ...emptyWorkspaceState(), ...base });
+    return {
+      ...base,
+      verification: {
+        basisKey,
+        createdAt: '2026-01-03T00:00:00.000Z',
+        changeCount: 1,
+        rejectedCount: 0,
+        candidates: [verifyFinding as unknown as NonNullable<WorkspaceState['verification']>['candidates'][number]],
+      },
+      verificationDecisions: decisions,
+    };
+  };
+
+  beforeEach(() => {
+    rpcCalls.length = 0;
+    tables = {
+      company_members: [{ user_id: 'user-1', company_id: C1, role }],
+      strategy_data: [{ id: S1, company_id: C1, revision: 5, departments: originalDepartments(), stage2_final_document_edits: { confirmed: { conclusion: '既存顧客の深耕を優先する' } } }],
+      stage3_strategy_books: [workspaceWith(withFinding())],
+    };
+    (getSupabaseAdmin as jest.Mock).mockReturnValue(fakeAdmin());
+  });
+
+  it('判断が残っている再検証の候補があれば、関数を呼ばず、確定を拒否する', async () => {
+    const res = await POST(post(body));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: 'verification_undecided' });
+    expect(rpcCalls).toEqual([]);
+  });
+
+  it('全部の候補を不採用にすれば、確定できる', async () => {
+    tables.stage3_strategy_books[0] = workspaceWith(withFinding({ [verificationIssueKey(verifyFinding)]: 'rejected' }));
+    const res = await POST(post(body));
+    expect(res.status).toBe(200);
   });
 });

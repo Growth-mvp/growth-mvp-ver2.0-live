@@ -6,7 +6,6 @@ import {
   verificationFor,
   workspaceSignature,
   WorkspaceStateSchema,
-  sourceDepartments,
   verifyWorkspaceState,
   type WorkspaceState,
 } from './stage3StrategyBook';
@@ -142,22 +141,6 @@ describe('verifyWorkspaceState', () => {
   });
 });
 
-describe('sourceDepartments', () => {
-  it('草案の指定が無ければ正式データを使う（草案は混ざらない）', () => {
-    const result = sourceDepartments(withAnalysis(), null, official);
-    expect(result).toEqual({ ok: true, departments: official });
-  });
-
-  it('草案の版が一致した時だけ、その草案を分析の対象にする', () => {
-    const ok = sourceDepartments(withAnalysis(), { draftId: 'draft-r1', version: 2 }, official);
-    expect(ok).toEqual({ ok: true, departments: draftDepartments });
-    expect(sourceDepartments(withAnalysis(), { draftId: 'draft-r1', version: 1 }, official)).toEqual({
-      ok: false,
-      error: 'draft_version_mismatch',
-    });
-  });
-});
-
 describe('verifyWorkspaceState（既存プロジェクトの編集・計画から外す）', () => {
   const official = [{ id: 'd-sales', name: '営業部', projects: [{ id: 'p-1', title: '既存顧客の再受注施策' }] }];
   const text = { title: '既存顧客の再受注施策', reason: null, hypothesis: null, description: null };
@@ -249,6 +232,25 @@ describe('planBasisKey（検証結果が古くなったかの判定）', () => {
     expect(planBasisKey(changed)).not.toBe(planBasisKey(base));
     expect(planBasisKey(pending)).not.toBe(planBasisKey(base));
     expect(planBasisKey({ ...emptyWorkspaceState() })).toBe(planBasisKey({ ...base, selections: [{ ...sel, decision: 'rejected' as never }] }));
+  });
+
+  it('採用した新規プロジェクトの内容を直すと、検証結果は古くなる', () => {
+    const project = { title: '新規の配送施策', reason: '理由' };
+    const drafted = (title: string) => ({
+      ...emptyWorkspaceState(),
+      drafts: [
+        {
+          draftId: 'draft-r1',
+          kind: 'regenerated' as const,
+          version: 1,
+          createdAt: '2026-11-12T00:00:00.000Z',
+          departments: [],
+          newProjects: [{ departmentKey: 'id:d-sales', candidateId: 'np-1a2b3c4d', project: { ...project, title } }],
+        },
+      ],
+      projectSelections: [{ departmentKey: 'id:d-sales', departmentName: '営業部', title: '新規の配送施策', candidateId: 'np-1a2b3c4d', decision: 'applied' as const }],
+    });
+    expect(planBasisKey(drafted('新規の配送施策（改）'))).not.toBe(planBasisKey(drafted('新規の配送施策')));
   });
 
   it('検証結果を持たない古い保存データも読める（既定値は未検証）', () => {

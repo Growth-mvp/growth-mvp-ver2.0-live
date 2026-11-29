@@ -14,14 +14,14 @@ import { logAuditEvent } from '@/lib/server/auditLog';
 import { failResponse } from '@/lib/server/stage3DepartmentWrite';
 import { loadStrategyAccess, requireConfirmedStrategy } from '@/lib/server/stage3Adjustment';
 import { loadWorkspace } from '@/lib/server/stage3StrategyBook';
-import { sourceDepartments, verifyWorkspaceState } from '@/lib/cascade/stage3StrategyBook';
+import { plannedDepartmentsOf } from '@/lib/server/stage3ConfirmPlan';
+import { verifyWorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 import { buildProposalMessages, resolveProposals, verifyCandidates } from '@/lib/cascade/stage3Adjustment';
 import { adjustmentPlanUnits } from '@/lib/cascade/projectLifecycle';
 
 const BodySchema = z.object({
   companyId: z.string().uuid(),
   strategyId: z.string().uuid(),
-  draft: z.object({ draftId: z.string().min(1).max(60), version: z.number().int().min(1) }).nullable().optional(),
   candidates: z.array(z.unknown()).min(1).max(8),
 });
 
@@ -42,9 +42,15 @@ export async function POST(req: Request) {
     const check = verifyWorkspaceState(loaded.workspace.state, access.access.departments);
     if (!check.ok) return failResponse(409, 'workspace_mismatch');
 
-    const source = sourceDepartments(check.state, body.draft ?? null, access.access.departments);
-    if (!source.ok) return failResponse(409, source.error);
-    const units = adjustmentPlanUnits(source.departments);
+    const planned = await plannedDepartmentsOf(admin, {
+      companyId: body.companyId,
+      strategyId: body.strategyId,
+      state: check.state,
+      departments: access.access.departments,
+      actorUserId: access.access.userId,
+    });
+    if (!planned.ok) return failResponse(planned.status, planned.error);
+    const units = adjustmentPlanUnits(planned.departments);
     const candidates = verifyCandidates(body.candidates, units);
     if (!candidates) return failResponse(400, 'invalid_candidates');
 
@@ -71,7 +77,6 @@ export async function POST(req: Request) {
         candidateCount: candidates.length,
         proposalCount: result.proposals.length,
         rejectedChanges: result.rejectedChanges,
-        sourceDraftId: body.draft?.draftId ?? null,
       },
     });
 

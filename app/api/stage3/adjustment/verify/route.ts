@@ -30,6 +30,7 @@ import {
   resolveCandidates,
 } from '@/lib/cascade/stage3Adjustment';
 import { adjustmentPlanUnits } from '@/lib/cascade/projectLifecycle';
+import { freshVerificationCandidates, verificationMayRun } from '@/lib/cascade/stage3Judgments';
 
 const BodySchema = z.object({
   companyId: z.string().uuid(),
@@ -79,7 +80,15 @@ export async function POST(req: Request) {
       rejectedCandidates: 0,
       rejectedReferences: 0,
     };
-    if (changeCount > 0 && countDepartments(units) >= 2) {
+    const decisions = check.state.verificationDecisions ?? {};
+    const priorRound = check.state.verification?.round ?? 0;
+    let round = priorRound;
+    let capped = false;
+    let alreadyJudged = 0;
+    if (changeCount > 0 && countDepartments(units) >= 2 && !verificationMayRun(priorRound)) {
+      capped = true;
+    } else if (changeCount > 0 && countDepartments(units) >= 2) {
+      round = priorRound + 1;
       const completion = await openai.chat.completions.create({
         ...getOpenAIModelParamsForProcess('stage3AdjustmentAnalyze'),
         messages: buildAnalysisMessages({
@@ -95,7 +104,11 @@ export async function POST(req: Request) {
       } catch {
         return failResponse(502, 'upstream_unparseable');
       }
-      result = resolveCandidates(raw, units);
+      const resolved = resolveCandidates(raw, units);
+      // 既に採否を判断した論点は、判断を尊重して再び提示しない。同じ回答内の重複も1件にする
+      const { fresh, alreadyJudged: judged } = freshVerificationCandidates(resolved.candidates, decisions);
+      alreadyJudged = judged;
+      result = { ...resolved, candidates: fresh };
     }
 
     const verification: Verification = {
@@ -104,6 +117,8 @@ export async function POST(req: Request) {
       changeCount,
       rejectedCount: result.rejectedCandidates + result.rejectedReferences,
       candidates: result.candidates,
+      round,
+      capped,
     };
     // 検証結果は、計画が検証時と同じままの最新の作業版にだけ書く。版が進んでいたら最新を読み直して書き直す（最新の編集を上書きしない）
     let version = loaded.workspace.version;
@@ -140,6 +155,9 @@ export async function POST(req: Request) {
       metadata: {
         changeCount,
         candidateCount: result.candidates.length,
+        alreadyJudged,
+        capped,
+        round,
         rejectedCandidates: result.rejectedCandidates,
         rejectedReferences: result.rejectedReferences,
         planUnitCount: units.length,

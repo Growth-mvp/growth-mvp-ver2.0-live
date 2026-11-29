@@ -837,42 +837,75 @@ export function adjustmentConclusion(text: string): string {
 
 const INTERNAL_ID_LABEL = /(?:部門ID|計画ID|候補ID|projectId|departmentKey|candidateId)\s*[=＝:：]\s*/gi;
 const INTERNAL_ID_TOKEN =
-  /\b(?:id|title|name):[^\s、，,。．；;:：（）()「」『』【】［］[\]<>"']+|\b(?:np|adj)-[0-9A-Za-z]+\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+  /\b(?:id|title|name):[^\s、，,。．；;()（）「」『』【】［］[\]<>"'/]+\/(?:id|title|name):[^\s、，,。．；;()（）「」『』【】［］[\]<>"']+|\bdept_\d+(?:\/[0-9A-Za-z_:.-]+)?|\bproj-[0-9A-Za-z_-]+(?:\/[0-9A-Za-z_:.-]+)?|\b(?:id|title|name):[^\s、，,。．；;:：（）()「」『』【】［］[\]<>"']+|\b(?:np|adj)-[0-9A-Za-z]+\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
+/* 分かる名称に置き換える。「部門/計画」の組み合わせは計画の名称に、分からないIDは推測せず取り除く */
+function resolveDisplayToken(token: string, names: ReadonlyMap<string, string>): string {
+  const known = names.get(token);
+  if (known) return known;
+  const slash = token.lastIndexOf('/');
+  if (slash > 0) {
+    const project = names.get(token.slice(slash + 1));
+    if (project) return project;
+  }
+  const colon = token.indexOf(':');
+  return colon > 0 && slash < 0 && /^(?:title|name)$/i.test(token.slice(0, colon)) ? token.slice(colon + 1) : '';
+}
 
 export function displayTextOf(text: string, names: ReadonlyMap<string, string> = new Map()): string {
   return text
     .replace(INTERNAL_ID_LABEL, '')
-    .replace(INTERNAL_ID_TOKEN, (token) => {
-      const known = names.get(token);
-      if (known) return known;
-      const colon = token.indexOf(':');
-      return colon > 0 && /^(?:title|name)$/i.test(token.slice(0, colon)) ? token.slice(colon + 1) : '';
-    })
+    .replace(INTERNAL_ID_TOKEN, (token) => resolveDisplayToken(token, names))
     .replace(/[（(]\s*[）)]/g, '')
     .replace(/[、，,]\s*(?=[）)])/g, '')
     .trim();
 }
 
+export type PlanRefName = { departmentKey: string; departmentName: string; projectId: string; projectTitle: string };
+
 export function internalIdNamesOf(
   departments: unknown,
   newProjects: ReadonlyArray<{ candidateId: string; project: AnyRecord }> = [],
+  planRefs: ReadonlyArray<PlanRefName> = [],
 ): Map<string, string> {
   const names = new Map<string, string>();
-  for (const d of Array.isArray(departments) ? departments : []) {
-    if (!d || typeof d !== 'object') continue;
+  const list = Array.isArray(departments) ? departments : [];
+  list.forEach((d, index) => {
+    if (!d || typeof d !== 'object') return;
     const dept = d as AnyRecord;
     const name = textOf(dept.name);
-    if (!name) continue;
-    names.set(departmentKeyOf(dept), name);
+    if (!name) return;
+    const deptKey = departmentKeyOf(dept);
+    names.set(deptKey, name);
+    // 安定IDを持たない部門は、画面の並び順の番号（dept_N）で参照されることがある
+    names.set(`dept_${index}`, name);
     for (const p of Array.isArray(dept.projects) ? (dept.projects as unknown[]) : []) {
       if (!p || typeof p !== 'object') continue;
-      const title = textOf((p as AnyRecord).title);
-      if (title) names.set(projectIdOf(p as AnyRecord), title);
+      const project = p as AnyRecord;
+      const title = textOf(project.title);
+      if (!title) continue;
+      const projectKey = projectIdOf(project);
+      const rawId = textOf(project.id);
+      names.set(projectKey, title);
+      if (rawId) {
+        names.set(rawId, title);
+        names.set(`dept_${index}/${rawId}`, title);
+      }
+      names.set(`dept_${index}/${projectKey}`, title);
+      names.set(`${deptKey}/${projectKey}`, title);
     }
-  }
+  });
   for (const np of newProjects) {
     const title = textOf(np.project.title);
     if (title) names.set(np.candidateId, title);
+  }
+  // 候補が指す計画は、保存済みの候補の名称をそのまま使う（再生成しなくても変換できる）
+  for (const r of planRefs) {
+    if (r.departmentName) names.set(r.departmentKey, r.departmentName);
+    if (r.projectTitle) {
+      names.set(r.projectId, r.projectTitle);
+      names.set(`${r.departmentKey}/${r.projectId}`, r.projectTitle);
+    }
   }
   return names;
 }

@@ -1,6 +1,8 @@
-/* 2部門のモックで、草案→分析→対話→再生成→判断→保存→読み直し→確定までを、同じ保存先の上で通す。
- * 確かめること：草案・調整・対話・選択は正式データ（strategy_data.departments）に入らないこと、
- * 再生成・分析の前後で既存の部門ID・計画IDが変わらないこと、確定前に未判断の案を残せないこと。 */
+/* STAGE3の部門間調整から確定までを、モックのDBとAIの上で、実際のAPIルートを通して確かめる。
+ * 画面の操作（採否・採用・保存）は、画面と同じ純粋関数で作った作業版を、同じ保存APIに書いて再現する。
+ * 確かめること：①全候補を不採用で確定 ②一部採用→調整後の生成→再検証→確定 ③再検証の新候補を不採用→確定
+ * ④再検証の新候補を採用→変更の反映→確定 ⑤再分析で既存の判断が残る ⑥旧形式の保存データから確定
+ * ⑦読み直しで判断が戻る ⑧確定後に正式データ（STAGE4が読む部門データ）へ反映される。 */
 const mockCreate = jest.fn();
 let tables: Record<string, Array<Record<string, unknown>>> = {};
 
@@ -14,31 +16,29 @@ jest.mock('@/lib/openai', () => ({
 
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { POST as analyze } from '@/app/api/stage3/adjustment/analyze/route';
+import { POST as propose } from '@/app/api/stage3/adjustment/propose/route';
 import { POST as regenerate } from '@/app/api/stage3/adjustment/regenerate/route';
+import { POST as verify } from '@/app/api/stage3/adjustment/verify/route';
+import { POST as confirm } from '@/app/api/stage3/strategy-book/confirm/route';
 import { GET, PUT } from './route';
-import { emptyWorkspaceState, type WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
+import { emptyWorkspaceState, type Selection, type WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
+import {
+  carryJudgmentsToCandidates,
+  decideVerificationCandidate,
+  verificationIssueKey,
+} from '@/lib/cascade/stage3Judgments';
 
 const C1 = '11111111-1111-4111-8111-111111111111';
 const S1 = '22222222-2222-4222-8222-222222222222';
 
 const officialDepartments = [
-  {
-    id: 'd-sales',
-    name: '営業部',
-    mission: '既存顧客の深耕',
-    finalized: true,
-    projects: [{ id: 'p-1', title: '既存顧客の再受注施策', kpis: ['再受注率 40%'] }],
-  },
-  {
-    id: 'd-mkt',
-    name: 'マーケティング部',
-    mission: '見込み客の獲得',
-    finalized: true,
-    projects: [{ id: 'p-2', title: '既存顧客向けセミナー' }],
-  },
+  { id: 'd-sales', name: '営業部', mission: '既存顧客の深耕', finalized: true, projects: [{ id: 'p-1', title: '既存顧客の再受注施策' }] },
+  { id: 'd-mkt', name: 'マーケティング部', mission: '見込み客の獲得', finalized: true, projects: [{ id: 'p-2', title: '既存顧客向けセミナー' }] },
 ];
 
 type Row = Record<string, unknown>;
+type Analysis = NonNullable<WorkspaceState['analysis']>;
+type Candidate = Analysis['candidates'][number];
 
 function fakeAdmin() {
   return {
@@ -86,10 +86,23 @@ function fakeAdmin() {
       };
       return q;
     },
+    rpc: async (name: string, a: Row) => {
+      if (name !== 'stage3_confirm_strategy_book') return { data: null, error: { message: 'unknown function' } };
+      const strategy = tables.strategy_data.find((s) => s.id === a.p_strategy_id);
+      const book = tables.stage3_strategy_books.find((b) => b.strategy_id === a.p_strategy_id);
+      if (!strategy || !book) return { data: null, error: { message: 'strategy_mismatch' } };
+      if (strategy.revision !== a.p_expected_revision) return { data: null, error: { message: 'revision_changed' } };
+      if (book.version !== a.p_expected_version) return { data: null, error: { message: 'version_conflict' } };
+      strategy.departments = a.p_departments;
+      strategy.revision = Number(strategy.revision) + 1;
+      book.state = a.p_state;
+      book.version = Number(book.version) + 1;
+      return { data: [{ revision: strategy.revision, version: book.version }], error: null };
+    },
   };
 }
 
-function post(path: string, body: unknown) {
+function req(path: string, body: unknown) {
   return new Request(`http://localhost/api/${path}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer token' },
@@ -97,7 +110,7 @@ function post(path: string, body: unknown) {
   });
 }
 
-function put(body: unknown) {
+function putReq(body: unknown) {
   return new Request('http://localhost/api/stage3/strategy-book', {
     method: 'PUT',
     headers: { 'content-type': 'application/json', authorization: 'Bearer token' },
@@ -105,10 +118,84 @@ function put(body: unknown) {
   });
 }
 
+async function readState(): Promise<{ version: number; state: WorkspaceState }> {
+  const res = await GET(new Request(`http://localhost/api/stage3/strategy-book?companyId=${C1}&strategyId=${S1}`, { headers: { authorization: 'Bearer token' } }));
+  const json = await res.json();
+  return { version: json.version, state: json.state };
+}
+
+/* 作業版を保存する（画面の保存と同じAPI）。版は読み直した値を使う */
+async function save(state: WorkspaceState): Promise<number> {
+  const { version } = await readState().catch(() => ({ version: 0 }));
+  const res = await PUT(putReq({ companyId: C1, strategyId: S1, expectedVersion: version, state }));
+  expect(res.status).toBe(200);
+  return (await res.json()).version;
+}
+
 const llmReply = (payload: unknown) => ({ choices: [{ message: { content: JSON.stringify(payload) } }] });
+
+const candidateReply = (overrides: Record<string, unknown> = {}) => ({
+  kind: 'duplicate',
+  title: '既存顧客への重複施策',
+  summary: '営業の再受注施策とマーケのセミナーが同じ既存顧客を狙っている。',
+  departmentKeys: ['id:d-sales', 'id:d-mkt'],
+  planRefs: [
+    { departmentKey: 'id:d-sales', projectId: 'id:p-1' },
+    { departmentKey: 'id:d-mkt', projectId: 'id:p-2' },
+  ],
+  dialogueTopics: ['既存顧客の担当をどちらが持つか'],
+  ...overrides,
+});
+
+/* 一部の部門で、ミッションの文章を直した作業版（STEP3の編集に相当）。基準は正式データの現在値 */
+const missionEdit = (): Selection => ({
+  departmentKey: 'id:d-sales',
+  departmentName: '営業部',
+  item: 'mission',
+  proposed: { mission: '既存顧客の深耕を最優先する' },
+  base: { mission: '既存顧客の深耕' },
+  decision: 'applied',
+});
+
+const analysisOf = (candidates: Candidate[]): Analysis => ({
+  draftId: null,
+  draftVersion: null,
+  createdAt: '2026-11-29T00:00:00.000Z',
+  candidates,
+  rejectedCandidates: 0,
+  rejectedReferences: 0,
+  outdated: false,
+});
+
+async function analyzeNow(reply: unknown): Promise<Candidate[]> {
+  mockCreate.mockResolvedValueOnce(llmReply(reply));
+  const res = await analyze(req('stage3/adjustment/analyze', { companyId: C1, strategyId: S1 }));
+  expect(res.status).toBe(200);
+  return (await res.json()).candidates;
+}
+
+async function verifyNow(reply: unknown) {
+  mockCreate.mockResolvedValueOnce(llmReply(reply));
+  const res = await verify(req('stage3/adjustment/verify', { companyId: C1, strategyId: S1 }));
+  expect(res.status).toBe(200);
+  return await res.json();
+}
+
+async function confirmNow(): Promise<Response> {
+  const { version } = await readState();
+  return confirm(
+    req('stage3/strategy-book/confirm', {
+      companyId: C1,
+      strategyId: S1,
+      expectedRevision: tables.strategy_data[0].revision,
+      expectedVersion: version,
+    }),
+  );
+}
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockCreate.mockReset();
   tables = {
     company_members: [{ user_id: 'user-1', company_id: C1, role: 'admin' }],
     strategy_data: [
@@ -128,115 +215,182 @@ beforeEach(() => {
   (getSupabaseAdmin as jest.Mock).mockReturnValue(fakeAdmin());
 });
 
-it('草案→分析→対話→再生成→判断→保存→読み直し→確定まで通り、正式データとプロジェクトIDは変わらない', async () => {
-  const official = structuredClone(officialDepartments);
-  const draftDepartments = [
-    { id: 'd-sales', name: '営業部', projects: [{ id: 'p-1', title: '既存顧客の再受注施策' }, { id: 'p-3', title: '6問を反映した新しい案' }] },
-    { id: 'd-mkt', name: 'マーケティング部', projects: [{ id: 'p-2', title: '既存顧客向けセミナー' }] },
-  ];
-  const draft = { draftId: 'draft-r1', kind: 'regenerated', version: 1, createdAt: '2026-11-12T00:00:00.000Z', departments: draftDepartments };
+describe('STAGE3 部門間調整から確定までの一連の流れ', () => {
+  it('① 全候補を不採用にして確定できる', async () => {
+    await save({ ...emptyWorkspaceState(), selections: [missionEdit()] });
+    const candidates = await analyzeNow({ candidates: [candidateReply()] });
+    await save({
+      ...emptyWorkspaceState(),
+      selections: [missionEdit()],
+      analysis: analysisOf(candidates),
+      candidateDecisions: { [candidates[0].id]: 'rejected' },
+    });
+    await verifyNow({ candidates: [] });
 
-  // 1. 6問を反映した再生成案を保存する（正式データには入らない）
-  const savedDraft = await PUT(put({ companyId: C1, strategyId: S1, expectedVersion: 0, state: { ...emptyWorkspaceState(), drafts: [draft] } }));
-  expect(savedDraft.status).toBe(200);
+    const res = await confirmNow();
+    expect(res.status).toBe(200);
+    expect(tables.strategy_data[0].departments).toMatchObject([{ id: 'd-sales', mission: '既存顧客の深耕を最優先する' }, { id: 'd-mkt' }]);
+    expect((await readState()).state.status).toBe('confirmed');
+  });
 
-  // 2. 草案の最新の版を分析する
-  mockCreate.mockResolvedValueOnce(
-    llmReply({
-      candidates: [
-        {
-          kind: 'duplicate',
-          title: '既存顧客への重複施策',
-          summary: '営業の新しい案とマーケのセミナーが同じ顧客を狙っている。',
-          departmentKeys: ['id:d-sales', 'id:d-mkt'],
-          planRefs: [
-            { departmentKey: 'id:d-sales', projectId: 'id:p-3' },
-            { departmentKey: 'id:d-mkt', projectId: 'id:p-2' },
-          ],
-          dialogueTopics: ['既存顧客の担当をどちらが持つか'],
-        },
-      ],
-    }),
-  );
-  const analyzed = await analyze(post('stage3/adjustment/analyze', { companyId: C1, strategyId: S1, draft: { draftId: 'draft-r1', version: 1 } }));
-  expect(analyzed.status).toBe(200);
-  const analysis = await analyzed.json();
-  expect(analysis.candidates[0].planRefs[0]).toMatchObject({ projectId: 'id:p-3', projectTitle: '6問を反映した新しい案' });
-  expect(mockCreate.mock.calls[0][0].messages[1].content).toContain('計画ID=id:p-3');
+  it('② 一部採用→調整後の戦略を生成→再検証→確定できる（不採用の候補は確定を止めない）', async () => {
+    const candidates = await analyzeNow({
+      candidates: [candidateReply(), candidateReply({ title: '別の重複', planRefs: [{ departmentKey: 'id:d-sales', projectId: 'id:p-1' }, { departmentKey: 'id:d-mkt', projectId: 'id:p-2' }] })],
+    });
+    const adoptedId = candidates[0].id;
+    await save({
+      ...emptyWorkspaceState(),
+      analysis: analysisOf(candidates),
+      candidateDecisions: { [adoptedId]: 'adopted', [candidates[1].id]: 'rejected' },
+    });
 
-  // 3. 候補と対話テーマを保存する
-  const withAnalysis = {
-    ...emptyWorkspaceState(),
-    drafts: [draft],
-    candidateDecisions: { 'adj-1': 'adopted' as const },
-    analysis: {
-      draftId: 'draft-r1',
-      draftVersion: 1,
-      createdAt: '2026-11-12T00:00:00.000Z',
-      candidates: analysis.candidates,
-      rejectedCandidates: analysis.rejectedCandidates,
-      rejectedReferences: analysis.rejectedReferences,
-    },
-  };
-  const dialogue = [{ candidateId: 'adj-1', topic: '既存顧客の担当をどちらが持つか', result: '営業が担当し、マーケはリストを渡す' }];
-  expect((await PUT(put({ companyId: C1, strategyId: S1, expectedVersion: 1, state: { ...withAnalysis, dialogue } }))).status).toBe(200);
+    mockCreate.mockResolvedValueOnce(
+      llmReply({
+        departments: [{ departmentKey: 'id:d-sales', generated: { interDeptCollab: ['既存顧客の担当は営業部が持つ'] } }],
+      }),
+    );
+    const dialogue = [{ candidateId: adoptedId, topic: '既存顧客の担当をどちらが持つか', result: '営業が担当し、マーケはリストを渡す' }];
+    const regen = await regenerate(
+      req('stage3/adjustment/regenerate', { companyId: C1, strategyId: S1, candidates: [candidates[0]], dialogue }),
+    );
+    expect(regen.status).toBe(200);
+    const regenJson = await regen.json();
+    const pending: Selection[] = regenJson.departments.flatMap((d: { departmentKey: string; departmentName: string; proposals: Array<{ item: string; proposed: Record<string, unknown>; base: Record<string, unknown> }> }) =>
+      d.proposals.map((p) => ({ departmentKey: d.departmentKey, departmentName: d.departmentName, item: p.item as Selection['item'], proposed: p.proposed, base: p.base, decision: 'applied' as const })),
+    );
+    expect(pending.length).toBeGreaterThan(0);
 
-  // 4. 対話結果を反映して再生成し、変更案を保存する（まだ正式データには入れない）
-  mockCreate.mockResolvedValueOnce(
-    llmReply({
-      departments: [
-        { departmentKey: 'id:d-sales', generated: { interDeptCollab: ['既存顧客はマーケ部がリストを渡し、営業部が担当する'] } },
-      ],
-    }),
-  );
-  const regenerated = await regenerate(
-    post('stage3/adjustment/regenerate', {
-      companyId: C1,
-      strategyId: S1,
-      draft: { draftId: 'draft-r1', version: 1 },
-      candidates: analysis.candidates,
-      dialogue,
-    }),
-  );
-  expect(regenerated.status).toBe(200);
-  const regen = await regenerated.json();
-  const pending: WorkspaceState['selections'] = regen.departments.flatMap((d: { departmentKey: string; departmentName: string; proposals: Array<{ item: string; proposed: unknown; base: unknown }> }) =>
-    d.proposals.map((p) => ({ departmentKey: d.departmentKey, departmentName: d.departmentName, item: p.item, proposed: p.proposed, base: p.base, decision: 'pending' })),
-  );
-  expect(pending).toHaveLength(1);
+    await save({ ...emptyWorkspaceState(), analysis: analysisOf(candidates), candidateDecisions: { [adoptedId]: 'adopted', [candidates[1].id]: 'rejected' }, selections: pending });
 
-  const withPending = { ...withAnalysis, dialogue, selections: pending };
-  expect((await PUT(put({ companyId: C1, strategyId: S1, expectedVersion: 2, state: withPending }))).status).toBe(200);
+    const verification = await verifyNow({ candidates: [] });
+    expect(verification.verification.candidates).toEqual([]);
 
-  // 5. 未判断の案が残ったままでは確定できない
-  const blocked = await PUT(put({ companyId: C1, strategyId: S1, expectedVersion: 3, state: { ...withPending, status: 'confirmed', confirmed: { confirmedAt: '2026-11-12T00:00:00.000Z', appliedCount: 0 } } }));
-  expect(blocked.status).toBe(400);
-  expect(await blocked.json()).toMatchObject({ error: 'confirmed_with_pending' });
+    const res = await confirmNow();
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(tables.strategy_data[0].departments)).toContain('既存顧客の担当は営業部が持つ');
+  });
 
-  // 6. 利用者が判断して確定する（反映は既存の反映経路が行うため、ここでは判断の記録だけ残す）
-  const decided = withPending.selections.map((s) => ({ ...s, decision: 'discarded' }));
-  const confirmed = await PUT(
-    put({
-      companyId: C1,
-      strategyId: S1,
-      expectedVersion: 3,
-      state: { ...withPending, selections: decided, status: 'confirmed', confirmed: { confirmedAt: '2026-11-12T00:00:00.000Z', appliedCount: 0 } },
-    }),
-  );
-  expect(confirmed.status).toBe(200);
+  it('③ 再検証で新しい候補が出ても、不採用と判断すれば確定できる', async () => {
+    await save({ ...emptyWorkspaceState(), selections: [missionEdit()], analysis: analysisOf([]) });
+    const verification = await verifyNow({ candidates: [candidateReply({ kind: 'inconsistency', title: '再検証で見つかった不整合' })] });
+    const newCandidate = verification.verification.candidates[0];
+    expect(newCandidate).toBeDefined();
 
-  // 7. 読み直すと、草案・分析・対話・判断・確定の状態がそのまま戻る
-  const reloaded = await (await GET(new Request(`http://localhost/api/stage3/strategy-book?companyId=${C1}&strategyId=${S1}`, { headers: { authorization: 'Bearer token' } }))).json();
-  expect(reloaded.version).toBe(4);
-  expect(reloaded.state.status).toBe('confirmed');
-  expect(reloaded.state.drafts[0].draftId).toBe('draft-r1');
-  expect(reloaded.state.analysis.candidates[0].id).toBe('adj-1');
-  expect(reloaded.state.dialogue[0].result).toBe('営業が担当し、マーケはリストを渡す');
-  expect(reloaded.state.selections[0].decision).toBe('discarded');
+    const { state } = await readState();
+    const blocked = await confirmNow();
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ error: 'verification_undecided' });
 
-  // 8. 正式データ（部門・計画・KPI）は、草案・分析・再生成・確定の前後で変わっていない
-  const stored = tables.strategy_data[0];
-  expect(stored.departments).toEqual(official);
-  expect((stored.departments as Array<{ projects: Array<{ id: string }> }>)[0].projects.map((p) => p.id)).toEqual(['p-1']);
-  expect(tables.strategy_data).toHaveLength(1);
+    await save({
+      ...state,
+      verificationDecisions: { ...(state.verificationDecisions ?? {}), [verificationIssueKey(newCandidate)]: 'rejected' },
+    });
+    expect((await confirmNow()).status).toBe(200);
+  });
+
+  it('④ 再検証で新しい候補を採用→変更案を作る→再検証→確定できる', async () => {
+    await save({ ...emptyWorkspaceState(), selections: [missionEdit()], analysis: analysisOf([]) });
+    const verification = await verifyNow({ candidates: [candidateReply({ kind: 'inconsistency', title: '再検証で見つかった不整合' })] });
+    const found = verification.verification.candidates[0];
+
+    const { state } = await readState();
+    const adopted = decideVerificationCandidate(state, found, 'adopted');
+    expect(adopted).not.toBeNull();
+    const adoptedState = adopted as WorkspaceState;
+    const adoptedCandidate = adoptedState.analysis!.candidates.at(-1)!;
+    expect(adoptedState.candidateDecisions[adoptedCandidate.id]).toBe('adopted');
+    await save(adoptedState);
+
+    mockCreate.mockResolvedValueOnce(
+      llmReply({
+        proposals: [
+          {
+            candidateId: adoptedCandidate.id,
+            proposal: '営業部を主担当とし、マーケ部はリストを提供する。',
+            changes: [{ departmentKey: 'id:d-sales', projectId: 'id:p-1', item: 'project', change: '既存顧客の担当を営業部に一本化する' }],
+          },
+        ],
+      }),
+    );
+    const proposed = await propose(req('stage3/adjustment/propose', { companyId: C1, strategyId: S1, candidates: [adoptedCandidate] }));
+    expect(proposed.status).toBe(200);
+    const proposals = (await proposed.json()).proposals;
+    expect(proposals).toHaveLength(1);
+
+    const reread = await readState();
+    await save({ ...reread.state, adjustmentProposals: proposals });
+
+    const again = await verifyNow({ candidates: [] });
+    expect(again.verification.round).toBe(2);
+    expect((await confirmNow()).status).toBe(200);
+  });
+
+  it('⑤ 再分析しても、同じ論点の既存の判断は残り、新しい論点だけ判断を求める', async () => {
+    const first = await analyzeNow({ candidates: [candidateReply()] });
+    const prior: WorkspaceState = {
+      ...emptyWorkspaceState(),
+      analysis: analysisOf(first),
+      candidateDecisions: { [first[0].id]: 'adopted' },
+      dialogue: [{ candidateId: first[0].id, topic: '既存顧客の担当をどちらが持つか', result: '営業が担当する' }],
+    };
+    const again = await analyzeNow({
+      candidates: [candidateReply({ title: '表現を変えた同じ論点' }), candidateReply({ kind: 'collaboration', title: '新しい論点', planRefs: [{ departmentKey: 'id:d-mkt', projectId: 'id:p-2' }, { departmentKey: 'id:d-sales', projectId: 'id:p-1' }] })],
+    });
+    const carried = carryJudgmentsToCandidates(prior, again);
+    expect(carried.candidateDecisions[again[0].id]).toBe('adopted');
+    expect(carried.candidateDecisions[again[1].id]).toBeUndefined();
+    expect(carried.dialogue[0]).toMatchObject({ candidateId: again[0].id, result: '営業が担当する' });
+  });
+
+  it('⑥ 旧形式の保存データ（再検証・判断の記録なし）から確定まで進める', async () => {
+    tables.stage3_strategy_books.push({
+      strategy_id: S1,
+      company_id: C1,
+      version: 2,
+      state: {
+        schemaVersion: 1,
+        status: 'draft',
+        drafts: [],
+        analysis: { draftId: null, draftVersion: null, createdAt: '2026-11-01T00:00:00.000Z', candidates: [], rejectedCandidates: 0, rejectedReferences: 0, outdated: false },
+        candidateDecisions: {},
+        dialogue: [],
+        selections: [missionEdit()],
+        projectSelections: [],
+        projectEdits: [],
+        projectRemovals: [],
+        projectProposals: [],
+        confirmed: null,
+      },
+    });
+    await verifyNow({ candidates: [] });
+    expect((await confirmNow()).status).toBe(200);
+    expect(tables.strategy_data[0].departments).toMatchObject([{ id: 'd-sales', mission: '既存顧客の深耕を最優先する' }, { id: 'd-mkt' }]);
+  });
+
+  it('⑦ 画面を読み直しても、採否・再検証の判断が戻る', async () => {
+    const candidates = await analyzeNow({ candidates: [candidateReply()] });
+    const decisions = {
+      candidateDecisions: { [candidates[0].id]: 'rejected' as const },
+      verificationDecisions: { 'inconsistency|id:d-sales/id:p-1': 'rejected' as const },
+    };
+    await save({ ...emptyWorkspaceState(), analysis: analysisOf(candidates), ...decisions });
+    const reloaded = (await readState()).state;
+    expect(reloaded.candidateDecisions).toEqual(decisions.candidateDecisions);
+    expect(reloaded.verificationDecisions).toEqual(decisions.verificationDecisions);
+    expect(reloaded.analysis?.candidates[0].id).toBe(candidates[0].id);
+  });
+
+  it('⑧ 確定後は、採用した変更だけが正式データに反映され、草案の内容は入らない', async () => {
+    await save({ ...emptyWorkspaceState(), selections: [missionEdit()], analysis: analysisOf([]) });
+    await verifyNow({ candidates: [] });
+    expect((await confirmNow()).status).toBe(200);
+
+    const official = tables.strategy_data[0].departments as Array<{ id: string; mission: string; projects: Array<{ id: string }> }>;
+    expect(official[0].mission).toBe('既存顧客の深耕を最優先する');
+    expect(official[0].projects.map((p) => p.id)).toEqual(['p-1']);
+    expect(official[1].mission).toBe('見込み客の獲得');
+    const { state } = await readState();
+    expect(state.status).toBe('confirmed');
+    expect(state.confirmed).not.toBeNull();
+  });
 });

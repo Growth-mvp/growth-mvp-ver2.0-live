@@ -1,5 +1,5 @@
 // /app/api/stage3/adjustment/analyze/route.ts
-// STAGE3: 最新の計画案（保存済みの正式データ、または指定された草案の版）を横断分析し、部門間の調整候補を返す。保存はしない。
+// STAGE3: 確定前の計画（正式データに作業版を当てたもの）を横断分析し、部門間の調整候補を返す。保存はしない。
 import 'server-only';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,8 +13,9 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { logAuditEvent } from '@/lib/server/auditLog';
 import { failResponse } from '@/lib/server/stage3DepartmentWrite';
 import { loadStrategyAccess, requireConfirmedStrategy } from '@/lib/server/stage3Adjustment';
+import { plannedDepartmentsOf } from '@/lib/server/stage3ConfirmPlan';
 import { loadWorkspace } from '@/lib/server/stage3StrategyBook';
-import { sourceDepartments, verifyWorkspaceState } from '@/lib/cascade/stage3StrategyBook';
+import { verifyWorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 import {
   buildAnalysisMessages,
   countDepartments,
@@ -26,7 +27,6 @@ import { adjustmentPlanUnits } from '@/lib/cascade/projectLifecycle';
 const BodySchema = z.object({
   companyId: z.string().uuid(),
   strategyId: z.string().uuid(),
-  draft: z.object({ draftId: z.string().min(1).max(60), version: z.number().int().min(1) }).nullable().optional(),
 });
 
 export async function POST(req: Request) {
@@ -46,9 +46,15 @@ export async function POST(req: Request) {
     const check = verifyWorkspaceState(loaded.workspace.state, access.access.departments);
     if (!check.ok) return failResponse(409, 'workspace_mismatch');
 
-    const source = sourceDepartments(check.state, body.draft ?? null, access.access.departments);
-    if (!source.ok) return failResponse(409, source.error);
-    const units = adjustmentPlanUnits(source.departments);
+    const planned = await plannedDepartmentsOf(admin, {
+      companyId: body.companyId,
+      strategyId: body.strategyId,
+      state: check.state,
+      departments: access.access.departments,
+      actorUserId: access.access.userId,
+    });
+    if (!planned.ok) return failResponse(planned.status, planned.error);
+    const units = adjustmentPlanUnits(planned.departments);
     if (countDepartments(units) < 2) return failResponse(422, 'insufficient_departments');
 
     const completion = await openai.chat.completions.create({
@@ -79,7 +85,6 @@ export async function POST(req: Request) {
         rejectedCandidates: result.rejectedCandidates,
         rejectedReferences: result.rejectedReferences,
         planUnitCount: units.length,
-        sourceDraftId: body.draft?.draftId ?? null,
       },
     });
 
@@ -87,7 +92,6 @@ export async function POST(req: Request) {
       ok: true,
       revision: access.access.revision,
       workspaceVersion: loaded.workspace.version,
-      sourceDraft: body.draft ?? null,
       candidates: result.candidates,
       rejectedCandidates: result.rejectedCandidates,
       rejectedReferences: result.rejectedReferences,
