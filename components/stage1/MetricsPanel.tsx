@@ -33,7 +33,7 @@ type CompanyYearAgg = {
   year: number;
   revenue: number;
   operatingIncome: number;
-  operatingMarginPct: number;
+  operatingMarginPct: number | undefined;
 };
 
 type PortfolioPoint = {
@@ -199,50 +199,61 @@ function getBasisYears(va?: ValueAnalysis): { startYear?: number; latestYear?: n
   return { startYear, latestYear, spanYears, yearsCount: years.length };
 }
 
+const OPERATING_INCOME_KEYS = ['operatingIncome', 'operating_income', 'operatingProfit', 'operating_profit', '営業利益'];
+
+function hasOperatingIncome(r: unknown): boolean {
+  return OPERATING_INCOME_KEYS.some((k) => {
+    const v = (r as Record<string, unknown> | null)?.[k];
+    return v !== undefined && v !== null && v !== '';
+  });
+}
+
 function buildCompanyAggFromFinanceSummary(rows: FinanceSummaryRow[]): CompanyYearAgg[] {
-  const byYear = new Map<number, { revenue: number; op: number }>();
+  const byYear = new Map<number, { revenue: number; op: number; missingOp: boolean }>();
 
   for (const r of rows) {
     const y = parseYear((r as any).year);
     if (!y) continue;
 
-    const prev = byYear.get(y) ?? { revenue: 0, op: 0 };
+    const prev = byYear.get(y) ?? { revenue: 0, op: 0, missingOp: false };
     const revenue = pickNumber(r, ['revenue', 'sales', '売上', '売上高']);
     const op = pickNumber(r, ['operating_income', 'operatingIncome', 'operating_profit', 'operatingProfit', '営業利益']);
 
     prev.revenue += revenue;
-    prev.op += op;
+    if (hasOperatingIncome(r)) prev.op += op;
+    else prev.missingOp = true;
     byYear.set(y, prev);
   }
 
   const years = Array.from(byYear.keys()).sort((a, b) => a - b);
   return years.map((y) => {
     const v = byYear.get(y)!;
-    const margin = v.revenue !== 0 ? (v.op / v.revenue) * 100 : 0;
+    const margin = !v.missingOp && v.revenue !== 0 ? (v.op / v.revenue) * 100 : undefined;
     return { year: y, revenue: v.revenue, operatingIncome: v.op, operatingMarginPct: margin };
   });
 }
 
 function buildCompanyAggFromFinancePL(rows: FinancePLRow[]): CompanyYearAgg[] {
-  const byYear = new Map<number, { revenue: number; op: number }>();
+  const byYear = new Map<number, { revenue: number; op: number; missingOp: boolean }>();
 
   for (const r of rows as any[]) {
     const y = parseYear(r?.year);
     if (!y) continue;
 
-    const prev = byYear.get(y) ?? { revenue: 0, op: 0 };
+    const prev = byYear.get(y) ?? { revenue: 0, op: 0, missingOp: false };
     const revenue = pickNumber(r, ['revenue', 'sales', 'amount', '売上', '売上高']);
     const op = pickNumber(r, ['operatingIncome', 'operating_income', 'operatingProfit', 'operating_profit', '営業利益']);
 
     prev.revenue += revenue;
-    prev.op += op;
+    if (hasOperatingIncome(r)) prev.op += op;
+    else prev.missingOp = true;
     byYear.set(y, prev);
   }
 
   const years = Array.from(byYear.keys()).sort((a, b) => a - b);
   return years.map((y) => {
     const v = byYear.get(y)!;
-    const margin = v.revenue !== 0 ? (v.op / v.revenue) * 100 : 0;
+    const margin = !v.missingOp && v.revenue !== 0 ? (v.op / v.revenue) * 100 : undefined;
     return { year: y, revenue: v.revenue, operatingIncome: v.op, operatingMarginPct: margin };
   });
 }
@@ -401,7 +412,7 @@ function SegmentMetricsTable({ segments, orderedNames }: SegmentTableProps) {
             return (
               <tr key={name} className="hover:bg-gray-50">
                 <td className="border px-3 py-2 font-medium">{name}</td>
-                <td className="border px-3 py-2 text-right">{fmtPct((va as any)?.operatingMarginPctLatest)}</td>
+                <td className="border px-3 py-2 text-right">{(va as any)?.operatingMarginPctLatest != null ? fmtPct((va as any).operatingMarginPctLatest) : '未算定'}</td>
                 <td className="border px-3 py-2 text-right">{fmtPct((va as any)?.revenueCagrPct)}</td>
                 <td className="border px-3 py-2 text-right">{fmtPct((va as any)?.roic, 2)}</td>
                 <td className="border px-3 py-2 text-right text-gray-500">{spanText}</td>
@@ -1035,9 +1046,9 @@ export default function MetricsPanel({ readOnly, disabled }: { readOnly?: boolea
               value={
                 operatingMarginPctLatest != null
                   ? `${Number(operatingMarginPctLatest).toFixed(1)}%`
-                  : latest
+                  : latest && latest.operatingMarginPct != null
                     ? `${latest.operatingMarginPct.toFixed(1)}%`
-                    : '—'
+                    : '未算定'
               }
             />
             <MetricCard label="売上CAGR（期間）" value={revenueCagrDisplay != null ? `${revenueCagrDisplay.toFixed(1)}%` : '—'} sub={`期間: ${spanText}`} />
@@ -1059,7 +1070,7 @@ export default function MetricsPanel({ readOnly, disabled }: { readOnly?: boolea
                     <td className="border px-3 py-2">{r.year}</td>
                     <td className="border px-3 py-2 text-right">{fmtJPYMillions(r.revenue)}</td>
                     <td className="border px-3 py-2 text-right">{fmtJPYMillions(r.operatingIncome)}</td>
-                    <td className="border px-3 py-2 text-right">{r.operatingMarginPct.toFixed(1)}%</td>
+                    <td className="border px-3 py-2 text-right">{r.operatingMarginPct != null ? `${r.operatingMarginPct.toFixed(1)}%` : '未算定'}</td>
                   </tr>
                 ))}
               </tbody>

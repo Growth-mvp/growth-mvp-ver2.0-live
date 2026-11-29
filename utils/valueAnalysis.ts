@@ -38,29 +38,43 @@ function calcCagrPct(start: number, end: number, years: number): number | undefi
  * 全社合算の年次データ構築
  * =============================== */
 
+/** 営業利益の表記（operatingIncome / operating_income）を吸収する。登録がなければ undefined（0円とは区別する） */
+export function readOperatingIncome(row: unknown): number | undefined {
+  const r = (row ?? {}) as Record<string, unknown>;
+  for (const key of ['operatingIncome', 'operating_income']) {
+    const v = r[key];
+    if (v === undefined || v === null || v === '') continue;
+    const n = typeof v === 'number' ? v : Number(String(v).replace(/,/g, ''));
+    if (Number.isFinite(n)) return n;
+  }
+  return undefined;
+}
+
 type CompanyYearAgg = {
   year: number;
   revenue: number;
   operatingIncome: number;
-  operatingMarginPct: number;
+  operatingMarginPct: number | undefined;
 };
 
 function buildCompanyAgg(rows: FinanceSummaryRow[]): CompanyYearAgg[] {
-  const byYear = new Map<number, { revenue: number; op: number }>();
+  const byYear = new Map<number, { revenue: number; op: number; missingOp: boolean }>();
 
   for (const r of rows) {
     const y = Number((r as any)?.year);
     if (!Number.isFinite(y)) continue;
-    const prev = byYear.get(y) ?? { revenue: 0, op: 0 };
+    const prev = byYear.get(y) ?? { revenue: 0, op: 0, missingOp: false };
     prev.revenue += toNumber((r as any)?.revenue);
-    prev.op += toNumber((r as any)?.operating_income);
+    const op = readOperatingIncome(r);
+    if (op === undefined) prev.missingOp = true;
+    else prev.op += op;
     byYear.set(y, prev);
   }
 
   const years = Array.from(byYear.keys()).sort((a, b) => a - b);
   return years.map((y) => {
     const v = byYear.get(y)!;
-    const margin = v.revenue !== 0 ? (v.op / v.revenue) * 100 : 0;
+    const margin = !v.missingOp && v.revenue !== 0 ? (v.op / v.revenue) * 100 : undefined;
     return {
       year: y,
       revenue: v.revenue,
@@ -445,8 +459,8 @@ export function computeOperatingMarginFromPL(
   if (!latest) return undefined;
 
   const revenue = toNumber(latest.revenue);
-  const opIncome = toNumber(latest.operatingIncome);
-  if (!revenue || revenue === 0) return undefined;
+  const opIncome = readOperatingIncome(latest);
+  if (!revenue || revenue === 0 || opIncome === undefined) return undefined;
 
   return safePct(opIncome, revenue);
 }

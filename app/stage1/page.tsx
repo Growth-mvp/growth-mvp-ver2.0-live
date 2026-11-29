@@ -275,7 +275,7 @@ export default function Stage1Page() {
         ]
       : [
           { label: '売上高成長率（CAGR）', value: consultNumText(consultVA?.revenueCagrPct, 1, '%'), saved: consultSaved },
-          { label: '営業利益率（最新年）', value: consultNumText(consultVA?.operatingMarginPctLatest, 1, '%'), saved: consultSaved },
+          { label: '営業利益率（最新年）', value: consultNumText(consultVA?.operatingMarginPctLatest, 1, '%') || '未算定', saved: consultSaved },
           { label: 'ROIC', value: consultNumText(consultVA?.roic, 2, '%'), saved: consultSaved },
           { label: 'ROE', value: consultNumText(consultVA?.roe, 1, '%'), saved: consultSaved },
           { label: 'PBR', value: consultNumText(consultVA?.pbr, 2, '倍'), saved: consultSaved },
