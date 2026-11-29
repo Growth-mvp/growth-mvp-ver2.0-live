@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { emptyWorkspaceState, type WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
+import { emptyWorkspaceState, planBasisKey, type WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 import type { Department } from '@/types/strategy';
 import type { StrategyBookGate } from './StrategyBookDesk';
 
@@ -422,5 +422,75 @@ describe('確定後の表示', () => {
     await waitFor(() => expect(putBodies()).toHaveLength(1));
     expect(putBodies()[0].state.projectSelections[0].decision).toBe('discarded');
     expect(putBodies()[0].state.status).toBe('draft');
+  });
+});
+
+describe('初回の部門間調整が0件のときの再検証（確定の詰まり）', () => {
+  function stateWithoutInitialCandidates(verificationCandidates: number, decisions?: Record<string, 'adopted' | 'rejected'>): WorkspaceState {
+    const base = stateWithAnalysis({ withProposal: false, analysis: true });
+    const withoutCandidates = {
+      ...base,
+      analysis: { ...(base.analysis as object), candidates: [] },
+    } as unknown as WorkspaceState;
+    const candidates = Array.from({ length: verificationCandidates }, (_, i) => ({
+      id: `vr-${i + 1}`,
+      kind: 'duplicate',
+      title: `再検証の候補${i + 1}`,
+      summary: '同じ顧客を狙っています。',
+      dialogueTopics: ['役割の分担'],
+      departments: [
+        { departmentKey: DEPT_KEY, name: '営業部' },
+        { departmentKey: OTHER_KEY, name: '開発部' },
+      ],
+      planRefs: [{ departmentKey: DEPT_KEY, projectId: `p${i + 1}`, departmentName: '営業部', projectTitle: `新規${i + 1}` }],
+    }));
+    return {
+      ...withoutCandidates,
+      verification: {
+        basisKey: planBasisKey(withoutCandidates),
+        createdAt: '2026-01-04T00:00:00.000Z',
+        changeCount: 1,
+        rejectedCount: 0,
+        candidates,
+        round: 1,
+      },
+      verificationDecisions: decisions ?? {},
+    } as unknown as WorkspaceState;
+  }
+
+  it('再検証で候補が見つかったら、採否を選べて最終確認へ進むボタンを出す。判断前は確定できない', async () => {
+    renderWithOtherDept(stateWithoutInitialCandidates(2));
+    fireEvent.click(await screen.findByRole('button', { name: /部門間調整/ }));
+    expect(await screen.findByText('再検証の候補1')).toBeTruthy();
+    expect(screen.getByText('再検証の候補2')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: '採用する' }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole('button', { name: '最終確認へ進む' })).toBeTruthy();
+    const confirm = await screen.findByRole('button', { name: '戦略書を確定する' });
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('再検証の候補をすべて判断したら、0件の初回でも確定できる', async () => {
+    renderWithOtherDept(
+      stateWithoutInitialCandidates(2, {
+        'duplicate|name:営業部/p1': 'rejected',
+        'duplicate|name:営業部/p2': 'rejected',
+      }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /部門間調整/ }));
+    await screen.findByText('再検証の候補2');
+    const confirm = await screen.findByRole('button', { name: '戦略書を確定する' });
+    await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it('再検証の候補を採用すると、部門間調整の候補として保存される', async () => {
+    renderWithOtherDept(stateWithoutInitialCandidates(1));
+    fireEvent.click(await screen.findByRole('button', { name: /部門間調整/ }));
+    const adopt = await screen.findByRole('button', { name: '採用する' });
+    await waitFor(() => expect((adopt as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(adopt);
+    await waitFor(() => expect(putBodies()).toHaveLength(1));
+    const saved = putBodies()[0].state as unknown as { analysis: { candidates: unknown[] }; candidateDecisions: Record<string, string> };
+    expect(saved.analysis.candidates).toHaveLength(1);
+    expect(Object.values(saved.candidateDecisions)).toEqual(['adopted']);
   });
 });

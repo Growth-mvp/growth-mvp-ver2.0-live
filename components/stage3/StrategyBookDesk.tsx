@@ -1073,11 +1073,14 @@ export function StrategyBookDesk({
       return [{ candidateId: c.id, topic, result: lines.join('\n').slice(0, 1000) }];
     });
 
+  const scrollToVerificationResults = () =>
+    window.setTimeout(() => document.getElementById('stage3-verification-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 200);
+
   /* 最終確認へ進む。判断と修正を保存し、採用があれば採用した調整案で変更案を作って計画を再検証する。全件不採用なら変更案は作らず、計画の再検証だけを行う。保存や作成が失敗したら成功扱いにしない */
   const applyAdjustments = async () => {
     const g = gate();
     const current = state.analysis;
-    if (!g || !current || current.candidates.length === 0) return;
+    if (!g || !current) return;
     const pending = editingProposal;
     const base = reopen({
       ...state,
@@ -1098,6 +1101,7 @@ export function StrategyBookDesk({
         if ((await verifyPlan()) !== 'saved') return;
         markBusySucceeded();
         setNotice('採用した調整がないため、変更案は作りませんでした。計画全体は再検証しました。内容を確認して、戦略書を確定してください。');
+        scrollToVerificationResults();
         return;
       }
       if (approved.length === 0) {
@@ -1139,7 +1143,7 @@ export function StrategyBookDesk({
       const count = res.departments.reduce((n, d) => n + d.proposals.length, 0);
       const projectCount = res.projects.length;
       setTab('compare');
-      window.setTimeout(() => document.getElementById('stage3-final-confirm')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 200);
+      scrollToVerificationResults();
       setNotice(
         count + projectCount === 0
           ? '調整後の内容を反映すると変わる項目はありませんでした。'
@@ -3042,13 +3046,19 @@ export function StrategyBookDesk({
                   );
                 })}
               </ol>
+            </>
+          )}
 
+          {analysis && (
+            <>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
                 <div className="flex flex-wrap items-center gap-3">
-                  <p className="text-sm text-zinc-700">
-                    未判断 {analysis.candidates.filter((c) => !candidateChoice(c.id)).length}件
-                    （未判断のままでも保存できます。確定するまでに採否を選んでください）
-                  </p>
+                  {analysis.candidates.length > 0 && (
+                    <p className="text-sm text-zinc-700">
+                      未判断 {analysis.candidates.filter((c) => !candidateChoice(c.id)).length}件
+                      （未判断のままでも保存できます。確定するまでに採否を選んでください）
+                    </p>
+                  )}
                   {analysis.candidates.some((c) => !candidateChoice(c.id)) && canOperate && (
                     <Button variant="outline" onClick={rejectUndecidedAdjustments} className="rounded-full h-8 px-3 text-xs">
                       未判断を一括で不採用にする
@@ -3111,7 +3121,7 @@ export function StrategyBookDesk({
               )}
 
               {state.verification && (
-                <section className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+                <section id="stage3-verification-results" className="scroll-mt-28 space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
                   <h4 className="font-semibold text-zinc-900">調整後の計画の再検証（戦略書の結果）</h4>
                   {state.verification.basisKey !== planBasisKey(state) ? (
                     <p className="text-sm text-zinc-800">
