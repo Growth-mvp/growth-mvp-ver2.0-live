@@ -195,19 +195,26 @@ function renderWithOtherDept(state: WorkspaceState) {
 }
 
 describe('確定条件（課題10）', () => {
-  it('2部門以上で部門間調整が未分析なら、確定ボタンを押せず理由を出す', async () => {
+  it('2部門以上で部門間調整が未分析なら、開始画面のAI作成ボタンを出し、確定ボタンは出さない', async () => {
     renderWithOtherDept(stateWithAnalysis({ withProposal: false, analysis: false }));
     fireEvent.click(await screen.findByRole('button', { name: /部門間調整/ }));
-    const button = await screen.findByRole('button', { name: '戦略書を確定する' });
-    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(true));
-    expect(screen.getByText(/部門間の調整がまだ分析されていません/)).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'AIで部門間調整案を作成' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '戦略書を確定する' })).toBeNull();
   });
 
-  it('分析済みで調整候補が0件なら、確定ボタンを押せる', async () => {
+  it('分析済みで調整候補が0件かつ再検証が有効なら、確定画面へ進み確定ボタンを押せる', async () => {
     const state = stateWithAnalysis({ withProposal: false, analysis: true });
     (state.analysis as unknown as { candidates: unknown[] }).candidates = [];
+    (state as unknown as { verification: unknown }).verification = {
+      basisKey: planBasisKey(state),
+      createdAt: '2026-01-04T00:00:00.000Z',
+      changeCount: 0,
+      rejectedCount: 0,
+      candidates: [],
+    };
     renderWithOtherDept(state);
     fireEvent.click(await screen.findByRole('button', { name: /部門間調整/ }));
+    expect(await screen.findByText('戦略書を確定できます')).toBeTruthy();
     const button = await screen.findByRole('button', { name: '戦略書を確定する' });
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
   });
@@ -389,31 +396,30 @@ function confirmedState(): WorkspaceState {
 }
 
 describe('確定後の表示', () => {
-  it('確定済みのSTEP4は確定完了画面を出し、採用0件の誤った警告を出さない', async () => {
+  it('確定済みは簡潔な完了表示を初期画面にし、STEP表示や確定内容の一覧を出さない', async () => {
     mockServer(confirmedState());
     renderDesk();
-    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4：/ }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: /^STEP4：/ }));
     expect(await screen.findByText('事業・部門戦略が確定しました')).toBeTruthy();
+    expect(screen.getByText('次は、戦略を具体的な行動に変えていきましょう。')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'STAGE4 実行計画へ進む' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^STEP4：/ })).toBeNull();
     expect(screen.queryByText(/採用するプロジェクトが0件です/)).toBeNull();
-    expect(screen.getByText('新規A')).toBeTruthy();
-    expect(screen.getByText(/：採用$/)).toBeTruthy();
   });
 
-  it('STEP3を行き来しても、確定版と過去の草案を区別して表示し、確定状態は変えない', async () => {
+  it('戦略書・PDFを見るを押すと、確定済みの戦略書を開き、STEPを行き来しても確定状態は変えない', async () => {
     mockServer(confirmedState());
     renderDesk();
+    fireEvent.click(await screen.findByRole('button', { name: '戦略書・PDFを見る' }));
     await waitFor(() => expect((screen.getByRole('button', { name: /^STEP3：/ }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: /^STEP3：/ }));
     expect(await screen.findByText(/版 2・確定版/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /^STEP4：/ }));
-    expect(await screen.findByText('事業・部門戦略が確定しました')).toBeTruthy();
     expect(putBodies()).toHaveLength(0);
   });
 
   it('採否を変更する操作で採否画面を開き、既存の採否ボタンを使える', async () => {
     mockServer(confirmedState());
     renderDesk();
+    fireEvent.click(await screen.findByRole('button', { name: '戦略書・PDFを見る' }));
     await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4：/ }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: /^STEP4：/ }));
     fireEvent.click(await screen.findByRole('button', { name: '採否を変更する' }));
@@ -458,18 +464,19 @@ describe('初回の部門間調整が0件のときの再検証（確定の詰ま
     } as unknown as WorkspaceState;
   }
 
-  it('再検証で候補が見つかったら、採否を選べて最終確認へ進むボタンを出す。判断前は確定できない', async () => {
+  it('再検証で候補が見つかったら、追加の調整案として採否を選べ、未判断のあいだは最終確認へ進めない', async () => {
     renderWithOtherDept(stateWithoutInitialCandidates(2));
     fireEvent.click(await screen.findByRole('button', { name: /部門間調整/ }));
-    expect(await screen.findByText('再検証の候補1')).toBeTruthy();
+    expect(await screen.findByText('追加の調整案')).toBeTruthy();
+    expect(screen.getByText('再検証の候補1')).toBeTruthy();
     expect(screen.getByText('再検証の候補2')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: '採用する' }).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByRole('button', { name: '最終確認へ進む' })).toBeTruthy();
-    const confirm = await screen.findByRole('button', { name: '戦略書を確定する' });
-    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    const next = await screen.findByRole('button', { name: '最終確認へ進む' });
+    expect((next as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: '戦略書を確定する' })).toBeNull();
   });
 
-  it('再検証の候補をすべて判断したら、0件の初回でも確定できる', async () => {
+  it('再検証の候補をすべて判断したら、0件の初回でも確定画面から確定できる', async () => {
     renderWithOtherDept(
       stateWithoutInitialCandidates(2, {
         'duplicate|name:営業部/p1': 'rejected',
@@ -477,7 +484,7 @@ describe('初回の部門間調整が0件のときの再検証（確定の詰ま
       }),
     );
     fireEvent.click(await screen.findByRole('button', { name: /部門間調整/ }));
-    await screen.findByText('再検証の候補2');
+    expect(await screen.findByText('戦略書を確定できます')).toBeTruthy();
     const confirm = await screen.findByRole('button', { name: '戦略書を確定する' });
     await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
   });
@@ -492,5 +499,67 @@ describe('初回の部門間調整が0件のときの再検証（確定の詰ま
     const saved = putBodies()[0].state as unknown as { analysis: { candidates: unknown[] }; candidateDecisions: Record<string, string> };
     expect(saved.analysis.candidates).toHaveLength(1);
     expect(Object.values(saved.candidateDecisions)).toEqual(['adopted']);
+  });
+});
+
+describe('採否ボタン押下後の保存表示（STEP4）', () => {
+  async function openStep4() {
+    renderDesk();
+    await waitFor(() => expect((screen.getByRole('button', { name: /^STEP4：/ }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: /^STEP4：/ }));
+    return (await screen.findByText('新規A')).closest('div.rounded-xl') as HTMLElement;
+  }
+
+  function holdSaves() {
+    const answer = mockAuthFetchJson.getMockImplementation();
+    const release: { finish: (value: unknown) => void } = { finish: () => undefined };
+    mockAuthFetchJson.mockImplementation((url: string, init?: { method?: string }) =>
+      init?.method === 'PUT'
+        ? new Promise((resolve) => {
+            release.finish = resolve;
+          })
+        : answer?.(url, init),
+    );
+    return release;
+  }
+
+  it('押した直後に保存中を出し、保存が終わるまで採用を確定表示にしない', async () => {
+    mockServer(stateWithRegeneratedDraft());
+    const release = holdSaves();
+    const card = await openStep4();
+    fireEvent.click(within(card).getByRole('button', { name: '採用する' }));
+    expect(await within(card).findByText('保存中…')).toBeTruthy();
+    expect(within(card).getByRole('button', { name: '採用する' }).getAttribute('aria-pressed')).toBe('false');
+    release.finish({ ok: true, version: 6 });
+    await waitFor(() => expect(within(card).queryByText('保存中…')).toBeNull());
+    expect(within(card).getByRole('button', { name: '採用する' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('保存中は同じ採否ボタンを押せず、判断を二重に送らない', async () => {
+    mockServer(stateWithRegeneratedDraft());
+    const release = holdSaves();
+    const card = await openStep4();
+    fireEvent.click(within(card).getByRole('button', { name: '採用する' }));
+    await within(card).findByText('保存中…');
+    expect((within(card).getByRole('button', { name: '採用する' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(card).getByRole('button', { name: '採用する' }));
+    release.finish({ ok: true, version: 6 });
+    await waitFor(() => expect(within(card).queryByText('保存中…')).toBeNull());
+    expect(putBodies()).toHaveLength(1);
+  });
+
+  it('保存できなければ、その行に理由を出し、保存済みの採否へ戻して再操作できる', async () => {
+    mockServer(stateWithRegeneratedDraft());
+    const answer = mockAuthFetchJson.getMockImplementation();
+    mockAuthFetchJson.mockImplementation((url: string, init?: { method?: string }) =>
+      init?.method === 'PUT' ? Promise.reject(new Error('network down')) : answer?.(url, init),
+    );
+    const card = await openStep4();
+    fireEvent.click(within(card).getByRole('button', { name: '採用する' }));
+    expect(await within(card).findByText('保存できませんでした。もう一度お試しください。')).toBeTruthy();
+    expect(within(card).queryByText('保存中…')).toBeNull();
+    const adopt = within(card).getByRole('button', { name: '採用する' }) as HTMLButtonElement;
+    expect(adopt.getAttribute('aria-pressed')).toBe('false');
+    expect(adopt.disabled).toBe(false);
   });
 });

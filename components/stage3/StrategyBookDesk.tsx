@@ -293,6 +293,7 @@ const ERROR_MESSAGE: Record<string, string> = {
 };
 
 const DEFAULT_ERROR = '処理に失敗しました。時間をおいて再度お試しください。';
+const SAVE_INDICATOR_DELAY_MS = 400;
 const DECISIONS_UNSAVED_MESSAGE = '採否の保存が終わっていません。保存が終わってから操作してください。';
 /* 処理中の進行状態。AIの処理は時間がかかるため、何をしているかを利用者に示す */
 const BUSY_TEXT: Record<string, string> = {
@@ -390,7 +391,21 @@ function ChoiceButton({
   );
 }
 
-const reopen = (state: WorkspaceState): WorkspaceState => ({ ...state, status: 'draft', confirmed: null });
+/* 判断を保存している間は回転スピナーと「保存中…」、保存できなかったときは理由を、その行に出す */
+function SaveStatus({ saving, failed }: { saving: boolean; failed: boolean }) {
+  if (saving) {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-zinc-600">
+        <span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-700" />
+        保存中…
+      </span>
+    );
+  }
+  if (failed) return <span role="alert" className="text-xs text-danger">保存できませんでした。もう一度お試しください。</span>;
+  return null;
+}
+
+const reopen =(state: WorkspaceState): WorkspaceState => ({ ...state, status: 'draft', confirmed: null });
 /* 分析の後に、戦略書・プロジェクトを利用者が変えた。分析結果は旧版になり、確定の前に分析し直す必要がある */
 const outdateAnalysis = markAnalysisOutdatedIfPlanChanged;
 const nextDraftVersion = (state: WorkspaceState) => Math.max(0, ...state.drafts.map((d) => d.version)) + 1;
@@ -698,6 +713,10 @@ export function StrategyBookDesk({
   const [renaming, setRenaming] = useState<{ index: number; name: string } | null>(null);
   const [pendingTabName, setPendingTabName] = useState<string | null>(null);
   const [pendingChoices, setPendingChoices] = useState<Record<string, string>>({});
+  // 確定後の表示。簡潔な完了表示が初期画面で、閲覧・修正の操作を選んだときだけ詳細の画面を開く（保存データは変えない）
+  const [confirmedView, setConfirmedView] = useState<'summary' | 'detail'>('summary');
+  // 調整案の変更（採用による変更案の作成と再検証）を済ませたか。採否を変えると false に戻る（保存はしない）
+  const [adjustmentsPrepared, setAdjustmentsPrepared] = useState(false);
 
   useEffect(() => {
     // 会社・戦略が変わったら、前の会社の未送信の採否と入力中の内容は持ち越さない
@@ -705,7 +724,7 @@ export function StrategyBookDesk({
     decisionPatchesRef.current = [];
     decisionDraftRef.current = null;
     setPendingChoices({});
-    setDecisionError(null);
+    setFailedDecisionKeys({});
     setManualAdd(null);
     setDocDraft(null);
     setCandEdit(null);
@@ -1030,7 +1049,9 @@ export function StrategyBookDesk({
             .filter(Boolean)
             .join(' '),
         );
+        setAdjustmentsPrepared(false);
         if (res.candidates.length > 0) await generateProposalsFor(nextState);
+        else await verifyPlan();
         // 部門内の文書確認を中断しない。調整結果は共通タブから確認できる。
       }
     } catch (e) {
@@ -1098,9 +1119,10 @@ export function StrategyBookDesk({
       const requestedVersion = versionRef.current;
       const approved = approvedAdjustmentDialogue(base);
       if (adoptedCount === 0) {
-        if ((await verifyPlan()) !== 'saved') return;
+        const verifiedAlready = state.verification?.basisKey === planBasisKey(base);
+        if (!verifiedAlready && (await verifyPlan()) !== 'saved') return;
         markBusySucceeded();
-        setNotice('採用した調整がないため、変更案は作りませんでした。計画全体は再検証しました。内容を確認して、戦略書を確定してください。');
+        setAdjustmentsPrepared(true);
         scrollToVerificationResults();
         return;
       }
@@ -1140,6 +1162,7 @@ export function StrategyBookDesk({
       // 検証が保存されなかった・失敗した場合は、成功として通知しない（理由は verifyPlan が表示済み）
       if ((await verifyPlan()) !== 'saved') return;
       markBusySucceeded();
+      setAdjustmentsPrepared(true);
       const count = res.departments.reduce((n, d) => n + d.proposals.length, 0);
       const projectCount = res.projects.length;
       setTab('compare');
@@ -1168,7 +1191,36 @@ export function StrategyBookDesk({
   const decisionPatchesRef = useRef<DecisionEntry<WorkspaceState>[]>([]);
   const decisionDraftRef = useRef<WorkspaceState | null>(null);
   const decisionRunRef = useRef<Promise<void>>(Promise.resolve());
-  const [decisionError, setDecisionError] = useState<string | null>(null);
+  const [failedDecisionKeys, setFailedDecisionKeys] = useState<Record<string, true>>({});
+  const saveIndicatorRef = useRef<{ timer: ReturnType<typeof setTimeout> | null; task: string | null }>({ timer: null, task: null });
+
+  useEffect(
+    () => () => stopSaveIndicator('error'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  /* 短い保存では上部の表示を出さない（ちらつき防止）。保存が続くときだけ、共通の処理中表示に載せる */
+  const startSaveIndicator = () => {
+    const ref = saveIndicatorRef.current;
+    if (ref.timer || ref.task) return;
+    ref.timer = setTimeout(() => {
+      ref.timer = null;
+      ref.task = beginAiProcess('stage3.save', '判断内容を保存しています…', 'generate');
+    }, SAVE_INDICATOR_DELAY_MS);
+  };
+
+  const stopSaveIndicator = (outcome: 'ok' | 'error') => {
+    const ref = saveIndicatorRef.current;
+    if (ref.timer) {
+      clearTimeout(ref.timer);
+      ref.timer = null;
+    }
+    if (ref.task) {
+      endAiProcess(ref.task, outcome);
+      ref.task = null;
+    }
+  };
 
   const releaseDecisionKeys = (keys: string[]) => {
     const still = new Set(decisionPatchesRef.current.map((p) => p.key));
@@ -1176,19 +1228,30 @@ export function StrategyBookDesk({
     if (done.length > 0) setPendingChoices((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !done.includes(k))));
   };
 
+  /* 保存できなかった判断を取り除く。画面は保存済みの状態のまま戻り、その行に理由を出す */
+  const dropFailedDecisions = (entries: DecisionEntry<WorkspaceState>[]) => {
+    const dropped = new Set(entries);
+    decisionPatchesRef.current = decisionPatchesRef.current.filter((p) => !dropped.has(p));
+    decisionDraftRef.current = null;
+    const keys = [...new Set(entries.map((p) => p.key))];
+    setFailedDecisionKeys((prev) => ({ ...prev, ...Object.fromEntries(keys.map((k) => [k, true as const])) }));
+    releaseDecisionKeys(keys);
+    if (decisionPatchesRef.current.length === 0) stopSaveIndicator('error');
+  };
+
   /* 採否の保存は1つずつ順に行う。送信した判断だけを保存済みにし、送信中に追加された判断は次の保存に残す。
      競合したら最新の状態に判断を積み直して書き直す。失敗した判断は画面に残し、再試行できるようにする */
-  const flushDecisions = async (failureNote: string) => {
+  const flushDecisions = async () => {
     if (decisionPatchesRef.current.length === 0) return;
     const scope = scopeKeyRef.current;
     const g = gate();
     if (!g || versionRef.current === null) {
-      setDecisionError(`${failureNote}作業内容を読み込めませんでした。時間をおいて再度お試しください。`);
+      dropFailedDecisions(decisionPatchesRef.current);
       return;
     }
+    let sent: DecisionEntry<WorkspaceState>[] = [];
     try {
       let draft = decisionDraftRef.current ?? replayDecisions(state, decisionPatchesRef.current);
-      let sent: DecisionEntry<WorkspaceState>[] = [];
       for (let attempt = 0; ; attempt += 1) {
         sent = [...decisionPatchesRef.current];
         try {
@@ -1208,38 +1271,39 @@ export function StrategyBookDesk({
       decisionPatchesRef.current = settled.rest;
       decisionDraftRef.current = settled.draft;
       setState(draft);
-      setDecisionError(null);
       releaseDecisionKeys(settled.done.map((p) => p.key));
       settled.done.forEach((p) => p.after?.());
-    } catch (e) {
-      if (scopeKeyRef.current === scope) setDecisionError(`${failureNote}${errorMessage(e)} 未保存の採否は画面に残っています。`);
+      if (decisionPatchesRef.current.length === 0) stopSaveIndicator('ok');
+    } catch {
+      if (scopeKeyRef.current === scope) dropFailedDecisions(sent.length > 0 ? sent : decisionPatchesRef.current);
     }
   };
 
-  const retryDecisions = () => {
-    decisionRunRef.current = decisionRunRef.current.then(() => flushDecisions('採否を保存できませんでした。'));
-  };
-
-  const decide = (
-    key: string,
-    value: string,
-    patch: (s: WorkspaceState) => WorkspaceState,
-    failureNote: string,
-    afterSaved?: () => void,
-  ) => {
+  /* 採否の判断を保存キューへ入れる。同じ判断が保存中なら二重に送らない。失敗時は保存済みの状態へ戻す（flushDecisions） */
+  const decide = (key: string, value: string, patch: (s: WorkspaceState) => WorkspaceState, afterSaved?: () => void) => {
     if (!gate() || versionRef.current === null) {
       setNotice('作業内容を読み込めませんでした。時間をおいて再度お試しください。');
       return;
     }
+    if (decisionPatchesRef.current.some((p) => p.key === key)) return;
+    setAdjustmentsPrepared(false);
     decisionPatchesRef.current = [...decisionPatchesRef.current, { key, apply: patch, after: afterSaved }];
-    decisionDraftRef.current = patch(decisionDraftRef.current ?? state);
+    decisionDraftRef.current = patch(decisionDraftRef.current ?? replayDecisions(state, decisionPatchesRef.current.slice(0, -1)));
+    setFailedDecisionKeys((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
     setPendingChoices((prev) => ({ ...prev, [key]: value }));
-    decisionRunRef.current = decisionRunRef.current.then(() => flushDecisions(failureNote));
+    startSaveIndicator();
+    decisionRunRef.current = decisionRunRef.current.then(() => flushDecisions());
   };
 
   const choiceOf = <T extends string>(key: string, saved: T | undefined): T | undefined => (pendingChoices[key] as T | undefined) ?? saved;
   const candidateChoice = (id: string) => choiceOf(`cand:${id}`, state.candidateDecisions[id]);
-  const projectDecisionOf = (p: ProjectProposal) => choiceOf(projectProposalKey(p), p.decision) ?? p.decision;
+  /* 行の表示には保存済みの値だけを使う（保存中・保存失敗の行は、確定した採否として見せない） */
+  const rowSave = (key: string) => ({ saving: key in pendingChoices, failed: failedDecisionKeys[key] === true });
 
   /* 採否の判断。調整案の編集中の文があれば、同じ保存で残す。保留・未判断へ戻す操作は通常画面に置かない（既存の判断は上書きできる） */
   const decideCandidate = (id: string, decision: 'adopted' | 'rejected') => {
@@ -1253,7 +1317,6 @@ export function StrategyBookDesk({
           candidateDecisions: { ...s.candidateDecisions, [id]: decision },
           adjustmentProposals: pending === null ? s.adjustmentProposals : withAdjustmentEdit(s.adjustmentProposals, id, pending),
         }),
-      '採否を保存できませんでした。',
       () => setEditingProposal(null),
     );
   };
@@ -1278,13 +1341,6 @@ export function StrategyBookDesk({
             p.departmentKey === target.departmentKey && p.projectId === target.projectId ? { ...p, decision } : p,
           ),
         }),
-      '採否を保存できませんでした。',
-      () =>
-        setNotice(
-          decision === 'adopted'
-            ? `「${target.projectTitle}」の変更を採用しました（作業版・未確定）。確定すると正式な計画に反映されます。`
-            : `「${target.projectTitle}」の変更候補を採用しませんでした。`,
-        ),
     );
 
   const proposalOf = (candidateId: string) => state.adjustmentProposals.find((p) => p.candidateId === candidateId);
@@ -1315,14 +1371,8 @@ export function StrategyBookDesk({
       `vr:${verificationIssueKey(candidate)}`,
       decision,
       (s) => decideVerificationCandidate(s, candidate, decision) ?? s,
-      '採否を保存できませんでした。',
       () => {
-        if (!adoptedState) {
-          setNotice(`「${showText(candidate.title)}」の判断を保存しました。正式データは確定するまで変わりません。`);
-          return;
-        }
-        setNotice(`「${showText(candidate.title)}」を採用しました。変更案を作っています。`);
-        void generateProposalsFor(adoptedState);
+        if (adoptedState) void generateProposalsFor(adoptedState);
       },
     );
   };
@@ -1432,7 +1482,6 @@ export function StrategyBookDesk({
           ...s,
           projectSelections: s.projectSelections.map((p) => (p.candidateId === target.candidateId ? { ...p, decision } : p)),
         })),
-      '採否を保存できませんでした。',
     );
 
   /* 戦略書の編集を、作業版として一度に保存する。正式データ（部門の現在の値）は変えない。確定時に照合される。 */
@@ -1662,7 +1711,8 @@ export function StrategyBookDesk({
       });
       markBusySucceeded();
       await load();
-      setViewByDept({}); // 確定後は対象部門でPDFが主操作となる
+      setViewByDept({});
+      setConfirmedView('summary');
       setRevisingDept({});
       const message = `事業・部門戦略書が確定しました。正式データに反映済みです（文章の反映${res.appliedCount}件・新規プロジェクトの追加${res.adoptedProjectIds.length}件）。`;
       setConfirmResult({ tone: 'ok', message });
@@ -1809,6 +1859,60 @@ export function StrategyBookDesk({
     </p>
   );
 
+  const isVerificationDecided = (c: AdjustmentCandidate) => !!state.verificationDecisions?.[verificationIssueKey(c)];
+  const undecidedVerificationCount = (state.verification?.candidates ?? []).filter(
+    (c) => verificationActionable(c) && !isVerificationDecided(c),
+  ).length;
+  const decidedVerificationCount = (state.verification?.candidates ?? []).filter((c) => isVerificationDecided(c)).length;
+
+  const renderVerificationItem = (c: AdjustmentCandidate, idx: number) => {
+    const key = verificationIssueKey(c);
+    const choice = state.verificationDecisions?.[key];
+    const concrete = verificationActionable(c);
+    const full = (state.analysis?.candidates.length ?? 0) >= MAX_CANDIDATES;
+    const save = rowSave(`vr:${key}`);
+    return (
+      <li key={key} className="space-y-2 rounded-lg bg-white p-3">
+        <p className="text-xs text-zinc-500">
+          {idx + 1}. {ADJUSTMENT_KIND_LABEL[c.kind]}・{c.departments.map((d) => d.name).join('・')}
+        </p>
+        <p className="font-semibold text-zinc-900">{showText(c.title)}</p>
+        <p className="text-xs text-zinc-600">対象の計画：{c.planRefs.map((r) => showText(`${r.departmentName}「${r.projectTitle}」`)).join('、')}</p>
+        <p className="whitespace-pre-wrap text-sm text-zinc-800">{showText(c.summary)}</p>
+        {concrete ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {(['adopted', 'rejected'] as const).map((d) => (
+              <ChoiceButton
+                key={d}
+                selected={!save.saving && choice === d}
+                tone={d === 'adopted' ? 'adopt' : 'reject'}
+                onClick={() => decideVerification(c, d)}
+                disabled={!canOperate || save.saving || (d === 'adopted' && full && choice !== 'adopted')}
+              >
+                {d === 'adopted' ? '採用する' : '採用しない'}
+              </ChoiceButton>
+            ))}
+            {full && choice !== 'adopted' && <span className="text-xs text-zinc-600">部門間の調整の候補が上限のため、採用できません</span>}
+            <SaveStatus {...save} />
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <ChoiceButton
+              selected={!save.saving && choice === 'rejected'}
+              tone="reject"
+              onClick={() => decideVerification(c, 'rejected')}
+              disabled={!canOperate || save.saving}
+            >
+              確認済みにする
+            </ChoiceButton>
+            <span className="text-xs text-zinc-600">具体的な対応先がない指摘です。確認済みにすれば、確定を止めません。</span>
+            <SaveStatus {...save} />
+          </div>
+        )}
+      </li>
+    );
+  };
+
   /* 確定の内容は件数を中心に示し、事業・部門ごとの内訳は折りたたむ。確定の処理は全社を対象にするため、件数も全社で数える */
   const renderConfirmSummary = () => {
     const rows = departments.map((d) => {
@@ -1860,66 +1964,45 @@ export function StrategyBookDesk({
     );
   };
 
-  /* 確定後の完了画面。件数は確定時の記録から数え、旧版の検証結果や作業中の状態は出さない */
-  const renderCompletion = () => {
-    const recorded = state.confirmedJudgments ?? [];
-    const projectAdopted = recorded.filter((j) => j.kind === 'project' && j.decision === 'adopted').length;
-    const adjustmentAdopted = Object.values(state.candidateDecisions).filter((d) => d === 'adopted').length;
-    const adjustmentRejected = Object.values(state.candidateDecisions).filter((d) => d === 'rejected').length;
-    const confirmedDate = state.confirmed?.confirmedAt ? new Date(state.confirmed.confirmedAt).toLocaleString('ja-JP') : '';
-    return (
-      <section className="space-y-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-5">
-        <div className="space-y-1">
-          <h3 className="text-lg font-semibold text-zinc-900">事業・部門戦略が確定しました</h3>
-          {confirmedDate && <p className="text-xs text-zinc-600">確定日時：{confirmedDate}</p>}
-        </div>
-        <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-          <div className="rounded-lg bg-white p-3">
-            <dt className="text-xs text-zinc-600">確定した事業・部門</dt>
-            <dd className="text-lg font-semibold text-zinc-900">{departments.length}件</dd>
-          </div>
-          <div className="rounded-lg bg-white p-3">
-            <dt className="text-xs text-zinc-600">正式に反映した新規プロジェクト</dt>
-            <dd className="text-lg font-semibold text-zinc-900">{projectAdopted}件</dd>
-          </div>
-          <div className="rounded-lg bg-white p-3">
-            <dt className="text-xs text-zinc-600">反映した文章の変更</dt>
-            <dd className="text-lg font-semibold text-zinc-900">{state.confirmed?.appliedCount ?? 0}件</dd>
-          </div>
-          <div className="rounded-lg bg-white p-3">
-            <dt className="text-xs text-zinc-600">部門間調整の判断</dt>
-            <dd className="text-sm font-semibold text-zinc-900">採用 {adjustmentAdopted}件・不採用 {adjustmentRejected}件</dd>
-          </div>
-        </dl>
-        <div className="flex flex-wrap items-center gap-3">
-          <Link href="/okr" className="rounded-full bg-accent-action px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover">
-            STAGE4 実行計画へ進む
-          </Link>
-          <Button variant="outline" onClick={() => setTab('dept:0')} className="rounded-full h-9 px-4">
-            戦略書を読む・PDFを出力
-          </Button>
-          <Button variant="outline" onClick={() => setTab('dept:0')} className="rounded-full h-9 px-4">
-            戦略書を修正する
-          </Button>
-        </div>
-      </section>
-    );
-  };
-
-  const renderConfirm = () => (
-    <div className="space-y-2 rounded-xl border border-zinc-200 p-4">
-      <p className="text-xs text-gray-700">
-        確定すると、全社（{departments.length}事業・部門）の編集内容・採用した新規プロジェクト・採用した部門間調整を、まとめて正式データへ反映します。1件でも反映できなければ、何も変わりません。
-      </p>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={confirm} disabled={!canOperate || confirmBlocker !== null} className="rounded-full h-9 px-4">
-          {confirmed ? '変更内容を再確定する' : '戦略書を確定する'}
-        </Button>
-        {reasonLine(confirmBlocker)}
+  /* 確定後の完了表示。確定の内容や件数は出さず、次の一歩（STAGE4）と閲覧・修正の入口だけを置く */
+  const renderCompletion = () => (
+    <section className="space-y-6 py-10 text-center">
+      <div className="space-y-2">
+        <h3 className="text-xl font-semibold text-zinc-900">事業・部門戦略が確定しました</h3>
+        <p className="text-sm text-zinc-700">次は、戦略を具体的な行動に変えていきましょう。</p>
       </div>
-      {confirmResultNote}
-    </div>
+      <div className="flex flex-col items-center gap-3">
+        <Link href="/okr" className="rounded-full bg-accent-action px-6 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover">
+          STAGE4 実行計画へ進む
+        </Link>
+        <div className="flex flex-wrap items-center justify-center gap-4 text-sm">
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmedView('detail');
+              setTab('dept:0');
+            }}
+            className="text-zinc-600 underline underline-offset-2 hover:text-zinc-900"
+          >
+            戦略書・PDFを見る
+          </button>
+          <button
+            type="button"
+            disabled={!canOperate || departments.length === 0}
+            onClick={() => {
+              setConfirmedView('detail');
+              setTab('dept:0');
+              goToPhase(departmentKeyOf(departments[0] as unknown as AnyRecord), 4, true);
+            }}
+            className="text-zinc-600 underline underline-offset-2 hover:text-zinc-900 disabled:opacity-50"
+          >
+            戦略書を修正する
+          </button>
+        </div>
+      </div>
+    </section>
   );
+
 
   const renderDepartment = (i: number) => {
     const dept = departments[i];
@@ -2137,7 +2220,7 @@ export function StrategyBookDesk({
                     )}
                     <button
                       type="button"
-                      disabled={!enabled}
+                      disabled={!enabled || decisionsUnsaved}
                       aria-current={active ? 'step' : undefined}
                       aria-label={`${s.label}：${s.title}`}
                       onClick={() => showPhase(s.phase)}
@@ -2407,6 +2490,7 @@ export function StrategyBookDesk({
                 const linkedActive = !!linked && isProjectActive(linked);
                 const linkedExcluded = !!linked && !linkedActive;
                 const shownDecision = judgedDecisionOf(p);
+                const save = rowSave(`proj:${p.candidateId}`);
                 return (
                   <div key={p.candidateId} className="space-y-2 rounded-xl border border-zinc-200 p-4">
                     <div className="flex flex-wrap items-center gap-2">
@@ -2480,18 +2564,19 @@ export function StrategyBookDesk({
                         </Button>
                       </details>
                     )}
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {(['applied', 'discarded'] as const).map((d) => (
                         <ChoiceButton
                           key={d}
-                          selected={shownDecision === d}
+                          selected={!save.saving && shownDecision === d}
                           tone={d === 'applied' ? 'adopt' : 'reject'}
                           onClick={() => decideProject(p, d)}
-                          disabled={!canOperate}
+                          disabled={!canOperate || save.saving}
                         >
                           {d === 'applied' ? '採用する' : '採用しない'}
                         </ChoiceButton>
                       ))}
+                      <SaveStatus {...save} />
                     </div>
                   </div>
                 );
@@ -2503,7 +2588,8 @@ export function StrategyBookDesk({
               {!analysis && <p className="text-xs text-gray-600">部門間の調整はまだ分析されていません（戦略書の編集と採否のあとに「部門間の調整」タブで分析できます）。</p>}
               {analysis && analysis.candidates.length === 0 && <p className="text-xs text-gray-600">部門間の調整候補はありません。</p>}
               {(analysis?.candidates ?? []).map((c) => {
-                const decision = candidateChoice(c.id);
+                const decision = state.candidateDecisions[c.id];
+                const save = rowSave(`cand:${c.id}`);
                 return (
                   <div key={c.id} className="space-y-2 rounded-xl border border-gray-200 p-4">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -2517,14 +2603,15 @@ export function StrategyBookDesk({
                       {(['adopted', 'rejected'] as const).map((d) => (
                         <ChoiceButton
                           key={d}
-                          selected={decision === d}
+                          selected={!save.saving && decision === d}
                           tone={d === 'adopted' ? 'adopt' : 'reject'}
                           onClick={() => decideCandidate(c.id, d)}
-                          disabled={!canOperate}
+                          disabled={!canOperate || save.saving}
                         >
                           {d === 'adopted' ? '採用する' : '採用しない'}
                         </ChoiceButton>
                       ))}
+                      <SaveStatus {...save} />
                     </div>
                   </div>
                 );
@@ -2623,6 +2710,25 @@ export function StrategyBookDesk({
     );
   };
 
+  const adoptedCount = (state.analysis?.candidates ?? []).filter((c) => state.candidateDecisions[c.id] === 'adopted').length;
+  const decisionsComplete = judgmentBlockerOf(judgments) === null && undecidedVerificationCount === 0;
+  // 採否と再検証が済み、確定の条件を満たした状態。調整案を採用したときは、変更案の作成と再検証まで済んでから確定画面へ進む
+  const finalReady =
+    confirmBlocker === null && (departments.length < 2 || (verificationFresh && (adoptedCount === 0 || adjustmentsPrepared)));
+
+  if (confirmed && confirmedView === 'summary') {
+    return (
+      <article className="space-y-6 rounded-2xl border border-gray-200 bg-white p-6 text-slate-900 md:p-8">
+        {blockingError && (
+          <p role="alert" className="rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger">
+            {blockingError}
+          </p>
+        )}
+        {renderCompletion()}
+      </article>
+    );
+  }
+
   return (
     <>
     {stage2.status === 'confirmed' && (
@@ -2650,7 +2756,17 @@ export function StrategyBookDesk({
         </div>
       )}
 
-      {confirmed && renderCompletion()}
+      {confirmed && (
+        <div className="flex justify-start">
+          <button
+            type="button"
+            onClick={() => setConfirmedView('summary')}
+            className="text-sm text-zinc-600 underline underline-offset-2 hover:text-zinc-900"
+          >
+            確定の完了画面に戻る
+          </button>
+        </div>
+      )}
 
       {/* 事業・部門別タブ（各部門）と、全社的な「部門間調整」、管理の補助ボタン */}
       <div className="flex items-center gap-2 border-b border-zinc-200 pb-2">
@@ -2786,14 +2902,6 @@ export function StrategyBookDesk({
 
       <AiStalledNotice prefix="stage3." />
       {notice && <p className="rounded-lg bg-gray-50 px-4 py-2 text-sm text-gray-800">{notice}</p>}
-      {decisionError && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-danger-soft px-4 py-2 text-sm text-danger">
-          <span>{decisionError}</span>
-          <Button variant="outline" onClick={retryDecisions} className="h-8 rounded-full px-3 text-xs">
-            もう一度保存する
-          </Button>
-        </div>
-      )}
 
       {departments.length === 0 && tab !== 'compare' && (
         <section className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-5">
@@ -2811,13 +2919,11 @@ export function StrategyBookDesk({
           確定済みです。部門間調整の判断は、上の完了画面と各部門の確定内容に残っています。内容を直すには「戦略書を修正する」を押してください。
         </p>
       )}
-      {tab === 'compare' && !confirmed && (
+      {tab === 'compare' && !confirmed && !finalReady && (
         <section className="space-y-6">
           <div className="space-y-2">
-            <h3 className="text-lg font-semibold text-zinc-900">部門間の調整</h3>
-            <p className="text-sm text-zinc-700">
-              AIが各事業・部門の戦略を比較し、調整が必要な項目を見つけました。提案を確認して判断してください。
-            </p>
+            <h3 className="text-lg font-semibold text-zinc-900">部門間調整</h3>
+            <p className="text-sm text-zinc-700">{analysis ? '以下の調整案をご確認ください。' : '事業・部門間の連携や戦略の整合性を確認します。'}</p>
             {departments.length < 2 && <p className="text-xs text-zinc-600">部門が2つ以上あると分析できます（部門間の調整対象はありません）。</p>}
             {!latest && departments.length >= 2 && <p className="text-xs text-zinc-600">先に、部門のたたき台を作成してください。</p>}
             {staleAnalysis && (
@@ -2839,14 +2945,13 @@ export function StrategyBookDesk({
           {!loaded && <p className="text-sm text-zinc-700">作業内容を読み込んでいます…</p>}
 
           {loaded && !analysis && (
-            <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
-              <p className="text-sm text-zinc-800">部門間の調整はまだ分析されていません。</p>
+            <div className="flex flex-col items-center gap-3 py-12 text-center">
               <Button
                 onClick={() => latest && analyze()}
                 disabled={!!genBlocker || !latest || departments.length < 2}
-                className="rounded-full h-9 px-4"
+                className="h-11 rounded-full px-6"
               >
-                計画案を分析する
+                AIで部門間調整案を作成
               </Button>
               {reasonLine(genBlocker)}
             </div>
@@ -2858,14 +2963,6 @@ export function StrategyBookDesk({
 
           {analysis && analysis.candidates.length > 0 && (
             <>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-700">
-                <span>候補 {analysis.candidates.length}件</span>
-                <span>採用する {analysis.candidates.filter((c) => candidateChoice(c.id) === 'adopted').length}件</span>
-                <span>採用しない {analysis.candidates.filter((c) => candidateChoice(c.id) === 'rejected').length}件</span>
-                <span className="font-semibold">
-                  未判断 {analysis.candidates.filter((c) => !candidateChoice(c.id)).length}件
-                </span>
-              </div>
 
               {state.adjustmentProposals.length === 0 && (
                 <div className="flex flex-wrap items-center gap-3 rounded-lg bg-zinc-50 p-3 text-sm text-zinc-800">
@@ -2887,7 +2984,8 @@ export function StrategyBookDesk({
 
               <ol className="space-y-3">
                 {analysis.candidates.map((c, idx) => {
-                  const decision = candidateChoice(c.id);
+                  const decision = state.candidateDecisions[c.id];
+                  const save = rowSave(`cand:${c.id}`);
                   const proposal = proposalOf(c.id);
                   const shown = proposal ? showText(proposal.edited ?? proposal.proposal) : '';
                   const isEditing = editingProposal?.candidateId === c.id;
@@ -2949,22 +3047,22 @@ export function StrategyBookDesk({
                       ) : (
                         <div className="flex flex-wrap items-center gap-2">
                           <ChoiceButton
-                            selected={decision === 'adopted'}
+                            selected={!save.saving && decision === 'adopted'}
                             tone="adopt"
                             onClick={() => decideCandidate(c.id, 'adopted')}
-                            disabled={!canOperate || !proposal}
+                            disabled={!canOperate || !proposal || save.saving}
                           >
                             採用する
                           </ChoiceButton>
                           <ChoiceButton
-                            selected={decision === 'rejected'}
+                            selected={!save.saving && decision === 'rejected'}
                             tone="reject"
                             onClick={() => decideCandidate(c.id, 'rejected')}
-                            disabled={!canOperate}
+                            disabled={!canOperate || save.saving}
                           >
                             採用しない
                           </ChoiceButton>
-                          {proposal && canOperate && (
+                          {proposal && canOperate && !save.saving && (
                             <button
                               type="button"
                               onClick={() => setEditingProposal({ candidateId: c.id, text: shown })}
@@ -2973,6 +3071,7 @@ export function StrategyBookDesk({
                               調整案を修正する
                             </button>
                           )}
+                          <SaveStatus {...save} />
                         </div>
                       )}
 
@@ -3054,22 +3153,19 @@ export function StrategyBookDesk({
               <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
                 <div className="flex flex-wrap items-center gap-3">
                   {analysis.candidates.length > 0 && (
-                    <p className="text-sm text-zinc-700">
-                      未判断 {analysis.candidates.filter((c) => !candidateChoice(c.id)).length}件
-                      （未判断のままでも保存できます。確定するまでに採否を選んでください）
-                    </p>
+                    <p className="text-sm text-zinc-700">未判断 {analysis.candidates.filter((c) => !candidateChoice(c.id)).length}件</p>
                   )}
-                  {analysis.candidates.some((c) => !candidateChoice(c.id)) && canOperate && (
+                  {analysis.candidates.some((c) => !candidateChoice(c.id)) && canOperate && !decisionsUnsaved && (
                     <Button variant="outline" onClick={rejectUndecidedAdjustments} className="rounded-full h-8 px-3 text-xs">
                       未判断を一括で不採用にする
                     </Button>
                   )}
                 </div>
                 <div className="flex flex-col items-end gap-1">
-                  <Button onClick={applyAdjustments} disabled={!canOperate || !!genBlocker} className="rounded-full h-10 px-5">
+                  <Button onClick={applyAdjustments} disabled={!canOperate || !!genBlocker || !decisionsComplete} className="rounded-full h-10 px-5">
                     最終確認へ進む
                   </Button>
-                  {reasonLine(genBlocker)}
+                  {reasonLine(genBlocker ?? (decisionsComplete ? null : '未判断の候補があります。採否を選ぶと進めます。'))}
                 </div>
               </div>
 
@@ -3088,7 +3184,7 @@ export function StrategyBookDesk({
                           <p className="text-sm font-semibold text-zinc-900">
                             {p.departmentName}「{p.projectTitle}」
                           </p>
-                          <Chip tone={projectDecisionOf(p) === 'adopted' ? 'ok' : 'neutral'}>{PROJECT_PROPOSAL_LABEL[projectDecisionOf(p)]}</Chip>
+                          <Chip tone={p.decision === 'adopted' ? 'ok' : 'neutral'}>{PROJECT_PROPOSAL_LABEL[p.decision]}</Chip>
                         </div>
                         <p className="text-xs text-zinc-600">根拠：{showText(p.reason)}</p>
                         <ul className="list-disc space-y-1 pl-5 text-sm text-zinc-800">
@@ -3098,21 +3194,25 @@ export function StrategyBookDesk({
                         </ul>
                         <div className="flex flex-wrap gap-2">
                           <ChoiceButton
-                            selected={projectDecisionOf(p) === 'adopted'}
+                            selected={!(projectProposalKey(p) in pendingChoices) && p.decision === 'adopted'}
                             tone="adopt"
                             onClick={() => decideProjectProposal(p, 'adopted')}
-                            disabled={!canOperate}
+                            disabled={!canOperate || projectProposalKey(p) in pendingChoices}
                           >
                             採用する
                           </ChoiceButton>
                           <ChoiceButton
-                            selected={projectDecisionOf(p) === 'rejected'}
+                            selected={!(projectProposalKey(p) in pendingChoices) && p.decision === 'rejected'}
                             tone="reject"
                             onClick={() => decideProjectProposal(p, 'rejected')}
-                            disabled={!canOperate}
+                            disabled={!canOperate || projectProposalKey(p) in pendingChoices}
                           >
                             採用しない
                           </ChoiceButton>
+                          <SaveStatus
+                            saving={projectProposalKey(p) in pendingChoices}
+                            failed={failedDecisionKeys[projectProposalKey(p)] === true}
+                          />
                         </div>
                       </li>
                     ))}
@@ -3120,94 +3220,27 @@ export function StrategyBookDesk({
                 </section>
               )}
 
-              {state.verification && (
-                <section id="stage3-verification-results" className="scroll-mt-28 space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
-                  <h4 className="font-semibold text-zinc-900">調整後の計画の再検証（戦略書の結果）</h4>
-                  {state.verification.basisKey !== planBasisKey(state) ? (
-                    <p className="text-sm text-zinc-800">
-                      採用・編集の内容が変わったため、この検証結果は古くなりました。確定するときに再検証します。
-                    </p>
-                  ) : state.verification.changeCount === 0 ? (
-                    <p className="text-sm text-zinc-800">採用・編集した変更がないため、再検証はしていません。</p>
-                  ) : state.verification.candidates.length === 0 ? (
-                    <p className="text-sm text-zinc-800">
-                      {state.verification.capped
-                        ? `再検証の上限（${MAX_VERIFICATION_ROUNDS}回）に達したため、これ以上の候補は作りません。確定前に、戦略書の内容を確認してください。`
-                        : '新たな重複・不整合は見つかりませんでした。'}
-                    </p>
-                  ) : (
-                    <>
-                      <p className="text-xs text-zinc-700">
-                        採用すると「部門間の調整」の候補に加わり、調整案と変更案を作れます。採用しない場合は、判断だけを残して正式データには反映しません。
-                      </p>
-                      <ol className="space-y-2">
-                        {state.verification.candidates.map((c, idx) => {
-                          const key = verificationIssueKey(c);
-                          const choice = choiceOf(`vr:${key}`, state.verificationDecisions?.[key]);
-                          const concrete = verificationActionable(c);
-                          const full = (state.analysis?.candidates.length ?? 0) >= MAX_CANDIDATES;
-                          return (
-                            <li key={key} className="space-y-2 rounded-lg bg-white p-3">
-                              <p className="text-xs text-zinc-500">
-                                {idx + 1}. {ADJUSTMENT_KIND_LABEL[c.kind]}・{c.departments.map((d) => d.name).join('・')}
-                                <span className="ml-2 font-semibold text-zinc-700">
-                                  {choice
-                                    ? concrete
-                                      ? `判断：${choice === 'adopted' ? '採用' : '採用しない'}`
-                                      : '確認済み'
-                                    : '未判断'}
-                                </span>
-                              </p>
-                              <p className="font-semibold text-zinc-900">{showText(c.title)}</p>
-                              <p className="text-xs text-zinc-600">
-                                対象の計画：{c.planRefs.map((r) => showText(`${r.departmentName}「${r.projectTitle}」`)).join('、')}
-                              </p>
-                              <p className="whitespace-pre-wrap text-sm text-zinc-800">{showText(c.summary)}</p>
-                              {concrete ? (
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {(['adopted', 'rejected'] as const).map((d) => (
-                                    <ChoiceButton
-                                      key={d}
-                                      selected={choice === d}
-                                      tone={d === 'adopted' ? 'adopt' : 'reject'}
-                                      onClick={() => decideVerification(c, d)}
-                                      disabled={!canOperate || (d === 'adopted' && full && choice !== 'adopted')}
-                                    >
-                                      {d === 'adopted' ? '採用する' : '採用しない'}
-                                    </ChoiceButton>
-                                  ))}
-                                  {full && choice !== 'adopted' && (
-                                    <span className="text-xs text-zinc-600">部門間の調整の候補が上限のため、採用できません</span>
-                                  )}
-                                </div>
-                              ) : (
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <ChoiceButton
-                                    selected={choice === 'rejected'}
-                                    tone="reject"
-                                    onClick={() => decideVerification(c, 'rejected')}
-                                    disabled={!canOperate}
-                                  >
-                                    確認済みにする
-                                  </ChoiceButton>
-                                  <span className="text-xs text-zinc-600">具体的な対応先がない指摘です。確認済みにすれば、確定を止めません。</span>
-                                </div>
-                              )}
-                            </li>
-                          );
-                        })}
+              {state.verification && verificationFresh && state.verification.candidates.length > 0 && (
+                <section id="stage3-verification-results" className="scroll-mt-28 space-y-3">
+                  <h4 className="font-semibold text-zinc-900">追加の調整案</h4>
+                  <ol className="space-y-3">
+                    {state.verification.candidates.filter((c) => !isVerificationDecided(c)).map((c, idx) => renderVerificationItem(c, idx))}
+                  </ol>
+                  {decidedVerificationCount > 0 && (
+                    <details className="rounded-lg bg-zinc-50 px-3 py-2 text-sm">
+                      <summary className="cursor-pointer font-semibold text-zinc-700">判断済み {decidedVerificationCount}件</summary>
+                      <ol className="mt-3 space-y-3">
+                        {state.verification.candidates.filter((c) => isVerificationDecided(c)).map((c, idx) => renderVerificationItem(c, idx))}
                       </ol>
-                      {state.verification.candidates.some((c) => !state.verificationDecisions?.[verificationIssueKey(c)]) && canOperate && (
-                        <div className="flex flex-wrap items-center gap-3 border-t pt-3">
-                          <p className="text-xs text-zinc-700">
-                            未判断 {state.verification.candidates.filter((c) => !state.verificationDecisions?.[verificationIssueKey(c)]).length}件
-                          </p>
-                          <Button variant="outline" onClick={rejectUndecidedVerificationResults} className="rounded-full h-8 px-3 text-xs">
-                            未判断を一括で不採用にする
-                          </Button>
-                        </div>
-                      )}
-                    </>
+                    </details>
+                  )}
+                  {undecidedVerificationCount > 0 && canOperate && !decisionsUnsaved && (
+                    <div className="flex flex-wrap items-center gap-3 border-t pt-3">
+                      <p className="text-xs text-zinc-700">未判断 {undecidedVerificationCount}件</p>
+                      <Button variant="outline" onClick={rejectUndecidedVerificationResults} className="rounded-full h-8 px-3 text-xs">
+                        未判断を一括で不採用にする
+                      </Button>
+                    </div>
                   )}
                 </section>
               )}
@@ -3215,7 +3248,7 @@ export function StrategyBookDesk({
           )}
 
           <details className="rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm">
-            <summary className="cursor-pointer font-semibold text-zinc-700">補助操作と計画案の比較</summary>
+            <summary className="cursor-pointer font-semibold text-zinc-700">計画案の比較</summary>
             <div className="mt-3 space-y-4">
               <div className="flex flex-wrap items-center gap-2">
                 {analysis && (
@@ -3267,18 +3300,32 @@ export function StrategyBookDesk({
             </div>
           </details>
 
-          <div className="space-y-3">
-            <h3 id="stage3-final-confirm" className="scroll-mt-28 text-base font-semibold text-zinc-900">④ 全体を確認して正式に確定する</h3>
-            <p className="text-xs text-zinc-700">
-              確定する内容（事業別の戦略の変更、採用した部門間調整、採用したプロジェクト）を確認してから確定してください。
-            </p>
-            {loaded ? (
-              renderConfirmSummary()
-            ) : (
-              <p className="text-xs text-gray-700">作業内容を読み込んでいます。確定する内容は読み込み後に表示されます。</p>
-            )}
-            {renderConfirm()}
+        </section>
+      )}
+
+      {tab === 'compare' && !confirmed && finalReady && (
+        <section id="stage3-final-confirm" className="scroll-mt-28 space-y-4">
+          <div className="space-y-2">
+            <h3 className="text-lg font-semibold text-zinc-900">戦略書を確定できます</h3>
+            <p className="text-sm text-zinc-700">必要な確認が完了しました。事業・部門戦略を正式に確定します。</p>
           </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button onClick={confirm} disabled={!canOperate || confirmBlocker !== null} className="rounded-full h-10 px-5">
+              戦略書を確定する
+            </Button>
+            {reasonLine(confirmBlocker)}
+          </div>
+          {confirmResultNote}
+          <details className="text-sm">
+            <summary className="cursor-pointer text-zinc-600 underline underline-offset-2">確定内容を見る</summary>
+            <div className="mt-3">
+              {loaded ? (
+                renderConfirmSummary()
+              ) : (
+                <p className="text-xs text-gray-700">作業内容を読み込んでいます。確定する内容は読み込み後に表示されます。</p>
+              )}
+            </div>
+          </details>
         </section>
       )}
     </article>
