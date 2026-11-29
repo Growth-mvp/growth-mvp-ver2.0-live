@@ -9,7 +9,7 @@ export type PublicProfileResponse =
   | { status: 'NOT_FOUND' | 'SEARCH_TIMEOUT' | 'SEARCH_FAILED' | 'NOT_CONFIRMED' | 'QUERY_UNCLEAR'; message?: string };
 
 export function runPublicProfile(args: Parameters<typeof runPublicProfileInner>[0]): Promise<PublicProfileResponse> {
-  return runAiProcess({ kind: 'stage1.autofill', label: '公開情報から会社概要を取得しています…' }, () => runPublicProfileInner(args));
+  return runAiProcess({ kind: 'stage1.autofill', label: '公開情報から会社概要を取得しています…' }, () => runPublicProfileInner(args), (r) => r.status !== 'FOUND');
 }
 
 async function runPublicProfileInner(args: {
@@ -32,7 +32,7 @@ async function runPublicProfileInner(args: {
 }
 
 export function runDocumentFinance(args: Parameters<typeof runDocumentFinanceInner>[0]): Promise<PublicCandidateResult> {
-  return runAiProcess({ kind: 'stage1.import', label: '資料から財務情報を読み取っています…' }, () => runDocumentFinanceInner(args));
+  return runAiProcess({ kind: 'stage1.import', label: '資料から財務情報を読み取っています…' }, () => runDocumentFinanceInner(args), (r) => r.status !== 'FOUND');
 }
 
 async function runDocumentFinanceInner(args: {

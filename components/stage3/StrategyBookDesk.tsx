@@ -48,7 +48,7 @@ import type { Department } from '@/types/strategy';
 import { StrategyBookDocument, type DocProject, type SectionEdit, type StrategyDocumentProps, type TextItemKey } from '@/components/stage3/StrategyBookDocument';
 import { projectDetailOf, type DraftProjectInput } from '@/lib/cascade/stage3ProjectDetail';
 import { analysisBlockerOf, judgmentBlockerOf, judgmentSummaryOf } from '@/lib/cascade/stage3Judgments';
-import AiProcessingStatus from '@/components/ui/AiProcessingStatus';
+import AiProcessingStatus, { AiStalledNotice } from '@/components/ui/AiProcessingStatus';
 import { beginAiProcess, endAiProcess } from '@/store/aiProcessingStore';
 import { confirmedJudgmentOf } from '@/lib/cascade/stage3ConfirmedJudgments';
 import { replayDecisions, settleSentDecisions, type DecisionEntry } from '@/lib/cascade/stage3DecisionQueue';
@@ -643,21 +643,27 @@ export function StrategyBookDesk({
   const [busy, setBusyState] = useState<string | null>(null);
   const [busyStartedAt, setBusyStartedAt] = useState<number | null>(null);
   const busyTaskRef = useRef<string | null>(null);
+  // 完了表示は、操作が成功した地点で明示的に記録したものだけを成功とする（失敗・中断・例外は既定で失敗）
+  const busySucceededRef = useRef(false);
   // 処理の表示は、画面を離れたときに残さない。終了の処理は各操作の finally で行う
   const setBusy = (kind: string | null) => {
     if (busyTaskRef.current) {
-      endAiProcess(busyTaskRef.current);
+      endAiProcess(busyTaskRef.current, busySucceededRef.current ? 'ok' : 'error');
       busyTaskRef.current = null;
     }
+    busySucceededRef.current = false;
     const label = kind ? BUSY_TEXT[kind] : undefined;
     const mode = kind === 'analyze' || kind === 'verify' ? 'analyze' : 'generate';
-    if (kind && label) busyTaskRef.current = beginAiProcess(kind, label, mode);
+    if (kind && label) busyTaskRef.current = beginAiProcess(`stage3.${kind}`, label, mode);
     setBusyState(kind);
     setBusyStartedAt(kind ? Date.now() : null);
   };
+  const markBusySucceeded = () => {
+    busySucceededRef.current = true;
+  };
   useEffect(
     () => () => {
-      if (busyTaskRef.current) endAiProcess(busyTaskRef.current);
+      if (busyTaskRef.current) endAiProcess(busyTaskRef.current, 'error');
     },
     [],
   );
@@ -920,6 +926,7 @@ export function StrategyBookDesk({
         projectSelections: projectSelectionsFrom(official, draft.newProjects, base.projectSelections),
       });
       if (!(await save(next))) return;
+      markBusySucceeded();
       setViewByDept((prev) => ({
         ...prev,
         ...Object.keys(generated).reduce<Record<string, Phase>>((acc, key) => {
@@ -1002,6 +1009,7 @@ export function StrategyBookDesk({
       });
       const saved = await save(nextState);
       if (saved) {
+        markBusySucceeded();
         setResults({});
         const rejected =
           res.rejectedCandidates + res.rejectedReferences > 0
@@ -1081,6 +1089,7 @@ export function StrategyBookDesk({
       const requestedVersion = versionRef.current;
       const approved = approvedAdjustmentDialogue(base);
       if (base.dialogue.length === 0 && approved.length === 0) {
+        markBusySucceeded();
         setNotice('採用した調整案がないため、変更案は作りませんでした。判断は保存しました。');
         return;
       }
@@ -1115,6 +1124,7 @@ export function StrategyBookDesk({
       if (!saved) return;
       // 検証が保存されなかった・失敗した場合は、成功として通知しない（理由は verifyPlan が表示済み）
       if ((await verifyPlan()) !== 'saved') return;
+      markBusySucceeded();
       const count = res.departments.reduce((n, d) => n + d.proposals.length, 0);
       const projectCount = res.projects.length;
       const firstKey = res.departments[0]?.departmentKey;
@@ -1303,6 +1313,7 @@ export function StrategyBookDesk({
         }),
       );
       if (saved) {
+        markBusySucceeded();
         setNotice(`AI調整案を${res.proposals.length}件作りました。内容を確認して、採用する・採用しないを選んでください。`);
       }
     } catch (e) {
@@ -1593,12 +1604,14 @@ export function StrategyBookDesk({
           setConfirmResult({ tone: 'error', message: '調整後の計画を再検証できなかったため、確定しませんでした。時間をおいて、もう一度お試しください。' });
           return;
         }
+        markBusySucceeded();
         setBusy('confirm');
       }
       const res = await authFetchJson<ConfirmResponse>('/api/stage3/strategy-book/confirm', {
         method: 'POST',
         json: { companyId: g.companyId, strategyId: g.strategyId, expectedRevision: g.revision, expectedVersion: versionRef.current },
       });
+      markBusySucceeded();
       await load();
       setViewByDept({}); // 確定後は対象部門でPDFが主操作となる
       setRevisingDept({});
@@ -2630,6 +2643,7 @@ export function StrategyBookDesk({
       )}
 
       <AiProcessingStatus label={busy ? (BUSY_TEXT[busy] ?? null) : null} startedAt={busyStartedAt} />
+      <AiStalledNotice prefix="stage3." />
       {notice && <p className="rounded-lg bg-gray-50 px-4 py-2 text-sm text-gray-800">{notice}</p>}
       {decisionError && (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-danger-soft px-4 py-2 text-sm text-danger">

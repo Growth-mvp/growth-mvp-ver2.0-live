@@ -403,6 +403,7 @@ function Stage3ProjectBrowser({
     }
     const out = await runAiProcess({ kind: 'stage4.plandoc', label: '実行計画の計画書を作成しています…' }, () =>
       ops.generate({ companyId: sel.companyId, strategyId: sel.strategyId, projectId }),
+      (r) => r.status !== 'CREATED' && r.status !== 'EXISTS',
     );
     if (out.status === 'CREATED' || out.status === 'EXISTS') {
       setEntries((p) => ({ ...p, [targetId]: entryFromRecord(out.record) }));

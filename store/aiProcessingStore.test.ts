@@ -44,10 +44,30 @@ describe('aiProcessingStore', () => {
     expect(useAiProcessingStore.getState().doneAt).not.toBeNull();
   });
 
-  it('終了の処理が届かなくても、一定時間後に表示が残らない', () => {
+  it('終了が届かない処理は、5分後に完了とみなさず確認を促す表示に変わる', () => {
     beginAiProcess('stage2.draft', '作成しています');
     jest.advanceTimersByTime(5 * 60 * 1000 + 1);
-    expect(useAiProcessingStore.getState().tasks).toHaveLength(0);
+    const state = useAiProcessingStore.getState();
+    expect(state.tasks).toHaveLength(0);
+    expect(state.stalled).toHaveLength(1);
+    expect(state.stalled[0].label).toBe('作成しています');
+    expect(state.doneAt).toBeNull();
+  });
+
+  it('期限切れの後に届いた終了は、成功として数えない', () => {
+    const id = beginAiProcess('stage2.draft', '作成しています');
+    jest.advanceTimersByTime(5 * 60 * 1000 + 1);
+    endAiProcess(id, 'ok');
+    expect(useAiProcessingStore.getState().doneAt).toBeNull();
+    expect(useAiProcessingStore.getState().stalled).toHaveLength(1);
+  });
+
+  it('確認を促す表示は、閉じると消える', () => {
+    beginAiProcess('stage2.draft', '作成しています');
+    jest.advanceTimersByTime(5 * 60 * 1000 + 1);
+    const notice = useAiProcessingStore.getState().stalled[0];
+    useAiProcessingStore.getState().dismissStalled(notice.id);
+    expect(useAiProcessingStore.getState().stalled).toHaveLength(0);
   });
 
   it('runAiProcess は、失敗を投げ直し、表示を必ず消す', async () => {

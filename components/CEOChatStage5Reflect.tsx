@@ -96,7 +96,7 @@ export default function CEOChatStage5Reflect({ question, answer, execKey, compan
       >
         STAGE5に反映
       </button>
-      {phase === 'loading' ? <p className="text-zinc-500">入力案を作成しています…</p> : null}
+      {phase === 'loading' ? <p className="text-zinc-500">反映案を準備しています…</p> : null}
       {phase === 'done' ? (
         <p className="text-zinc-600">
           STAGE5の「社内に協力を求める」欄に入れました。本人の言葉は相談文からそのまま選んでいます。内容を確認・編集し、「社内に共有する」を押すまで保存されません。

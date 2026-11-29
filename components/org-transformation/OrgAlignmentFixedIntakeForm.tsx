@@ -246,7 +246,7 @@ export default function OrgAlignmentFixedIntakeForm({ onSubmit }: OrgAlignmentFi
             : 'bg-accent-action text-white hover:bg-accent-hover'
         }`}
       >
-        {isSubmitting ? '認識のズレを整理中...' : 'この内容で認識のズレを整理する'}
+        {isSubmitting ? '送信しています…' : 'この内容で認識のズレを整理する'}
       </button>
     </form>
   );

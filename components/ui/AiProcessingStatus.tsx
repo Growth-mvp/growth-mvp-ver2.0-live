@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { latestTaskWithPrefix, useAiProcessingStore } from '@/store/aiProcessingStore';
+import { latestStalledWithPrefix, latestTaskWithPrefix, useAiProcessingStore } from '@/store/aiProcessingStore';
 
 type Props = {
   label: string | null;
@@ -46,8 +46,30 @@ export default function AiProcessingStatus({ label, startedAt }: Props) {
   );
 }
 
+/* 応答を確認できなかった処理の案内。完了とは扱わず、結果の確認を促す。閉じるまで残す */
+export function AiStalledNotice({ prefix = '' }: { prefix?: string }) {
+  const notice = useAiProcessingStore((s) => latestStalledWithPrefix(s.stalled, prefix));
+  const dismiss = useAiProcessingStore((s) => s.dismissStalled);
+  if (!notice) return null;
+  return (
+    <div role="alert" className="flex flex-wrap items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+      <p className="flex-1">
+        「{notice.label}」の応答を確認できません（5分以上経過）。処理が続いている可能性があるため、完了とはみなしていません。画面を再読み込みして、結果を確認してください。
+      </p>
+      <button type="button" onClick={() => dismiss(notice.id)} className="shrink-0 rounded-full border border-amber-400 bg-white px-3 py-1 text-xs font-medium">
+        閉じる
+      </button>
+    </div>
+  );
+}
+
 /* 画面の処理箇所に置く。接頭辞（例：'stage2.'）の処理のうち最新のものを表示し、無ければ何も出さない */
 export function AiProcessingBar({ prefix }: { prefix: string }) {
   const task = useAiProcessingStore((s) => latestTaskWithPrefix(s.tasks, prefix));
-  return <AiProcessingStatus label={task?.label ?? null} startedAt={task?.startedAt ?? null} />;
+  return (
+    <>
+      <AiProcessingStatus label={task?.label ?? null} startedAt={task?.startedAt ?? null} />
+      <AiStalledNotice prefix={prefix} />
+    </>
+  );
 }

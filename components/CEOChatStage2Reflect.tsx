@@ -77,7 +77,7 @@ export default function CEOChatStage2Reflect({ question, answer, companyId, stra
           STAGE2に反映
         </button>
       ) : null}
-      {phase === 'loading' ? <p className="text-zinc-500">経営者の思いを作成しています…</p> : null}
+      {phase === 'loading' ? <p className="text-zinc-500">反映案を準備しています…</p> : null}
       {phase === 'choice' ? (
         <div className="space-y-2">
           <p className="text-zinc-700">

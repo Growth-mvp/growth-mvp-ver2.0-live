@@ -18,7 +18,7 @@ export type PipelineResult =
 type Post = (path: string, body: unknown) => Promise<{ ok: boolean; status: number; json: Record<string, any> }>;
 
 export function runAutofillPipeline(args: Parameters<typeof runAutofillPipelineInner>[0]): Promise<PipelineResult> {
-  return runAiProcess({ kind: 'stage1.autofill', label: '公開資料から会社情報を取得しています…' }, () => runAutofillPipelineInner(args));
+  return runAiProcess({ kind: 'stage1.autofill', label: '公開資料から会社情報を取得しています…' }, () => runAutofillPipelineInner(args), (r) => r.status !== 'FOUND' && r.status !== 'AMBIGUOUS');
 }
 
 async function runAutofillPipelineInner(args: {
