@@ -318,7 +318,7 @@ const LIVE = process.env.QUALITY_LIVE === '1' && process.env.QUALITY_APPROVED ==
     const real = new RealOpenAI({ apiKey: process.env.OPENAI_API_KEY, maxRetries: 0 });
     const guard = await runDialogues(
       (params: any) => real.chat.completions.create(params),
-      path.join(__dirname, 'results-dialogue')
+      path.join(__dirname, process.env.QUALITY_OUT_DIR ?? 'results-dialogue')
     );
     expect(guard.spentUsd).toBeLessThan(BUDGET_USD);
   }, 1_800_000);
