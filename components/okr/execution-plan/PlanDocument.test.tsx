@@ -54,10 +54,9 @@ describe('PlanDocument（直接編集の文書）', () => {
   it('実施事項の主な内容・担当・成果物・実行責任者も、文書上で直接編集できる', () => {
     const p = props();
     render(<PlanDocument {...p} />);
-    fireEvent.click(screen.getByRole('button', { name: '実施事項1の主な内容を修正する' }));
+    fireEvent.click(screen.getByRole('button', { name: '実施事項1をまとめて編集' }));
     fireEvent.change(screen.getByLabelText('実施事項1の主な内容'), { target: { value: '新しい主な内容' } });
     expect(p.onDirectChange).toHaveBeenLastCalledWith('action:1:content', '新しい主な内容');
-    fireEvent.click(screen.getByRole('button', { name: '実施事項1の担当を修正する' }));
     fireEvent.change(screen.getByLabelText('実施事項1の担当'), { target: { value: '営業部長（仮）' } });
     expect(p.onDirectChange).toHaveBeenLastCalledWith('action:1:owner', '営業部長（仮）');
     expect(screen.getByRole('button', { name: '実行責任者を修正する' })).toBeTruthy();
@@ -133,7 +132,7 @@ describe('PlanDocument（STAGE3由来KPIの期限の入力）', () => {
     const label = `${kpi!.label}の期限`;
     const p = props({ bundle: r.bundle });
     const { rerender } = render(<PlanDocument {...p} />);
-    fireEvent.click(screen.getByRole('button', { name: `${label}を修正する` }));
+    fireEvent.click(screen.getByRole('button', { name: `${kpi!.label}をまとめて編集` }));
     fireEvent.change(screen.getByLabelText(label), { target: { value: '2027-01' } });
     expect(p.onDirectChange).toHaveBeenLastCalledWith(kpi!.dueKey, '2027-01');
 
