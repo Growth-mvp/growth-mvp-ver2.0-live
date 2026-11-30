@@ -305,6 +305,7 @@ const ERROR_MESSAGE: Record<string, string> = {
 const DEFAULT_ERROR = '処理に失敗しました。時間をおいて再度お試しください。';
 const SAVE_INDICATOR_DELAY_MS = 400;
 const DECISIONS_UNSAVED_MESSAGE = '採否の保存が終わっていません。保存が終わってから操作してください。';
+const SCOPE_SAVING_MESSAGE = '確定対象を保存しています。保存が終わってから操作してください。';
 /* 処理中の進行状態。AIの処理は時間がかかるため、何をしているかを利用者に示す */
 const BUSY_TEXT: Record<string, string> = {
   initial: '事業・部門戦略を作成しています…',
@@ -676,6 +677,23 @@ export function StrategyBookDesk({
   // 6問の未保存の回答を、STEPを移動する前に保存するための関数（部門ごと）
   const sixFlushRef = useRef<Record<string, () => void>>({});
   const [state, setState] = useState<WorkspaceState>(emptyWorkspaceState());
+  const latestStateRef = useRef<WorkspaceState>(state);
+  const applyState = (next: WorkspaceState) => {
+    latestStateRef.current = next;
+    setState(next);
+  };
+  // 作業版への書き込みは1つずつ順に行う（採否・確定対象・検証の保存が、同じ版を取り合って競合しないようにする）
+  const writeQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const runWrite = <T,>(task: () => Promise<T>): Promise<T> => {
+    const run = writeQueueRef.current.then(task, task);
+    writeQueueRef.current = run.then(() => undefined, () => undefined);
+    return run;
+  };
+  const lastSaveErrorRef = useRef<string | null>(null);
+  // 確定対象の保存中は、押した時点の値を画面に出す（保存が終わるまで、確定対象の判断は保存中として扱う）
+  const [scopeDraft, setScopeDraft] = useState<string[] | null>(null);
+  const scopeDesiredRef = useRef<string[] | null>(null);
+  const scopeRunningRef = useRef(false);
   const [stage2, setStage2] = useState<Stage2View>({ status: 'loading' });
   const [workspaceErrorCode, setWorkspaceErrorCode] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, string>>({});
@@ -791,7 +809,7 @@ export function StrategyBookDesk({
       );
       if (requestSeq !== loadSequenceRef.current) return;
       versionRef.current = res.version;
-      setState(res.state);
+      applyState(res.state);
       setLegacySettled(res.legacySettled);
       setWorkspaceErrorCode(null);
       applyStage2(res.stage2Status, res.companyStrategy);
@@ -820,36 +838,52 @@ export function StrategyBookDesk({
       { method: 'GET' },
     ).catch(() => null);
 
-  const save = async (next: WorkspaceState, failureNote = ''): Promise<boolean> => {
+  const saveNow = async (next: WorkspaceState, failureNote = ''): Promise<boolean> => {
     const g = gate();
     const expected = versionRef.current;
     if (!g || expected === null) return false;
     try {
       const res = await putWorkspace(g, next, expected);
       versionRef.current = res.version;
-      setState(next);
+      applyState(next);
       return true;
     } catch (e) {
       // 自動の再検証が版を進めただけなら、最新の版に合わせて保存し直す（利用者の編集は上書きしない）
       if (errorCode(e) === 'version_conflict') {
         const latest = await fetchWorkspace(g);
-        if (latest && workspaceSignature(latest.state) === workspaceSignature(state)) {
+        if (latest && workspaceSignature(latest.state) === workspaceSignature(latestStateRef.current)) {
           const merged: WorkspaceState = { ...next, verification: verificationFor(next, latest.state.verification) };
           try {
             const res = await putWorkspace(g, merged, latest.version);
             versionRef.current = res.version;
-            setState(merged);
+            applyState(merged);
             return true;
           } catch (retryError) {
-            setNotice(failureNote + errorMessage(retryError));
+            failSave(failureNote + errorMessage(retryError));
             return false;
           }
         }
       }
-      setNotice(failureNote + errorMessage(e));
+      failSave(failureNote + errorMessage(e));
       return false;
     }
   };
+
+  const failSave = (message: string) => {
+    lastSaveErrorRef.current = message;
+    setNotice(message);
+  };
+  // 保存は作業版の書き込みの列に並べる。成功したら、前の保存の失敗の表示を消す（古いエラーを残さない）
+  const save = (next: WorkspaceState, failureNote = ''): Promise<boolean> =>
+    runWrite(async () => {
+      const ok = await saveNow(next, failureNote);
+      if (ok && lastSaveErrorRef.current !== null) {
+        const previous = lastSaveErrorRef.current;
+        lastSaveErrorRef.current = null;
+        setNotice((current) => (current === previous ? '' : current));
+      }
+      return ok;
+    });
 
   const latestForResponse = async (
     g: { companyId: string; strategyId: string },
@@ -862,7 +896,7 @@ export function StrategyBookDesk({
     }
     if (responseStillApplies(requested, latest)) return latest;
     versionRef.current = latest.version;
-    setState(latest.state);
+    applyState(latest.state);
     setNotice('AIの結果を作っている間に作業内容が更新されたため、結果は反映していません。最新の内容を表示しています。もう一度お試しください。');
     return null;
   };
@@ -888,7 +922,7 @@ export function StrategyBookDesk({
       stage2Status: stage2.status,
       stage2Message: stage2Message(),
       workspaceErrorCode,
-    }) ?? (decisionsUnsaved ? DECISIONS_UNSAVED_MESSAGE : null);
+    }) ?? (decisionsUnsaved ? DECISIONS_UNSAVED_MESSAGE : scopeDraft !== null ? SCOPE_SAVING_MESSAGE : null);
 
   /* 生成（初回たたき台・6問反映後の再生成）。対象の部門だけ作り直し、他の部門の草案・候補・判断は残す */
   const generateFor = async (indices: number[], kind: 'initial' | 'regenerated') => {
@@ -1252,7 +1286,7 @@ export function StrategyBookDesk({
     }
     let sent: DecisionEntry<WorkspaceState>[] = [];
     try {
-      let draft = decisionDraftRef.current ?? replayDecisions(state, decisionPatchesRef.current);
+      let draft = decisionDraftRef.current ?? replayDecisions(latestStateRef.current, decisionPatchesRef.current);
       for (let attempt = 0; ; attempt += 1) {
         sent = [...decisionPatchesRef.current];
         try {
@@ -1271,7 +1305,7 @@ export function StrategyBookDesk({
       const settled = settleSentDecisions(decisionPatchesRef.current, sent, draft);
       decisionPatchesRef.current = settled.rest;
       decisionDraftRef.current = settled.draft;
-      setState(draft);
+      applyState(draft);
       releaseDecisionKeys(settled.done.map((p) => p.key));
       settled.done.forEach((p) => p.after?.());
       if (decisionPatchesRef.current.length === 0) stopSaveIndicator('ok');
@@ -1289,7 +1323,7 @@ export function StrategyBookDesk({
     if (decisionPatchesRef.current.some((p) => p.key === key)) return;
     setAdjustmentsPrepared(false);
     decisionPatchesRef.current = [...decisionPatchesRef.current, { key, apply: patch, after: afterSaved }];
-    decisionDraftRef.current = patch(decisionDraftRef.current ?? replayDecisions(state, decisionPatchesRef.current.slice(0, -1)));
+    decisionDraftRef.current = patch(decisionDraftRef.current ?? replayDecisions(latestStateRef.current, decisionPatchesRef.current.slice(0, -1)));
     setFailedDecisionKeys((prev) => {
       if (!prev[key]) return prev;
       const next = { ...prev };
@@ -1298,7 +1332,7 @@ export function StrategyBookDesk({
     });
     setPendingChoices((prev) => ({ ...prev, [key]: value }));
     startSaveIndicator();
-    decisionRunRef.current = decisionRunRef.current.then(() => flushDecisions());
+    decisionRunRef.current = decisionRunRef.current.then(() => runWrite(() => flushDecisions()));
   };
 
   const choiceOf = <T extends string>(key: string, saved: T | undefined): T | undefined => (pendingChoices[key] as T | undefined) ?? saved;
@@ -1442,16 +1476,18 @@ export function StrategyBookDesk({
     const g = gate();
     if (!g) return 'failed';
     try {
-      const res = await authFetchJson<VerifyResponse>('/api/stage3/adjustment/verify', {
-        method: 'POST',
-        json: { companyId: g.companyId, strategyId: g.strategyId },
-      });
+      const res = await runWrite(() =>
+        authFetchJson<VerifyResponse>('/api/stage3/adjustment/verify', {
+          method: 'POST',
+          json: { companyId: g.companyId, strategyId: g.strategyId },
+        }),
+      );
       if (res.persisted && res.state) {
         versionRef.current = res.workspaceVersion;
-        setState(res.state);
+        applyState(res.state);
         return 'saved';
       }
-      setState((prev) => ({ ...prev, verification: res.verification }));
+      applyState({ ...latestStateRef.current, verification: res.verification });
       setNotice('検証結果を保存できませんでした。画面を再読み込みしてから、もう一度お試しください。');
       return 'failed';
     } catch (e) {
@@ -1678,6 +1714,10 @@ export function StrategyBookDesk({
   /* 確定：未判断が残っていれば確定しない。確定は全件をサーバーで検証してから、1回の処理で書く */
   const confirm = async () => {
     setConfirmResult(null);
+    if (scopeDraft !== null) {
+      setConfirmResult({ tone: 'error', message: SCOPE_SAVING_MESSAGE });
+      return;
+    }
     const blocker = blockerFor(false);
     if (blocker) {
       setConfirmResult({ tone: 'error', message: blocker });
@@ -1865,11 +1905,32 @@ export function StrategyBookDesk({
   const scopeBlocker = scopeEmptyBlockerOf(departments, state) ?? unwrittenStrategyBlockerOf(workGaps);
   const confirmedScopeNames = departments.filter((d) => confirmedKeys.has(departmentKeyOf(d as unknown as AnyRecord))).map((d) => d.name);
   const partialConfirm = confirmedScopeNames.length < departments.length;
-  const setScopeKeys = (keys: string[]) => {
-    void save(reopen(outdateAnalysis(state, { ...state, scopeDepartmentKeys: keys })), '確定対象を保存できませんでした。');
+  // 確定対象は、押した時点で画面に反映し、保存は1回ずつ後から行う（操作の遅れと保存の競合を避ける）
+  const shownScopeKeys = scopeDraft ? new Set(scopeDraft) : scopeKeys;
+  const runScopeSaves = async () => {
+    scopeRunningRef.current = true;
+    try {
+      while (scopeDesiredRef.current !== null) {
+        const target = scopeDesiredRef.current;
+        scopeDesiredRef.current = null;
+        await decisionRunRef.current;
+        const base = latestStateRef.current;
+        await save(reopen(outdateAnalysis(base, { ...base, scopeDepartmentKeys: target })), '確定対象を保存できませんでした。');
+        // 保存できなかったときは、保存済みの対象の表示に戻す（保存済みの状態は変えない）
+        if (scopeDesiredRef.current === null) setScopeDraft(null);
+      }
+    } finally {
+      scopeRunningRef.current = false;
+    }
   };
-  const toggleScope = (key: string) =>
-    setScopeKeys(departments.map((d) => departmentKeyOf(d as unknown as AnyRecord)).filter((k) => (k === key ? !scopeKeys.has(k) : scopeKeys.has(k))));
+  const toggleScope = (key: string) => {
+    const next = departments
+      .map((d) => departmentKeyOf(d as unknown as AnyRecord))
+      .filter((k) => (k === key ? !shownScopeKeys.has(k) : shownScopeKeys.has(k)));
+    scopeDesiredRef.current = next;
+    setScopeDraft(next);
+    if (!scopeRunningRef.current) void runScopeSaves();
+  };
   const judgments = judgmentSummaryOf(state, scopeKeys);
   // 再検証の結果が今の計画に対して有効なときだけ、未判断の候補を確定の条件にする。無い・古い結果は、確定の操作の中で再検証する
   const verificationFresh = !!state.verification && state.verification.basisKey === planBasisKey(state);
@@ -1890,7 +1951,7 @@ export function StrategyBookDesk({
           (scopeCount < 2 ? departmentWorkBlockerOf(workGaps) : null) ??
           analysisBlockerOf(scopeCount, state.analysis) ??
           verificationBlock ??
-          (decisionsUnsaved ? DECISIONS_UNSAVED_MESSAGE : judgmentBlockerOf(judgments));
+          (decisionsUnsaved ? DECISIONS_UNSAVED_MESSAGE : scopeDraft !== null ? SCOPE_SAVING_MESSAGE : judgmentBlockerOf(judgments));
 
   const confirmResultNote = confirmResult && (
     <p
@@ -3157,17 +3218,20 @@ export function StrategyBookDesk({
       )}
       {tab === 'compare' && !confirmed && departments.length >= 2 && (
         <section className="space-y-3 rounded-xl border border-zinc-200 p-4">
-          <h3 className="text-sm font-semibold text-zinc-900">今回の確定対象</h3>
+          <div className="flex flex-wrap items-center gap-3">
+            <h3 className="text-sm font-semibold text-zinc-900">今回の確定対象</h3>
+            <SaveStatus saving={scopeDraft !== null} failed={false} />
+          </div>
           <ul className="space-y-2">
             {departments.map((d) => {
               const key = departmentKeyOf(d as unknown as AnyRecord);
-              const inScope = scopeKeys.has(key);
+              const inScope = shownScopeKeys.has(key);
               const hasStrategy = state.drafts.some((x) => x.kind === 'initial' && (x.generatedDepartmentKeys ?? []).includes(key));
               const open = state.projectSelections.some((p) => p.departmentKey === key && p.decision === 'pending');
               return (
                 <li key={key}>
                   <label className="flex flex-wrap items-center gap-3 text-sm">
-                    <input type="checkbox" className="h-4 w-4" checked={inScope} disabled={!canOperate} onChange={() => toggleScope(key)} />
+                    <input type="checkbox" className="h-4 w-4" checked={inScope} disabled={!canEdit || !loaded || isBusy} onChange={() => toggleScope(key)} />
                     <span className="font-semibold text-zinc-900">{d.name}</span>
                     {!inScope && <span className="text-xs text-zinc-500">対象外（作業中のデータは残ります）</span>}
                     {inScope && !hasStrategy && <span className="text-xs text-caution">戦略書が未作成です</span>}

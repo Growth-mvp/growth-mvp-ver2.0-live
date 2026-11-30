@@ -661,3 +661,36 @@ describe('段階的な確定（確定対象の事業・部門）', () => {
     expect((boxes[0] as HTMLInputElement).checked).toBe(true);
   });
 });
+
+describe('確定対象の保存（操作の遅れと保存の競合）', () => {
+  it('チェックは押した時点で反映し、保存は順に1回ずつ行う（前の保存の版を使う）', async () => {
+    const state = stateWithAnalysis({ withProposal: false, analysis: false });
+    mockServer(state);
+    const answer = mockAuthFetchJson.getMockImplementation();
+    const release: { finish: (value: unknown) => void } = { finish: () => undefined };
+    mockAuthFetchJson.mockImplementation((url: string, init?: { method?: string }) =>
+      init?.method === 'PUT'
+        ? new Promise((resolve) => {
+            release.finish = resolve;
+          })
+        : answer?.(url, init),
+    );
+    renderDesk([DEPT, OTHER_DEPT]);
+    fireEvent.click(await screen.findByRole('button', { name: /部門間調整/ }));
+    const boxes = (await screen.findAllByRole('checkbox')) as HTMLInputElement[];
+    expect(boxes.map((b) => b.checked)).toEqual([true, true]);
+
+    fireEvent.click(boxes[1]);
+    expect(boxes[1].checked).toBe(false);
+    fireEvent.click(boxes[1]);
+    expect(boxes[1].checked).toBe(true);
+    await waitFor(() => expect(putBodies()).toHaveLength(1));
+    release.finish({ ok: true, version: 7 });
+    await waitFor(() => expect(putBodies()).toHaveLength(2));
+    const puts = mockAuthFetchJson.mock.calls
+      .filter(([, init]) => (init as { method?: string } | undefined)?.method === 'PUT')
+      .map(([, init]) => (init as { json: { expectedVersion: number; state: WorkspaceState } }).json);
+    expect(puts[1].expectedVersion).toBe(7);
+    expect(puts[1].state.scopeDepartmentKeys).toEqual([DEPT_KEY, OTHER_KEY]);
+  });
+});
