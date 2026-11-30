@@ -71,6 +71,7 @@ import {
   adjustmentDepartmentCountOf,
   departmentWorkBlockerOf,
   departmentWorkGapsOf,
+  adoptedOutsideScopeBlockerOf,
   scopeEmptyBlockerOf,
   unwrittenStrategyBlockerOf,
 } from '@/lib/cascade/stage3Scope';
@@ -1682,8 +1683,9 @@ export function StrategyBookDesk({
       setConfirmResult({ tone: 'error', message: blocker });
       return;
     }
-    if (scopeBlocker) {
-      setConfirmResult({ tone: 'error', message: scopeBlocker });
+    const outsideAdopted = adoptedOutsideScopeBlockerOf(state, scopeKeys);
+    if (scopeBlocker ?? outsideAdopted) {
+      setConfirmResult({ tone: 'error', message: (scopeBlocker ?? outsideAdopted) as string });
       return;
     }
     const workBlock = scopeCount < 2 ? departmentWorkBlockerOf(workGaps) : null;
@@ -1809,7 +1811,8 @@ export function StrategyBookDesk({
     const hasInitial = initialVersion > 0;
     const hasRegen = hasInitial && regenVersion > initialVersion;
     // 全社一括確定でも、再生成案のない部門を『PDF出力可』と誤表示しない。
-    const deptConfirmed = confirmed && hasInitial && hasRegen && confirmedInScope(key);
+    // 正式に確定済みの部門は、別の部門の作業を始めても確定表示・確定版の閲覧・PDFを保つ。修正の作業中（revisingDept）だけ編集に戻す
+    const deptConfirmed = hasInitial && hasRegen && confirmedInScope(key) && !revisingDept[key];
     const current: Phase = !hasInitial ? 1 : deptConfirmed ? 6 : !hasRegen ? 1 : 4;
     return { hasInitial, hasRegen, deptConfirmed, current };
   };
@@ -1883,6 +1886,7 @@ export function StrategyBookDesk({
       : state.drafts.length === 0
         ? '先に、部門の戦略書のたたき台を作成してください'
         : scopeBlocker ??
+          adoptedOutsideScopeBlockerOf(state, scopeKeys) ??
           (scopeCount < 2 ? departmentWorkBlockerOf(workGaps) : null) ??
           analysisBlockerOf(scopeCount, state.analysis) ??
           verificationBlock ??
@@ -1972,7 +1976,7 @@ export function StrategyBookDesk({
               selected={!save.saving && decision === 'adopted'}
               tone="adopt"
               onClick={() => decideCandidate(c.id, 'adopted')}
-              disabled={!canOperate || !proposal || save.saving}
+              disabled={!canOperate || !proposal || save.saving || outsideScopeNamesOf(c.departments, scopeKeys).length > 0}
             >
               採用する
             </ChoiceButton>
@@ -1984,6 +1988,11 @@ export function StrategyBookDesk({
             >
               採用しない
             </ChoiceButton>
+            {outsideScopeNamesOf(c.departments, scopeKeys).length > 0 && (
+              <span className="text-xs text-zinc-600">
+                対象外の{outsideScopeNamesOf(c.departments, scopeKeys).join('・')}にも変更が及ぶため、採用できません（対象に含めると採用できます）
+              </span>
+            )}
             {proposal && canOperate && !save.saving && (
               <button
                 type="button"

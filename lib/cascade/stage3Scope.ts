@@ -2,7 +2,7 @@ import { countDepartments, departmentKeyOf } from '@/lib/cascade/stage3Adjustmen
 import { adjustmentPlanUnits } from '@/lib/cascade/projectLifecycle';
 import { planConfirm } from '@/lib/cascade/stage3Confirm';
 import { planInputsOf } from '@/lib/cascade/stage3PlannedDepartments';
-import { departmentsWithWorkOf, outsideScopeNamesOf, scopeKeySetOf } from '@/lib/cascade/stage3DepartmentScope';
+import { departmentsWithWorkOf, outsideScopeNamesOf, scopeKeySetOf, touchesScope } from '@/lib/cascade/stage3DepartmentScope';
 import { settleLegacySelections } from '@/lib/cascade/stage3Settle';
 import type { WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 
@@ -70,6 +70,8 @@ export function departmentWorkBlockerOf(gaps: DepartmentWorkGap[]): string | nul
 export function adoptedOutsideScopeBlockerOf(state: WorkspaceState, scope: ReadonlySet<string>): string | null {
   const hits = (state.analysis?.candidates ?? [])
     .filter((c) => state.candidateDecisions[c.id] === 'adopted')
+    // 今回の対象にまったく関係しない調整案は、今回の確定を妨げない
+    .filter((c) => touchesScope(c.departments, scope))
     .flatMap((c) => {
       const outside = outsideScopeNamesOf(c.departments, scope);
       return outside.length > 0 ? [`「${c.title}」（${outside.join('・')}）`] : [];

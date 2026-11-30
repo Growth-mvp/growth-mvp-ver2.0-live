@@ -1,6 +1,7 @@
 import { emptyWorkspaceState, type WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 import {
   adjustmentDepartmentCountOf,
+  adoptedOutsideScopeBlockerOf,
   departmentWorkBlockerOf,
   departmentWorkGapsOf,
   unwrittenStrategyBlockerOf,
@@ -68,5 +69,33 @@ describe('部門間調整の対象数と残りの作業', () => {
 
   it('計画が無ければ、対象の部門数は0になる（分析は不要）', () => {
     expect(adjustmentDepartmentCountOf([SALES, DEV], emptyWorkspaceState())).toBe(0);
+  });
+});
+
+describe('採用済みの調整案と対象外の部門', () => {
+  const scope = new Set([SALES_KEY]);
+  const adopted = (id: string, departments: string[]) =>
+    ({
+      id,
+      title: '調整' + id,
+      kind: 'duplicate',
+      departments: departments.map((k) => ({ departmentKey: k, name: k })),
+      planRefs: [],
+      summary: 's',
+      dialogueTopics: [],
+    }) as unknown as NonNullable<WorkspaceState['analysis']>['candidates'][number];
+  const stateOf = (candidates: unknown[]) =>
+    stateWith({
+      analysis: { draftId: null, draftVersion: null, createdAt: '2026-01-01T00:00:00.000Z', candidates, rejectedCandidates: 0, rejectedReferences: 0, outdated: false } as never,
+      candidateDecisions: Object.fromEntries(candidates.map((c) => [(c as { id: string }).id, 'adopted'])),
+    });
+
+  it('今回の対象にまったく関係しない調整案は、確定を妨げない', () => {
+    expect(adoptedOutsideScopeBlockerOf(stateOf([adopted('adj-1', ['name:開発部'])]), scope)).toBeNull();
+  });
+
+  it('今回の対象と対象外の双方に変更が及ぶ採用済みの調整案は、確定を止める', () => {
+    const message = adoptedOutsideScopeBlockerOf(stateOf([adopted('adj-2', [SALES_KEY, 'name:開発部'])]), scope);
+    expect(message).toContain('開発部');
   });
 });
