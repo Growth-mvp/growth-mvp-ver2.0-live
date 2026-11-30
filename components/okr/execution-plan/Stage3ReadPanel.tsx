@@ -37,7 +37,8 @@ import {
   unstart,
   type ProjectPlanState,
 } from '@/lib/stage4/planView/planState';
-import { PLAN_DOC_CSS } from './planDocStyles';
+import { PLAN_DOC_CSS, PLAN_SAVEBAR_CSS } from './planDocStyles';
+import { createSaveGate, runPlanSave } from './planSaveRun';
 import PlanDocument from './PlanDocument';
 import StartConfirmation, { type StartInput } from './StartConfirmation';
 import { useSetStartMode } from './startMode';
@@ -88,6 +89,8 @@ import {
   entryFromRecord,
   isBodyDirty,
   isDirty,
+  isSaving,
+  saveBarOf,
   responsibleOf,
   savedPdfInput,
   toEdits,
@@ -239,6 +242,7 @@ function Stage3ProjectBrowser({
   const [loads, setLoads] = useState<Record<string, LoadState>>({});
   const [gen, setGen] = useState<Record<string, GenState>>({});
   const [financeChoices, setFinanceChoices] = useState<Record<string, FinanceKindChoice | null>>({});
+  const [saveGate] = useState(() => createSaveGate());
   const [lifecycleTarget, setLifecycleTarget] = useState<{ sel: Stage3Selection; projectId: string; title: string; action: LifecycleAction; facts: PlanFacts } | null>(null);
   const [lifecycleNotice, setLifecycleNotice] = useState<string | null>(null);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
@@ -442,6 +446,10 @@ function Stage3ProjectBrowser({
     const key = keyOf(sel);
     if (!ops || !entry || !key || !entry.stored) return { ok: false };
     const note = (message: string) => updateEntry(id, (e) => ({ ...e, notice: message }));
+    if (saveGate.busy(id)) {
+      note('保存が終わってから、操作してください。');
+      return { ok: false };
+    }
     if (checkDirty && isDirty(entry) && (action === 'ADOPT' || action === 'START' || action === 'RECORD_REGULATORY')) {
       note('修正を「計画を保存」で保存してから、操作してください。');
       return { ok: false };
@@ -496,6 +504,10 @@ function Stage3ProjectBrowser({
     const id = selectionKey(sel);
     const entry = entries[id];
     if (!entry?.stored) return false;
+    if (saveGate.busy(id)) {
+      updateEntry(id, (e) => ({ ...e, notice: '保存が終わってから、実行を開始してください。' }));
+      return false;
+    }
     if (isBodyDirty(entry)) {
       updateEntry(id, (e) => ({ ...e, notice: '計画書の本文に未保存の修正があります。計画書に戻り、「計画を保存」してから開始してください。' }));
       return false;
@@ -561,7 +573,7 @@ function Stage3ProjectBrowser({
     const id = selectionKey(sel);
     const entry = entries[id];
     const key = keyOf(sel);
-    if (!ops || !entry || !key || !entry.stored) return;
+    if (!ops || !entry || !key || !entry.stored || saveGate.busy(id)) return;
     setRegen((p) => ({ ...p, [id]: { status: 'BUSY' } }));
     const out = await ops.preview(key);
     if (out.status === 'PREVIEW') {
@@ -590,7 +602,7 @@ function Stage3ProjectBrowser({
     const entry = entries[id];
     const key = keyOf(sel);
     const current = regen[id];
-    if (!ops || !entry || !key || !entry.stored || !current || current.status !== 'READY' || current.saving) return;
+    if (!ops || !entry || !key || !entry.stored || !current || current.status !== 'READY' || current.saving || saveGate.busy(id)) return;
     const note = (text: string) =>
       setRegen((p) => (p[id]?.status === 'READY' ? { ...p, [id]: { ...p[id], notice: text, saving: false } } : p));
     const clear = () =>
@@ -631,126 +643,82 @@ function Stage3ProjectBrowser({
       return next;
     });
 
-  /* 計画の保存のあとに、入力された財務効果を書く。必須項目がそろったものだけ確認する。途中で止まったら理由を残す */
-  const saveFinance = async (sel: Stage3Selection, projectId: string, targetId: string, answers: FinanceAnswersByKind) => {
-    const steps = financeSaveSteps({ drafts: anchoredFinanceDrafts, answers, saved: financeSaved, overlapOf: financeOverlapOf });
-    for (const step of steps) {
-      const out = await writeFinanceEffectToProject({
-        companyId: sel.companyId,
-        strategyId: sel.strategyId,
-        projectId,
-        candidate: step.candidate,
-        action: step.action,
-      });
-      if (!out.ok) {
-        updateEntry(targetId, (e) => ({ ...e, notice: `計画は保存しましたが、財務効果は保存できませんでした：${out.message}` }));
-        return;
-      }
-    }
-    const written = steps.map((s) => s.kind);
-    const pending = financePendingReasons({ drafts: anchoredFinanceDrafts, answers, saved: financeSaved, overlapOf: financeOverlapOf });
-    const confirmedNow = steps.some((s) => s.action === 'CONFIRM');
-    const notice =
-      pending.length > 0
-        ? `計画は保存しました。財務効果は、次の条件がそろうと「計画を保存」でSTAGE6に反映されます（${pending.map((p) => `${p.label}：${p.reasons.join('、')}`).join('／')}）。`
-        : confirmedNow
-          ? '計画と財務効果を保存しました。STAGE6に反映されます。'
-          : null;
-    updateEntry(targetId, (e) => {
-      const rest: FinanceAnswersByKind = { ...(e.finance ?? {}) };
-      for (const kind of written) delete rest[kind];
-      return { ...e, finance: rest, ...(notice !== null ? { notice } : {}) };
-    });
-  };
-
-  /* 投資・追加費用は、そろった行だけ書く。未入力の行は理由を残して入力欄に残す（0円や未入力を確定しない） */
-  const saveInvestments = async (
-    sel: Stage3Selection,
-    projectId: string,
-    targetId: string,
-    rows: InvestmentRowDraft[],
-    removeIds: string[],
-  ) => {
-    const checks = rows.map((row) => checkInvestmentRow(row));
-    const ready = checks.flatMap((c) => (c.ok ? [c.record] : []));
-    const incomplete = checks.length - ready.length;
-    if (ready.length === 0 && removeIds.length === 0) {
-      if (rows.length > 0) {
-        const unsaved = '未入力の項目があるため、投資・追加費用は保存していません。';
-        updateEntry(targetId, (e) => ({ ...e, notice: unsaved, investmentUnsaved: unsaved }));
-      }
-      return;
-    }
-    const out = await writeInvestmentsToProject({ companyId: sel.companyId, strategyId: sel.strategyId, projectId, records: ready, removeIds });
-    if (!out.ok) {
-      const failed = `投資・追加費用は保存できませんでした：${out.message}`;
-      updateEntry(targetId, (e) => ({ ...e, notice: `計画は保存しましたが、${failed}`, investmentUnsaved: failed }));
-      return;
-    }
-    const savedIds = new Set(ready.map((r) => String(r.id)));
-    const notes = [
-      ...(removeIds.length > 0 ? [`投資・追加費用を${removeIds.length}件削除しました（登録済みの月次実績は残ります）。`] : []),
-      ...(incomplete > 0 ? [`投資・追加費用のうち${incomplete}件は未入力の項目があるため保存していません（欄の理由を確認してください）。`] : []),
-    ];
-    const remaining = rows.filter((r) => !savedIds.has(r.recordId));
-    updateEntry(targetId, (e) => ({
-      ...e,
-      investments: remaining,
-      investmentRemovals: [],
-      investmentUnsaved: remaining.length > 0 ? '未入力の項目があるため、投資・追加費用は保存していません。' : null,
-      ...(notes.length > 0 ? { notice: notes.join('') } : {}),
-    }));
-  };
-
-  /* 保存：IDのないプロジェクトは、ここで一度だけ既存の戦略保存（競合制御つき）で ID を付ける */
+  /* 「計画を保存」：本文 → 財務効果 → 投資・追加費用の順に保存し、すべて終わってから結果を出す。保存中は同じ計画を二重に開始しない */
   const save = async (sel: Stage3Selection) => {
     const id = selectionKey(sel);
     const entry = entries[id];
-    if (!entry) return;
-    updateEntry(id, (e) => ({ ...e, save: { status: 'SAVING' } }));
-    const fail = (message: string) => updateEntry(id, (e) => ({ ...e, save: { status: 'FAILED', message } }));
-
-    let projectId = sel.projectKey.startsWith('id:') ? sel.projectKey.slice(3) : null;
+    if (!entry || !saveGate.enter(id)) return;
     let targetId = id;
-    if (!projectId) {
-      const pos = POSITION.exec(sel.projectKey);
-      const title = titleOf(sel.projectKey);
-      if (!pos || title === null) return fail('プロジェクトを特定できないため、保存できませんでした。一覧を読み直してください。');
-      const ensured = await ensureStableProjectId(identityApi, {
-        companyId: sel.companyId,
-        strategyId: sel.strategyId,
-        departmentIndex: Number(pos[1]),
-        projectIndex: Number(pos[2]),
-        expectedTitle: title,
-        newId: newStableId(),
+    try {
+      let projectId = sel.projectKey.startsWith('id:') ? sel.projectKey.slice(3) : null;
+      if (!projectId) {
+        const pos = POSITION.exec(sel.projectKey);
+        const title = titleOf(sel.projectKey);
+        if (!pos || title === null) {
+          updateEntry(id, (e) => ({ ...e, save: { status: 'FAILED', message: 'プロジェクトを特定できないため、保存できませんでした。一覧を読み直してください。' } }));
+          return;
+        }
+        const ensured = await ensureStableProjectId(identityApi, {
+          companyId: sel.companyId,
+          strategyId: sel.strategyId,
+          departmentIndex: Number(pos[1]),
+          projectIndex: Number(pos[2]),
+          expectedTitle: title,
+          newId: newStableId(),
+        });
+        if (!ensured.ok) {
+          updateEntry(id, (e) => ({ ...e, save: { status: 'FAILED', message: ensured.message } }));
+          return;
+        }
+        projectId = ensured.projectId;
+        const current = useStrategyStore.getState() as unknown as { departments: unknown };
+        useStrategyStore.setState({ departments: withProjectId(current.departments, Number(pos[1]), Number(pos[2]), projectId) } as never);
+        const movedSel: Stage3Selection = { ...sel, projectKey: `id:${projectId}` };
+        targetId = selectionKey(movedSel);
+        saveGate.enter(targetId);
+        setSelected(movedSel);
+        setEntries((p) => {
+          const next = { ...p, [targetId]: p[id] ?? entry };
+          delete next[id];
+          return next;
+        });
+      }
+      const pid = projectId as string;
+      const outcome = await runPlanSave({
+        key: targetId,
+        snapshot: entry,
+        deps: {
+          updateEntry,
+          persistBody: (snapshot) =>
+            persistDraft({
+              store,
+              actor,
+              key: { companyId: sel.companyId, strategyId: sel.strategyId, projectId: pid },
+              aiDraft: snapshot.aiDraft,
+              local: snapshot.plan.committed,
+              adopted: snapshot.plan.adopted,
+              stored: snapshot.stored,
+            }),
+          financeSteps: (answers) => financeSaveSteps({ drafts: anchoredFinanceDrafts, answers, saved: financeSaved, overlapOf: financeOverlapOf }),
+          writeFinance: (step) =>
+            writeFinanceEffectToProject({ companyId: sel.companyId, strategyId: sel.strategyId, projectId: pid, candidate: step.candidate, action: step.action }),
+          financeLabelOf: (kind) => anchoredFinanceDrafts.find((d) => d.kind === kind)?.label ?? kind,
+          writeInvestments: (records, removeIds) =>
+            writeInvestmentsToProject({ companyId: sel.companyId, strategyId: sel.strategyId, projectId: pid, records, removeIds }),
+        },
       });
-      if (!ensured.ok) return fail(ensured.message);
-      projectId = ensured.projectId;
-      const current = useStrategyStore.getState() as unknown as { departments: unknown };
-      useStrategyStore.setState({ departments: withProjectId(current.departments, Number(pos[1]), Number(pos[2]), projectId) } as never);
-      const movedSel: Stage3Selection = { ...sel, projectKey: `id:${projectId}` };
-      targetId = selectionKey(movedSel);
-      setSelected(movedSel);
-      setEntries((p) => {
-        const next = { ...p, [targetId]: { ...entry, save: { status: 'SAVING' as const } } };
-        delete next[id];
-        return next;
-      });
-    }
-
-    const result = await persistDraft({
-      store,
-      actor,
-      key: { companyId: sel.companyId, strategyId: sel.strategyId, projectId: projectId as string },
-      aiDraft: entry.aiDraft,
-      local: entry.plan.committed,
-      adopted: entry.plan.adopted,
-      stored: entry.stored,
-    });
-    setEntries((p) => (p[targetId] ? { ...p, [targetId]: entryAfterPersist(p[targetId], result) } : p));
-    if (result.status === 'SAVED') {
-      await saveFinance(sel, projectId as string, targetId, entry.finance ?? {});
-      await saveInvestments(sel, projectId as string, targetId, entry.investments ?? [], entry.investmentRemovals ?? []);
+      if (outcome.status === 'NOTHING') {
+        updateEntry(targetId, (e) => ({ ...e, notice: '保存する変更はありません。' }));
+      } else if (outcome.status === 'DONE' && Object.keys(entry.finance ?? {}).length > 0) {
+        const pending = financePendingReasons({ drafts: anchoredFinanceDrafts, answers: entry.finance ?? {}, saved: financeSaved, overlapOf: financeOverlapOf });
+        if (pending.length > 0) {
+          const notice = `財務効果は、次の条件がそろうと「計画を保存」でSTAGE6に反映されます（${pending.map((p) => `${p.label}：${p.reasons.join('、')}`).join('／')}）。`;
+          updateEntry(targetId, (e) => ({ ...e, notice }));
+        }
+      }
+    } finally {
+      saveGate.leave(id);
+      saveGate.leave(targetId);
     }
   };
 
@@ -758,7 +726,7 @@ function Stage3ProjectBrowser({
   const saveResolved = async (sel: Stage3Selection) => {
     const id = selectionKey(sel);
     const entry = entries[id];
-    if (!entry || entry.save.status !== 'CONFLICT' || !keyOf(sel)) return;
+    if (!entry || entry.save.status !== 'CONFLICT' || !keyOf(sel) || saveGate.busy(id)) return;
     const c = entry.save;
     const unresolved = c.conflicts.filter((k) => !c.picks[k]);
     if (unresolved.length > 0) return;
@@ -1050,17 +1018,6 @@ function Stage3ProjectBrowser({
   );
 }
 
-function saveStatusText(entry: PlanDocEntry): string {
-  const s = entry.save;
-  if (s.status === 'SAVING') return '保存しています…';
-  if (s.status === 'SAVED' && entry.investmentUnsaved) return '計画は保存済み。ただし投資・追加費用は保存されていません（下の注意を確認してください）';
-  if (s.status === 'SAVED') return s.mergedFromRemote ? '保存済み（他の人の修正を取り込みました）' : '保存済み';
-  if (s.status === 'FAILED') return s.message;
-  if (s.status === 'DENIED') return 'この計画を保存する権限がありません。';
-  if (s.status === 'CONFLICT') return '他の人が先に保存しています。下で、項目ごとに選んでください。';
-  return entry.stored ? '保存済み' : '未保存';
-}
-
 function ReadOnlyProject({
   view,
   companyLabel,
@@ -1141,6 +1098,8 @@ function ReadOnlyProject({
   const errors = gen?.status === 'FAILED' ? gen.issues.filter((i) => i.severity === 'error') : [];
   const conflicts = entry && entry.save.status === 'CONFLICT' ? conflictRows(entry) : [];
   const saveView = entry?.save;
+  const saving = !!entry && isSaving(entry);
+  const bar = entry ? saveBarOf(entry) : null;
   const allPicked = saveView?.status === 'CONFLICT' && saveView.conflicts.every((k) => !!saveView.picks[k]);
 
   if (entry && planView && entry.view === 'start') {
@@ -1153,6 +1112,7 @@ function ReadOnlyProject({
           responsible={responsibleOf(entry)}
           actionNotice={entry.notice}
           stage3Changes={buildDocModel(entry.aiDraft, entry.plan.committed).goals.kpis.filter((k) => k.stage3Changed).length}
+          busy={saving}
           onStart={(input) =>
             remote
               ? onStartPlan(input)
@@ -1216,12 +1176,6 @@ function ReadOnlyProject({
               </button>
             </>
           )}
-          {entry && (
-            <p className="plan-note" role="status">
-              {saveStatusText(entry)}
-              {isDirty(entry) && entry.save.status !== 'SAVING' && entry.save.status !== 'CONFLICT' && '（未保存の修正があります）'}
-            </p>
-          )}
         </section>
       </section>
       {entry && planView && (
@@ -1260,20 +1214,30 @@ function ReadOnlyProject({
               </button>
             </section>
           )}
-          <div className="plan-toolbar" role="toolbar" aria-label="計画の保存">
-            <button
-              type="button"
-              className="plan-btn-primary"
-              onClick={onSave}
-              disabled={entry.save.status === 'SAVING' || entry.save.status === 'CONFLICT'}
-            >
-              計画を保存
-            </button>
+          <style>{PLAN_SAVEBAR_CSS}</style>
+          <div className="plan-toolbar plan-savebar" role="toolbar" aria-label="計画の保存">
+            <div className="plan-savebar-main">
+              <button type="button" className="plan-btn-primary" onClick={onSave} disabled={saving || entry.save.status === 'CONFLICT'}>
+                計画を保存
+              </button>
+              <span role="status" aria-live="polite" className={`plan-savebar-status plan-savebar-${bar?.tone ?? 'ok'}`}>
+                {bar?.text ?? ''}
+              </span>
+            </div>
+            {(bar?.failed.length ?? 0) > 0 && (
+              <ul role="alert" className="plan-savebar-list" aria-label="保存できなかった項目">
+                {bar?.failed.map((f, i) => (
+                  <li key={`${f.area}-${f.item}-${i}`}>
+                    {f.area}「{f.item}」：{f.reason}
+                  </li>
+                ))}
+              </ul>
+            )}
             {remote && (
               <button
                 type="button"
                 className="plan-btn-quiet"
-                disabled={!entry.stored || isDirty(entry) || !pdfFinance}
+                disabled={!entry.stored || isDirty(entry) || !pdfFinance || saving}
                 onClick={() => {
                   const input = savedPdfInput(entry, companyLabel, new Date().toISOString(), pdfFinance);
                   if (!input) return;
@@ -1305,7 +1269,7 @@ function ReadOnlyProject({
             <>
               {remote && entry.plan.mode === 'read' && !entry.plan.started && !regen && (
                 <div className="plan-regen">
-                  <button type="button" className="plan-btn-quiet" onClick={onRegenStart}>
+                  <button type="button" className="plan-btn-quiet" onClick={onRegenStart} disabled={saving}>
                     AIでもう一度作る
                   </button>
                 </div>
@@ -1347,7 +1311,7 @@ function ReadOnlyProject({
                       responsible={responsibleOf(entry)}
                       actionNotice={entry.notice}
                       stage3Changes={buildDocModel(entry.aiDraft, entry.plan.committed).goals.kpis.filter((k) => k.stage3Changed).length}
-                      busy={starting}
+                      busy={starting || saving}
                       onStart={(input) => void startFromDocument(input)}
                     />
                   ) : undefined
@@ -1358,7 +1322,6 @@ function ReadOnlyProject({
             </>
           )}
           {entry.notice && <p role="status" className="plan-note">{entry.notice}</p>}
-          {entry.save.status === 'FAILED' && <p role="alert" className="plan-note">{entry.save.message}</p>}
         </div>
       )}
       <details className="plan-ref">

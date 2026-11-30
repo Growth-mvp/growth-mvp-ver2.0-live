@@ -36,6 +36,11 @@ export type ServerState = {
   events: PlanDocEvent[];
 };
 
+/* 保存できなかった項目と理由（保存操作バーに出す） */
+export type SaveFailure = { area: '財務効果' | '投資・追加費用'; item: string; reason: string };
+
+export type SaveRun = { status: 'SAVING' } | { status: 'DONE' } | { status: 'PARTIAL'; failed: SaveFailure[] };
+
 export type PlanDocEntry = {
   /** AIが作った草案（作成後は変えない） */
   aiDraft: Record<string, unknown>;
@@ -52,6 +57,8 @@ export type PlanDocEntry = {
   plan: ProjectPlanState;
   view: 'document' | 'start';
   save: SaveView;
+  /** 「計画を保存」の一回分の結果（本文・財務効果・投資額をすべて終えてから決まる） */
+  saveRun?: SaveRun | null;
   server: ServerState | null;
   /** 直近の操作の結果（採用・開始の失敗など、利用者に伝える文言） */
   notice: string | null;
@@ -108,6 +115,42 @@ export function entryAfterTransition(entry: PlanDocEntry, record: PlanDocRecord,
     server: serverOf(record),
     notice,
   };
+}
+
+/* 本文の保存の結果を反映する。保存中に利用者が続けて修正した本文（参照が変わったもの）は、他の人の修正の取り込みで消さない */
+export function entryAfterBodyPersist(current: PlanDocEntry, result: PersistResult, snapshotCommitted: PlanDocEntry['plan']['committed']): PlanDocEntry {
+  const next = entryAfterPersist(current, result);
+  if (result.status !== 'SAVED' || !result.mergedFromRemote || current.plan.committed === snapshotCommitted) return next;
+  return { ...next, plan: { ...next.plan, committed: current.plan.committed } };
+}
+
+/* 保存中か（ボタンの二重押下・実行開始・再生成・PDF出力を止める判定） */
+export function isSaving(entry: PlanDocEntry): boolean {
+  return entry.saveRun?.status === 'SAVING' || entry.save.status === 'SAVING';
+}
+
+/* 財務効果・投資額の入力のうち、まだ保存されていないもの（入力欄に残っているもの） */
+export function hasPendingInputs(entry: PlanDocEntry): boolean {
+  return Object.keys(entry.finance ?? {}).length > 0 || (entry.investments ?? []).length > 0 || (entry.investmentRemovals ?? []).length > 0;
+}
+
+export type SaveBar = { tone: 'busy' | 'ok' | 'warn' | 'error'; text: string; failed: SaveFailure[] };
+
+/* 保存操作バーの表示。「保存済み」は、本文・財務効果・投資額のすべてが終わり、未保存の入力が無いときだけ */
+export function saveBarOf(entry: PlanDocEntry): SaveBar {
+  const s = entry.save;
+  if (isSaving(entry)) return { tone: 'busy', text: '保存中…（完了するまでお待ちください）', failed: [] };
+  if (s.status === 'CONFLICT') return { tone: 'error', text: '他の人が先に保存しています。下で、項目ごとに選んでください。', failed: [] };
+  if (s.status === 'DENIED') return { tone: 'error', text: 'この計画を保存する権限がありません。', failed: [] };
+  if (s.status === 'FAILED') return { tone: 'error', text: s.message, failed: [] };
+  const pending = hasPendingInputs(entry);
+  if (entry.saveRun?.status === 'PARTIAL' && pending) {
+    const areas = [...new Set(entry.saveRun.failed.map((f) => f.area))];
+    return { tone: 'warn', text: `計画書は保存しました。${areas.join('・')}に未保存の項目があります。`, failed: entry.saveRun.failed };
+  }
+  if (!entry.stored) return { tone: 'warn', text: '未保存（「計画を保存」で保存します）', failed: [] };
+  if (pending || isDirty(entry)) return { tone: 'warn', text: '未保存の修正があります。「計画を保存」を押してください。', failed: [] };
+  return { tone: 'ok', text: s.status === 'SAVED' && s.mergedFromRemote ? '保存済み（他の人の修正を取り込みました）' : '保存済み', failed: [] };
 }
 
 const SAVE_RESET_NOTICE = '修正を保存したため、採用・規制の判断・実行開始を解除しました。内容を確認してから、改めて採用してください。';

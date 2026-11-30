@@ -123,3 +123,15 @@ export const PLAN_FINANCE_INPUT_CSS = `
 .plan-finance-basis { margin-top: 12px; font-size: 14px; }
 .plan-finance-basis-summary { cursor: pointer; color: #0071e3; }
 `;
+
+/* 保存操作バー：長い計画書を編集中も、スクロールしたまま保存ボタンと保存状態を見られるように下端に固定する（列の中だけで固定し、右のAIパネルには重ならない） */
+export const PLAN_SAVEBAR_CSS = `
+.plan-savebar { position: sticky; bottom: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 0 14px; padding: 10px 14px; background: #fff; border: 1px solid #c9ced8; border-radius: 10px; box-shadow: 0 -4px 14px rgba(31, 42, 68, 0.08); }
+.plan-savebar-main { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; }
+.plan-savebar-status { font-size: 14px; line-height: 1.5; color: #1f2a44; }
+.plan-savebar-busy { color: #0071e3; }
+.plan-savebar-warn { color: #8a4b00; }
+.plan-savebar-error { color: #b42318; }
+.plan-savebar-ok { color: #4b5563; }
+.plan-savebar-list { flex-basis: 100%; margin: 0; padding-left: 1.2em; font-size: 13px; line-height: 1.6; color: #8a4b00; }
+`;
