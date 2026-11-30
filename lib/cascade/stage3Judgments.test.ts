@@ -6,11 +6,10 @@ import {
   judgmentBlockerOf,
   judgmentSummaryOf,
   markAnalysisOutdatedIfPlanChanged,
-  MAX_VERIFICATION_ROUNDS,
   rejectUndecidedCandidates,
   rejectUndecidedVerifications,
   verificationBlockerOf,
-  verificationMayRun,
+  isCriticalVerificationCandidate,
   verificationIssueKey,
 } from './stage3Judgments';
 import { emptyWorkspaceState, type WorkspaceState } from './stage3StrategyBook';
@@ -179,10 +178,11 @@ describe('再検証の繰り返し防止', () => {
     expect(result.fresh).toHaveLength(1);
   });
 
-  it('再検証の回数が上限に達したら、AIに候補を作らせない', () => {
-    expect(verificationMayRun(0)).toBe(true);
-    expect(verificationMayRun(MAX_VERIFICATION_ROUNDS - 1)).toBe(true);
-    expect(verificationMayRun(MAX_VERIFICATION_ROUNDS)).toBe(false);
+  it('再検証で提示するのは、重大な重複・不整合・財務の不整合だけ（改善余地や協働の提案は出さない）', () => {
+    expect(isCriticalVerificationCandidate({ kind: 'duplicate' })).toBe(true);
+    expect(isCriticalVerificationCandidate({ kind: 'inconsistency' })).toBe(true);
+    expect(isCriticalVerificationCandidate({ kind: 'financial_mismatch' })).toBe(true);
+    expect(isCriticalVerificationCandidate({ kind: 'collaboration' })).toBe(false);
   });
 });
 

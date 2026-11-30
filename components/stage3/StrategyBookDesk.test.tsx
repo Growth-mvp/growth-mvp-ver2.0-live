@@ -14,6 +14,19 @@ jest.doMock('@/utils/authFetch', () => ({
   },
 }));
 jest.doMock('@/hooks/useConsultFocus', () => ({ useConsultFocus: () => undefined }));
+// 調整対象の部門数は計画の内容で決まる。テストでは、部門間調整の対象数だけを差し替える
+let mockScopeCount: number | null = null;
+jest.doMock('@/lib/cascade/stage3Scope', () => {
+  const actual = jest.requireActual('@/lib/cascade/stage3Scope');
+  return {
+    ...actual,
+    adjustmentDepartmentCountOf: (departments: unknown[], state: WorkspaceState) =>
+      mockScopeCount ?? actual.adjustmentDepartmentCountOf(departments, state),
+  };
+});
+beforeEach(() => {
+  mockScopeCount = 2;
+});
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { StrategyBookDesk } = require('./StrategyBookDesk') as typeof import('./StrategyBookDesk');
 
@@ -270,7 +283,7 @@ describe('6問の未回答・回答変更後の再生成（課題4）', () => {
       />,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'STEP2へ進む' }));
-    fireEvent.click(await screen.findByRole('button', { name: '戦略書を再生成' }));
+    fireEvent.click(await screen.findByRole('button', { name: '戦略書を再生成してSTEP3へ進む' }));
 
     await waitFor(() => expect(generateDepartment).toHaveBeenCalledTimes(1));
     expect(prepareRegeneration).toHaveBeenCalledTimes(1);
@@ -338,7 +351,7 @@ describe('再生成の後は、部門間の分析を自動で始めない（課�
       />,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'STEP2へ進む' }));
-    fireEvent.click(await screen.findByRole('button', { name: '戦略書を再生成' }));
+    fireEvent.click(await screen.findByRole('button', { name: '戦略書を再生成してSTEP3へ進む' }));
 
     await waitFor(() => expect((screen.getByRole('button', { name: /^STEP3：/ }) as HTMLButtonElement).disabled).toBe(false));
     expect(screen.queryByText(/「部門間の調整」タブで分析できます/)).toBeNull();
@@ -471,8 +484,7 @@ describe('初回の部門間調整が0件のときの再検証（確定の詰ま
     expect(screen.getByText('再検証の候補1')).toBeTruthy();
     expect(screen.getByText('再検証の候補2')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: '採用する' }).length).toBeGreaterThanOrEqual(2);
-    const next = await screen.findByRole('button', { name: '最終確認へ進む' });
-    expect((next as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: '最終確認へ進む' })).toBeNull();
     expect(screen.queryByRole('button', { name: '戦略書を確定する' })).toBeNull();
   });
 
@@ -561,5 +573,64 @@ describe('採否ボタン押下後の保存表示（STEP4）', () => {
     const adopt = within(card).getByRole('button', { name: '採用する' }) as HTMLButtonElement;
     expect(adopt.getAttribute('aria-pressed')).toBe('false');
     expect(adopt.disabled).toBe(false);
+  });
+});
+
+describe('調整対象が1事業・部門の場合', () => {
+  it('他の部門の作業が残っていれば、部門間調整は不要と判定せず、残りの作業を案内する', async () => {
+    mockScopeCount = 1;
+    renderWithOtherDept(stateWithRegeneratedDraft());
+    fireEvent.click(await screen.findByRole('button', { name: /部門間調整/ }));
+    expect((await screen.findAllByText(/戦略書の作成が残っています/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText('部門間調整は不要です')).toBeNull();
+    expect(screen.queryByRole('button', { name: '戦略書を確定する' })).toBeNull();
+  });
+
+  it('他の部門の作業が終わっていれば、部門間調整は不要と判定して確定できる', async () => {
+    mockScopeCount = 1;
+    const state = stateWithAnalysis({ withProposal: false, analysis: false });
+    (state as unknown as { projectSelections: unknown[] }).projectSelections = state.projectSelections.map((p) => ({
+      ...p,
+      decision: 'discarded',
+    }));
+    renderWithOtherDept(state);
+    fireEvent.click(await screen.findByRole('button', { name: /部門間調整/ }));
+    expect(await screen.findByText('部門間調整は不要です')).toBeTruthy();
+    const confirm = await screen.findByRole('button', { name: '戦略書を確定する' });
+    await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
+  });
+});
+
+describe('追加の調整案がある間の表示', () => {
+  it('判断済みの初回候補を折りたたみ、追加の調整案を見せて、最終確認へ進むボタンは出さない', async () => {
+    const state = stateWithAnalysis({ withProposal: false, analysis: true });
+    (state as unknown as { candidateDecisions: Record<string, string> }).candidateDecisions = { 'adj-1': 'rejected' };
+    (state as unknown as { verification: unknown }).verification = {
+      basisKey: planBasisKey(state),
+      createdAt: '2026-01-04T00:00:00.000Z',
+      changeCount: 1,
+      rejectedCount: 0,
+      round: 1,
+      candidates: [
+        {
+          id: 'vr-1',
+          kind: 'duplicate',
+          title: '追加の重複候補',
+          summary: '採用後に重なりが生じています。',
+          dialogueTopics: ['役割の分担'],
+          departments: [
+            { departmentKey: DEPT_KEY, name: '営業部' },
+            { departmentKey: OTHER_KEY, name: '開発部' },
+          ],
+          planRefs: [{ departmentKey: DEPT_KEY, projectId: 'p2', departmentName: '営業部', projectTitle: '新規B' }],
+        },
+      ],
+    };
+    renderWithOtherDept(state);
+    fireEvent.click(await screen.findByRole('button', { name: /部門間調整/ }));
+    expect(await screen.findByText('追加の調整案')).toBeTruthy();
+    expect(screen.getByText('判断済み 1件')).toBeTruthy();
+    expect(screen.getByText('追加の重複候補')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '最終確認へ進む' })).toBeNull();
   });
 });

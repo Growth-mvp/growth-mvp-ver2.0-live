@@ -2,6 +2,7 @@ import { buildProjectChangeProposals, editableKpis, formatFinanceSummary, withKp
 import { validateProposalRequest } from './stage3Candidates';
 import {
   buildAnalysisMessages,
+  buildVerificationMessages,
   buildRegenerationProposals,
   collectPlanUnits,
   countDepartments,
@@ -548,5 +549,21 @@ describe('内部IDの名称変換（部門の番号・部門と計画の組み�
       { departmentKey: 'name:販売部', departmentName: '販売部', projectId: 'title:新規の配送施策', projectTitle: '新規の配送施策' },
     ]);
     expect(displayTextOf('name:販売部/title:新規の配送施策 を進める', names)).toBe('新規の配送施策 を進める');
+  });
+});
+
+describe('再検証の指示', () => {
+  it('重大な問題だけを求め、判断済みの論点を再び挙げないよう指示する', () => {
+    const messages = buildVerificationMessages({
+      companyStrategy: '全社戦略',
+      units: [],
+      decidedTopics: ['顧客の重複（新規A）'],
+    });
+    const system = String(messages[0].content);
+    const user = String(messages[1].content);
+    expect(system).toContain('重大な重複');
+    expect(system).toContain('改善余地');
+    expect(user).toContain('判断済みの論点（再び挙げない）');
+    expect(user).toContain('顧客の重複（新規A）');
   });
 });

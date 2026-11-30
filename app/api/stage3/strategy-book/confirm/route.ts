@@ -16,6 +16,9 @@ import { confirmAtomically, loadWorkspace } from '@/lib/server/stage3StrategyBoo
 import { latestDraft, planBasisKey, verifyWorkspaceState, type WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 import { judgmentItemsOf, mergeConfirmedJudgments } from '@/lib/cascade/stage3ConfirmedJudgments';
 import { analysisBlockerOf, verificationBlockerOf } from '@/lib/cascade/stage3Judgments';
+import { countDepartments } from '@/lib/cascade/stage3Adjustment';
+import { adjustmentPlanUnits } from '@/lib/cascade/projectLifecycle';
+import { departmentWorkBlockerOf, departmentWorkGapsOf } from '@/lib/cascade/stage3Scope';
 import { buildConfirmPlan } from '@/lib/server/stage3ConfirmPlan';
 import { settleLegacySelections } from '@/lib/cascade/stage3Settle';
 
@@ -48,16 +51,6 @@ export async function POST(req: Request) {
     const verified = verifyWorkspaceState(loaded.workspace.state, who.departments);
     if (!verified.ok) return failResponse(409, verified.error);
     if (verified.state.status === 'confirmed') return failResponse(409, 'already_confirmed');
-    if (analysisBlockerOf(who.departments.length, verified.state.analysis) !== null) {
-      return failResponse(409, verified.state.analysis === null ? 'analysis_required' : 'analysis_outdated');
-    }
-    const verificationBlock = verificationBlockerOf({
-      departmentCount: who.departments.length,
-      verification: verified.state.verification,
-      basisKey: planBasisKey(verified.state),
-      decisions: verified.state.verificationDecisions,
-    });
-    if (verificationBlock) return failResponse(409, verificationBlock.code);
     const current = settleLegacySelections(verified.state, who.departments).state;
 
     const built = await buildConfirmPlan(admin, {
@@ -75,6 +68,21 @@ export async function POST(req: Request) {
       );
     }
     const plan = built.plan;
+
+    const scopeCount = countDepartments(adjustmentPlanUnits(plan.departments));
+    if (scopeCount < 2 && departmentWorkBlockerOf(departmentWorkGapsOf(who.departments, verified.state)) !== null) {
+      return failResponse(409, 'department_work_pending');
+    }
+    if (analysisBlockerOf(scopeCount, verified.state.analysis) !== null) {
+      return failResponse(409, verified.state.analysis === null ? 'analysis_required' : 'analysis_outdated');
+    }
+    const verificationBlock = verificationBlockerOf({
+      departmentCount: scopeCount,
+      verification: verified.state.verification,
+      basisKey: planBasisKey(verified.state),
+      decisions: verified.state.verificationDecisions,
+    });
+    if (verificationBlock) return failResponse(409, verificationBlock.code);
 
     const confirmedAt = new Date().toISOString();
     const confirmedState: WorkspaceState = {

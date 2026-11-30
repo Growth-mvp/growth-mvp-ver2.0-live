@@ -210,7 +210,6 @@ export const WorkspaceStateSchema = z.object({
       candidates: z.array(AdjustmentCandidateSchema).max(MAX_CANDIDATES),
       /** この検証の回数（AIで候補を作った回数）。上限に達すると、以降は追加の候補を作らない */
       round: z.number().int().min(0).max(100).optional(),
-      capped: z.boolean().optional(),
     })
     .nullable()
     .default(null),

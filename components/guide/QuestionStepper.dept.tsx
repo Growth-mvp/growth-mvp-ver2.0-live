@@ -574,6 +574,7 @@ export default function DepartmentQuestionStepper(props: DeptQuestionStepperProp
           <h3 className="text-base font-semibold text-gray-900">6つの問い</h3>
           <span className="text-xs text-gray-500">回答 {answers.filter(a => a.answer?.trim()).length}/6</span>
         </div>
+        <p className="text-sm text-gray-600">AIが作成した戦略案を、事業・部門の実情やあなたの考えに合わせて深めるための問いです。</p>
         <div className="divide-y divide-gray-200 rounded-2xl border border-gray-300 bg-white">
           {[1, 2, 3, 4, 5, 6].map(n => {
             const sn = n as StepNumber;
@@ -654,7 +655,7 @@ export default function DepartmentQuestionStepper(props: DeptQuestionStepperProp
                               {savedHere === 'saved' && !answerDirty && (
                                 <span className="text-xs text-gray-500">
                                   {isLastStep
-                                    ? '保存済み。下の「戦略書を再生成」で戦略書に反映できます'
+                                    ? '保存済み。下の「戦略書を再生成してSTEP3へ進む」で戦略書に反映できます'
                                     : '保存済み'}
                                 </span>
                               )}
@@ -690,9 +691,9 @@ export default function DepartmentQuestionStepper(props: DeptQuestionStepperProp
                         onClick={() => { setShouldFetchQuestion(true); setErrorMsg(''); }}
                         disabled={loading || isCompletedAll6}
                         className="rounded-lg bg-accent-action px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-hover disabled:bg-gray-100 disabled:text-gray-400"
-                        title={isCompletedAll6 ? '6テーマすべて入力済みです' : 'このテーマを生成します'}
+                        title={isCompletedAll6 ? '6テーマすべて入力済みです' : 'この問いを生成します'}
                       >
-                        このテーマを生成
+                        問いを生成する
                       </button>
                     ) : (
                       <p className="text-sm text-gray-500">閲覧モードです。テーマの生成は管理者のみ行えます。</p>

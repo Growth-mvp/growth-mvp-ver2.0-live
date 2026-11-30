@@ -87,8 +87,8 @@ export function analysisBlockerOf(departmentCount: number, analysis: { outdated?
   return '分析の後に戦略書やプロジェクトが変わった可能性があります。「部門間の調整」で計画案を分析し直してから、確定してください。';
 }
 
-/** 再検証でAIが候補を作る回数の上限。これを超えたら、以降の検証では新しい候補を作らない（確定が延々と止まらないようにする） */
-export const MAX_VERIFICATION_ROUNDS = 3;
+/** 再検証で重大な問題として提示してよい候補の種類。改善余地や協働の提案は、確定を止める問題ではないため含めない */
+const CRITICAL_VERIFICATION_KINDS: ReadonlyArray<string> = ['duplicate', 'inconsistency', 'financial_mismatch'];
 
 type IssueCandidate = { kind: string; planRefs: ReadonlyArray<{ departmentKey: string; projectId: string }>; summary: string };
 
@@ -197,9 +197,9 @@ export function freshVerificationCandidates<C extends IssueCandidate>(
   return { fresh, alreadyJudged };
 }
 
-/** 再検証でAIに候補を作らせてよいか。上限に達していれば、以降は候補を作らない（無限に新しい候補が出る流れを止める） */
-export function verificationMayRun(priorRound: number): boolean {
-  return priorRound < MAX_VERIFICATION_ROUNDS;
+/** 再検証の候補のうち、重大な問題として提示してよいものか */
+export function isCriticalVerificationCandidate(c: { kind: string }): boolean {
+  return CRITICAL_VERIFICATION_KINDS.includes(c.kind);
 }
 
 /** 分析の後に、確定前の計画の内容が実際に変わったときだけ、分析を旧版にする。採否・話し合い・未採用の候補の追加は旧版にしない */

@@ -24,13 +24,13 @@ import {
 } from '@/lib/cascade/stage3StrategyBook';
 import { settleLegacySelections } from '@/lib/cascade/stage3Settle';
 import {
-  buildAnalysisMessages,
+  buildVerificationMessages,
   countDepartments,
   formatFinanceSummary,
   resolveCandidates,
 } from '@/lib/cascade/stage3Adjustment';
 import { adjustmentPlanUnits } from '@/lib/cascade/projectLifecycle';
-import { freshVerificationCandidates, verificationMayRun } from '@/lib/cascade/stage3Judgments';
+import { freshVerificationCandidates, isCriticalVerificationCandidate } from '@/lib/cascade/stage3Judgments';
 
 const BodySchema = z.object({
   companyId: z.string().uuid(),
@@ -83,19 +83,20 @@ export async function POST(req: Request) {
     const decisions = check.state.verificationDecisions ?? {};
     const priorRound = check.state.verification?.round ?? 0;
     let round = priorRound;
-    let capped = false;
     let alreadyJudged = 0;
-    if (changeCount > 0 && countDepartments(units) >= 2 && !verificationMayRun(priorRound)) {
-      capped = true;
-    } else if (changeCount > 0 && countDepartments(units) >= 2) {
+    if (changeCount > 0 && countDepartments(units) >= 2) {
       round = priorRound + 1;
+      // 既に挙げた論点（分析の候補・これまでの再検証の候補）は、判断の有無にかかわらず再び挙げない
+      const judgedTopics = [...(check.state.analysis?.candidates ?? []), ...(check.state.verification?.candidates ?? [])].map(
+        (c) => `${c.title}（${c.planRefs.map((r) => r.projectTitle).join('、')}）`,
+      );
       const completion = await openai.chat.completions.create({
         ...getOpenAIModelParamsForProcess('stage3AdjustmentAnalyze'),
-        messages: buildAnalysisMessages({
+        messages: buildVerificationMessages({
           companyStrategy: confirmed.companyStrategy,
           units,
           finance: formatFinanceSummary(access.access.financePl),
-          planLabel: '調整後の部門別の行動計画案',
+          decidedTopics: judgedTopics,
         }),
       });
       let raw: unknown;
@@ -105,8 +106,9 @@ export async function POST(req: Request) {
         return failResponse(502, 'upstream_unparseable');
       }
       const resolved = resolveCandidates(raw, units);
-      // 既に採否を判断した論点は、判断を尊重して再び提示しない。同じ回答内の重複も1件にする
-      const { fresh, alreadyJudged: judged } = freshVerificationCandidates(resolved.candidates, decisions);
+      // 重大な問題だけを残す。既に採否を判断した論点は、判断を尊重して再び提示しない。同じ回答内の重複も1件にする
+      const critical = resolved.candidates.filter(isCriticalVerificationCandidate);
+      const { fresh, alreadyJudged: judged } = freshVerificationCandidates(critical, decisions);
       alreadyJudged = judged;
       result = { ...resolved, candidates: fresh };
     }
@@ -118,7 +120,6 @@ export async function POST(req: Request) {
       rejectedCount: result.rejectedCandidates + result.rejectedReferences,
       candidates: result.candidates,
       round,
-      capped,
     };
     // 検証結果は、計画が検証時と同じままの最新の作業版にだけ書く。版が進んでいたら最新を読み直して書き直す（最新の編集を上書きしない）
     let version = loaded.workspace.version;
@@ -156,7 +157,6 @@ export async function POST(req: Request) {
         changeCount,
         candidateCount: result.candidates.length,
         alreadyJudged,
-        capped,
         round,
         rejectedCandidates: result.rejectedCandidates,
         rejectedReferences: result.rejectedReferences,
