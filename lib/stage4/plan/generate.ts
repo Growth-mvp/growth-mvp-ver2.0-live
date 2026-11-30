@@ -1,7 +1,7 @@
 import { assemblePlan } from './assemble';
 import { buildPlanContext, type PlanContext } from './context';
 import { estimateFinanceItem, type FinanceEstimate } from './finance';
-import { buildExecutionPlanPrompt } from './prompt';
+import { buildExecutionPlanPrompt, buildReferenceRepairPrompt } from './prompt';
 import { buildPlanSource, type RawPlanInput } from './source';
 import { PlanDraftSchema, type AssembledPlan, type PlanIssue } from './types';
 import { validatePlan } from './validate';
@@ -17,11 +17,14 @@ export type ExecutionPlanEngineResult = {
   context: PlanContext | null;
   /** 検証の前に、既知の余分な項目を取り除いた記録（空なら何も取り除いていない） */
   normalizations: Normalization[];
-  /** モデルの元の応答（診断用に保持する） */
+  /** モデルの元の応答（診断用に保持する。修正をした場合は、修正後の応答） */
   rawOutput: string | null;
 };
 
 type EngineCore = Omit<ExecutionPlanEngineResult, 'normalizations' | 'rawOutput'>;
+
+/* 参照IDの誤りの修正は1回だけ行い、生成APIの上限（300秒）に間に合うと見込める時だけ行う */
+export const REPAIR_TIME_LIMIT_MS = 240_000;
 
 function extractJson(text: string): unknown {
   const start = text.indexOf('{');
@@ -30,42 +33,70 @@ function extractJson(text: string): unknown {
   return JSON.parse(text.slice(start, end + 1));
 }
 
+const hasReferenceError = (issues: PlanIssue[]): boolean => issues.some((i) => i.severity === 'error' && i.code === 'SOURCE_REF_UNKNOWN');
+
 export async function runExecutionPlanEngine(args: {
   raw: RawPlanInput;
   callModel: (prompt: string) => Promise<string>;
+  /** 時刻（ミリ秒）。既定は実時間。修正をするかどうかの判断に使う */
+  clock?: () => number;
 }): Promise<ExecutionPlanEngineResult> {
+  const clock = args.clock ?? Date.now;
+  const startedAt = clock();
   let rawOutput: string | null = null;
+  const callModel = async (prompt: string): Promise<string> => {
+    rawOutput = await args.callModel(prompt);
+    return rawOutput;
+  };
+  const { source, scope } = buildPlanSource(args.raw);
+  const ctx0 = buildPlanContext(source, scope);
   const normalizations: Normalization[] = [];
-  const core = await runEngine(
-    {
-      raw: args.raw,
-      callModel: async (prompt) => {
-        rawOutput = await args.callModel(prompt);
-        return rawOutput;
-      },
-    },
-    normalizations
-  );
-  const notes: PlanIssue[] = normalizations.map((n) => ({
+  const notes: PlanIssue[] = [];
+
+  const firstStart = clock();
+  const firstText = await callModel(buildExecutionPlanPrompt(ctx0));
+  const firstMs = clock() - firstStart;
+  let core = evaluateOutput(firstText, ctx0, normalizations);
+
+  if (!core.ok && hasReferenceError(core.issues)) {
+    if (clock() - startedAt + firstMs > REPAIR_TIME_LIMIT_MS) {
+      notes.push({ severity: 'info', code: 'REF_REPAIR_SKIPPED', path: 'sourceRefs', message: '残り時間が足りないため、参照IDの修正は行わなかった' });
+    } else {
+      const repairPrompt = buildReferenceRepairPrompt({
+        original: firstText,
+        issues: core.issues.filter((i) => i.severity === 'error'),
+        sources: ctx0.sources,
+      });
+      let repairedText: string | null = null;
+      try {
+        repairedText = await callModel(repairPrompt);
+      } catch (e) {
+        console.error('[stage4-generate] reference repair call failed', e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200));
+      }
+      if (repairedText === null) {
+        notes.push({ severity: 'info', code: 'REF_REPAIR_FAILED', path: 'sourceRefs', message: '参照IDの修正の呼び出しに失敗した' });
+      } else {
+        core = evaluateOutput(repairedText, ctx0, normalizations);
+        notes.push(
+          core.ok
+            ? { severity: 'info', code: 'REF_REPAIRED', path: 'sourceRefs', message: '入力にない参照IDを、AIに一度だけ修正させ、修正後の出力を検証した' }
+            : { severity: 'info', code: 'REF_REPAIR_FAILED', path: 'sourceRefs', message: '参照IDの修正後も、検証で不合格になった' }
+        );
+      }
+    }
+  }
+
+  const normalizationNotes: PlanIssue[] = normalizations.map((n) => ({
     severity: 'info' as const,
     code: 'SHAPE_NORMALIZED',
     path: `${n.path}.${n.key}`,
     message: `検証の前に、余分な項目 ${n.key} を取り除いた（内容は正規化の記録に残す）`,
   }));
-  return { ...core, issues: [...core.issues, ...notes], normalizations, rawOutput };
+  return { ...core, issues: [...core.issues, ...normalizationNotes, ...notes], normalizations, rawOutput };
 }
 
-async function runEngine(
-  args: {
-    raw: RawPlanInput;
-    callModel: (prompt: string) => Promise<string>;
-  },
-  normalizations: Normalization[]
-): Promise<EngineCore> {
-  const { source, scope } = buildPlanSource(args.raw);
-  const ctx0 = buildPlanContext(source, scope);
-  const prompt = buildExecutionPlanPrompt(ctx0);
-
+/* モデルの応答を、JSONの取り出し・形の検証・参照IDの正規化・計画の組み立て・計画の検証にかける */
+function evaluateOutput(text: string, ctx0: PlanContext, normalizations: Normalization[]): EngineCore {
   const fail = (issue: PlanIssue): EngineCore => ({
     ok: false,
     plan: null,
@@ -75,7 +106,6 @@ async function runEngine(
     context: ctx0,
   });
 
-  const text = await args.callModel(prompt);
   let json: unknown;
   try {
     json = extractJson(text);

@@ -2,6 +2,7 @@ import { PLAN_ENGINE_PRINCIPLES, renderPrinciples } from '@/lib/judgmentPrincipl
 import { protectedKpisOf } from './assemble';
 import type { PlanContext } from './context';
 import { addMonths, PROVISIONAL_MAX_MONTHS, PROVISIONAL_MIN_MONTHS } from './period';
+import type { PlanIssue } from './types';
 
 /** 活動と成果を区別するための判断原則（プロンプトの先頭に置く） */
 export const ACTIVITY_VS_OUTCOME_RULES = `## 活動と成果を混同しない（最重要）
@@ -225,6 +226,8 @@ ${renderPrinciples(PLAN_ENGINE_PRINCIPLES)}
 
 ## 入力情報（sourceRefs には、この表の ID だけを書く。例：S2-CORE。角括弧や説明は付けない）
 ${sourceLines.join('\n')}
+- 利用可能な参照IDは、上の一覧の ID だけ（${ctx.sources.map((s) => s.ref).join('、')}）。一覧にないIDは、似た形のIDでも推測・生成して書かない。
+- 一覧のどのIDも主張を支えない場合は、basis を HYPOTHESIS か PROPOSAL にし、sourceRefs を空にする（根拠のある形を装わない）。
 
 ## STAGE3入力KPI（S キー・プログラムが保持。出力しない）
 正式な承認の記録がないKPIは「確定」とは扱わない。内容・目標値・期限・担当は変えられない。
@@ -261,4 +264,26 @@ ${FINANCE_RULES}
 ## 出力
 JSON だけを出力する。説明やコメントは書かない。次の形に従う（値は例示）。形にないキーは、どの階層にも追加しない。
 ${OUTPUT_SHAPE}`;
+}
+/** 参照IDの誤りだけを直す依頼（1回だけ使う）。指摘された箇所・使ってよいIDと根拠・守ることを明示する */
+export function buildReferenceRepairPrompt(args: { original: string; issues: PlanIssue[]; sources: PlanContext['sources'] }): string {
+  const sourceLines = args.sources.map((s) => `- ${s.ref}｜${s.stage}・${s.role}・${s.label}：${s.text}`);
+  const issueLines = args.issues.map((i) => `- ${i.path}：${i.message}`);
+  return `先ほどの実行計画の出力に、入力にない参照ID（sourceRefs）が含まれていたため、検証で不合格になりました。以下の【元の出力】のうち、指摘された箇所だけを直してください。
+
+## 指摘された箇所
+${issueLines.join('\n')}
+
+## 使ってよい参照ID（この一覧にあるIDだけを sourceRefs に書く）
+${sourceLines.join('\n')}
+
+## 直し方（厳守）
+- 指摘された箇所以外（文章・KPI・数値・実施事項・担当）は変えない。
+- 存在しないIDを、別のIDに機械的に置き換えない。一覧のIDを使うときは、その内容が主張を実際に支えるかを確かめてから使う。
+- どの一覧のIDも主張を支えないなら、その主張を入力に基づかない表現に直す（basis を HYPOTHESIS か UNCONFIRMED にする）。sourceRefs を消すだけで、STAGE_DATA や DERIVED のまま残さない。
+- 元の出力の JSON の形（キー・階層）は変えない。
+- 出力は JSON だけにする。説明やコメントは書かない。
+
+## 元の出力
+${args.original}`;
 }

@@ -52,6 +52,7 @@ const MODEL_FAILED_BY_CAUSE: Record<ModelFailureCause, string> = {
 };
 const VALIDATION_GUIDANCE = '計画書の検証で不合格になりました。既存の計画は変わっていません。STAGE3の内容を確認するか、もう一度生成してください。';
 const AI_OUTPUT_GUIDANCE = 'AIの出力を計画書の形に整えられませんでした（システム側の問題です）。既存の計画は変わっていません。時間をおいて、もう一度生成してください。';
+const REFERENCE_GUIDANCE = 'AIが作成した計画書の整合性を確認できませんでした。もう一度生成してください。既存の計画書は変更されていません。';
 const RAW_OUTPUT_CODES = new Set(['JSON_NOT_FOUND', 'SCHEMA_INVALID']);
 
 /* AI呼び出しの例外を、時間切れ・通信の失敗・モデルの応答の失敗に分ける（再試行の判断は呼び出し口で済んでいる） */
@@ -86,6 +87,10 @@ function validationMessagesOf(issues: PlanIssue[]): string[] {
   if (errors.some((i) => RAW_OUTPUT_CODES.has(i.code))) {
     console.error('[stage4-generate] engine invalid', errors.map((i) => `${i.code} ${i.path}`).join(', '));
     return [AI_OUTPUT_GUIDANCE];
+  }
+  if (errors.some((i) => i.code === 'SOURCE_REF_UNKNOWN')) {
+    console.error('[stage4-generate] reference unresolved', issues.map((i) => `${i.severity} ${i.code} ${i.path} ${i.message}`).join(' / '));
+    return [REFERENCE_GUIDANCE];
   }
   return [...errors.map((i) => i.message), VALIDATION_GUIDANCE];
 }
