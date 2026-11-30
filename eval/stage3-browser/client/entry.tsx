@@ -132,8 +132,7 @@ function App() {
         generateDepartment={generateDepartment}
         prepareRegeneration={prepareRegeneration}
         renderSixQuestions={renderSixQuestions}
-        onConfirmed={async (message) => {
-          (window as unknown as { __confirmMessage?: string }).__confirmMessage = message;
+        onConfirmed={async () => {
           await load();
         }}
         onExportDepartment={async (name, options) => {

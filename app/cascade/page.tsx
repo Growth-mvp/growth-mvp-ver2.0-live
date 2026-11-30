@@ -3771,6 +3771,14 @@ useEffect(() => {
     }
   };
 
+  const refreshAfterConfirm = async () => {
+    try {
+      await useStrategyStore.getState().refetchFromServer();
+    } catch {
+      setNotice('画面の再読み込みに失敗しました。ページを再読み込みしてください。');
+    }
+  };
+
   const handleAdoptStage3Candidate = async (deptName: string, candidateId: string) => {
     const entry = stage3Candidates[deptName];
     const candidate = entry?.projects.find((p) => resolveProjectId(p, deptName) === candidateId);
@@ -4088,7 +4096,7 @@ useEffect(() => {
         generateDepartment={(index, mode) => handleDeptCascadeDraft(index, mode)}
         prepareRegeneration={prepareRegenerationForDept}
         renderSixQuestions={renderDeptSixQuestions}
-        onConfirmed={(message) => refreshAfterWrite(message)}
+        onConfirmed={() => refreshAfterConfirm()}
         onExportDepartment={(name, options) => stage3ExportDeptBookPdf({ departmentName: name, ...options })}
         onAddDepartment={addDepartmentFromDesk}
         onRenameDepartment={renameDepartmentFromDesk}

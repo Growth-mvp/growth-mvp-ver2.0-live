@@ -524,3 +524,30 @@ describe('再検証の候補の採否（サーバーでも確定条件を確か�
     expect(res.status).toBe(200);
   });
 });
+
+describe('段階的な確定（対象外の事業・部門はそのまま残す）', () => {
+  it('対象に入れた事業・部門だけを書き込み、対象外の事業・部門の値と確定対象の記録を残す', async () => {
+    tables.stage3_strategy_books[0] = workspaceWith({ ...decidedAll, scopeDepartmentKeys: ['id:d-sales'] });
+    const res = await POST(post(body));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ scopeDepartmentKeys: ['id:d-sales'] });
+    const depts = tables.strategy_data[0].departments as Array<Record<string, unknown>>;
+    expect(depts[1]).toEqual(originalDepartments()[1]);
+    const saved = tables.stage3_strategy_books[0].state as WorkspaceState;
+    expect(saved.confirmed?.scopeDepartmentKeys).toEqual(['id:d-sales']);
+  });
+
+  it('対象に入れた事業・部門に戦略書や作業が無ければ、確定を止める', async () => {
+    tables.stage3_strategy_books[0] = workspaceWith({ status: 'draft', drafts: [], selections: [], scopeDepartmentKeys: ['id:d-mkt'] });
+    const res = await POST(post(body));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe('scope_strategy_missing');
+  });
+
+  it('確定対象が1つも無ければ、確定しない', async () => {
+    tables.stage3_strategy_books[0] = workspaceWith({ status: 'draft', drafts: [], selections: [] });
+    const res = await POST(post(body));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe('scope_empty');
+  });
+});

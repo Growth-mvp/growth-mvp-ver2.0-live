@@ -2,6 +2,7 @@ import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 import { isProjectActive } from '@/lib/cascade/projectLifecycle';
 import { planConfirm } from '@/lib/cascade/stage3Confirm';
 import { settleLegacySelections } from '@/lib/cascade/stage3Settle';
+import { scopeKeySetOf } from '@/lib/cascade/stage3DepartmentScope';
 import type { NewProjectCandidate, WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 
 type AnyRecord = Record<string, unknown>;
@@ -40,8 +41,9 @@ export function planInputsOf(
   state: WorkspaceState,
   departments: unknown[],
 ): { ok: true; inputs: PlanInputs } | { ok: false; error: 'candidate_missing' } {
+  const scope = scopeKeySetOf(state, departments);
   const changes = state.selections
-    .filter((s) => s.decision === 'applied')
+    .filter((s) => s.decision === 'applied' && scope.has(s.departmentKey))
     .map((s) => ({
       departmentKey: s.departmentKey,
       departmentName: s.departmentName,
@@ -51,7 +53,7 @@ export function planInputsOf(
     }));
 
   const adoptions: PlanInputs['adoptions'] = [];
-  for (const ps of state.projectSelections.filter((p) => p.decision === 'applied')) {
+  for (const ps of state.projectSelections.filter((p) => p.decision === 'applied' && scope.has(p.departmentKey))) {
     const candidate = findCandidate(state, ps.candidateId);
     if (!candidate) return { ok: false, error: 'candidate_missing' };
     adoptions.push({
@@ -62,7 +64,7 @@ export function planInputsOf(
     });
   }
 
-  const manualEdits: PlanInputs['projectEdits'] = state.projectEdits.map((e) => ({
+  const manualEdits: PlanInputs['projectEdits'] = state.projectEdits.filter((e) => scope.has(e.departmentKey)).map((e) => ({
     departmentKey: e.departmentKey,
     departmentName: departmentNameOf(departments, e.departmentKey),
     projectId: e.projectId,
@@ -70,7 +72,7 @@ export function planInputsOf(
     base: e.base,
   }));
   const proposalEdits: PlanInputs['projectEdits'] = state.projectProposals
-    .filter((p) => p.decision === 'adopted')
+    .filter((p) => p.decision === 'adopted' && scope.has(p.departmentKey))
     .map((p) => ({
       departmentKey: p.departmentKey,
       departmentName: p.departmentName,
@@ -81,14 +83,14 @@ export function planInputsOf(
     }));
   const projectEdits = [...manualEdits, ...proposalEdits];
 
-  const removalFromRecord: PlanInputs['projectRemovals'] = state.projectRemovals.map((r) => ({
+  const removalFromRecord: PlanInputs['projectRemovals'] = state.projectRemovals.filter((r) => scope.has(r.departmentKey)).map((r) => ({
     departmentKey: r.departmentKey,
     departmentName: departmentNameOf(departments, r.departmentKey),
     projectId: r.projectId,
     base: r.base,
   }));
   const discardedExclusions: PlanInputs['projectRemovals'] = [];
-  for (const ps of state.projectSelections.filter((p) => p.decision === 'discarded')) {
+  for (const ps of state.projectSelections.filter((p) => p.decision === 'discarded' && scope.has(p.departmentKey))) {
     const linked = linkedProjectOf(departments, ps.departmentKey, ps.candidateId);
     if (!linked || !isProjectActive(linked)) continue;
     discardedExclusions.push({

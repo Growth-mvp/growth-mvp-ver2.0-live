@@ -3,6 +3,7 @@ import {
   adjustmentDepartmentCountOf,
   departmentWorkBlockerOf,
   departmentWorkGapsOf,
+  unwrittenStrategyBlockerOf,
 } from '@/lib/cascade/stage3Scope';
 
 const SALES = { name: '営業部', mission: '', projects: [] };
@@ -26,7 +27,10 @@ const initialDraftFor = (key: string) =>
 
 describe('部門間調整の対象数と残りの作業', () => {
   it('戦略書の作成が残っている部門を、残りの作業として数える', () => {
-    const gaps = departmentWorkGapsOf([SALES, DEV], stateWith({ drafts: [initialDraftFor(SALES_KEY)] }));
+    const gaps = departmentWorkGapsOf(
+      [SALES, DEV],
+      stateWith({ drafts: [initialDraftFor(SALES_KEY)], scopeDepartmentKeys: [SALES_KEY, 'name:開発部'] }),
+    );
     expect(gaps).toEqual([{ departmentKey: 'name:開発部', name: '開発部', reason: 'strategy' }]);
   });
 
@@ -50,10 +54,16 @@ describe('部門間調整の対象数と残りの作業', () => {
     expect(departmentWorkGapsOf([SALES], state)).toEqual([]);
   });
 
-  it('残りの作業があれば、不要と判定せず案内する文を返し、無ければ null を返す', () => {
+  it('採否が残っている部門があれば、不要と判定せず案内する文を返し、無ければ null を返す', () => {
     expect(departmentWorkBlockerOf([])).toBeNull();
-    const message = departmentWorkBlockerOf([{ departmentKey: 'name:開発部', name: '開発部', reason: 'strategy' }]);
-    expect(message).toContain('開発部（戦略書の作成）');
+    const message = departmentWorkBlockerOf([{ departmentKey: SALES_KEY, name: '営業部', reason: 'projects' }]);
+    expect(message).toContain('営業部（プロジェクトの採否）');
+  });
+
+  it('戦略書が未作成の対象は、対象に入れた以上、確定を止める文を返す', () => {
+    expect(unwrittenStrategyBlockerOf([])).toBeNull();
+    const message = unwrittenStrategyBlockerOf([{ departmentKey: 'name:開発部', name: '開発部', reason: 'strategy' }]);
+    expect(message).toContain('開発部');
   });
 
   it('計画が無ければ、対象の部門数は0になる（分析は不要）', () => {

@@ -213,10 +213,19 @@ export const WorkspaceStateSchema = z.object({
     })
     .nullable()
     .default(null),
-  confirmed: z.object({ confirmedAt: z.string().max(40), appliedCount: z.number().int().min(0) }).nullable(),
+  confirmed: z
+    .object({
+      confirmedAt: z.string().max(40),
+      appliedCount: z.number().int().min(0),
+      /** 確定した事業・部門。未指定は確定時に全部門が対象だったことを表す */
+      scopeDepartmentKeys: z.array(z.string().min(1).max(300)).max(200).optional(),
+    })
+    .nullable(),
   confirmedJudgments: z.array(ConfirmedJudgmentSchema).max(MAX_CONFIRMED_JUDGMENTS).optional(),
   /** 再検証の候補への採否。同じ論点（課題キー）は、再検証のたびに判断を尊重する */
   verificationDecisions: z.record(z.string().min(1).max(300), z.enum(['adopted', 'rejected'])).optional(),
+  /** 今回の戦略策定・確定の対象になる事業・部門の鍵。未指定は全部門。対象外の部門のデータは変えない */
+  scopeDepartmentKeys: z.array(z.string().min(1).max(300)).max(200).optional(),
 });
 
 export type WorkspaceState = z.infer<typeof WorkspaceStateSchema>;
@@ -247,6 +256,7 @@ export function planBasisKey(state: WorkspaceState): string {
     projectProposals: state.projectProposals
       .filter((p) => p.decision === 'adopted')
       .map((p) => [p.departmentKey, p.projectId, p.proposed]),
+    ...(state.scopeDepartmentKeys ? { scope: [...state.scopeDepartmentKeys].sort() } : {}),
   };
   return hash53(canonicalJson(basis));
 }

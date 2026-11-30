@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { Check, FileText, Settings } from 'lucide-react';
+import { Check, CheckCircle2, FileText, Settings } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { authFetchJson, AuthFetchError } from '@/utils/authFetch';
 import {
@@ -66,7 +66,14 @@ import { AiStalledNotice } from '@/components/ui/AiProcessingStatus';
 import { beginAiProcess, endAiProcess } from '@/store/aiProcessingStore';
 import { confirmedJudgmentOf } from '@/lib/cascade/stage3ConfirmedJudgments';
 import { replayDecisions, settleSentDecisions, type DecisionEntry } from '@/lib/cascade/stage3DecisionQueue';
-import { adjustmentDepartmentCountOf, departmentWorkBlockerOf, departmentWorkGapsOf } from '@/lib/cascade/stage3Scope';
+import {
+  adjustmentDepartmentCountOf,
+  departmentWorkBlockerOf,
+  departmentWorkGapsOf,
+  scopeEmptyBlockerOf,
+  unwrittenStrategyBlockerOf,
+} from '@/lib/cascade/stage3Scope';
+import { scopeKeySetOf } from '@/lib/cascade/stage3DepartmentScope';
 import type { SettleCounts } from '@/lib/cascade/stage3Settle';
 import { projectTextOf } from '@/lib/cascade/stage3Confirm';
 import {
@@ -171,7 +178,7 @@ interface StrategyBookDeskProps {
   /** 再生成の前に、未保存の回答を保存する。保存できなければ再生成しない。 */
   prepareRegeneration?: (index: number) => Promise<{ ok: true } | { ok: false; message: string }>;
   renderSixQuestions: (index: number, registerFlush: (flush: (() => void) | null) => void) => ReactNode;
-  onConfirmed: (message: string) => Promise<void> | void;
+  onConfirmed: () => Promise<void> | void;
   onExportDepartment: (name: string, options: { confirmedAt?: string; working?: StrategyDocumentProps }) => Promise<void>;
   onAddDepartment: (name: string, mission: string) => Promise<boolean>;
   onRenameDepartment: (index: number, name: string) => Promise<boolean>;
@@ -1656,6 +1663,10 @@ export function StrategyBookDesk({
       setConfirmResult({ tone: 'error', message: blocker });
       return;
     }
+    if (scopeBlocker) {
+      setConfirmResult({ tone: 'error', message: scopeBlocker });
+      return;
+    }
     const workBlock = scopeCount < 2 ? departmentWorkBlockerOf(workGaps) : null;
     if (workBlock) {
       setConfirmResult({ tone: 'error', message: workBlock });
@@ -1698,7 +1709,7 @@ export function StrategyBookDesk({
         markBusySucceeded();
         setBusy('confirm');
       }
-      const res = await authFetchJson<ConfirmResponse>('/api/stage3/strategy-book/confirm', {
+      await authFetchJson<ConfirmResponse>('/api/stage3/strategy-book/confirm', {
         method: 'POST',
         json: { companyId: g.companyId, strategyId: g.strategyId, expectedRevision: g.revision, expectedVersion: versionRef.current },
       });
@@ -1707,9 +1718,7 @@ export function StrategyBookDesk({
       setViewByDept({});
       setConfirmedView('summary');
       setRevisingDept({});
-      const message = `事業・部門戦略書が確定しました。正式データに反映済みです（文章の反映${res.appliedCount}件・新規プロジェクトの追加${res.adoptedProjectIds.length}件）。`;
-      setConfirmResult({ tone: 'ok', message });
-      await onConfirmed(`✅ ${message}`);
+      await onConfirmed();
     } catch (e) {
       const code = errorCode(e);
       setConfirmResult({ tone: 'error', message: confirmErrorMessage(e) });
@@ -1766,6 +1775,8 @@ export function StrategyBookDesk({
     { id: 'compare', label: '部門間調整' },
   ];
 
+  // 確定済みでも、今回の確定対象に入っていない部門は確定していない（部門の確定と全社の確定を混同しない）
+  const confirmedInScope = (key: string) => !state.confirmed?.scopeDepartmentKeys || state.confirmed.scopeDepartmentKeys.includes(key);
   const latestGeneratedVersion = (key: string, kind: StrategyDraft['kind']) =>
     Math.max(0, ...state.drafts
       .filter((d) => d.kind === kind && (d.generatedDepartmentKeys ?? []).includes(key))
@@ -1777,7 +1788,7 @@ export function StrategyBookDesk({
     const hasInitial = initialVersion > 0;
     const hasRegen = hasInitial && regenVersion > initialVersion;
     // 全社一括確定でも、再生成案のない部門を『PDF出力可』と誤表示しない。
-    const deptConfirmed = confirmed && hasInitial && hasRegen;
+    const deptConfirmed = confirmed && hasInitial && hasRegen && confirmedInScope(key);
     const current: Phase = !hasInitial ? 1 : deptConfirmed ? 6 : !hasRegen ? 1 : 4;
     return { hasInitial, hasRegen, deptConfirmed, current };
   };
@@ -1824,6 +1835,18 @@ export function StrategyBookDesk({
 
   const scopeCount = adjustmentDepartmentCountOf(departments, state) ?? departments.length;
   const workGaps = departmentWorkGapsOf(departments, state);
+  const scopeKeys = scopeKeySetOf(state, departments);
+  const scopeDepartments = departments.filter((d) => scopeKeys.has(departmentKeyOf(d as unknown as AnyRecord)));
+  const outOfScopeDepartments = departments.filter((d) => !scopeKeys.has(departmentKeyOf(d as unknown as AnyRecord)));
+  const scopeBlocker = scopeEmptyBlockerOf(departments, state) ?? unwrittenStrategyBlockerOf(workGaps);
+  const confirmedScopeKeys = new Set(state.confirmed?.scopeDepartmentKeys ?? departments.map((d) => departmentKeyOf(d as unknown as AnyRecord)));
+  const confirmedScopeNames = departments.filter((d) => confirmedScopeKeys.has(departmentKeyOf(d as unknown as AnyRecord))).map((d) => d.name);
+  const partialConfirm = confirmedScopeNames.length < departments.length;
+  const setScopeKeys = (keys: string[]) => {
+    void save(reopen(outdateAnalysis(state, { ...state, scopeDepartmentKeys: keys })), '確定対象を保存できませんでした。');
+  };
+  const toggleScope = (key: string) =>
+    setScopeKeys(departments.map((d) => departmentKeyOf(d as unknown as AnyRecord)).filter((k) => (k === key ? !scopeKeys.has(k) : scopeKeys.has(k))));
   const judgments = judgmentSummaryOf(state);
   // 再検証の結果が今の計画に対して有効なときだけ、未判断の候補を確定の条件にする。無い・古い結果は、確定の操作の中で再検証する
   const verificationFresh = !!state.verification && state.verification.basisKey === planBasisKey(state);
@@ -1839,7 +1862,8 @@ export function StrategyBookDesk({
       ? (stage2.status === 'loading' ? '読み込み中です' : 'STAGE2の確定後に確定できます')
       : state.drafts.length === 0
         ? '先に、部門の戦略書のたたき台を作成してください'
-        : (scopeCount < 2 ? departmentWorkBlockerOf(workGaps) : null) ??
+        : scopeBlocker ??
+          (scopeCount < 2 ? departmentWorkBlockerOf(workGaps) : null) ??
           analysisBlockerOf(scopeCount, state.analysis) ??
           verificationBlock ??
           (decisionsUnsaved ? DECISIONS_UNSAVED_MESSAGE : judgmentBlockerOf(judgments));
@@ -2129,8 +2153,14 @@ export function StrategyBookDesk({
   /* 確定後の完了表示。確定の内容や件数は出さず、次の一歩（STAGE4）と閲覧・修正の入口だけを置く */
   const renderCompletion = () => (
     <section className="space-y-6 py-10 text-center">
+      <CheckCircle2 className="mx-auto h-14 w-14 text-blue-600" aria-hidden="true" />
       <div className="space-y-2">
         <h3 className="text-xl font-semibold text-zinc-900">事業・部門戦略が確定しました</h3>
+        {partialConfirm && (
+          <p className="text-sm text-zinc-700">
+            今回の確定対象：{confirmedScopeNames.join('・')}（他の事業・部門は作業中のまま残っています）
+          </p>
+        )}
         <p className="text-sm text-zinc-700">次は、戦略を具体的な行動に変えていきましょう。</p>
       </div>
       <div className="flex flex-col items-center gap-3">
@@ -3094,6 +3124,32 @@ export function StrategyBookDesk({
           確定済みです。部門間調整の判断は、上の完了画面と各部門の確定内容に残っています。内容を直すには「戦略書を修正する」を押してください。
         </p>
       )}
+      {tab === 'compare' && !confirmed && departments.length >= 2 && (
+        <section className="space-y-3 rounded-xl border border-zinc-200 p-4">
+          <h3 className="text-sm font-semibold text-zinc-900">今回の確定対象</h3>
+          <ul className="space-y-2">
+            {departments.map((d) => {
+              const key = departmentKeyOf(d as unknown as AnyRecord);
+              const inScope = scopeKeys.has(key);
+              const hasStrategy = state.drafts.some((x) => x.kind === 'initial' && (x.generatedDepartmentKeys ?? []).includes(key));
+              const open = state.projectSelections.some((p) => p.departmentKey === key && p.decision === 'pending');
+              return (
+                <li key={key}>
+                  <label className="flex flex-wrap items-center gap-3 text-sm">
+                    <input type="checkbox" className="h-4 w-4" checked={inScope} disabled={!canOperate} onChange={() => toggleScope(key)} />
+                    <span className="font-semibold text-zinc-900">{d.name}</span>
+                    {!inScope && <span className="text-xs text-zinc-500">対象外（作業中のデータは残ります）</span>}
+                    {inScope && !hasStrategy && <span className="text-xs text-caution">戦略書が未作成です</span>}
+                    {inScope && hasStrategy && open && <span className="text-xs text-zinc-500">プロジェクトの採否が残っています</span>}
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+          {reasonLine(scopeBlocker)}
+        </section>
+      )}
+
       {tab === 'compare' && !confirmed && !finalReady && (
         <section className="space-y-6">
           <div className="space-y-2">
@@ -3349,20 +3405,15 @@ export function StrategyBookDesk({
       {tab === 'compare' && !confirmed && finalReady && (
         <section id="stage3-final-confirm" className="scroll-mt-28 space-y-4">
           <div className="space-y-2">
-            {scopeCount < 2 ? (
-              <>
-                <h3 className="text-lg font-semibold text-zinc-900">部門間調整は不要です</h3>
-                <p className="text-sm text-zinc-700">
-                  {scopeCount === 1
-                    ? '実行するプロジェクトが1事業・部門に限られるため、部門間調整は必要ありません。'
-                    : 'プロジェクト選択は完了しています。調整対象となる計画がないため、部門間調整は必要ありません。'}
-                </p>
-              </>
-            ) : (
-              <>
-                <h3 className="text-lg font-semibold text-zinc-900">戦略書を確定できます</h3>
-                <p className="text-sm text-zinc-700">必要な確認が完了しました。事業・部門戦略を正式に確定します。</p>
-              </>
+            <h3 className="text-lg font-semibold text-zinc-900">戦略書を確定できます</h3>
+            <p className="text-sm text-zinc-700">
+              {scopeDepartments.length === 1 ? '今回は1事業の戦略を確定します。' : '必要な確認が完了しました。事業・部門戦略を正式に確定します。'}
+            </p>
+            <p className="text-sm text-zinc-900">対象：{scopeDepartments.map((d) => d.name).join('・')}</p>
+            {outOfScopeDepartments.length > 0 && (
+              <p className="text-xs text-zinc-600">
+                対象外：{outOfScopeDepartments.map((d) => d.name).join('・')}（作業中のデータは残ります）
+              </p>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -3371,6 +3422,15 @@ export function StrategyBookDesk({
             </Button>
             {reasonLine(confirmBlocker)}
           </div>
+          {outOfScopeDepartments.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setTab(`dept:${departments.indexOf(outOfScopeDepartments[0])}` as Tab)}
+              className="self-start text-sm text-zinc-600 underline underline-offset-2 hover:text-zinc-900"
+            >
+              他の事業の戦略書も作成する
+            </button>
+          )}
           {confirmResultNote}
           <details className="text-sm">
             <summary className="cursor-pointer text-zinc-600 underline underline-offset-2">確定内容を見る</summary>

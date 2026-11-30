@@ -579,10 +579,12 @@ describe('採否ボタン押下後の保存表示（STEP4）', () => {
 describe('調整対象が1事業・部門の場合', () => {
   it('他の部門の作業が残っていれば、部門間調整は不要と判定せず、残りの作業を案内する', async () => {
     mockScopeCount = 1;
-    renderWithOtherDept(stateWithRegeneratedDraft());
+    const state = stateWithRegeneratedDraft();
+    (state as unknown as { scopeDepartmentKeys: string[] }).scopeDepartmentKeys = [DEPT_KEY, OTHER_KEY];
+    renderWithOtherDept(state);
     fireEvent.click(await screen.findByRole('button', { name: /部門間調整/ }));
     expect((await screen.findAllByText(/戦略書の作成が残っています/)).length).toBeGreaterThan(0);
-    expect(screen.queryByText('部門間調整は不要です')).toBeNull();
+    expect(screen.queryByText('戦略書を確定できます')).toBeNull();
     expect(screen.queryByRole('button', { name: '戦略書を確定する' })).toBeNull();
   });
 
@@ -595,7 +597,7 @@ describe('調整対象が1事業・部門の場合', () => {
     }));
     renderWithOtherDept(state);
     fireEvent.click(await screen.findByRole('button', { name: /部門間調整/ }));
-    expect(await screen.findByText('部門間調整は不要です')).toBeTruthy();
+    expect(await screen.findByText('戦略書を確定できます')).toBeTruthy();
     const confirm = await screen.findByRole('button', { name: '戦略書を確定する' });
     await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
   });
@@ -632,5 +634,30 @@ describe('追加の調整案がある間の表示', () => {
     expect(screen.getByText('判断済み 1件')).toBeTruthy();
     expect(screen.getByText('追加の重複候補')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '最終確認へ進む' })).toBeNull();
+  });
+});
+
+describe('段階的な確定（確定対象の事業・部門）', () => {
+  it('一部の事業だけ確定した完了画面は、今回の対象の範囲を示す', async () => {
+    const state = confirmedState();
+    (state as unknown as { confirmed: unknown }).confirmed = {
+      confirmedAt: '2026-11-25T00:00:00.000Z',
+      appliedCount: 0,
+      scopeDepartmentKeys: [DEPT_KEY],
+    };
+    renderWithOtherDept(state);
+    expect(await screen.findByText('事業・部門戦略が確定しました')).toBeTruthy();
+    expect(screen.getByText(/今回の確定対象：営業部/)).toBeTruthy();
+    expect(screen.queryByText(/正式データに反映済みです/)).toBeNull();
+  });
+
+  it('確定対象に入れる事業・部門を、部門間調整の画面で選べる', async () => {
+    const state = stateWithAnalysis({ withProposal: false, analysis: false });
+    renderWithOtherDept(state);
+    fireEvent.click(await screen.findByRole('button', { name: /部門間調整/ }));
+    expect(await screen.findByText('今回の確定対象')).toBeTruthy();
+    const boxes = screen.getAllByRole('checkbox');
+    expect(boxes).toHaveLength(2);
+    expect((boxes[0] as HTMLInputElement).checked).toBe(true);
   });
 });

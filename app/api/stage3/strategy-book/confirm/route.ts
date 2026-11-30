@@ -18,7 +18,8 @@ import { judgmentItemsOf, mergeConfirmedJudgments } from '@/lib/cascade/stage3Co
 import { analysisBlockerOf, verificationBlockerOf } from '@/lib/cascade/stage3Judgments';
 import { countDepartments } from '@/lib/cascade/stage3Adjustment';
 import { adjustmentPlanUnits } from '@/lib/cascade/projectLifecycle';
-import { departmentWorkBlockerOf, departmentWorkGapsOf } from '@/lib/cascade/stage3Scope';
+import { departmentWorkBlockerOf, departmentWorkGapsOf, scopeEmptyBlockerOf, unwrittenStrategyBlockerOf } from '@/lib/cascade/stage3Scope';
+import { keepOutOfScopeDepartments, scopeKeySetOf } from '@/lib/cascade/stage3DepartmentScope';
 import { buildConfirmPlan } from '@/lib/server/stage3ConfirmPlan';
 import { settleLegacySelections } from '@/lib/cascade/stage3Settle';
 
@@ -69,8 +70,12 @@ export async function POST(req: Request) {
     }
     const plan = built.plan;
 
+    const scope = scopeKeySetOf(verified.state, who.departments);
+    if (scopeEmptyBlockerOf(who.departments, verified.state)) return failResponse(409, 'scope_empty');
+    const gaps = departmentWorkGapsOf(who.departments, verified.state);
+    if (unwrittenStrategyBlockerOf(gaps)) return failResponse(409, 'scope_strategy_missing');
     const scopeCount = countDepartments(adjustmentPlanUnits(plan.departments));
-    if (scopeCount < 2 && departmentWorkBlockerOf(departmentWorkGapsOf(who.departments, verified.state)) !== null) {
+    if (scopeCount < 2 && departmentWorkBlockerOf(gaps) !== null) {
       return failResponse(409, 'department_work_pending');
     }
     if (analysisBlockerOf(scopeCount, verified.state.analysis) !== null) {
@@ -95,15 +100,19 @@ export async function POST(req: Request) {
         draftVersion: latestDraft(current)?.version ?? null,
         confirmedAt,
       }),
+      // 対象外の事業・部門の作業中の採否・編集・削除は、次に対象に入れるまで残す
       projectSelections: current.projectSelections.map((p) =>
-        p.decision === 'deferred' ? p : { ...p, decision: 'deferred' },
+        !scope.has(p.departmentKey) || p.decision === 'deferred' ? p : { ...p, decision: 'deferred' },
       ),
-      projectEdits: [],
-      projectRemovals: [],
-      projectProposals: [],
-      confirmed: { confirmedAt, appliedCount: plan.appliedCount },
+      projectEdits: current.projectEdits.filter((e) => !scope.has(e.departmentKey)),
+      projectRemovals: current.projectRemovals.filter((r) => !scope.has(r.departmentKey)),
+      projectProposals: current.projectProposals.filter((p) => !scope.has(p.departmentKey)),
+      scopeDepartmentKeys: [...scope],
+      confirmed: { confirmedAt, appliedCount: plan.appliedCount, scopeDepartmentKeys: [...scope] },
     };
-    const finalCheck = verifyWorkspaceState(confirmedState, plan.departments);
+    // 対象外の事業・部門は、正式データの値をそのまま残す（書き込みの範囲は今回の対象だけ）
+    const writtenDepartments = keepOutOfScopeDepartments(plan.departments, who.departments, scope);
+    const finalCheck = verifyWorkspaceState(confirmedState, writtenDepartments);
     if (!finalCheck.ok) return failResponse(409, finalCheck.error);
 
     const saved = await confirmAtomically(admin, {
@@ -112,7 +121,7 @@ export async function POST(req: Request) {
       actorUserId: who.userId,
       expectedRevision: body.expectedRevision,
       expectedVersion: body.expectedVersion,
-      departments: plan.departments,
+      departments: writtenDepartments,
       state: confirmedState,
     });
     if (!saved.ok) return failResponse(saved.status, saved.error);
@@ -139,6 +148,7 @@ export async function POST(req: Request) {
       appliedCount: plan.appliedCount,
       adoptedProjectIds: plan.adoptedProjectIds,
       excludedProjectIds: plan.excludedProjectIds,
+      scopeDepartmentKeys: [...scope],
     });
   } catch {
     return failResponse(500, 'internal_error');
