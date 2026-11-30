@@ -85,7 +85,7 @@ export type DocModel = {
   };
   impact: {
     companyResult: { text: string; key: string };
-    financeLines: Array<{ label: string; status: 'CONFIRMED' | 'AI_ESTIMATE' | 'NOT_CALCULATED'; text: string }>;
+    financeLines: Array<{ label: string; status: 'CONFIRMED' | 'AI_ESTIMATE' | 'NOT_CALCULATED'; text: string; basis: string }>;
     risks: Array<{ risk: string; riskKey: string; countermeasure: string; countermeasureKey: string; by: string; byKey: string }>;
     regulatory: CheckItem[];
   };
@@ -260,7 +260,7 @@ export function buildDocModel(bundle: any, edits: Edits): DocModel {
     },
     impact: {
       companyResult: { text: textOf(finance.companyResult), key: finance.companyResult.key },
-      financeLines: finance.effects.map((e) => ({ label: e.label, status: e.status, text: financeSentence(e) })),
+      financeLines: finance.effects.map((e) => ({ label: e.label, status: e.status, text: financeSentence(e), basis: e.sourceNote ?? '' })),
       risks,
       regulatory: regulatoryChecks,
     },

@@ -293,10 +293,16 @@ export function Stage4InvestmentInput({
       <h3 id="stage4-investment-input" className="plan-h3">
         ② 必要投資額・追加経費
       </h3>
-      <p className="plan-note">
-        設備投資は支出年度の投資CFに一度だけ反映します。追加経費は、「含めていない」を選んだものだけ営業利益から差し引きます。
-      </p>
-      {!writable && reasonNotWritable && <p className="plan-note">{reasonNotWritable}</p>}
+      {!writable && reasonNotWritable && <p className="plan-fin-note">{reasonNotWritable}</p>}
+      <details className="plan-fin-more">
+        <summary>追加費用と追加経費の違い</summary>
+        <div>
+          <p>追加費用：①の財務効果の年間利益から差し引く費用です。売上増加やコスト削減と一緒に入力します。</p>
+          <p>追加経費：人件費・外注費など、この施策で増える費用です。「含めていない」を選んだものだけ、営業利益から差し引きます。</p>
+          <p>同じ費用を両方に入れるときは、二度入力せず、「財務効果の追加費用と同じ費用を入れる」か「同じ費用」を選んでください。</p>
+          <p>設備投資（CAPEX）：設備など長く使う投資です。支出年度の投資CFに一度だけ反映します。</p>
+        </div>
+      </details>
       {addCostSlot}
       {(['CAPEX', 'OPEX'] as const).map((category) => {
         const savedRows = saved.filter((r) => categoryOfRecord(r) === category);
@@ -344,13 +350,19 @@ export function Stage4InvestmentInput({
             {category === 'OPEX' && canPrefill && (
               <button
                 type="button"
+                className="plan-fin-link"
                 disabled={disabled}
                 onClick={() => addCostSaved && onChange([...rows, investmentRowFromAddCost(addCostSaved, newRecordId())])}
               >
                 財務効果の追加費用と同じ費用を入れる
               </button>
             )}
-            <button type="button" disabled={disabled} onClick={() => onChange([...rows, newInvestmentRow(newRecordId(), category)])}>
+            <button
+              type="button"
+              className="plan-fin-add"
+              disabled={disabled}
+              onClick={() => onChange([...rows, newInvestmentRow(newRecordId(), category)])}
+            >
               {ADD_LABEL[category]}
             </button>
           </div>

@@ -42,6 +42,8 @@ function AddCostHarness({ saved, initial }: { saved: FinanceEffect[]; initial: F
 function renderAddCost(over: Partial<React.ComponentProps<typeof Stage4AddCostInput>> = {}) {
   const onAnswer = jest.fn();
   render(<Stage4AddCostInput drafts={drafts()} saved={[]} writable answers={{}} onAnswer={onAnswer} {...over} />);
+  const opener = screen.queryByRole('button', { name: '＋追加費用を入力する' });
+  if (opener) fireEvent.click(opener);
   return { onAnswer };
 }
 
@@ -78,17 +80,17 @@ describe('Stage4FinanceConfirm（①期待する財務効果。保存は計画�
     renderConfirm({ drafts: withBlankFinanceDrafts(drafts()) });
     expect(screen.getByLabelText('売上増加（参考試算の売上）の財務効果')).toBeTruthy();
     expect(screen.queryByLabelText('削減効果（年間削減額）の財務効果')).toBeNull();
-    fireEvent.click(screen.getByLabelText('コストを削減する'));
+    fireEvent.click(screen.getByLabelText('コスト削減'));
     expect(screen.queryByLabelText('売上増加（参考試算の売上）の財務効果')).toBeNull();
     expect(screen.getByLabelText('削減効果（年間削減額）の財務効果')).toBeTruthy();
-    fireEvent.click(screen.getByLabelText('売上増加とコスト削減の両方'));
+    fireEvent.click(screen.getByLabelText('売上増加・コスト削減'));
     expect(screen.getByLabelText('売上増加（参考試算の売上）の財務効果')).toBeTruthy();
     expect(screen.getByLabelText('削減効果（年間削減額）の財務効果')).toBeTruthy();
   });
 
   it('「財務効果を算定しない」を選んでも、入力中の値は消えず、保存の内容も変えない', () => {
     const { onAnswer } = renderConfirm({ drafts: withBlankFinanceDrafts(drafts()), answers: { REVENUE_UP: { amountBasis: 'ANNUAL' } } });
-    fireEvent.click(screen.getByLabelText('現時点では財務効果を算定しない'));
+    fireEvent.click(screen.getByLabelText('現時点では算定しない'));
     expect(screen.getByLabelText('売上増加（参考試算の売上）の財務効果')).toBeTruthy();
     expect((screen.getByLabelText('売上増加（参考試算の売上）の発生頻度') as HTMLSelectElement).value).toBe('ANNUAL');
     expect(onAnswer).not.toHaveBeenCalled();
@@ -96,7 +98,7 @@ describe('Stage4FinanceConfirm（①期待する財務効果。保存は計画�
 
   it('保存済みの効果は、種類を「算定しない」に変えても隠れず、STAGE6に反映済みと表示する', () => {
     renderConfirm({ drafts: withBlankFinanceDrafts(drafts()), saved: [savedDirectRevenue()] });
-    fireEvent.click(screen.getByLabelText('現時点では財務効果を算定しない'));
+    fireEvent.click(screen.getByLabelText('現時点では算定しない'));
     const card = screen.getByLabelText('売上増加（参考試算の売上）の財務効果');
     expect(card.textContent).toContain('保存済み・STAGE6に反映');
     expect((screen.getByLabelText('売上増加（参考試算の売上）の計算方式') as HTMLSelectElement).value).toBe('DIRECT_AMOUNT');
@@ -142,7 +144,6 @@ describe('Stage4FinanceConfirm（①期待する財務効果。保存は計画�
     });
     const select = screen.getByLabelText('売上増加（参考試算の売上）の売上の区分') as HTMLSelectElement;
     expect(select.value).toBe('SERVICE');
-    expect(screen.getByLabelText('売上増加（参考試算の売上）の財務効果').textContent).toContain('営業利益増分：18.8万円');
     fireEvent.change(select, { target: { value: 'PAID_DEVELOPMENT' } });
     expect(onAnswer).toHaveBeenCalledWith('REVENUE_UP', expect.objectContaining({ revenueKind: 'PAID_DEVELOPMENT' }));
   });
@@ -184,7 +185,6 @@ describe('Stage4FinanceConfirm（①期待する財務効果。保存は計画�
     render(<Stage4FinanceConfirm drafts={[revenue]} saved={[savedRevenue]} writable answers={{}} onAnswer={jest.fn()} />);
     expect((screen.getByLabelText('売上増加（参考試算の売上）の発生頻度') as HTMLSelectElement).value).toBe('ANNUAL');
     expect((screen.getByLabelText('売上増加（参考試算の売上）の開始年月') as HTMLInputElement).value).toBe('2026-12');
-    expect(screen.getByText(/営業利益増分：/)).toBeTruthy();
     expect((screen.getByLabelText('売上増加（参考試算の売上）の追加販売管理費等') as HTMLInputElement).value).toBe('');
     expect((screen.getByLabelText('売上増加（参考試算の売上）の売上の区分') as HTMLSelectElement).value).toBe('PAID_DEVELOPMENT');
   });
@@ -203,12 +203,12 @@ describe('Stage4FinanceConfirm（コスト削減型）', () => {
       { edits: { 'impact:currentCostMJPY': 120, 'impact:reductionRatePct': 10, 'impact:addCostMJPY': 2, 'impact:startYear': 2027, 'impact:endYear': 2028 } },
     );
     const costDrafts = buildFinanceEffectDrafts({ estimate: est, fiscalYearEnd: '3' });
-    render(<Stage4FinanceConfirm drafts={costDrafts} saved={[]} writable answers={{}} onAnswer={jest.fn()} />);
+    render(<Stage4FinanceConfirm drafts={costDrafts} saved={[]} writable answers={{ COST_INCREASE: { amountBasis: 'ANNUAL', startYm: '2027-04', endYm: '2028-03' } }} onAnswer={jest.fn()} />);
     const card = screen.getByLabelText('削減効果（年間削減額）の財務効果');
     expect(card.textContent).toContain('発生頻度：年額');
     expect(screen.queryByLabelText('削減効果（年間削減額）の発生頻度')).toBeNull();
     expect(card.textContent).toContain('実際に削減できる費用を入力してください');
-    expect(card.textContent).toContain('年間利益改善額＝年間削減額 1,200万円 − 追加費用 200万円 ＝ 1,000万円');
+    expect(card.textContent).toContain('年間利益改善額＝年間削減額 1,200万円 − 追加費用（年額）200万円 ＝ 1,000万円');
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.queryByLabelText('削減効果（年間削減額）の削減の確認')).toBeNull();
   });
@@ -220,6 +220,47 @@ describe('Stage4FinanceConfirm（コスト削減型）', () => {
     });
     fireEvent.change(screen.getByLabelText('削減効果（年間削減額）の削減対象の年間費用'), { target: { value: '120' } });
     expect(onAnswer).toHaveBeenCalledWith('COST_REDUCTION', expect.objectContaining({ reductionBaseYen: 1_200_000 }));
+  });
+});
+
+describe('Stage4FinanceConfirm（入力の完了と追加費用の単位）', () => {
+  const costDrafts = () => {
+    const est = estimateProjectImpact(
+      { role: 'COST', okrsV2: [] },
+      { edits: { 'impact:currentCostMJPY': 120, 'impact:reductionRatePct': 10, 'impact:addCostMJPY': 2, 'impact:startYear': 2027, 'impact:endYear': 2028 } },
+    );
+    return buildFinanceEffectDrafts({ estimate: est, fiscalYearEnd: '3' });
+  };
+
+  it('未入力の効果は、入力がそろったとも、計画を保存の案内を出すとも判定しない', () => {
+    render(<Stage4FinanceConfirm drafts={withBlankFinanceDrafts([])} saved={[]} writable answers={{}} onAnswer={jest.fn()} choice="COST" />);
+    const card = screen.getByLabelText('削減効果（年間削減額）の財務効果');
+    expect(card.textContent).toContain('未入力');
+    expect(card.textContent).not.toContain('計算に必要な項目はそろっています');
+  });
+
+  it('一回限りの追加費用は年間の利益改善額に含めず、その旨を示す', () => {
+    render(
+      <Stage4FinanceConfirm
+        drafts={costDrafts()}
+        saved={[]}
+        writable
+        answers={{ COST_INCREASE: { amountBasis: 'TOTAL', startYm: '2027-04' } }}
+        onAnswer={jest.fn()}
+      />,
+    );
+    expect(screen.getByLabelText('削減効果（年間削減額）の財務効果').textContent).toContain('追加費用は一回限りのため、年間利益改善額には含めません');
+  });
+
+  it('追加費用が未入力なら、年間利益改善額は計算しないと示す', () => {
+    const drafts = costDrafts().filter((d) => d.kind !== 'COST_INCREASE');
+    render(<Stage4FinanceConfirm drafts={drafts} saved={[]} writable answers={{}} onAnswer={jest.fn()} />);
+    expect(screen.getByLabelText('削減効果（年間削減額）の財務効果').textContent).toContain('年間利益改善額は、②の追加費用を入力すると計算します');
+  });
+
+  it('追加費用の発生頻度と開始年月がまだなら、年額の計算はしないと示す', () => {
+    render(<Stage4FinanceConfirm drafts={costDrafts()} saved={[]} writable answers={{}} onAnswer={jest.fn()} />);
+    expect(screen.getByLabelText('削減効果（年間削減額）の財務効果').textContent).toContain('追加費用の発生頻度と開始年月を入れると、年間利益改善額を計算します');
   });
 });
 
@@ -258,6 +299,13 @@ describe('Stage4AddCostInput（②財務効果上の追加費用）', () => {
     confirmed: true,
     confirmedAt: '2026-11-10T00:00:00.000Z',
     sourceNote: '第5章の参考試算',
+  });
+
+  it('未登録のときは入力欄を出さず、「＋追加費用を入力する」で開く', () => {
+    render(<Stage4AddCostInput drafts={drafts()} saved={[]} writable answers={{}} onAnswer={jest.fn()} />);
+    expect(screen.queryByLabelText('追加費用の金額')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '＋追加費用を入力する' }));
+    expect(screen.getByLabelText('追加費用の金額')).toBeTruthy();
   });
 
   it('参考試算の追加費用を表示し、金額は万円で示す（円の表示は使わない）', () => {
@@ -320,7 +368,7 @@ describe('Stage4AddCostInput（②財務効果上の追加費用）', () => {
   });
 
   it('書き込めない状態では入力を無効にし、理由を出す', () => {
-    renderAddCost({ writable: false, reasonNotWritable: '計画書を読み込んでいます。' });
+    renderAddCost({ writable: false, reasonNotWritable: '計画書を読み込んでいます。', saved: [confirmedCost()] });
     expect(screen.getByText('計画書を読み込んでいます。')).toBeTruthy();
     expect((screen.getByLabelText('追加費用の金額') as HTMLInputElement).disabled).toBe(true);
   });

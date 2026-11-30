@@ -35,11 +35,17 @@ const numberOrUndefined = (text: string): number | undefined => {
 };
 
 const KIND_CHOICES: { value: FinanceKindChoice; label: string }[] = [
-  { value: 'REVENUE', label: '売上を増やす' },
-  { value: 'COST', label: 'コストを削減する' },
-  { value: 'BOTH', label: '売上増加とコスト削減の両方' },
-  { value: 'NONE', label: '現時点では財務効果を算定しない' },
+  { value: 'REVENUE', label: '売上増加' },
+  { value: 'COST', label: 'コスト削減' },
+  { value: 'BOTH', label: '売上増加・コスト削減' },
+  { value: 'NONE', label: '現時点では算定しない' },
 ];
+
+const KIND_TITLE: Record<FinanceEffectDraft['kind'], string> = {
+  REVENUE_UP: '売上増加',
+  COST_REDUCTION: 'コスト削減',
+  COST_INCREASE: '追加費用',
+};
 
 function formulaOf(e: FinanceEffect): string {
   if (e.kind === 'REVENUE_UP' && e.method === 'QUANTITY_UNIT_PRICE') {
@@ -53,50 +59,65 @@ function formulaOf(e: FinanceEffect): string {
 
 const isOverlapReason = (reason: string): boolean => reason.includes('重複');
 
-function StateNotes({ item, writable }: { item: FinanceItem; writable: boolean }) {
+/* ②の追加費用の要約。年間の利益改善額の計算に使う（一回限りは年額に換算しない） */
+export type AddCostView = {
+  entered: boolean;
+  oneTime: boolean;
+  /** 年額（発生頻度と開始年月がそろったときだけ） */
+  annualYen?: number;
+};
+
+export function addCostViewOf(drafts: FinanceEffectDraft[], saved: FinanceEffect[], answers: FinanceAnswersByKind): AddCostView {
+  const draft = drafts.find((d) => d.kind === 'COST_INCREASE');
+  if (!draft) return { entered: false, oneTime: false };
+  const savedOne = saved.find((e) => e.kind === 'COST_INCREASE');
+  const candidate = applyFinanceAnswers(draft, answers.COST_INCREASE ?? initialFinanceAnswers(draft, savedOne));
+  const entered = candidate.directAmountYen !== undefined;
+  const oneTime = candidate.amountBasis === 'TOTAL';
+  return { entered, oneTime, annualYen: entered && !oneTime ? computeFinanceEffect(candidate).annualYen : undefined };
+}
+
+/* 状態は一箇所だけに出す（AI参考試算・未保存・未算定・計上保留・STAGE6反映済み）。
+ * 「そろっている」と言えるのは、入力・確認が実際に済んだ効果だけ（入力のない欄は含めない） */
+function ItemStatus({ item }: { item: FinanceItem }) {
   const overlap = item.reasons.filter(isOverlapReason);
   const missing = item.reasons.filter((r) => !isOverlapReason(r));
+  const counted = item.state !== 'NOT_SET' && item.state !== 'STAGE6';
+  const ready = counted && item.effect !== undefined && item.reasons.length === 0;
   return (
-    <>
-      <div className="plan-note">
-        状態：{FINANCE_DISPLAY_STATE_LABEL[item.state]}
-      </div>
-      {item.state !== 'STAGE6' && overlap.length > 0 && <p className="plan-note">重複の可能性があるため計上保留：{overlap.join('、')}</p>}
-      {item.state !== 'STAGE6' && item.state === 'UNCALCULATED' && missing.length > 0 && (
-        <p className="plan-note">入力不足のため未算定：{missing.join('、')}</p>
+    <div className="plan-fin-status" data-state={item.state}>
+      <span className="plan-fin-chip">{FINANCE_DISPLAY_STATE_LABEL[item.state]}</span>
+      {overlap.length > 0 && <span className="plan-fin-note">重複の可能性があるため計上保留：{overlap.join('、')}</span>}
+      {counted && missing.length > 0 && <span className="plan-fin-note">入力が必要：{missing.join('、')}</span>}
+      {ready && (
+        <span className="plan-fin-note" role={item.state === 'UNSAVED' ? 'note' : undefined}>
+          計算に必要な項目はそろっています。「計画を保存」でSTAGE6に反映されます。
+        </span>
       )}
-      {item.state === 'UNSAVED' && missing.length > 0 && <p className="plan-note">入力不足のため未算定：{missing.join('、')}</p>}
-      {item.state !== 'STAGE6' && item.reasons.length === 0 && writable && (
-        <p className="plan-note">計算に必要な項目はそろっています。「計画を保存」でSTAGE6に反映されます。</p>
-      )}
-      {item.state === 'UNSAVED' && <p role="note" className="plan-note">入力を変えています（未保存）。「計画を保存」でSTAGE6に反映されます。</p>}
-    </>
+    </div>
   );
 }
 
 function DraftCard({
   draft,
   item,
-  saved,
   answers,
   baseCtx,
   overlapOf,
   planPeriod,
   writable,
   onChange,
-  addCostYen,
+  addCost,
 }: {
   draft: FinanceEffectDraft;
   item: FinanceItem;
-  saved: FinanceEffect | undefined;
   answers: FinanceAnswers;
   baseCtx: ReturnType<typeof financeConfirmContext>;
   overlapOf: FinanceOverlapOf;
   planPeriod: PlanPeriod | null;
   writable: boolean;
   onChange: (answers: FinanceAnswers) => void;
-  /** 同じ試算の追加費用（円）。未入力なら undefined（0とはみなさない） */
-  addCostYen?: number;
+  addCost: AddCostView;
 }) {
   const candidate = applyFinanceAnswers(draft, answers);
   const ctx: ReturnType<typeof financeConfirmContext> = { ...baseCtx, overlaps: overlapOf(candidate) };
@@ -105,18 +126,26 @@ function DraftCard({
   const isService = candidate.method === 'QUANTITY_UNIT_PRICE';
   const costRateMode = isCost && (answers.costInputMode ?? (candidate.reductionBaseYen !== undefined ? 'RATE' : 'DIRECT')) === 'RATE';
   const costDirectMode = isCost && !costRateMode;
-  const annual = computeFinanceEffect(candidate, { projectHasCostIncrease: ctx.costConfirmed });
   const disabled = !writable;
   const set = (patch: Partial<FinanceAnswers>) => onChange({ ...answers, ...patch });
   const periodNote = periodOutsidePlanNote(candidate, planPeriod);
   const basisShort = basisShortOf(candidate.amountBasis);
 
+  const improvementText = (): string => {
+    if (!addCost.entered) return '年間利益改善額は、②の追加費用を入力すると計算します。';
+    if (addCost.oneTime) return '追加費用は一回限りのため、年間利益改善額には含めません。';
+    if (candidate.directAmountYen === undefined) return '年間削減額を入れると、年間利益改善額を計算します。';
+    if (addCost.annualYen === undefined) return '追加費用の発生頻度と開始年月を入れると、年間利益改善額を計算します。';
+    return `年間利益改善額＝年間削減額 ${amountText(candidate.directAmountYen)} − 追加費用（年額）${amountText(addCost.annualYen)} ＝ ${amountText(candidate.directAmountYen - addCost.annualYen)}`;
+  };
+
   return (
     <div className="plan-param plan-fin-card" aria-label={`${draft.label}の財務効果`}>
-      <div>
-        <strong>{draft.label}</strong>：{formulaOf(candidate)}
+      <div className="plan-fin-cardhead">
+        <strong>{KIND_TITLE[draft.kind]}</strong>
       </div>
-      <StateNotes item={item} writable={writable} />
+      <ItemStatus item={item} />
+      {item.state === 'AI_REFERENCE' && <p className="plan-fin-formula">参考試算：{formulaOf(candidate)}</p>}
       {(isRevenue || isCost) && (
         <label className="plan-fin-field">
           計算方式
@@ -166,10 +195,10 @@ function DraftCard({
               onChange={(e) => set({ reductionRatePct: numberOrUndefined(e.target.value) })}
             />
           </label>
-          <p className="plan-note">
+          <p className="plan-fin-note">
             年間削減額＝
             {candidate.reductionBaseYen === undefined || candidate.reductionRatePct === undefined
-              ? '未入力（削減対象の年間費用と想定削減率を入れると自動で計算します）'
+              ? '未入力（削減対象の年間費用と想定削減率を入れると計算します）'
               : `${formatYenScaled(candidate.reductionBaseYen)} × ${candidate.reductionRatePct}% ＝ ${amountText(candidate.directAmountYen)}`}
           </p>
         </>
@@ -273,11 +302,11 @@ function DraftCard({
           />
         </>
       )}
-      {isCost && <div className="plan-note">発生頻度：年額（削減対象は年間費用のため、年額で固定します）</div>}
-      {isService && <div className="plan-note">発生頻度：月額（顧客数×1社当たり月間配送件数×1件当たり料金で計算します）</div>}
+      {isCost && <p className="plan-fin-note">発生頻度：年額（削減対象は年間費用のため、年額で固定します）</p>}
+      {isService && <p className="plan-fin-note">発生頻度：月額（顧客数×1社当たり月間件数×1件当たり単価）</p>}
       {!isCost && (
         <label className="plan-fin-field">
-          発生頻度（年度換算に使います）
+          発生頻度
           <select
             aria-label={`${draft.label}の発生頻度`}
             value={candidate.amountBasis ?? ''}
@@ -307,7 +336,7 @@ function DraftCard({
         />
       </label>
       <label className="plan-fin-field">
-        {answers.amountBasis === 'TOTAL' ? '終了年月（一回限りは入力しません）' : '終了年月（未入力だと後の年度まで計上されます）'}
+        {answers.amountBasis === 'TOTAL' ? '終了年月（一回限りは入力しません）' : '終了年月（空欄だと後の年度まで計上）'}
         <input
           type="month"
           aria-label={`${draft.label}の終了年月`}
@@ -342,18 +371,9 @@ function DraftCard({
             valueYen={candidate.sgaCostYen}
             onChangeYen={(yen) => set({ sgaCostYen: yen })}
           />
-          {candidate.sgaCostYen !== undefined && (
-            <p className="plan-note">
-              {candidate.amountBasis === 'MONTHLY'
-                ? `追加販売管理費等は月額${amountText(candidate.sgaCostYen)}（年額${amountText(candidate.sgaCostYen * 12)}として営業利益を計算）`
-                : candidate.amountBasis === 'TOTAL'
-                  ? `追加販売管理費等は一回限り（${amountText(candidate.sgaCostYen)}）として営業利益を計算`
-                  : `追加販売管理費等は年額${amountText(candidate.sgaCostYen)}として営業利益を計算`}
-            </p>
-          )}
           {ctx.hasCostEffect && candidate.sgaCostYen !== undefined && (
             <label className="plan-fin-field">
-              追加販売管理費等は、同じ案件の追加費用（別の効果）と同じ費用ですか
+              同じ案件の追加費用と同じ費用ですか
               <select
                 aria-label={`${draft.label}の追加販売管理費等と追加費用`}
                 value={candidate.sgaSameAsAddCost === undefined ? '' : candidate.sgaSameAsAddCost ? 'same' : 'different'}
@@ -366,64 +386,50 @@ function DraftCard({
               </select>
             </label>
           )}
-          <p className="plan-note">
-            {annual.annualGrossProfitYen === undefined
-              ? '粗利益（参考）：未算定（粗利率を入れると算定します）'
-              : `粗利益（参考・営業利益には含めない）：${amountText(annual.annualGrossProfitYen)}`}
-            {' ／ '}
-            {annual.annualOperatingEffectYen === undefined
-              ? '営業利益増分：未算定（粗利率と追加販売管理費等を入れ、同じ案件の追加費用との関係を選ぶと算定します。0とはみなしません）'
-              : `営業利益増分：${amountText(annual.annualOperatingEffectYen)}（粗利益 − 追加販売管理費等）`}
-          </p>
+          {!isService && (
+            <label className="plan-fin-field">
+              売上の区分
+              <select
+                aria-label={`${draft.label}の売上の区分`}
+                value={answers.revenueKind ?? ''}
+                disabled={disabled}
+                onChange={(e) => set({ revenueKind: (e.target.value || undefined) as FinanceAnswers['revenueKind'] })}
+              >
+                <option value="">未回答</option>
+                <option value="PAID_DEVELOPMENT">有償開発（開発費の受注）</option>
+                <option value="MASS_PRODUCTION">量産（製品の販売）</option>
+                <option value="SERVICE">サービス提供（役務）</option>
+              </select>
+            </label>
+          )}
+          {answers.operatingIncomeEffectYen !== undefined && ctx.hasCostEffect && (
+            <label className="plan-fin-field">
+              営業利益増分は、同じ案件の追加費用を差し引いた後の値ですか
+              <select
+                aria-label={`${draft.label}の営業利益増分と追加費用`}
+                value={answers.opIncomeIncludesAddCost === undefined ? '' : answers.opIncomeIncludesAddCost ? 'yes' : 'no'}
+                disabled={disabled}
+                onChange={(e) => set({ opIncomeIncludesAddCost: e.target.value === '' ? undefined : e.target.value === 'yes' })}
+              >
+                <option value="">未回答</option>
+                <option value="yes">含む（追加費用を差し引いた後）</option>
+                <option value="no">含まない（追加費用は別に差し引く）</option>
+              </select>
+            </label>
+          )}
         </>
-      )}
-      {isRevenue && isService && <div className="plan-note">売上の区分：サービス提供（役務）</div>}
-      {isRevenue && !isService && (
-        <label className="plan-fin-field">
-          売上の区分
-          <select
-            aria-label={`${draft.label}の売上の区分`}
-            value={answers.revenueKind ?? ''}
-            disabled={disabled}
-            onChange={(e) => set({ revenueKind: (e.target.value || undefined) as FinanceAnswers['revenueKind'] })}
-          >
-            <option value="">未回答</option>
-            <option value="PAID_DEVELOPMENT">有償開発（開発費の受注）</option>
-            <option value="MASS_PRODUCTION">量産（製品の販売）</option>
-            <option value="SERVICE">サービス提供（役務）</option>
-          </select>
-        </label>
-      )}
-      {isRevenue && annual.annualRevenueYen !== undefined && (
-        <p className="plan-note">年額の売上：{amountText(annual.annualRevenueYen)}</p>
-      )}
-      {isRevenue && answers.operatingIncomeEffectYen !== undefined && ctx.hasCostEffect && (
-        <label className="plan-fin-field">
-          営業利益増分は、同じ案件の追加費用を差し引いた後の値ですか
-          <select
-            aria-label={`${draft.label}の営業利益増分と追加費用`}
-            value={answers.opIncomeIncludesAddCost === undefined ? '' : answers.opIncomeIncludesAddCost ? 'yes' : 'no'}
-            disabled={disabled}
-            onChange={(e) => set({ opIncomeIncludesAddCost: e.target.value === '' ? undefined : e.target.value === 'yes' })}
-          >
-            <option value="">未回答</option>
-            <option value="yes">含む（追加費用を差し引いた後）</option>
-            <option value="no">含まない（追加費用は別に差し引く）</option>
-          </select>
-        </label>
       )}
       {isCost && (
         <>
-          <p className="plan-note">実際に削減できる費用を入力してください。費用配賦の見直しや作業時間の短縮だけでは計上しません。</p>
-          <p className="plan-note">
-            {addCostYen === undefined || candidate.directAmountYen === undefined
-              ? '追加費用が未入力のため、年間利益改善額は算出しません（追加費用は②の欄で入力します）。'
-              : `年間利益改善額＝年間削減額 ${amountText(candidate.directAmountYen)} − 追加費用 ${amountText(addCostYen)} ＝ ${amountText(candidate.directAmountYen - addCostYen)}`}
-          </p>
+          <p className="plan-fin-note">{improvementText()}</p>
+          <details className="plan-fin-more">
+            <summary>説明を見る</summary>
+            <p>実際に削減できる費用を入力してください。費用配賦の見直しや作業時間の短縮だけでは計上しません。</p>
+          </details>
         </>
       )}
       {ctx.overlaps.length > 0 && (
-        <div className="plan-note" aria-label={`${draft.label}の重複候補`}>
+        <div className="plan-fin-note" aria-label={`${draft.label}の重複候補`}>
           <p>重なる可能性のある他の施策（{ctx.overlaps.length}件）：</p>
           <ul>
             {ctx.overlaps.map((o, i) => (
@@ -448,7 +454,7 @@ function DraftCard({
         </label>
       )}
       {periodNote && (
-        <p role="note" className="plan-note">
+        <p role="note" className="plan-fin-note">
           {periodNote}
         </p>
       )}
@@ -466,6 +472,8 @@ export function Stage4FinanceConfirm({
   answers,
   overlapOf = () => [],
   onAnswer,
+  choice: choiceProp,
+  onChoice,
 }: {
   drafts: FinanceEffectDraft[];
   saved: FinanceEffect[];
@@ -475,33 +483,33 @@ export function Stage4FinanceConfirm({
   reasonNotWritable?: string;
   answers: FinanceAnswersByKind;
   onAnswer: (kind: FinanceEffectDraft['kind'], answers: FinanceAnswers) => void;
+  /** 種類の選択。親が持つときに渡す（省略時は、この欄の中で持つ） */
+  choice?: FinanceKindChoice | null;
+  onChoice?: (choice: FinanceKindChoice) => void;
 }) {
-  const [choice, setChoice] = useState<FinanceKindChoice | null>(() => financeKindChoiceOf(drafts, saved));
+  const [innerChoice, setInnerChoice] = useState<FinanceKindChoice | null>(() => financeKindChoiceOf(drafts, saved));
+  const choice = choiceProp !== undefined ? choiceProp : innerChoice;
+  const setChoice = (next: FinanceKindChoice) => (onChoice ? onChoice(next) : setInnerChoice(next));
   const radioName = useId();
   const baseCtx = financeConfirmContext(drafts, saved, answers);
   const items = financeItemsOf({ drafts, saved, answers, overlapOf });
-  const costDraft = drafts.find((d) => d.kind === 'COST_INCREASE');
-  const addCostYen = costDraft
-    ? applyFinanceAnswers(costDraft, answers.COST_INCREASE ?? initialFinanceAnswers(costDraft, saved.find((e) => e.kind === 'COST_INCREASE')))
-        .directAmountYen
-    : undefined;
+  const addCost = addCostViewOf(drafts, saved, answers);
   const visible = visibleEffectKindsOf({ choice, saved, answers });
-  const shown = drafts.filter((d) => d.kind !== 'COST_INCREASE' && visible.includes(d.kind));
+  const shown = drafts.filter((d) => (d.kind === 'REVENUE_UP' || d.kind === 'COST_REDUCTION') && visible.includes(d.kind));
 
   return (
     <section aria-labelledby="stage4-finance-effects" className="plan-impact-estimate plan-fin-section">
       <h3 id="stage4-finance-effects" className="plan-h3">
         ① 期待する財務効果
       </h3>
-      <p className="plan-note">効果の種類を選ぶと、必要な入力欄だけ表示します。未算定と0円は区別します。「計画を保存」で、そろった効果だけSTAGE6に反映されます。</p>
       {planPeriod && (
-        <p className="plan-note">
+        <p className="plan-fin-meta">
           計画期間：{planPeriod.startYm}〜{planPeriod.endYm}
         </p>
       )}
-      {!writable && reasonNotWritable && <p className="plan-note">{reasonNotWritable}</p>}
+      {!writable && reasonNotWritable && <p className="plan-fin-note">{reasonNotWritable}</p>}
       <fieldset className="plan-fin-kinds" disabled={!writable}>
-        <legend>効果の種類</legend>
+        <legend className="plan-fin-legend">効果の種類</legend>
         {KIND_CHOICES.map((o) => (
           <label key={o.value} className="plan-fin-choice">
             <input type="radio" name={radioName} value={o.value} checked={choice === o.value} onChange={() => setChoice(o.value)} />
@@ -510,7 +518,7 @@ export function Stage4FinanceConfirm({
         ))}
       </fieldset>
       {shown.length === 0 && (
-        <p className="plan-note">{choice === null ? '効果の種類を選ぶと、入力欄が表示されます。' : '財務効果は算定しません（未算定）。'}</p>
+        <p className="plan-fin-note">{choice === null ? '種類を選ぶと、入力欄が表示されます。' : '財務効果は算定しません。'}</p>
       )}
       {shown.map((draft) => {
         const savedOne = saved.find((e) => e.kind === draft.kind);
@@ -521,14 +529,13 @@ export function Stage4FinanceConfirm({
             key={`${draft.kind}|${JSON.stringify(draft.base)}`}
             draft={draft}
             item={item}
-            saved={savedOne}
             answers={answers[draft.kind] ?? initialFinanceAnswers(draft, savedOne)}
             baseCtx={baseCtx}
             overlapOf={overlapOf}
             planPeriod={planPeriod}
             writable={writable}
             onChange={(a) => onAnswer(draft.kind, a)}
-            addCostYen={addCostYen}
+            addCost={addCost}
           />
         );
       })}
@@ -536,7 +543,7 @@ export function Stage4FinanceConfirm({
   );
 }
 
-/* ② 財務効果上の追加費用（年間の利益から差し引く費用）。金額は万円で入力し、円で保存する */
+/* ②の追加費用：未登録のときは入力欄を出さず、「＋追加費用を入力する」で開く。保存済みや入力中の値があれば最初から開く */
 export function Stage4AddCostInput({
   drafts,
   saved,
@@ -556,26 +563,37 @@ export function Stage4AddCostInput({
   reasonNotWritable?: string;
   onAnswer: (kind: FinanceEffectDraft['kind'], answers: FinanceAnswers) => void;
 }) {
+  const [opened, setOpened] = useState(false);
   const draft = drafts.find((d) => d.kind === 'COST_INCREASE');
   if (!draft) return null;
   const savedOne = saved.find((e) => e.kind === 'COST_INCREASE');
   const current = answers.COST_INCREASE ?? initialFinanceAnswers(draft, savedOne);
+  const isOpen = opened || !!savedOne || answers.COST_INCREASE !== undefined;
+  if (!isOpen) {
+    return (
+      <div className="plan-fin-addrow">
+        <button type="button" className="plan-fin-add" disabled={!writable} onClick={() => setOpened(true)}>
+          ＋追加費用を入力する
+        </button>
+        {!writable && reasonNotWritable && <p className="plan-fin-note">{reasonNotWritable}</p>}
+      </div>
+    );
+  }
   const item = financeItemsOf({ drafts, saved, answers, overlapOf }).find((i) => i.kind === 'COST_INCREASE');
   if (!item) return null;
   const candidate = applyFinanceAnswers(draft, current);
   const disabled = !writable;
   const set = (patch: Partial<FinanceAnswers>) => onAnswer('COST_INCREASE', { ...current, ...patch });
-  const annual = computeFinanceEffect(candidate);
   const periodNote = periodOutsidePlanNote(candidate, planPeriod);
 
   return (
     <div className="plan-param plan-fin-card" aria-label={`${draft.label}の財務効果`}>
-      <div>
-        <strong>{draft.label}</strong>：{formulaOf(candidate)}
+      <div className="plan-fin-cardhead">
+        <strong>追加費用</strong>
       </div>
-      <p className="plan-note">年間の利益から差し引く追加費用です。同じ費用を、追加販売管理費や追加経費の欄でも入れる場合は、それぞれの欄で「同じ費用」を選べます。</p>
-      <StateNotes item={item} writable={writable} />
-      {!writable && reasonNotWritable && <p className="plan-note">{reasonNotWritable}</p>}
+      <ItemStatus item={item} />
+      {item.state === 'AI_REFERENCE' && <p className="plan-fin-formula">参考試算：{formulaOf(candidate)}</p>}
+      {!writable && reasonNotWritable && <p className="plan-fin-note">{reasonNotWritable}</p>}
       <ManYenField
         label={`追加費用の金額（万円・${basisShortOf(candidate.amountBasis)}）`}
         ariaLabel={`${draft.label}の金額`}
@@ -584,7 +602,7 @@ export function Stage4AddCostInput({
         onChangeYen={(yen) => set({ directAmountYen: yen })}
       />
       <label className="plan-fin-field">
-        発生頻度（年度換算に使います）
+        発生頻度
         <select
           aria-label={`${draft.label}の発生頻度`}
           value={candidate.amountBasis ?? ''}
@@ -613,7 +631,7 @@ export function Stage4AddCostInput({
         />
       </label>
       <label className="plan-fin-field">
-        {current.amountBasis === 'TOTAL' ? '終了年月（一回限りは入力しません）' : '終了年月（未入力だと後の年度まで計上されます）'}
+        {current.amountBasis === 'TOTAL' ? '終了年月（一回限りは入力しません）' : '終了年月（空欄だと後の年度まで計上）'}
         <input
           type="month"
           aria-label={`${draft.label}の終了年月`}
@@ -622,11 +640,8 @@ export function Stage4AddCostInput({
           onChange={(e) => set({ endYm: e.target.value })}
         />
       </label>
-      <p className="plan-note">
-        年額換算：{annual.annualYen === undefined ? '未算定' : amountText(annual.annualYen)}
-      </p>
       {periodNote && (
-        <p role="note" className="plan-note">
+        <p role="note" className="plan-fin-note">
           {periodNote}
         </p>
       )}

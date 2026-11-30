@@ -542,17 +542,21 @@ export default function PlanDocument(props: PlanDocumentProps) {
               <div className="plan-finance-body">{props.financeSection}</div>
             </details>
           )}
-          <h3 className="plan-h3">財務効果の算定</h3>
-          <ul className="plan-list">
-            {doc.impact.financeLines.map((f) => (
-              <li key={f.label}>
-                <span className={`plan-fin plan-fin-${f.status === 'NOT_CALCULATED' ? 'none' : 'some'}`}>
-                  {f.status === 'NOT_CALCULATED' ? '未試算' : f.status === 'CONFIRMED' ? 'STAGE6に反映' : '参考試算（未反映）'}
-                </span>{' '}
-                {f.text}
-              </li>
-            ))}
-          </ul>
+          {doc.impact.financeLines.length > 0 && (
+            <details className="plan-finance-basis">
+              <summary className="plan-finance-basis-summary">算定根拠・詳細を見る</summary>
+              <ul className="plan-list">
+                {doc.impact.financeLines.map((f) => (
+                  <li key={f.label}>
+                    <span className={`plan-fin plan-fin-${f.status === 'NOT_CALCULATED' ? 'none' : 'some'}`}>
+                      {f.status === 'NOT_CALCULATED' ? '未試算' : f.status === 'CONFIRMED' ? 'STAGE6に反映' : '参考試算（未反映）'}
+                    </span>{' '}
+                    <strong>{f.label}</strong>：{f.basis || '算定根拠は未入力です'}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </section>
 
         <section className="plan-section" aria-labelledby="sec6">

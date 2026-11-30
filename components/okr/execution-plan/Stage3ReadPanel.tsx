@@ -46,10 +46,12 @@ import { estimateProjectImpact, hypothesisOf } from '@/lib/stage4/planView/impac
 import {
   anchorDraftsToSaved,
   buildFinanceEffectDrafts,
+  financeKindChoiceOf,
   financeLinesOf,
   financePendingReasons,
   financeStatusSummary,
   withBlankFinanceDrafts,
+  type FinanceKindChoice,
   type FinanceLine,
   financeSaveSteps,
   financeWriteReason,
@@ -236,6 +238,7 @@ function Stage3ProjectBrowser({
   const [entries, setEntries] = useState<Record<string, PlanDocEntry>>({});
   const [loads, setLoads] = useState<Record<string, LoadState>>({});
   const [gen, setGen] = useState<Record<string, GenState>>({});
+  const [financeChoices, setFinanceChoices] = useState<Record<string, FinanceKindChoice | null>>({});
   const [lifecycleTarget, setLifecycleTarget] = useState<{ sel: Stage3Selection; projectId: string; title: string; action: LifecycleAction; facts: PlanFacts } | null>(null);
   const [lifecycleNotice, setLifecycleNotice] = useState<string | null>(null);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
@@ -791,11 +794,14 @@ function Stage3ProjectBrowser({
   }, [setStartMode, startSelected]);
   const addCostDraft = anchoredFinanceDrafts.find((d) => d.kind === 'COST_INCREASE');
   const addCostSaved = financeSaved.find((e) => e.kind === 'COST_INCREASE');
+  const financeChoiceNow: FinanceKindChoice | null =
+    id && id in financeChoices ? financeChoices[id] : financeKindChoiceOf(anchoredFinanceDrafts, financeSaved);
   const financeSection: ReactNode = selected ? (
     <>
       <Stage4FinanceConfirm
-        key={id ?? undefined}
         drafts={anchoredFinanceDrafts}
+        choice={financeChoiceNow}
+        onChoice={(next) => id && setFinanceChoices((p) => ({ ...p, [id]: next }))}
         saved={financeSaved}
         overlapOf={financeOverlapOf}
         planPeriod={periodOfLabel(planView?.d.period.label)}
@@ -814,6 +820,7 @@ function Stage3ProjectBrowser({
         addCostSlot={
           addCostDraft ? (
             <Stage4AddCostInput
+              key={id ?? undefined}
               drafts={anchoredFinanceDrafts}
               saved={financeSaved}
               answers={entry?.finance ?? {}}
@@ -838,6 +845,8 @@ function Stage3ProjectBrowser({
         projectHasCostIncrease={financeSaved.some((e) => e.kind === 'COST_INCREASE' && e.confirmed === true)}
         investments={savedInvestments}
         rows={entry?.investments ?? []}
+        pendingRemovals={entry?.investmentRemovals ?? []}
+        choice={financeChoiceNow}
       />
     </>
   ) : undefined;

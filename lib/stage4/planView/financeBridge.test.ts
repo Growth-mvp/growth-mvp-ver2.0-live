@@ -496,14 +496,14 @@ describe('確認済みの財務効果の修正（REVISE・UNCONFIRM）', () => {
     expect(financeSaveSteps({ drafts: blanks, answers: {}, saved: []})).toEqual([]);
   });
 
-  it('財務効果の状態は、未設定・未反映・STAGE6に反映を示し、反映済みは売上増加と営業利益貢献を年額で示す', () => {
+  it('財務効果の見出しは、未設定・未反映・STAGE6に反映の状態だけを示す（金額は③の試算結果に出す）', () => {
     expect(financeStatusSummary([])).toBe('未設定');
     const base: FinanceEffect = applyFinanceAnswers(
       { kind: 'REVENUE_UP', label: '売上増加', fromAi: false, base: { kind: 'REVENUE_UP', method: 'DIRECT_AMOUNT', source: 'USER_INPUT', confirmed: false, sourceNote: '見積書' } },
       { amountBasis: 'ANNUAL', startYm: '2027-04', endYm: '2028-03', directAmountYen: 12 * M, revenueKind: 'MASS_PRODUCTION', costRatePct: 70, sgaCostYen: 0, sgaSameAsAddCost: false },
     );
     expect(financeStatusSummary([base])).toBe('未反映（入力不足または重複の確認待ち）');
-    expect(financeStatusSummary([{ ...base, confirmed: true }])).toContain('売上増加');
+    expect(financeStatusSummary([{ ...base, confirmed: true }])).toBe('保存済み・STAGE6に反映（1件）');
   });
 
   it('保存済みで未確認の効果は、再読込して編集せずに「計画を保存」しても確認条件を再評価し、そろっていれば確認済みになりSTAGE6に入る', () => {

@@ -41,17 +41,11 @@ export function withBlankFinanceDrafts(drafts: FinanceEffectDraft[]): FinanceEff
   return out;
 }
 
-/* 財務効果の状態の要約（閉じているときも見える）。確認済みの売上増加額・営業利益貢献額を、算定できたものだけ示す */
+/* 財務効果の状態の要約（閉じているときの見出し）。金額は③の試算結果だけに出し、ここでは状態だけを示す */
 export function financeStatusSummary(saved: FinanceEffect[]): string {
   if (saved.length === 0) return '未設定';
   if (saved.some((e) => e.confirmed !== true)) return '未反映（入力不足または重複の確認待ち）';
-  const parts: string[] = [];
-  for (const e of saved) {
-    const r = computeFinanceEffect(e);
-    if (e.kind === 'REVENUE_UP' && r.annualRevenueYen !== undefined) parts.push(`売上増加 ${formatYenScaled(r.annualRevenueYen)}`);
-    if (r.annualOperatingEffectYen !== undefined) parts.push(`営業利益貢献 ${formatYenScaled(r.annualOperatingEffectYen)}`);
-  }
-  return parts.length > 0 ? `保存済み・STAGE6に反映（${parts.join('、')}／年額）` : '保存済み・STAGE6に反映';
+  return `保存済み・STAGE6に反映（${saved.length}件）`;
 }
 
 export type FinanceAnswers = {
@@ -487,7 +481,7 @@ export function anchorDraftsToSaved(drafts: FinanceEffectDraft[], saved: Finance
   });
 }
 
-export type FinanceLine = { label: string; status: 'CONFIRMED' | 'AI_ESTIMATE' | 'NOT_CALCULATED'; text: string };
+export type FinanceLine = { label: string; status: 'CONFIRMED' | 'AI_ESTIMATE' | 'NOT_CALCULATED'; text: string; basis: string };
 
 /* 計画書の「財務効果の算定」の文章。保存済みの財務効果から作り、編集中の値は未保存と明示する（STAGE4の入力欄と同じ計算） */
 export function financeLinesOf(args: {
@@ -507,14 +501,14 @@ export function financeLinesOf(args: {
     const result = computeFinanceEffect(effect, { projectHasCostIncrease: args.projectHasCostIncrease });
     const label = draft.label;
     if (result.status === 'INCOMPLETE') {
-      lines.push({ label, status: 'NOT_CALCULATED', text: `${label}は、${result.missing.join('、')}が未入力のため未算定です${suffix}` });
+      lines.push({ label, status: 'NOT_CALCULATED', text: `${label}は、${result.missing.join('、')}が未入力のため未算定です${suffix}`, basis: effect.sourceNote ?? '' });
       continue;
     }
     const revenue = effect.kind === 'REVENUE_UP' ? `売上 ${yenTextOf(result.annualRevenueYen)}／` : '';
     const operating = `営業利益への効果 ${yenTextOf(result.annualOperatingEffectYen)}`;
     const confirmed = effect.confirmed === true && !unsaved;
     const note = confirmed ? '' : '。計上条件がそろうまで、STAGE6の正式な計画には加算しません';
-    lines.push({ label, status: confirmed ? 'CONFIRMED' : 'AI_ESTIMATE', text: `${label}：${revenue}${operating}（年額）${note}${suffix}` });
+    lines.push({ label, status: confirmed ? 'CONFIRMED' : 'AI_ESTIMATE', text: `${label}：${revenue}${operating}（年額）${note}${suffix}`, basis: effect.sourceNote ?? '' });
   }
   return lines;
 }
