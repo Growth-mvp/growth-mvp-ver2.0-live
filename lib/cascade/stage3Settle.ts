@@ -1,6 +1,7 @@
 import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 import { currentItemValues, isEmptyProposalValue, sameItemValues, type DeptProposalItem } from '@/lib/cascade/stage3Candidates';
 import type { Selection, WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
+import { scopeKeySetOf } from '@/lib/cascade/stage3DepartmentScope';
 
 type AnyRecord = Record<string, unknown>;
 
@@ -16,9 +17,13 @@ export function settleLegacySelections(
   officialDepartments: unknown[],
 ): { state: WorkspaceState; counts: SettleCounts } {
   const counts: SettleCounts = { applied: 0, discarded: 0 };
-  if (!state.selections.some((s) => s.decision === 'pending')) return { state, counts };
+  // 今回の確定の対象の外の（登録されている）部門の未判断は、ここで確定しない（対象外の作業は残す）
+  const scope = scopeKeySetOf(state, officialDepartments);
+  const registered = new Set(officialDepartments.map((d) => departmentKeyOf(d as AnyRecord)));
+  const outOfScope = (key: string) => registered.has(key) && !scope.has(key);
+  if (!state.selections.some((s) => s.decision === 'pending' && !outOfScope(s.departmentKey))) return { state, counts };
   const selections = state.selections.map((s): Selection => {
-    if (s.decision !== 'pending') return s;
+    if (s.decision !== 'pending' || outOfScope(s.departmentKey)) return s;
     const dept = officialDepartments.find(
       (d): d is AnyRecord => !!d && typeof d === 'object' && departmentKeyOf(d as AnyRecord) === s.departmentKey,
     );

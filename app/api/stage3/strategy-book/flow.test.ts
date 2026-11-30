@@ -335,7 +335,7 @@ describe('STAGE3 部門間調整から確定までの一連の流れ', () => {
       dialogue: [{ candidateId: first[0].id, topic: '既存顧客の担当をどちらが持つか', result: '営業が担当する' }],
     };
     const again = await analyzeNow({
-      candidates: [candidateReply({ title: '表現を変えた同じ論点' }), candidateReply({ kind: 'collaboration', title: '新しい論点', planRefs: [{ departmentKey: 'id:d-mkt', projectId: 'id:p-2' }, { departmentKey: 'id:d-sales', projectId: 'id:p-1' }] })],
+      candidates: [candidateReply({ title: '既存顧客への重複施策について', summary: '表現を変えた要約' }), candidateReply({ kind: 'collaboration', title: '新しい論点', planRefs: [{ departmentKey: 'id:d-mkt', projectId: 'id:p-2' }, { departmentKey: 'id:d-sales', projectId: 'id:p-1' }] })],
     });
     const carried = carryJudgmentsToCandidates(prior, again);
     expect(carried.candidateDecisions[again[0].id]).toBe('adopted');
@@ -508,11 +508,11 @@ describe('確定前に採用した新規プロジェクトを対象にする分�
     expect(verifiedRes.status).toBe(200);
     const verified = await verifiedRes.json();
     expect(verified.persisted).toBe(true);
-    expect(verified.verification.candidates).toHaveLength(1);
-    const found = verified.verification.candidates[0];
+    // 採用して変更案を作った論点は、再検証で言い回しを変えて出ても、もう一度は提示しない
+    expect(verified.verification.candidates).toHaveLength(0);
 
     const { state } = await readState();
-    await save({ ...state, verificationDecisions: { [verificationIssueKey(found)]: 'rejected' } });
+    await save({ ...state, verificationDecisions: {} });
     expect((await confirmNow()).status).toBe(200);
     expect(JSON.stringify(tables.strategy_data[0].departments)).toContain('新規の配送施策');
   });

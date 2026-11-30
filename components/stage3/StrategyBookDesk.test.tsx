@@ -647,7 +647,7 @@ describe('段階的な確定（確定対象の事業・部門）', () => {
     };
     renderWithOtherDept(state);
     expect(await screen.findByText('事業・部門戦略が確定しました')).toBeTruthy();
-    expect(screen.getByText(/今回の確定対象：営業部/)).toBeTruthy();
+    expect(screen.getByText(/確定済みの事業・部門：営業部/)).toBeTruthy();
     expect(screen.queryByText(/正式データに反映済みです/)).toBeNull();
   });
 

@@ -3,12 +3,26 @@ import type { WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 
 type AnyRecord = Record<string, unknown>;
 
-/** 戦略書の作成や変更の記録がある部門の鍵（草案・選択・プロジェクトのどれかに残っていれば、作業がある） */
-export function departmentsWithWorkOf(state: WorkspaceState): Set<string> {
+/* 戦略書を実際に生成した部門の鍵。新しい草案は generatedDepartmentKeys に生成した部門を記録する。
+ * その記録が無い旧い草案は、従来どおり草案の部門の一覧で生成済みと読む（旧データとの互換） */
+export function generatedDepartmentsOf(state: WorkspaceState): Set<string> {
   const keys = new Set<string>();
   for (const d of state.drafts) {
-    for (const key of d.generatedDepartmentKeys ?? []) keys.add(key);
-    for (const dept of (d.departments ?? []) as AnyRecord[]) keys.add(departmentKeyOf(dept));
+    if (d.generatedDepartmentKeys) {
+      for (const key of d.generatedDepartmentKeys) keys.add(key);
+    } else {
+      for (const dept of (d.departments ?? []) as AnyRecord[]) keys.add(departmentKeyOf(dept));
+    }
+  }
+  return keys;
+}
+
+/** 戦略書の生成・変更の記録がある部門の鍵（生成した草案・変更案・プロジェクトの記録のどれかが残っていれば、作業がある） */
+export function departmentsWithWorkOf(state: WorkspaceState): Set<string> {
+  const keys = generatedDepartmentsOf(state);
+  // 利用者が採否を付けた調整案に関係する部門は、その調整の作業の対象（変更の記録がまだ無くても作業がある）
+  for (const c of state.analysis?.candidates ?? []) {
+    if (state.candidateDecisions[c.id]) for (const d of c.departments) keys.add(d.departmentKey);
   }
   for (const s of state.selections) keys.add(s.departmentKey);
   for (const p of state.projectSelections) keys.add(p.departmentKey);
@@ -29,6 +43,20 @@ export function scopeKeySetOf(state: WorkspaceState, departments: unknown[]): Se
   return new Set(registered.filter((key) => wanted.has(key)));
 }
 
+/** これまでに確定済みの事業・部門の鍵（累積）。確定の記録が無い旧データは、全社の確定として登録部門全体を確定済みとする */
+export function confirmedDepartmentKeysOf(state: WorkspaceState, departments: unknown[]): Set<string> {
+  const registered = (departments as AnyRecord[]).map((d) => departmentKeyOf(d));
+  if (state.confirmedDepartmentKeys) {
+    const kept = new Set(state.confirmedDepartmentKeys);
+    return new Set(registered.filter((key) => kept.has(key)));
+  }
+  if (!state.confirmed) return new Set();
+  const scoped = state.confirmed.scopeDepartmentKeys;
+  if (!scoped) return new Set(registered);
+  const kept = new Set(scoped);
+  return new Set(registered.filter((key) => kept.has(key)));
+}
+
 /** 対象外の事業・部門は、正式データの値をそのまま残す（確定の計画で変わらないようにする） */
 export function keepOutOfScopeDepartments(planned: unknown[], official: unknown[], scope: Set<string>): unknown[] {
   const officialByKey = new Map((official as AnyRecord[]).map((d) => [departmentKeyOf(d), d] as const));
@@ -36,4 +64,17 @@ export function keepOutOfScopeDepartments(planned: unknown[], official: unknown[
     const key = departmentKeyOf(d);
     return scope.has(key) ? d : (officialByKey.get(key) ?? d);
   });
+}
+
+/** 候補が今回の対象の部門に関係するか（関係する部門が1つでも対象にあれば、その候補の判断は今回の作業）。 */
+export function touchesScope(departments: ReadonlyArray<{ departmentKey: string }>, scope: ReadonlySet<string>): boolean {
+  return departments.some((d) => scope.has(d.departmentKey));
+}
+
+/** 候補のうち、今回の対象の外にある部門の名前。採用すると対象外の部門の正式データも変わるため、空でなければ採用できない。 */
+export function outsideScopeNamesOf(
+  departments: ReadonlyArray<{ departmentKey: string; name?: string }>,
+  scope: ReadonlySet<string>,
+): string[] {
+  return departments.filter((d) => !scope.has(d.departmentKey)).map((d) => d.name ?? d.departmentKey);
 }

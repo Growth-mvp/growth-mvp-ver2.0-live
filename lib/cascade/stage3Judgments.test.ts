@@ -11,6 +11,7 @@ import {
   verificationBlockerOf,
   isCriticalVerificationCandidate,
   verificationIssueKey,
+  sameVerificationIssue,
 } from './stage3Judgments';
 import { emptyWorkspaceState, type WorkspaceState } from './stage3StrategyBook';
 
@@ -126,9 +127,17 @@ describe('再検証の候補の確定条件（課題 検証の採否）', () => 
     expect(verificationBlockerOf({ departmentCount: 1, verification: null, basisKey: 'k1', decisions: {} })).toBeNull();
   });
 
-  it('論点は、AIの言い回しや候補番号が変わっても同じ鍵になる', () => {
-    const renamed = { ...first, id: 'adj-7', title: '言い換えた題名', summary: '別の書き方の要約' };
-    expect(verificationIssueKey(renamed)).toBe(verificationIssueKey(first));
+  it('同じ計画・同じ種類でも、内容が違えば別の論点として鍵が分かれる', () => {
+    const titled = { ...first, title: '顧客の重複' };
+    const other = { ...first, title: 'KPIの矛盾' };
+    expect(verificationIssueKey(other)).not.toBe(verificationIssueKey(titled));
+  });
+
+  it('言い回しだけが違う同じ論点は、同じ論点とみなす', () => {
+    const titled = { ...first, title: '顧客の重複' };
+    const renamed = { ...first, id: 'adj-7', title: '顧客の重複について', summary: '別の書き方の要約' };
+    expect(sameVerificationIssue(titled, renamed)).toBe(true);
+    expect(sameVerificationIssue(titled, { ...first, title: 'KPIの矛盾' })).toBe(false);
   });
 
   it('不採用は判断だけを残し、採用は部門間調整の候補に加える（候補番号は重ならない）', () => {
@@ -173,9 +182,22 @@ describe('再検証の繰り返し防止', () => {
     expect(result.alreadyJudged).toBe(1);
   });
 
-  it('同じ回答の中で同じ論点が二度出ても、1件にまとめる', () => {
-    const result = freshVerificationCandidates([a, sameIssueLaterWording], undefined);
+  it('同じ回答の中で同じ論点が言い回しを変えて二度出ても、1件にまとめる', () => {
+    const titledA = { ...a, title: '顧客の重複' };
+    const laterWording = { ...sameIssueLaterWording, title: '顧客の重複について' };
+    const result = freshVerificationCandidates([titledA, laterWording], undefined);
     expect(result.fresh).toHaveLength(1);
+  });
+
+  it('同じ計画で内容の違う問題は、同じ回答の中でも両方残す', () => {
+    const result = freshVerificationCandidates(
+      [
+        { ...a, title: '顧客の重複' },
+        { ...a, title: 'KPIの矛盾' },
+      ],
+      undefined,
+    );
+    expect(result.fresh).toHaveLength(2);
   });
 
   it('再検証で提示するのは、重大な重複・不整合・財務の不整合だけ（改善余地や協働の提案は出さない）', () => {

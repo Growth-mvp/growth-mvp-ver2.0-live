@@ -59,6 +59,7 @@ import {
   rejectUndecidedCandidates,
   rejectUndecidedVerifications,
   verificationIssueKey,
+  verificationDecisionOf,
   verificationUndecidedCount,
 } from '@/lib/cascade/stage3Judgments';
 import { MAX_CANDIDATES } from '@/lib/cascade/stage3Adjustment';
@@ -73,7 +74,7 @@ import {
   scopeEmptyBlockerOf,
   unwrittenStrategyBlockerOf,
 } from '@/lib/cascade/stage3Scope';
-import { scopeKeySetOf } from '@/lib/cascade/stage3DepartmentScope';
+import { confirmedDepartmentKeysOf, outsideScopeNamesOf, scopeKeySetOf, touchesScope } from '@/lib/cascade/stage3DepartmentScope';
 import type { SettleCounts } from '@/lib/cascade/stage3Settle';
 import { projectTextOf } from '@/lib/cascade/stage3Confirm';
 import {
@@ -1144,17 +1145,24 @@ export function StrategyBookDesk({
         json: {
           companyId: g.companyId,
           strategyId: g.strategyId,
-          candidates: current.candidates,
+          candidates: current.candidates.filter((c) => base.candidateDecisions[c.id] === 'adopted'),
           dialogue: [...base.dialogue, ...approved],
         },
       });
       const latest = await latestForResponse(g, { version: requestedVersion, state: base });
       if (!latest) return;
       versionRef.current = latest.version;
-      const proposals = Object.fromEntries(res.departments.map((d) => [d.departmentKey, d.proposals]));
-      const responded = new Set(res.departments.map((d) => d.departmentKey));
+      // 今回の確定対象の部門だけを反映する。対象外の部門の作業（草案・判断・未反映の変更）は、再生成の結果で上書きしない
+      const inScope = res.departments.filter((d) => scopeKeys.has(d.departmentKey));
+      const proposals = Object.fromEntries(inScope.map((d) => [d.departmentKey, d.proposals]));
+      const responded = new Set(inScope.map((d) => d.departmentKey));
       const official = departments as unknown as AnyRecord[];
-      const involvedKeys = new Set(current.candidates.flatMap((c) => c.departments.map((d) => d.departmentKey)));
+      const involvedKeys = new Set(
+        current.candidates
+          .filter((c) => base.candidateDecisions[c.id] === 'adopted')
+          .flatMap((c) => c.departments.map((d) => d.departmentKey))
+          .filter((key) => scopeKeys.has(key)),
+      );
       const saved = await save({
         ...latest.state,
         selections: [
@@ -1163,7 +1171,7 @@ export function StrategyBookDesk({
         ],
         projectProposals: [
           ...latest.state.projectProposals.filter((p) => !involvedKeys.has(p.departmentKey)),
-          ...res.projects.map((p) => ({ ...p, decision: 'pending' as const })),
+          ...res.projects.filter((p) => scopeKeys.has(p.departmentKey)).map((p) => ({ ...p, decision: 'pending' as const })),
         ],
       });
       if (!saved) return;
@@ -1298,7 +1306,17 @@ export function StrategyBookDesk({
   const rowSave = (key: string) => ({ saving: key in pendingChoices, failed: failedDecisionKeys[key] === true });
 
   /* 採否の判断。調整案の編集中の文があれば、同じ保存で残す。保留・未判断へ戻す操作は通常画面に置かない（既存の判断は上書きできる） */
+  /* 対象外の事業・部門にも変更が及ぶ調整案は、採用できない（一部だけ反映して完了にしない）。対象に含めてから採用してもらう */
+  const refuseOutsideScope = (c: AdjustmentCandidate): boolean => {
+    const outside = outsideScopeNamesOf(c.departments, scopeKeys);
+    if (outside.length === 0) return false;
+    setNotice(`「${showText(c.title)}」は、今回の確定対象の外の事業・部門（${outside.join('・')}）にも変更を求めるため採用できません。対象に含めてから採用してください。`);
+    return true;
+  };
+
   const decideCandidate = (id: string, decision: 'adopted' | 'rejected') => {
+    const target = (state.analysis?.candidates ?? []).find((c) => c.id === id);
+    if (decision === 'adopted' && target && refuseOutsideScope(target)) return;
     const pending = editingProposal?.candidateId === id ? editingProposal.text : null;
     decide(
       `cand:${id}`,
@@ -1354,6 +1372,7 @@ export function StrategyBookDesk({
   };
 
   const decideVerification = (candidate: AdjustmentCandidate, decision: 'adopted' | 'rejected') => {
+    if (decision === 'adopted' && refuseOutsideScope(candidate)) return;
     if (decision === 'adopted' && (state.analysis?.candidates.length ?? 0) >= MAX_CANDIDATES) {
       setNotice('部門間の調整の候補が上限に達しているため、この候補は採用できません。');
       return;
@@ -1677,8 +1696,8 @@ export function StrategyBookDesk({
       setConfirmResult({ tone: 'error', message: analysisBlock });
       return;
     }
-    const undecided = (state.analysis?.candidates ?? []).filter((c) => !state.candidateDecisions[c.id]).length;
-    const pending = state.selections.filter((s) => s.decision === 'pending').length;
+    const undecided = (state.analysis?.candidates ?? []).filter((c) => touchesScope(c.departments, scopeKeys) && !state.candidateDecisions[c.id]).length;
+    const pending = state.selections.filter((s) => s.decision === 'pending' && scopeKeys.has(s.departmentKey)).length;
     if (pending > 0) {
       setConfirmResult({ tone: 'error', message: `旧形式の未判断の変更案が${pending}件残っています。画面を再読み込みしてから、もう一度確定してください。` });
       return;
@@ -1776,7 +1795,9 @@ export function StrategyBookDesk({
   ];
 
   // 確定済みでも、今回の確定対象に入っていない部門は確定していない（部門の確定と全社の確定を混同しない）
-  const confirmedInScope = (key: string) => !state.confirmed?.scopeDepartmentKeys || state.confirmed.scopeDepartmentKeys.includes(key);
+  // 確定済みの事業・部門は累積で読む（修正のための編集や、後から別の事業を確定しても外れない）
+  const confirmedKeys = confirmedDepartmentKeysOf(state, departments);
+  const confirmedInScope = (key: string) => confirmedKeys.has(key);
   const latestGeneratedVersion = (key: string, kind: StrategyDraft['kind']) =>
     Math.max(0, ...state.drafts
       .filter((d) => d.kind === kind && (d.generatedDepartmentKeys ?? []).includes(key))
@@ -1839,18 +1860,17 @@ export function StrategyBookDesk({
   const scopeDepartments = departments.filter((d) => scopeKeys.has(departmentKeyOf(d as unknown as AnyRecord)));
   const outOfScopeDepartments = departments.filter((d) => !scopeKeys.has(departmentKeyOf(d as unknown as AnyRecord)));
   const scopeBlocker = scopeEmptyBlockerOf(departments, state) ?? unwrittenStrategyBlockerOf(workGaps);
-  const confirmedScopeKeys = new Set(state.confirmed?.scopeDepartmentKeys ?? departments.map((d) => departmentKeyOf(d as unknown as AnyRecord)));
-  const confirmedScopeNames = departments.filter((d) => confirmedScopeKeys.has(departmentKeyOf(d as unknown as AnyRecord))).map((d) => d.name);
+  const confirmedScopeNames = departments.filter((d) => confirmedKeys.has(departmentKeyOf(d as unknown as AnyRecord))).map((d) => d.name);
   const partialConfirm = confirmedScopeNames.length < departments.length;
   const setScopeKeys = (keys: string[]) => {
     void save(reopen(outdateAnalysis(state, { ...state, scopeDepartmentKeys: keys })), '確定対象を保存できませんでした。');
   };
   const toggleScope = (key: string) =>
     setScopeKeys(departments.map((d) => departmentKeyOf(d as unknown as AnyRecord)).filter((k) => (k === key ? !scopeKeys.has(k) : scopeKeys.has(k))));
-  const judgments = judgmentSummaryOf(state);
+  const judgments = judgmentSummaryOf(state, scopeKeys);
   // 再検証の結果が今の計画に対して有効なときだけ、未判断の候補を確定の条件にする。無い・古い結果は、確定の操作の中で再検証する
   const verificationFresh = !!state.verification && state.verification.basisKey === planBasisKey(state);
-  const verificationUndecided = verificationFresh ? verificationUndecidedCount(state.verification, state.verificationDecisions) : 0;
+  const verificationUndecided = verificationFresh ? verificationUndecidedCount(state.verification, state.verificationDecisions, scopeKeys) : 0;
   const verificationBlock =
     scopeCount >= 2 && verificationUndecided > 0
       ? `再検証で見つかった重複・不整合の候補が${verificationUndecided}件あります。採用するか、採用しないかを選んでから確定してください。`
@@ -1881,7 +1901,9 @@ export function StrategyBookDesk({
 
   // 追加の調整案がある間は、判断済みの初回候補を折りたたむ
   const hasAdditional = verificationFresh && (state.verification?.candidates.length ?? 0) > 0;
-  const decidedCandidateCount = (state.analysis?.candidates ?? []).filter((c) => !!state.candidateDecisions[c.id]).length;
+  const decidedCandidateCount = (state.analysis?.candidates ?? []).filter(
+    (c) => touchesScope(c.departments, scopeKeys) && !!state.candidateDecisions[c.id],
+  ).length;
 
   const renderCandidate = (c: AdjustmentCandidate, idx: number) => {
     const decision = state.candidateDecisions[c.id];
@@ -2045,7 +2067,7 @@ export function StrategyBookDesk({
     );
   };
 
-  const isVerificationDecided = (c: AdjustmentCandidate) => !!state.verificationDecisions?.[verificationIssueKey(c)];
+  const isVerificationDecided = (c: AdjustmentCandidate) => !!verificationDecisionOf(c, state.verificationDecisions);
   const undecidedVerificationCount = (state.verification?.candidates ?? []).filter(
     (c) => verificationActionable(c) && !isVerificationDecided(c),
   ).length;
@@ -2053,7 +2075,7 @@ export function StrategyBookDesk({
 
   const renderVerificationItem = (c: AdjustmentCandidate, idx: number) => {
     const key = verificationIssueKey(c);
-    const choice = state.verificationDecisions?.[key];
+    const choice = verificationDecisionOf(c, state.verificationDecisions);
     const concrete = verificationActionable(c);
     const full = (state.analysis?.candidates.length ?? 0) >= MAX_CANDIDATES;
     const save = rowSave(`vr:${key}`);
@@ -2114,7 +2136,7 @@ export function StrategyBookDesk({
     });
     const sum = (pick: (r: (typeof rows)[number]) => number) => rows.reduce((n, r) => n + pick(r), 0);
     const verificationCount = (decision: 'adopted' | 'rejected') =>
-      verificationFresh ? (state.verification?.candidates.filter((c) => state.verificationDecisions?.[verificationIssueKey(c)] === decision).length ?? 0) : 0;
+      verificationFresh ? (state.verification?.candidates.filter((c) => verificationDecisionOf(c, state.verificationDecisions) === decision).length ?? 0) : 0;
     return (
       <div className="space-y-2 text-sm text-zinc-900">
         <p className="font-semibold">
@@ -2158,7 +2180,7 @@ export function StrategyBookDesk({
         <h3 className="text-xl font-semibold text-zinc-900">事業・部門戦略が確定しました</h3>
         {partialConfirm && (
           <p className="text-sm text-zinc-700">
-            今回の確定対象：{confirmedScopeNames.join('・')}（他の事業・部門は作業中のまま残っています）
+            確定済みの事業・部門：{confirmedScopeNames.join('・')}（他の事業・部門は作業中のまま残っています）
           </p>
         )}
         <p className="text-sm text-zinc-700">次は、戦略を具体的な行動に変えていきましょう。</p>
@@ -3228,7 +3250,7 @@ export function StrategyBookDesk({
               <ol className="space-y-3">
                 {analysis.candidates
                   .map((c, idx) => ({ c, idx }))
-                  .filter(({ c }) => !(hasAdditional && !!state.candidateDecisions[c.id]))
+                  .filter(({ c }) => touchesScope(c.departments, scopeKeys) && !(hasAdditional && !!state.candidateDecisions[c.id]))
                   .map(({ c, idx }) => renderCandidate(c, idx))}
               </ol>
               {hasAdditional && decidedCandidateCount > 0 && (
@@ -3237,7 +3259,7 @@ export function StrategyBookDesk({
                   <ol className="mt-3 space-y-3">
                     {analysis.candidates
                       .map((c, idx) => ({ c, idx }))
-                      .filter(({ c }) => !!state.candidateDecisions[c.id])
+                      .filter(({ c }) => touchesScope(c.departments, scopeKeys) && !!state.candidateDecisions[c.id])
                       .map(({ c, idx }) => renderCandidate(c, idx))}
                   </ol>
                 </details>
@@ -3249,10 +3271,10 @@ export function StrategyBookDesk({
             <>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
                 <div className="flex flex-wrap items-center gap-3">
-                  {analysis.candidates.some((c) => !candidateChoice(c.id)) && (
-                    <p className="text-sm text-zinc-700">未判断 {analysis.candidates.filter((c) => !candidateChoice(c.id)).length}件</p>
+                  {analysis.candidates.some((c) => touchesScope(c.departments, scopeKeys) && !candidateChoice(c.id)) && (
+                    <p className="text-sm text-zinc-700">未判断 {analysis.candidates.filter((c) => touchesScope(c.departments, scopeKeys) && !candidateChoice(c.id)).length}件</p>
                   )}
-                  {analysis.candidates.some((c) => !candidateChoice(c.id)) && canOperate && !decisionsUnsaved && (
+                  {analysis.candidates.some((c) => touchesScope(c.departments, scopeKeys) && !candidateChoice(c.id)) && canOperate && !decisionsUnsaved && (
                     <Button variant="outline" onClick={rejectUndecidedAdjustments} className="rounded-full h-8 px-3 text-xs">
                       未判断を一括で不採用にする
                     </Button>

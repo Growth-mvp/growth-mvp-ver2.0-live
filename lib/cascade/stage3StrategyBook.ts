@@ -226,6 +226,8 @@ export const WorkspaceStateSchema = z.object({
   verificationDecisions: z.record(z.string().min(1).max(300), z.enum(['adopted', 'rejected'])).optional(),
   /** 今回の戦略策定・確定の対象になる事業・部門の鍵。未指定は全部門。対象外の部門のデータは変えない */
   scopeDepartmentKeys: z.array(z.string().min(1).max(300)).max(200).optional(),
+  /** これまでに確定した事業・部門（累積）。修正のための編集で外れない。未指定の旧データは確定の記録から読む */
+  confirmedDepartmentKeys: z.array(z.string().min(1).max(300)).max(200).optional(),
 });
 
 export type WorkspaceState = z.infer<typeof WorkspaceStateSchema>;
@@ -493,9 +495,14 @@ export function verifyWorkspaceState(
 
   if (state.status === 'confirmed') {
     if (!state.confirmed) return { ok: false, error: 'confirmed_without_record' };
-    if (state.selections.some((s) => s.decision === 'pending')) return { ok: false, error: 'confirmed_with_pending' };
-    if (state.projectSelections.some((s) => s.decision === 'pending')) return { ok: false, error: 'confirmed_with_pending' };
-    if ([...candidateIds].some((id) => !state.candidateDecisions[id])) {
+    // 今回の確定の対象の外の作業（未判断・未反映）は、確定の後も残す。確定の条件は今回の対象に限る
+    const inScope = (key: string) => !state.scopeDepartmentKeys || state.scopeDepartmentKeys.includes(key);
+    if (state.selections.some((s) => s.decision === 'pending' && inScope(s.departmentKey))) return { ok: false, error: 'confirmed_with_pending' };
+    if (state.projectSelections.some((s) => s.decision === 'pending' && inScope(s.departmentKey))) {
+      return { ok: false, error: 'confirmed_with_pending' };
+    }
+    const scopedCandidates = (state.analysis?.candidates ?? []).filter((c) => c.departments.some((d) => inScope(d.departmentKey)));
+    if (scopedCandidates.some((c) => !state.candidateDecisions[c.id])) {
       return { ok: false, error: 'confirmed_with_undecided_candidate' };
     }
   }

@@ -29,7 +29,7 @@ describe('DepartmentQuestionStepper（6つの問い）', () => {
   it('6つのテーマを番号タブではなくテーマ名の一覧として表示し、初回だけ生成ボタンを出す', () => {
     render(<DepartmentQuestionStepper departmentName="営業部" />);
     expect(screen.getAllByText('未生成')).toHaveLength(6);
-    expect(screen.getByText('このテーマを生成')).toBeTruthy();
+    expect(screen.getByText('問いを生成する')).toBeTruthy();
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
@@ -37,7 +37,7 @@ describe('DepartmentQuestionStepper（6つの問い）', () => {
     const onChange = jest.fn();
     render(<DepartmentQuestionStepper departmentName="営業部" onChange={onChange} />);
 
-    fireEvent.click(screen.getByText('このテーマを生成'));
+    fireEvent.click(screen.getByText('問いを生成する'));
     await waitFor(() => expect(screen.getByText('Q1テーマ')).toBeTruthy());
     expect(mockFetch).toHaveBeenCalledTimes(1);
 
@@ -50,7 +50,7 @@ describe('DepartmentQuestionStepper（6つの問い）', () => {
     const secondCall = mockFetch.mock.calls[1][1] as { json: { answersSoFar: unknown[]; afterStepIndex: number } };
     expect(secondCall.json.afterStepIndex).toBe(0);
     expect(secondCall.json.answersSoFar).toEqual([{ stepNumber: 1, answer: '' }]);
-    expect(screen.queryByText('このテーマを生成')).toBeNull();
+    expect(screen.queryByText('問いを生成する')).toBeNull();
     expect(onChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ answers: expect.arrayContaining([expect.objectContaining({ stepNumber: 1, answer: '' })]) }),
     );
@@ -82,7 +82,7 @@ describe('DepartmentQuestionStepper（6つの問い）', () => {
   it('回答を編集したら未保存の表示が出て、テーマを移動せずに保存できる', async () => {
     const onChange = jest.fn();
     render(<DepartmentQuestionStepper departmentName="営業部" onChange={onChange} />);
-    fireEvent.click(screen.getByText('このテーマを生成'));
+    fireEvent.click(screen.getByText('問いを生成する'));
     await waitFor(() => expect(screen.getByText('Q1テーマ')).toBeTruthy());
 
     const box = screen.getByRole('textbox') as HTMLTextAreaElement;
@@ -117,7 +117,7 @@ describe('DepartmentQuestionStepper（次のテーマへの保存）', () => {
   it('保存に失敗したら次のテーマへ進まず、失敗を表示する', async () => {
     const onSaveAnswers = jest.fn(async () => ({ ok: false, reason: 'failed' }));
     render(<DepartmentQuestionStepper departmentName="営業部" onSaveAnswers={onSaveAnswers} />);
-    fireEvent.click(screen.getByText('このテーマを生成'));
+    fireEvent.click(screen.getByText('問いを生成する'));
     await waitFor(() => expect(screen.getByText('Q1テーマ')).toBeTruthy());
 
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '回答1' } });
@@ -132,7 +132,7 @@ describe('DepartmentQuestionStepper（次のテーマへの保存）', () => {
   it('保存に成功したら次のテーマを1回だけ生成する', async () => {
     const onSaveAnswers = jest.fn(async () => ({ ok: true }));
     render(<DepartmentQuestionStepper departmentName="営業部" onSaveAnswers={onSaveAnswers} />);
-    fireEvent.click(screen.getByText('このテーマを生成'));
+    fireEvent.click(screen.getByText('問いを生成する'));
     await waitFor(() => expect(screen.getByText('Q1テーマ')).toBeTruthy());
 
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '回答1' } });
@@ -152,7 +152,7 @@ describe('DepartmentQuestionStepper（再生成の前の保存）', () => {
     mockFetch.mockReset();
     mockFetch.mockImplementation(async () => questionFor(1));
     render(<DepartmentQuestionStepper departmentName="営業部" onChange={onChange} onRegisterFlush={onRegisterFlush} />);
-    fireEvent.click(screen.getByText('このテーマを生成'));
+    fireEvent.click(screen.getByText('問いを生成する'));
     await waitFor(() => expect(screen.getByText('Q1テーマ')).toBeTruthy());
 
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '再生成の前の回答' } });

@@ -31,6 +31,7 @@ import {
 } from '@/lib/cascade/stage3Adjustment';
 import { adjustmentPlanUnits } from '@/lib/cascade/projectLifecycle';
 import { freshVerificationCandidates, isCriticalVerificationCandidate } from '@/lib/cascade/stage3Judgments';
+import { scopeKeySetOf, touchesScope } from '@/lib/cascade/stage3DepartmentScope';
 
 const BodySchema = z.object({
   companyId: z.string().uuid(),
@@ -107,8 +108,11 @@ export async function POST(req: Request) {
       }
       const resolved = resolveCandidates(raw, units);
       // 重大な問題だけを残す。既に採否を判断した論点は、判断を尊重して再び提示しない。同じ回答内の重複も1件にする
-      const critical = resolved.candidates.filter(isCriticalVerificationCandidate);
-      const { fresh, alreadyJudged: judged } = freshVerificationCandidates(critical, decisions);
+      // 今回の確定対象の部門に関係する重大な問題だけを残す（対象外の部門だけの問題は、今回の作業ではない）
+      const scope = scopeKeySetOf(check.state, access.access.departments);
+      const critical = resolved.candidates.filter((c) => isCriticalVerificationCandidate(c) && touchesScope(c.planRefs, scope));
+      const previous = [...(check.state.analysis?.candidates ?? []), ...(check.state.verification?.candidates ?? [])];
+      const { fresh, alreadyJudged: judged } = freshVerificationCandidates(critical, decisions, previous);
       alreadyJudged = judged;
       result = { ...resolved, candidates: fresh };
     }

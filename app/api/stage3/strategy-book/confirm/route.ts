@@ -15,11 +15,17 @@ import { loadStrategyAccess } from '@/lib/server/stage3Adjustment';
 import { confirmAtomically, loadWorkspace } from '@/lib/server/stage3StrategyBook';
 import { latestDraft, planBasisKey, verifyWorkspaceState, type WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 import { judgmentItemsOf, mergeConfirmedJudgments } from '@/lib/cascade/stage3ConfirmedJudgments';
-import { analysisBlockerOf, verificationBlockerOf } from '@/lib/cascade/stage3Judgments';
+import { analysisBlockerOf, judgmentBlockerOf, judgmentSummaryOf, verificationBlockerOf } from '@/lib/cascade/stage3Judgments';
 import { countDepartments } from '@/lib/cascade/stage3Adjustment';
 import { adjustmentPlanUnits } from '@/lib/cascade/projectLifecycle';
-import { departmentWorkBlockerOf, departmentWorkGapsOf, scopeEmptyBlockerOf, unwrittenStrategyBlockerOf } from '@/lib/cascade/stage3Scope';
-import { keepOutOfScopeDepartments, scopeKeySetOf } from '@/lib/cascade/stage3DepartmentScope';
+import {
+  adoptedOutsideScopeBlockerOf,
+  departmentWorkBlockerOf,
+  departmentWorkGapsOf,
+  scopeEmptyBlockerOf,
+  unwrittenStrategyBlockerOf,
+} from '@/lib/cascade/stage3Scope';
+import { confirmedDepartmentKeysOf, keepOutOfScopeDepartments, scopeKeySetOf } from '@/lib/cascade/stage3DepartmentScope';
 import { buildConfirmPlan } from '@/lib/server/stage3ConfirmPlan';
 import { settleLegacySelections } from '@/lib/cascade/stage3Settle';
 
@@ -74,6 +80,9 @@ export async function POST(req: Request) {
     if (scopeEmptyBlockerOf(who.departments, verified.state)) return failResponse(409, 'scope_empty');
     const gaps = departmentWorkGapsOf(who.departments, verified.state);
     if (unwrittenStrategyBlockerOf(gaps)) return failResponse(409, 'scope_strategy_missing');
+    // 対象外の部門にも変更が及ぶ採用は、一部だけ反映して完了にしない。対象内の未判断は確定を止める
+    if (adoptedOutsideScopeBlockerOf(verified.state, scope)) return failResponse(409, 'scope_adjustment_outside');
+    if (judgmentBlockerOf(judgmentSummaryOf(verified.state, scope)) !== null) return failResponse(409, 'judgment_undecided');
     const scopeCount = countDepartments(adjustmentPlanUnits(plan.departments));
     if (scopeCount < 2 && departmentWorkBlockerOf(gaps) !== null) {
       return failResponse(409, 'department_work_pending');
@@ -86,6 +95,7 @@ export async function POST(req: Request) {
       verification: verified.state.verification,
       basisKey: planBasisKey(verified.state),
       decisions: verified.state.verificationDecisions,
+      scope,
     });
     if (verificationBlock) return failResponse(409, verificationBlock.code);
 
@@ -96,7 +106,11 @@ export async function POST(req: Request) {
       // 確定時の判断は表示用に残す（正式データの確定には使わない）。作業用の採否は、次の確定で再処理されないよう保留に戻す
       confirmedJudgments: mergeConfirmedJudgments({
         previous: current.confirmedJudgments ?? [],
-        items: judgmentItemsOf(current),
+        // 対象外の判断は、今回の確定の記録に入れない
+        items: judgmentItemsOf({
+          projectSelections: current.projectSelections.filter((p) => scope.has(p.departmentKey)),
+          projectProposals: current.projectProposals.filter((p) => scope.has(p.departmentKey)),
+        }),
         draftVersion: latestDraft(current)?.version ?? null,
         confirmedAt,
       }),
@@ -108,6 +122,7 @@ export async function POST(req: Request) {
       projectRemovals: current.projectRemovals.filter((r) => !scope.has(r.departmentKey)),
       projectProposals: current.projectProposals.filter((p) => !scope.has(p.departmentKey)),
       scopeDepartmentKeys: [...scope],
+      confirmedDepartmentKeys: [...new Set([...confirmedDepartmentKeysOf(verified.state, who.departments), ...scope])],
       confirmed: { confirmedAt, appliedCount: plan.appliedCount, scopeDepartmentKeys: [...scope] },
     };
     // 対象外の事業・部門は、正式データの値をそのまま残す（書き込みの範囲は今回の対象だけ）

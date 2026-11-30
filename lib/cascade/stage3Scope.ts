@@ -2,7 +2,7 @@ import { countDepartments, departmentKeyOf } from '@/lib/cascade/stage3Adjustmen
 import { adjustmentPlanUnits } from '@/lib/cascade/projectLifecycle';
 import { planConfirm } from '@/lib/cascade/stage3Confirm';
 import { planInputsOf } from '@/lib/cascade/stage3PlannedDepartments';
-import { departmentsWithWorkOf, scopeKeySetOf } from '@/lib/cascade/stage3DepartmentScope';
+import { departmentsWithWorkOf, outsideScopeNamesOf, scopeKeySetOf } from '@/lib/cascade/stage3DepartmentScope';
 import { settleLegacySelections } from '@/lib/cascade/stage3Settle';
 import type { WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 
@@ -64,4 +64,16 @@ export function departmentWorkBlockerOf(gaps: DepartmentWorkGap[]): string | nul
   if (open.length === 0) return null;
   const items = open.map((g) => `${g.name}（プロジェクトの採否）`);
   return `まだ作業が残っている事業・部門があります：${items.join('、')}。作業を終えると、部門間調整が必要かを判定して確定できます。`;
+}
+
+/** 採用した調整案が、今回の確定対象の外の事業・部門にも変更を求めるか。求める場合は、その部門を対象に含めてもらう（一部だけ反映して完了にしない） */
+export function adoptedOutsideScopeBlockerOf(state: WorkspaceState, scope: ReadonlySet<string>): string | null {
+  const hits = (state.analysis?.candidates ?? [])
+    .filter((c) => state.candidateDecisions[c.id] === 'adopted')
+    .flatMap((c) => {
+      const outside = outsideScopeNamesOf(c.departments, scope);
+      return outside.length > 0 ? [`「${c.title}」（${outside.join('・')}）`] : [];
+    });
+  if (hits.length === 0) return null;
+  return `採用した調整案が、今回の確定対象の外の事業・部門にも変更を求めています：${hits.join('、')}。対象に含めるか、その調整案を採用しないでください。`;
 }
