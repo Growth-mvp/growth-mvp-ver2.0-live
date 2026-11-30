@@ -1,5 +1,5 @@
-import type { ExecutionHumanInvestment } from '@/types/strategy';
-import { checkInvestmentRow, investmentRowOf, newInvestmentRow, removeInvestmentRecords, upsertInvestmentRecords, type InvestmentRowDraft } from './investmentRows';
+import type { ExecutionHumanInvestment, FinanceEffect } from '@/types/strategy';
+import { checkInvestmentRow, investmentRowFromAddCost, investmentRowOf, newInvestmentRow, removeInvestmentRecords, upsertInvestmentRecords, type InvestmentRowDraft } from './investmentRows';
 
 const base = (overrides: Partial<InvestmentRowDraft>): InvestmentRowDraft => ({ ...newInvestmentRow('rec-1'), ...overrides });
 
@@ -136,5 +136,26 @@ describe('removeInvestmentRecords', () => {
   it('該当IDがなければ、何も取り除かない（削除済みの再実行で他の明細を消さない）', () => {
     expect(removeInvestmentRecords([capex('a')], ['zzz']).map((r) => r.id)).toEqual(['a']);
     expect(removeInvestmentRecords(undefined, ['a'])).toEqual([]);
+  });
+});
+
+describe('追加経費の行の作成', () => {
+  it('追加経費の行は、区分を指定して作る（追加ボタンごとの区分）', () => {
+    expect(newInvestmentRow('r1', 'OPEX').category).toBe('OPEX');
+    expect(newInvestmentRow('r1').category).toBe('');
+  });
+
+  it('財務効果の追加費用（年額）を、同じ費用の追加経費の行に入れる。金額は円のまま、関係は同じ費用', () => {
+    const effect = { kind: 'COST_INCREASE', method: 'DIRECT_AMOUNT', directAmountYen: 6_000_000, amountBasis: 'ANNUAL', startYm: '2027-04', endYm: '2028-03', confirmed: true } as FinanceEffect;
+    const row = investmentRowFromAddCost(effect, 'r2');
+    expect(row).toEqual(expect.objectContaining({ category: 'OPEX', amount: '6000000', recurrence: 'RECURRING', startYm: '2027-04', endYm: '2028-03', amountBasis: 'ANNUAL', opexRelation: 'SAME_AS_ADD_COST' }));
+    expect(checkInvestmentRow(row).ok).toBe(true);
+  });
+
+  it('一回限りの追加費用は、支出年月に開始月を入れる', () => {
+    const effect = { kind: 'COST_INCREASE', method: 'DIRECT_AMOUNT', directAmountYen: 500_000, amountBasis: 'TOTAL', startYm: '2027-06', confirmed: true } as FinanceEffect;
+    const row = investmentRowFromAddCost(effect, 'r3');
+    expect(row).toEqual(expect.objectContaining({ recurrence: 'ONE_TIME', paymentYm: '2027-06', amount: '500000' }));
+    expect(checkInvestmentRow(row).ok).toBe(true);
   });
 });

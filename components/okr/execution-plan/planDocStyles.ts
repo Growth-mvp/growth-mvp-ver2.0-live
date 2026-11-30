@@ -59,3 +59,44 @@ export const PLAN_ACTION_CSS = `
 .plan-page .plan-kpi-edit-cell,
 .plan-page .plan-kpi-edit-head { white-space: nowrap; text-align: center; }
 `;
+
+/* 財務効果・投資の入力と試算結果（第5章）。右ペインが狭くても崩れないよう、横幅に応じて段を折り返す */
+export const PLAN_FINANCE_INPUT_CSS = `
+.plan-fin-section { margin-top: 16px; }
+.plan-fin-kinds { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0 12px; padding: 8px 12px; border: 1px solid #b8c9d9; border-radius: 8px; min-width: 0; }
+.plan-fin-kinds legend { font-size: 13px; color: #4b5563; padding: 0 4px; }
+.plan-fin-choice { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: #1f2a44; cursor: pointer; }
+.plan-fin-choice input { accent-color: #0071e3; }
+.plan-fin-card { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px 14px; align-items: start; margin: 10px 0; padding: 12px 14px; background: #fff; border: 1px solid #dfe6ee; border-radius: 10px; min-width: 0; }
+.plan-fin-card > div:first-child,
+.plan-fin-card > p,
+.plan-fin-card > button,
+.plan-fin-card > .plan-note { grid-column: 1 / -1; }
+.plan-fin-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #374151; min-width: 0; }
+.plan-fin-field > input,
+.plan-fin-field > select,
+.plan-fin-field > textarea { width: 100%; min-width: 0; padding: 6px 8px; font-size: 14px; border: 1px solid #b8c9d9; border-radius: 6px; background: #fff; color: #1f2a44; }
+.plan-fin-input { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.plan-fin-input input { flex: 1 1 auto; width: auto; min-width: 0; padding: 6px 8px; font-size: 15px; text-align: right; font-variant-numeric: tabular-nums; border: 1px solid #b8c9d9; border-radius: 6px; background: #fff; color: #1f2a44; }
+.plan-fin-input input:focus,
+.plan-fin-field > input:focus,
+.plan-fin-field > select:focus { outline: 2px solid #b8d4f0; border-color: #0071e3; }
+.plan-fin-unit { flex: 0 0 auto; font-size: 13px; color: #5b82a3; white-space: nowrap; }
+.plan-fin-label { font-size: 13px; color: #374151; }
+.plan-fin-preview { font-size: 12px; color: #5b82a3; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.plan-fin-group { margin-top: 16px; padding-top: 10px; border-top: 1px solid #e3e9f0; min-width: 0; }
+.plan-fin-sub { margin: 0 0 4px; font-size: 14px; font-weight: 700; color: #1f2a44; }
+.plan-fin-list { list-style: none; margin: 4px 0; padding: 0; min-width: 0; }
+.plan-fin-saved { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid #e3e9f0; font-size: 14px; color: #1f2a44; min-width: 0; }
+.plan-fin-saved-name { flex: 1 1 160px; font-weight: 700; overflow-wrap: anywhere; }
+.plan-fin-saved-amount { font-weight: 700; font-variant-numeric: tabular-nums; }
+.plan-fin-saved-timing { flex: 1 1 180px; color: #4b5563; font-size: 13px; }
+.plan-fin-saved-actions { margin-left: auto; white-space: nowrap; }
+.plan-fin-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px; margin: 10px 0; min-width: 0; }
+.plan-fin-metric { min-width: 0; padding: 10px 12px; background: #f2f5f8; border-radius: 8px; }
+.plan-fin-metric dt { font-size: 12px; color: #5b82a3; }
+.plan-fin-metric dd { margin: 2px 0 0; font-size: 16px; font-weight: 700; color: #0071e3; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.plan-fin-metric-wide { grid-column: 1 / -1; }
+.plan-fin-op { list-style: none; margin: 0; padding: 0; font-size: 14px; font-weight: 400; color: #1f2a44; }
+.plan-fin-states { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; font-size: 13px; color: #4b5563; }
+`;

@@ -4,7 +4,7 @@ import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from 
 import { AutoResizeTextarea } from '@/components/ui/AutoResizeTextarea';
 import { buildDocModel, type DocAction, type DocKpi, type DocModel, type Edits, type EditValue } from '@/lib/stage4/planView/documentModel';
 import type { PlanMode } from '@/lib/stage4/planView/planState';
-import { PLAN_ACTION_CSS, PLAN_DOC_CSS, PLAN_FINANCE_FOLD_CSS } from './planDocStyles';
+import { PLAN_ACTION_CSS, PLAN_DOC_CSS, PLAN_FINANCE_FOLD_CSS, PLAN_FINANCE_INPUT_CSS } from './planDocStyles';
 import { ConsultEditingContext } from './planConsult';
 
 type Mode = PlanMode;
@@ -380,6 +380,7 @@ export default function PlanDocument(props: PlanDocumentProps) {
       <style>{PLAN_DOC_CSS}</style>
       <style>{PLAN_FINANCE_FOLD_CSS}</style>
       <style>{PLAN_ACTION_CSS}</style>
+      <style>{PLAN_FINANCE_INPUT_CSS}</style>
       {!readOnly && !directEdit && (
         <div className="plan-toolbar" role="toolbar" aria-label="計画書の操作">
           <div className="plan-toolbar-actions">

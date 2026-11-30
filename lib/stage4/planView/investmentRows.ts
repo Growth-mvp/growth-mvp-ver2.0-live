@@ -1,4 +1,4 @@
-import type { ExecutionHumanInvestment, SpendAmountBasis, SpendSchedule } from '@/types/strategy';
+import type { ExecutionHumanInvestment, FinanceEffect, SpendAmountBasis, SpendSchedule } from '@/types/strategy';
 
 export type OpexRelation = NonNullable<SpendSchedule['opexRelation']>;
 
@@ -22,12 +22,12 @@ export type InvestmentRowCheck = { ok: true; record: ExecutionHumanInvestment } 
 
 const YM_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 
-export function newInvestmentRow(recordId: string): InvestmentRowDraft {
+export function newInvestmentRow(recordId: string, category: InvestmentRowDraft['category'] = ''): InvestmentRowDraft {
   return {
     key: recordId,
     recordId,
     name: '',
-    category: '',
+    category,
     amount: '',
     recurrence: '',
     paymentYm: '',
@@ -111,6 +111,22 @@ export function checkInvestmentRow(row: InvestmentRowDraft): InvestmentRowCheck 
     spend: isOpex ? { ...spend, opexRelation: row.opexRelation as OpexRelation } : spend,
   };
   return { ok: true, record };
+}
+
+/* 財務効果の追加費用と同じ費用を、追加経費の入力行に入れる（金額・時期を二度入力しないため）。関係は「同じ費用」にする */
+export function investmentRowFromAddCost(effect: FinanceEffect, recordId: string): InvestmentRowDraft {
+  const oneTime = effect.amountBasis === 'TOTAL';
+  return {
+    ...newInvestmentRow(recordId, 'OPEX'),
+    name: '追加費用（財務効果と同じ費用）',
+    amount: effect.directAmountYen === undefined ? '' : String(effect.directAmountYen),
+    recurrence: oneTime ? 'ONE_TIME' : 'RECURRING',
+    paymentYm: oneTime ? (effect.startYm ?? '') : '',
+    startYm: oneTime ? '' : (effect.startYm ?? ''),
+    endYm: oneTime ? '' : (effect.endYm ?? ''),
+    amountBasis: oneTime ? '' : (effect.amountBasis ?? ''),
+    opexRelation: 'SAME_AS_ADD_COST',
+  };
 }
 
 /** 保存済みの明細に、今回の入力を反映する。他の明細・並び順・重複判断は変えない */

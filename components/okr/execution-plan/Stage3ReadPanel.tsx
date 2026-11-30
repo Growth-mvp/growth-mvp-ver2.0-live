@@ -63,7 +63,8 @@ import { checkInvestmentRow, isInvestmentRecord, type InvestmentRowDraft } from 
 import { hasConfirmedAddCost } from '@/lib/financeEffect';
 import { findFinanceEffectOverlaps } from '@/lib/financeEffect';
 import type { FinanceEffect } from '@/types/strategy';
-import { Stage4FinanceConfirm } from './Stage4FinanceConfirm';
+import { Stage4AddCostInput, Stage4FinanceConfirm } from './Stage4FinanceConfirm';
+import { Stage4FinanceSummary } from './Stage4FinanceSummary';
 import { Stage4InvestmentInput } from './Stage4InvestmentInput';
 import { RegenPanel, type RegenState } from './RegenPanel';
 import { KPI_STATE_LABEL } from '@/lib/stage4/planView/kpiLabels';
@@ -788,9 +789,12 @@ function Stage3ProjectBrowser({
   useEffect(() => {
     setStartMode?.(startSelected);
   }, [setStartMode, startSelected]);
+  const addCostDraft = anchoredFinanceDrafts.find((d) => d.kind === 'COST_INCREASE');
+  const addCostSaved = financeSaved.find((e) => e.kind === 'COST_INCREASE');
   const financeSection: ReactNode = selected ? (
     <>
       <Stage4FinanceConfirm
+        key={id ?? undefined}
         drafts={anchoredFinanceDrafts}
         saved={financeSaved}
         overlapOf={financeOverlapOf}
@@ -806,10 +810,34 @@ function Stage3ProjectBrowser({
         writable={!financeReason}
         reasonNotWritable={financeReason}
         addCostConfirmed={hasConfirmedAddCost(financeSaved)}
+        addCostSaved={addCostSaved}
+        addCostSlot={
+          addCostDraft ? (
+            <Stage4AddCostInput
+              drafts={anchoredFinanceDrafts}
+              saved={financeSaved}
+              answers={entry?.finance ?? {}}
+              overlapOf={financeOverlapOf}
+              planPeriod={periodOfLabel(planView?.d.period.label)}
+              writable={!financeReason}
+              reasonNotWritable={financeReason}
+              onAnswer={(kind, a) => id && updateEntry(id, (e) => ({ ...e, finance: { ...(e.finance ?? {}), [kind]: a } }))}
+            />
+          ) : null
+        }
         pendingRemovals={entry?.investmentRemovals ?? []}
         onChangeRemovals={(ids) => id && updateEntry(id, (e) => ({ ...e, investmentRemovals: ids }))}
         newRecordId={newStableId}
         onChange={(rows) => id && updateEntry(id, (e) => ({ ...e, investments: rows }))}
+      />
+      <Stage4FinanceSummary
+        drafts={anchoredFinanceDrafts}
+        saved={financeSaved}
+        answers={entry?.finance ?? {}}
+        overlapOf={financeOverlapOf}
+        projectHasCostIncrease={financeSaved.some((e) => e.kind === 'COST_INCREASE' && e.confirmed === true)}
+        investments={savedInvestments}
+        rows={entry?.investments ?? []}
       />
     </>
   ) : undefined;

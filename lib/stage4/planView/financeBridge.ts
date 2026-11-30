@@ -1,4 +1,4 @@
-import { computeFinanceEffect, isFinanceEffectMaterialChange, type FinanceEffectOverlap } from '@/lib/financeEffect';
+import { computeFinanceEffect, isFinanceEffectMaterialChange, type FinanceEffectOverlap, type FinanceEffectResult } from '@/lib/financeEffect';
 import { blockingChecksDone, candidateChecks, planCandidateWrite } from '@/lib/okr/financeEffectCandidate';
 import { parseFiscalYearEndMonth } from '@/utils/stage6/investmentDemand';
 import { formatYenScaled } from '@/utils/yenScale';
@@ -322,6 +322,7 @@ export function applyFinanceAnswers(draft: FinanceEffectDraft, answers: FinanceA
       }
     }
   }
+  if (draft.kind === 'COST_INCREASE') setAnswerNumber(e, answers, 'directAmountYen', isNonNegativeNumber);
   if (answers.overlapNote?.trim()) e.overlapNote = answers.overlapNote.trim();
   return e;
 }
@@ -623,4 +624,101 @@ function calcMissingOf(effect: FinanceEffect): string[] {
 
 function isFinanceEffectInputChanged(prev: FinanceEffect, next: FinanceEffect): boolean {
   return isFinanceEffectMaterialChange(prev, next) || (prev.overlapNote ?? '') !== (next.overlapNote ?? '');
+}
+
+/* 入力欄・試算結果の表示状態。AI参考試算・未保存・未算定・計上保留・保存済み（STAGE6反映済み）を区別する */
+export type FinanceDisplayState = 'NOT_SET' | 'AI_REFERENCE' | 'UNSAVED' | 'HELD' | 'UNCALCULATED' | 'STAGE6';
+
+export const FINANCE_DISPLAY_STATE_LABEL: Record<FinanceDisplayState, string> = {
+  NOT_SET: '未入力',
+  AI_REFERENCE: '参考試算（未保存）',
+  UNSAVED: '未保存（入力を変更中）',
+  HELD: '重複の可能性があるため計上保留',
+  UNCALCULATED: '未算定（入力不足）',
+  STAGE6: '保存済み・STAGE6に反映',
+};
+
+export function financeDisplayStateOf(args: {
+  aiReference: boolean;
+  saved: FinanceEffect | undefined;
+  typed: boolean;
+  changed: boolean;
+  held: boolean;
+  ready: boolean;
+}): FinanceDisplayState {
+  if (args.saved?.confirmed && !args.changed) return 'STAGE6';
+  if (args.typed && args.changed) return 'UNSAVED';
+  if (args.saved) return args.held ? 'HELD' : 'UNCALCULATED';
+  if (args.aiReference) return 'AI_REFERENCE';
+  if (args.typed) return args.held ? 'HELD' : args.ready ? 'UNSAVED' : 'UNCALCULATED';
+  return 'NOT_SET';
+}
+
+export type FinanceItem = {
+  kind: FinanceDraftKind;
+  label: string;
+  /** 表示する効果（入力も保存もない空の草案は undefined） */
+  effect: FinanceEffect | undefined;
+  result: FinanceEffectResult | undefined;
+  state: FinanceDisplayState;
+  /** 未算定・計上保留の理由（足りない入力や重複の確認） */
+  reasons: string[];
+};
+
+/* 種類ごとの効果の表示内容。入力中の値（typed）を優先し、なければ保存済み、なければ参考試算の値を使う。計算は既存の関数だけで行う */
+export function financeItemsOf(args: {
+  drafts: FinanceEffectDraft[];
+  saved: FinanceEffect[];
+  answers: FinanceAnswersByKind;
+  overlapOf?: FinanceOverlapOf;
+  projectHasCostIncrease?: boolean;
+}): FinanceItem[] {
+  const base = financeConfirmContext(args.drafts, args.saved, args.answers);
+  const overlapOf = args.overlapOf ?? (() => []);
+  return args.drafts.map((draft): FinanceItem => {
+    const savedOne = args.saved.find((e) => e.kind === draft.kind);
+    const typed = args.answers[draft.kind];
+    if (!typed && !savedOne && draft.blank) {
+      return { kind: draft.kind, label: draft.label, effect: undefined, result: undefined, state: 'NOT_SET', reasons: [] };
+    }
+    const aiReference = !draft.blank && !typed && !savedOne;
+    const effect = typed ? applyFinanceAnswers(draft, typed) : (savedOne ?? draft.base);
+    const changed = typed ? (savedOne ? isFinanceEffectInputChanged(savedOne, effect) : true) : false;
+    const ctx: ConfirmContext = { ...base, overlaps: overlapOf(effect) };
+    const result = computeFinanceEffect(effect, { projectHasCostIncrease: args.projectHasCostIncrease === true });
+    const reasons = [...result.missing.map((m) => `${m}が未入力`), ...confirmBlockers(effect, ctx)];
+    const state = financeDisplayStateOf({
+      aiReference,
+      saved: savedOne,
+      typed: !!typed,
+      changed,
+      held: reasons.some((r) => r.includes('重複')),
+      ready: reasons.length === 0,
+    });
+    return { kind: draft.kind, label: draft.label, effect, result, state, reasons };
+  });
+}
+
+export type FinanceKindChoice = 'REVENUE' | 'COST' | 'BOTH' | 'NONE';
+
+/* 種類の初期提案：AI参考試算または保存済みの効果がある種類を選ぶ。何も無ければ未選択（null） */
+export function financeKindChoiceOf(drafts: FinanceEffectDraft[], saved: FinanceEffect[]): FinanceKindChoice | null {
+  const has = (kind: FinanceDraftKind): boolean => saved.some((e) => e.kind === kind) || drafts.some((d) => d.kind === kind && !d.blank);
+  const revenue = has('REVENUE_UP');
+  const cost = has('COST_REDUCTION');
+  if (revenue && cost) return 'BOTH';
+  if (revenue) return 'REVENUE';
+  if (cost) return 'COST';
+  return null;
+}
+
+/* 表示する効果の欄。選んだ種類に加え、保存済みか入力中の効果がある種類は、種類を選び直しても隠さない（保存済みの値を消さない） */
+export function visibleEffectKindsOf(args: { choice: FinanceKindChoice | null; saved: FinanceEffect[]; answers: FinanceAnswersByKind }): FinanceDraftKind[] {
+  const kinds = new Set<FinanceDraftKind>();
+  if (args.choice === 'REVENUE' || args.choice === 'BOTH') kinds.add('REVENUE_UP');
+  if (args.choice === 'COST' || args.choice === 'BOTH') kinds.add('COST_REDUCTION');
+  for (const e of args.saved) if (e.kind === 'REVENUE_UP' || e.kind === 'COST_REDUCTION') kinds.add(e.kind);
+  if (args.answers.REVENUE_UP) kinds.add('REVENUE_UP');
+  if (args.answers.COST_REDUCTION) kinds.add('COST_REDUCTION');
+  return (['REVENUE_UP', 'COST_REDUCTION'] as FinanceDraftKind[]).filter((k) => kinds.has(k));
 }
