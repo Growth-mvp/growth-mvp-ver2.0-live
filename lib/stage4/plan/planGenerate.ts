@@ -5,10 +5,12 @@
  * モデルの呼び出しは外から渡す（本番は既存のモデル設定、検証はモック）。 */
 import { ZodError } from 'zod';
 import { runExecutionPlanEngine } from './generate';
+import type { PlanIssue } from './types';
 import type { PlanDocKey, PlanDocRecord } from './planDocumentStore';
 import { stableIdOf } from './projectResolver';
 import type { RawPlanInput, RawPlanStrategy } from './source';
 import { allowed, type ServiceContext } from './planService';
+import { inputErrorReportOf } from './inputIssue';
 
 export type ModelReply = { text: string; finishReason?: string | null; model?: string | null; usage?: unknown };
 
@@ -49,6 +51,8 @@ const MODEL_FAILED_BY_CAUSE: Record<ModelFailureCause, string> = {
   MODEL: 'AIによる草案を作れませんでした。内容は保存されていません。もう一度お試しください。',
 };
 const VALIDATION_GUIDANCE = '計画書の検証で不合格になりました。既存の計画は変わっていません。STAGE3の内容を確認するか、もう一度生成してください。';
+const AI_OUTPUT_GUIDANCE = 'AIの出力を計画書の形に整えられませんでした（システム側の問題です）。既存の計画は変わっていません。時間をおいて、もう一度生成してください。';
+const RAW_OUTPUT_CODES = new Set(['JSON_NOT_FOUND', 'SCHEMA_INVALID']);
 
 /* AI呼び出しの例外を、時間切れ・通信の失敗・モデルの応答の失敗に分ける（再試行の判断は呼び出し口で済んでいる） */
 function modelCauseOf(e: unknown): ModelFailureCause {
@@ -68,18 +72,22 @@ const SWOT_LABELS: Array<[keyof RawPlanStrategy, string]> = [
 ];
 
 const FAILED = '草案を保存できませんでした。もう一度お試しください。';
-const KPI_FIELD_JA: Record<string, string> = { id: 'ID', label: '名称', target: '目標値', unit: '単位', due: '期限', owner: '担当' };
 
-/* 入力（STAGE3の保存データ）が計画エンジンの形に合わないときの理由。どのKPIのどの項目かを示す */
+/* 入力（STAGE1〜3の保存データ）が計画エンジンの形に合わないときの理由。原因のSTAGEと項目名を日本語で示し、英語の詳細は開発者向けログに残す */
 function inputMessages(e: ZodError): string[] {
-  return e.issues.map((issue) => {
-    const at = issue.path.indexOf('kpis');
-    const where =
-      at >= 0 && typeof issue.path[at + 1] === 'number'
-        ? `KPI ${Number(issue.path[at + 1]) + 1}件目の${KPI_FIELD_JA[String(issue.path[at + 2])] ?? String(issue.path[at + 2])}`
-        : issue.path.join('.');
-    return `STAGE3の入力に不備があるため計画書を作れません（${where}：${issue.message}）`;
-  });
+  const { messages, developer } = inputErrorReportOf(e);
+  console.error('[stage4-input] invalid', developer);
+  return messages;
+}
+
+/* 計画エンジンの検証エラーを、利用者向けの文にする。AIの出力の形式の失敗は、利用者の入力の問題として示さない */
+function validationMessagesOf(issues: PlanIssue[]): string[] {
+  const errors = issues.filter((i) => i.severity === 'error');
+  if (errors.some((i) => RAW_OUTPUT_CODES.has(i.code))) {
+    console.error('[stage4-generate] engine invalid', errors.map((i) => `${i.code} ${i.path}`).join(', '));
+    return [AI_OUTPUT_GUIDANCE];
+  }
+  return [...errors.map((i) => i.message), VALIDATION_GUIDANCE];
 }
 // 関数の上限（300秒）より長く作成中のままの行は、打ち切られた生成の残りとみなす
 const STALE_GENERATION_MS = 6 * 60 * 1000;
@@ -224,8 +232,7 @@ export async function generatePlanDraft(
     const { result, reply } = await draftWithModel(raw, deps);
     if (!result.ok || !result.plan) {
       await ctx.gateway.failGeneration(key, ctx.userId);
-      const messages = result.issues.filter((i) => i.severity === 'error').map((i) => i.message);
-      return { status: 'INVALID', messages: [...messages, VALIDATION_GUIDANCE], cause: 'VALIDATION' };
+      return { status: 'INVALID', messages: validationMessagesOf(result.issues), cause: 'VALIDATION' };
     }
     const bundle = toRunRecord({
       result,
@@ -263,9 +270,8 @@ export async function previewPlanDraft(
   try {
     const { result, reply } = await draftWithModel(raw, deps);
     if (!result.ok || !result.plan) {
-      const errors = result.issues.filter((i) => i.severity === 'error');
-      console.warn('[stage4-preview] invalid', errors.map((i) => i.code).join(','));
-      return { status: 'INVALID', messages: [...errors.map((i) => i.message), VALIDATION_GUIDANCE], cause: 'VALIDATION' };
+      console.warn('[stage4-preview] invalid', result.issues.filter((i) => i.severity === 'error').map((i) => i.code).join(','));
+      return { status: 'INVALID', messages: validationMessagesOf(result.issues), cause: 'VALIDATION' };
     }
     const draft = toRunRecord({
       result,

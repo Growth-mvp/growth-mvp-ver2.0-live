@@ -7,6 +7,12 @@ export type Basis = z.infer<typeof BASIS>;
 
 const Text = z.string().min(1).max(300);
 const StrList = z.array(z.string().min(1).max(300));
+
+/* 入力（上流STAGEの保存データ）用の上限。保存された文章を文字数だけで拒否しないための値で、出力（AIの生成結果）の上限とは別に決める */
+export const INPUT_TEXT_MAX = 5000;
+export const INPUT_LIST_MAX = 60;
+const InText = z.string().min(1).max(INPUT_TEXT_MAX);
+const InStrList = z.array(InText).max(INPUT_LIST_MAX);
 const Ref = z.array(z.string()).max(6);
 
 /** 有償用途開発から量産受注までの段階（この順に進む） */
@@ -61,12 +67,12 @@ export const PlanSourceSchema = z
       waccPct: z.number().nullable(),
     }),
     stage2: z.object({
-      swot: z.object({ strength: Text, weakness: Text, opportunity: Text, threat: Text }),
-      finalStory: z.array(z.object({ title: z.string(), body: z.string() })).max(6),
-      customerValue: Text.nullable(),
-      priorityThemes: StrList,
-      decisionCriteria: StrList,
-      deploymentPrinciples: StrList,
+      swot: z.object({ strength: InText, weakness: InText, opportunity: InText, threat: InText }),
+      finalStory: z.array(z.object({ title: z.string(), body: z.string() })).max(20),
+      customerValue: InText.nullable(),
+      priorityThemes: InStrList,
+      decisionCriteria: InStrList,
+      deploymentPrinciples: InStrList,
       evidence: z
         .array(z.object({ chapterTitle: z.string(), question: z.string(), answer: z.string() }))
         .max(40),
@@ -77,11 +83,11 @@ export const PlanSourceSchema = z
         name: z.string().min(1),
         mission: z.string(),
         strategicRole: z.string().nullable(),
-        keyIssues: StrList,
-        interDeptCollab: StrList,
-        alignmentRiskPoints: StrList,
-        winPatterns: StrList,
-        focusLevers: StrList,
+        keyIssues: InStrList,
+        interDeptCollab: InStrList,
+        alignmentRiskPoints: InStrList,
+        winPatterns: InStrList,
+        focusLevers: InStrList,
       }),
       project: z.object({
         id: z.string().min(1),
@@ -93,18 +99,18 @@ export const PlanSourceSchema = z
         kpis: z.array(Stage3KpiSourceSchema),
       }),
       bridge: z
-        .object({ keyThemes: StrList, departmentIssues: StrList, commonBehaviorChanges: StrList })
+        .object({ keyThemes: InStrList, departmentIssues: InStrList, commonBehaviorChanges: InStrList })
         .nullable(),
       otherDepartments: z
         .array(
           z.object({
             id: z.string().min(1),
             name: z.string().min(1),
-            interDeptCollab: StrList.optional(),
-            projects: z.array(z.object({ title: z.string(), kpiLabels: StrList })),
+            interDeptCollab: InStrList.optional(),
+            projects: z.array(z.object({ title: z.string(), kpiLabels: InStrList })),
           })
         )
-        .max(20),
+        .max(100),
     }),
   })
   .strict();
