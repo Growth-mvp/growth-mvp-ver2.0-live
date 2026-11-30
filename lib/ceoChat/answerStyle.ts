@@ -97,12 +97,31 @@ const DETAILED_RULES = [
   '- 回答の最初の一文に結論を書く。画面の回答は詳しくてよいが、音声ではこの冒頭の文を要点として読み上げる。',
 ];
 
+const SERVICE_INTRO_QUESTION =
+  /何者|何をしてくれ|何をして(くれ|もら)|どんなコンサルティング|どんなサービス|どんな支援|(GROWTH|グロースシフト|クロスシフト)[^。？?]{0,10}とは|普通のAI|ChatGPT|何が違|どう成長させ/i;
+
+export function isServiceIntroQuestion(userText: string): boolean {
+  return SERVICE_INTRO_QUESTION.test(userText);
+}
+
+const SERVICE_INTRO_RULES = [
+  '- 御社の専属AI経営コンサルタントとして答える。AIであることは隠さず、最終的な判断は御社が行う前提を外さない。',
+  '- 機能の一覧や手順は並べない。相手の立場と、登録された御社の情報に合わせて、受けられる支援を2〜3点に絞って話す。',
+  '- 御社の情報が登録されていれば、その中の課題や方向性に一度触れる。登録が少ない場合は推測せず、分かることと分からないことを分けて伝える。',
+  '- 業績の向上を保証しない。',
+  '- 最後の問いは、相手の関心を深める場合だけ添える。毎回は問わない。',
+];
+
 const OPERATION_GUIDE_RULE =
   '- 操作案内が付いている場合は、操作案内の回答原則（目的・次の手順・権限・保存）に従い、手順は登録された範囲で番号付きに示してよい。上の番号付き手順の禁止より、こちらを優先する。';
 
-export function buildAnswerStyleBlock(style: AnswerStyle, options: { operationGuide?: boolean } = {}): string {
+export function buildAnswerStyleBlock(
+  style: AnswerStyle,
+  options: { operationGuide?: boolean; serviceIntro?: boolean } = {}
+): string {
   if (style === 'detailed') return [TITLES.detailed, ...DETAILED_RULES].join('\n');
   const rules = [...CONVERSATION_BASE, ...CONVERSATION_EXTRA[style]];
+  if (options.serviceIntro) rules.push(...SERVICE_INTRO_RULES);
   if (options.operationGuide) rules.push(OPERATION_GUIDE_RULE);
   return [TITLES[style], ...rules].join('\n');
 }

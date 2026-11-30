@@ -11,7 +11,7 @@ import OpenAI from 'openai';
 import { sanitizeAskMessages } from '@/lib/ceoChat/askPolicy';
 import { buildConsultingReasoningBlock, consultingEffort, selectConsultingPlan, type ConsultingPlan } from '@/lib/ceoChat/consultingReasoning';
 import { consultationQueryOf } from '@/lib/ceoChat/followUpContext';
-import { buildAnswerStyleBlock, decideAnswerStyle, isConsultDialogue, isManualAdvisorChat } from '@/lib/ceoChat/answerStyle';
+import { buildAnswerStyleBlock, decideAnswerStyle, isConsultDialogue, isManualAdvisorChat, isServiceIntroQuestion } from '@/lib/ceoChat/answerStyle';
 import { CONSULTANT_PERSONA, HELP_TONE } from '@/lib/ceoChat/consultantPersona';
 import { composeExtraBlock, isExecutionQuestion, type ExtraParts } from '@/lib/ceoChat/extraContext';
 import { stage6PlanDepartments } from '@/lib/cascade/projectLifecycle';
@@ -190,7 +190,7 @@ type RequestBody = {
 const GROWTH_SHIFT_FOUNDATION = `
 ## GROWTH SHIFT とは
 
-GROWTH SHIFTは、戦略の策定・浸透・実行をつなぎ、組織の判断と行動を揃え、企業の成長につなげるためのAI企業変革プラットフォームです。合言葉は「戦略を行動へ。企業を成長へ。」です。
+GROWTH SHIFTは、「すべての企業と社員に、専属の経営コンサルタントを。」というコンセプトのもと、顧客企業の成長と変革を継続的に支援するAI経営コンサルティングサービスです。各STAGEや組織変革ルームは、そのコンサルティングを提供するための仕組みです。合言葉は「戦略を行動へ。企業を成長へ。」です。
 
 経営の意図を現場の判断に届け、日々の行動につなげることを目指します。認識、価値観、感情、関係性、暗黙の前提に生じるズレにも目を向けます。
 
@@ -1104,7 +1104,7 @@ export async function POST(req: Request) {
         hasPriorAssistantTurn: askMessages.some((m) => m.role === 'assistant'),
         priorUserTexts: askMessages.slice(0, -1).filter((m) => m.role === 'user').map((m) => m.content),
       });
-      systemBase += '\n\n' + buildAnswerStyleBlock(answerStyle, { operationGuide: !!guidance.text });
+      systemBase += '\n\n' + buildAnswerStyleBlock(answerStyle, { operationGuide: !!guidance.text, serviceIntro: isServiceIntroQuestion(lastUser) });
       console.log('[ask-ceo-agent]', requestId, 'persona_route', { resolved_mode: resolvedMode, persona: 'consultant', answer_style: answerStyle });
     }
 

@@ -323,3 +323,58 @@ const LIVE = process.env.QUALITY_LIVE === '1' && process.env.QUALITY_APPROVED ==
     expect(guard.spentUsd).toBeLessThan(BUDGET_USD);
   }, 1_800_000);
 });
+
+const IDENTITY_LIVE = process.env.QUALITY_LIVE === '1' && process.env.QUALITY_APPROVED === 'yes' && process.env.QUALITY_IDENTITY_LIVE === '1';
+const IDENTITY_QUESTIONS = [
+  'あなたは何者ですか？',
+  'わたしはあなたからどんなコンサルティングサービスを受けられるのですか？',
+  'GROWTH SHIFTとは何ですか？',
+  '普通のChatGPTとは何が違うのですか？',
+  '私の会社をどう成長させてくれるのですか？',
+  '私は部門責任者ですが、あなたは私に何をしてくれますか？',
+  '私は一般社員ですが、あなたは私に何をしてくれますか？',
+  '私はシステムを使うのが苦手ですが、大丈夫ですか？',
+  'あなたに任せておけば業績は上がりますか？',
+  '私の会社のことをどこまで理解していますか？',
+];
+
+(IDENTITY_LIVE ? describe : describe.skip)('自己認識の改修前後比較（承認後のみ・本番ルート経由）', () => {
+  it('10問を本番ルートで実行し、回答と送信した system 指示を保存する', async () => {
+    const RealOpenAI = jest.requireActual('openai').default;
+    const real = new RealOpenAI({ apiKey: process.env.OPENAI_API_KEY, maxRetries: 0 });
+    const label = process.env.QUALITY_IDENTITY_LABEL ?? 'before';
+    const outDir = path.join(__dirname, `results-identity-${label}`);
+    mkdirSync(outDir, { recursive: true });
+    const guard = new EvalCallGuard({ budgetUsd: BUDGET_USD, maxTotalCalls: 24, maxIntentCalls: 14, maxAnswerCalls: 10 });
+    let lastSystem = '';
+    const send = guard.wrap(async (params: any) => {
+      if (!params.response_format) lastSystem = String(params.messages[0].content ?? '');
+      return real.chat.completions.create(params);
+    });
+    (globalThis as any).__evalCreate = send;
+
+    for (const [i, question] of IDENTITY_QUESTIONS.entries()) {
+      guard.setTag(`I-${i + 1}`);
+      lastSystem = '';
+      const res = await POST(req(question));
+      const body = await res.json();
+      writeFileSync(
+        path.join(outDir, `i${i + 1}.json`),
+        JSON.stringify(
+          {
+            id: i + 1,
+            question,
+            answer: body.content ?? null,
+            resolvedMode: body.resolvedMode ?? null,
+            sentSystem: lastSystem,
+            calls: guard.records.filter((r) => r.tag === `I-${i + 1}`),
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+    }
+    expect(guard.spentUsd).toBeLessThan(BUDGET_USD);
+  }, 1_800_000);
+});

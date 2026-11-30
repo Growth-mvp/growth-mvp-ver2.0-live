@@ -1,4 +1,4 @@
-import { buildAnswerStyleBlock, decideAnswerStyle, isConsultDialogue, isManualAdvisorChat } from './answerStyle';
+import { buildAnswerStyleBlock, decideAnswerStyle, isConsultDialogue, isManualAdvisorChat, isServiceIntroQuestion } from './answerStyle';
 
 const MANUAL = {
   resolvedMode: 'advisor' as const,
@@ -170,5 +170,23 @@ describe('同じ質問の繰り返し・制約や異議の判定', () => {
     expect(objection).toContain('新しい判断条件として扱う');
     expect(objection).toContain('前の提案が成り立たないなら');
     expect(objection).not.toContain('前回と同じ説明は繰り返さない');
+  });
+});
+
+describe('自己紹介・サービス説明の質問は、専属コンサルタントとしての回答方針を加える', () => {
+  it.each([
+    'あなたは何者ですか？',
+    'わたしはあなたからどんなコンサルティングサービスを受けられるのですか？',
+    'GROWTH SHIFTとは何ですか？',
+    '普通のChatGPTとは何が違うのですか？',
+    '私の会社をどう成長させてくれるのですか？',
+  ])('%s', (q) => {
+    expect(isServiceIntroQuestion(q)).toBe(true);
+    expect(buildAnswerStyleBlock('conversation', { serviceIntro: true })).toContain('専属AI経営コンサルタント');
+  });
+
+  it.each(['新規事業に参入すべきか？', '勝ち筋とは何か？', 'STAGE3の部門の役割は何ですか？'])('通常の相談は加えない: %s', (q) => {
+    expect(isServiceIntroQuestion(q)).toBe(false);
+    expect(buildAnswerStyleBlock('conversation')).not.toContain('専属AI経営コンサルタント');
   });
 });
