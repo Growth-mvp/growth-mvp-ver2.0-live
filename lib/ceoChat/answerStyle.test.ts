@@ -180,13 +180,26 @@ describe('自己紹介・サービス説明の質問は、専属コンサルタ�
     'GROWTH SHIFTとは何ですか？',
     '普通のChatGPTとは何が違うのですか？',
     '私の会社をどう成長させてくれるのですか？',
+    '私は部門責任者ですが、あなたは私に何をしてくれますか？',
+    'あなたは何ができますか？',
   ])('%s', (q) => {
     expect(isServiceIntroQuestion(q)).toBe(true);
-    expect(buildAnswerStyleBlock('conversation', { serviceIntro: true })).toContain('専属AI経営コンサルタント');
+    const block = buildAnswerStyleBlock('conversation', { serviceIntro: true });
+    expect(block).toContain('専属のAI経営コンサルタント');
+    expect(block).toContain('機能の一覧や手順は並べず');
   });
 
-  it.each(['新規事業に参入すべきか？', '勝ち筋とは何か？', 'STAGE3の部門の役割は何ですか？'])('通常の相談は加えない: %s', (q) => {
+  it.each([
+    '競合他社と御社は何が違うと思いますか？',
+    '新規事業ではどんなサービスを提供すべきですか？',
+    '社員にChatGPTを活用させるべきでしょうか？',
+    '管理職は社員にどんな支援をすべきでしょうか？',
+    'あなたに任せておけば業績は上がりますか？',
+    'GROWTH SHIFTの財務データはどこに入力しますか？',
+    'STAGE3では何をしますか？',
+    '勝ち筋とは何か？',
+  ])('通常の相談・操作の質問は加えない: %s', (q) => {
     expect(isServiceIntroQuestion(q)).toBe(false);
-    expect(buildAnswerStyleBlock('conversation')).not.toContain('専属AI経営コンサルタント');
+    expect(buildAnswerStyleBlock('conversation')).not.toContain('専属のAI経営コンサルタント');
   });
 });

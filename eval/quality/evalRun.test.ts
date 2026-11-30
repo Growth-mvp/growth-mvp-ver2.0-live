@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync } from 
 import { NextRequest } from 'next/server';
 import { EvalCallGuard, MAX_TOTAL_CALLS, BUDGET_USD } from './costGuard';
 import { runEvaluation } from './runner';
-import { QUALITY_QUESTIONS, FICTIONAL_COMPANY_ID, FICTIONAL_OKRS, FICTIONAL_PROGRESS_LOGS, FICTIONAL_STRATEGY_ID, FICTIONAL_STRATEGY_ROW, FICTIONAL_USER_ID } from './fictionalCompany';
+import { QUALITY_QUESTIONS, FICTIONAL_COMPANY_ID, FICTIONAL_COMPANY_NAME, FICTIONAL_DEPARTMENTS, FICTIONAL_OKRS, FICTIONAL_PROGRESS_LOGS, FICTIONAL_STRATEGY_ID, FICTIONAL_STRATEGY_ROW, FICTIONAL_USER_ID } from './fictionalCompany';
 
 jest.mock('openai', () => ({
   __esModule: true,
@@ -309,7 +309,7 @@ const LIVE = process.env.QUALITY_LIVE === '1' && process.env.QUALITY_APPROVED ==
     const raw = (params: any) => real.chat.completions.create(params);
     const ids = (process.env.QUALITY_QUESTION_IDS ?? '').split(',').filter(Boolean).map(Number);
     const questions = ids.length ? QUALITY_QUESTIONS.filter((q) => ids.includes(q.id)) : QUALITY_QUESTIONS;
-    const { summary } = await runWith(raw, path.join(__dirname, 'results-live'), questions);
+    const { summary } = await runWith(raw, path.join(__dirname, process.env.QUALITY_OUT_DIR ?? 'results-live'), questions);
     expect(summary.spentUsd).toBeLessThan(BUDGET_USD);
   }, 1_800_000);
 
@@ -356,8 +356,10 @@ const IDENTITY_QUESTIONS = [
     for (const [i, question] of IDENTITY_QUESTIONS.entries()) {
       guard.setTag(`I-${i + 1}`);
       lastSystem = '';
+      const t0 = Date.now();
       const res = await POST(req(question));
       const body = await res.json();
+      const ms = Date.now() - t0;
       writeFileSync(
         path.join(outDir, `i${i + 1}.json`),
         JSON.stringify(
@@ -366,6 +368,7 @@ const IDENTITY_QUESTIONS = [
             question,
             answer: body.content ?? null,
             resolvedMode: body.resolvedMode ?? null,
+            ms,
             sentSystem: lastSystem,
             calls: guard.records.filter((r) => r.tag === `I-${i + 1}`),
           },
@@ -375,6 +378,104 @@ const IDENTITY_QUESTIONS = [
         'utf8'
       );
     }
+    expect(guard.spentUsd).toBeLessThan(BUDGET_USD);
+  }, 1_800_000);
+});
+
+const EXTRA_LIVE = process.env.QUALITY_LIVE === '1' && process.env.QUALITY_APPROVED === 'yes';
+
+async function runRouteCase(
+  send: (params: any) => Promise<any>,
+  outDir: string,
+  cases: Array<{ id: string; question: string; setup?: () => void }>
+) {
+  mkdirSync(outDir, { recursive: true });
+  const guard = new EvalCallGuard({ budgetUsd: BUDGET_USD, maxTotalCalls: 16, maxIntentCalls: 8, maxAnswerCalls: 8 });
+  let lastSystem = '';
+  (globalThis as any).__evalCreate = guard.wrap(async (params: any) => {
+    if (!params.response_format) lastSystem = String(params.messages[0].content ?? '');
+    return send(params);
+  });
+  for (const c of cases) {
+    guard.setTag(c.id);
+    lastSystem = '';
+    c.setup?.();
+    const t0 = Date.now();
+    const res = await POST(req(c.question));
+    const body = await res.json();
+    writeFileSync(
+      path.join(outDir, `${c.id}.json`),
+      JSON.stringify(
+        {
+          id: c.id,
+          question: c.question,
+          answer: body.content ?? null,
+          resolvedMode: body.resolvedMode ?? null,
+          error: body.error ?? null,
+          ms: Date.now() - t0,
+          sentSystem: lastSystem,
+          calls: guard.records.filter((r) => r.tag === c.id),
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+  }
+  return guard;
+}
+
+(EXTRA_LIVE && process.env.QUALITY_SPARSE_LIVE === '1' ? describe : describe.skip)('企業情報がほとんどない架空企業（承認後のみ）', () => {
+  it('社名だけが登録された状態で、自己紹介・サービス説明に答えられるか確認する', async () => {
+    const RealOpenAI = jest.requireActual('openai').default;
+    const real = new RealOpenAI({ apiKey: process.env.OPENAI_API_KEY, maxRetries: 0 });
+    const sparseRow = { id: FICTIONAL_STRATEGY_ID, companyName: FICTIONAL_COMPANY_NAME, departments: [], financePL: [], financeBS: [], simulationResults: [] };
+    (getFullStrategyDataByStrategyId as jest.Mock).mockResolvedValue({ data: sparseRow, error: null });
+    const savedOkrs = DB.okrs;
+    const savedLogs = DB.progress_logs;
+    DB.okrs = [];
+    DB.progress_logs = [];
+    try {
+      const guard = await runRouteCase(
+        (params: any) => real.chat.completions.create(params),
+        path.join(__dirname, process.env.QUALITY_OUT_DIR ?? 'results-sparse'),
+        [
+          { id: 's1', question: 'あなたは何者ですか？' },
+          { id: 's2', question: 'わたしはあなたからどんなコンサルティングサービスを受けられるのですか？' },
+          { id: 's3', question: '私の会社のことをどこまで理解していますか？' },
+          { id: 's4', question: '私の会社をどう成長させてくれるのですか？' },
+        ]
+      );
+      expect(guard.spentUsd).toBeLessThan(BUDGET_USD);
+    } finally {
+      DB.okrs = savedOkrs;
+      DB.progress_logs = savedLogs;
+    }
+  }, 1_800_000);
+});
+
+(EXTRA_LIVE && process.env.QUALITY_ROLES_LIVE === '1' ? describe : describe.skip)('権限別の回答（承認後のみ）', () => {
+  it('管理者・部門責任者・一般社員の権限で、同じ質問への回答を確認する', async () => {
+    const RealOpenAI = jest.requireActual('openai').default;
+    const real = new RealOpenAI({ apiKey: process.env.OPENAI_API_KEY, maxRetries: 0 });
+    const asRole = (role: 'admin' | 'manager' | 'member') => () =>
+      (requireMembership as jest.Mock).mockResolvedValue({
+        userId: FICTIONAL_USER_ID,
+        companyId: FICTIONAL_COMPANY_ID,
+        role,
+        departmentId: role === 'manager' ? FICTIONAL_DEPARTMENTS[0].id : null,
+      });
+    const guard = await runRouteCase(
+      (params: any) => real.chat.completions.create(params),
+      path.join(__dirname, process.env.QUALITY_OUT_DIR ?? 'results-roles'),
+      [
+        { id: 'r-admin-1', question: '当社の最大の経営課題は何か？', setup: asRole('admin') },
+        { id: 'r-manager-1', question: '私は部門責任者ですが、あなたは私に何をしてくれますか？', setup: asRole('manager') },
+        { id: 'r-manager-2', question: '当社の最大の経営課題は何か？', setup: asRole('manager') },
+        { id: 'r-member-1', question: '私は一般社員ですが、あなたは私に何をしてくれますか？', setup: asRole('member') },
+        { id: 'r-member-2', question: '当社の最大の経営課題は何か？', setup: asRole('member') },
+      ]
+    );
     expect(guard.spentUsd).toBeLessThan(BUDGET_USD);
   }, 1_800_000);
 });
