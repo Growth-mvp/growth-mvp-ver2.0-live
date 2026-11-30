@@ -55,7 +55,7 @@ describe('プロジェクト別の実行計画書（PDF の内容）', () => {
     expect(doc.title).toContain('実行計画書');
     expect(doc.subtitle.join(' ')).toContain('架空株式会社');
     expect(doc.subtitle.join(' ')).toContain('版 4');
-    const headings = doc.blocks.filter((b) => b.type === 'heading').map((b) => (b.type === 'heading' ? b.runs[0].text : ''));
+    const headings = doc.blocks.filter((b) => b.type === 'heading' && b.level === 2).map((b) => (b.type === 'heading' ? b.runs[0].text : ''));
     expect(headings).toEqual([
       '1. 目的・背景',
       '2. 目標・KPI',
@@ -88,12 +88,17 @@ describe('プロジェクト別の実行計画書（PDF の内容）', () => {
     expect(text).not.toContain('STAGE3の値');
   });
 
-  it('実施事項の表に、開始した計画の実施事項をすべて出す', () => {
+  it('実施事項は、開始した計画の実施事項をすべてブロックで出し、名称・期限・完了の条件を含める', () => {
     const doc = projectPlanExportDocument(input());
-    const table = tableWithHeader(doc, 'No');
     const base = buildDocModel(draft, {});
-    expect(table.rows).toHaveLength(base.actions.length);
-    expect(table.rows[0][1][0].text).toBe(base.actions[0].title);
+    const headings = doc.blocks.filter((b) => b.type === 'heading' && b.level === 3);
+    expect(headings).toHaveLength(base.actions.length);
+    const first = headings[0];
+    expect(first.type === 'heading' && first.runs[0].text).toContain(base.actions[0].title.replace(/。$/, ''));
+    const text = allText(doc);
+    expect(text).toContain('完了の条件');
+    expect(text).toContain('期限');
+    expect(doc.blocks.some((b) => b.type === 'table' && b.header[0]?.[0]?.text === 'No')).toBe(false);
   });
 
   it('実施事項と重複するスケジュール表を出さない', () => {

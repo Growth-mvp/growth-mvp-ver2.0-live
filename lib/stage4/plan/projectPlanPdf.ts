@@ -78,21 +78,18 @@ function goalBlocks(doc: DocModel): PlanBlock[] {
   ];
 }
 
+/* 実施事項は、横に長い表ではなく、実施事項ごとのブロックで読み進める（名称と期限を先に見せる） */
 function actionBlocks(doc: DocModel): PlanBlock[] {
-  return [
-    heading('3. 実施事項'),
-    table(
-      ['No', '実施事項', '内容', '期限', '担当', '成果物・完了の条件'],
-      doc.actions.map((a) => [
-        String(a.no),
-        dash(a.title),
-        dash(a.content),
-        dash(a.due),
-        dash(a.owner),
-        `${dash(a.deliverable)}${a.exitCondition ? `／完了の条件：${a.exitCondition}` : ''}`,
-      ]),
-    ),
-  ];
+  const blocks: PlanBlock[] = [heading('3. 実施事項')];
+  for (const a of doc.actions) {
+    blocks.push({ type: 'heading', level: 3, runs: runs(`${a.no}. ${dash(a.title).replace(/。$/, '')}`) });
+    blocks.push(paragraph(labeled('期限', dash(a.due))));
+    blocks.push(paragraph(labeled('主な実施内容', dash(a.content))));
+    blocks.push(paragraph(labeled('担当者', dash(a.owner))));
+    blocks.push(paragraph(labeled('成果物', dash(a.deliverable))));
+    blocks.push(paragraph(labeled('完了の条件', dash(a.exitCondition))));
+  }
+  return blocks;
 }
 
 function organizationBlocks(doc: DocModel): PlanBlock[] {
