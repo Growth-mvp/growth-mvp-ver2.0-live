@@ -162,6 +162,8 @@ function blockToWord(block: PlanBlock, counter: ListCounter): Array<Paragraph | 
       ];
     case 'pageBreak':
       return [new Paragraph({ children: [new PageBreak()] })];
+    case 'group':
+      return block.blocks.flatMap((child) => blockToWord(child, counter));
   }
 }
 

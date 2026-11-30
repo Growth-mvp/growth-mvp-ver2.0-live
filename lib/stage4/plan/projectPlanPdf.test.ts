@@ -1,4 +1,5 @@
 import { buildPlanPdfDefinition } from '@/lib/plans/export/toPdf';
+import type { PlanBlock } from '@/lib/plans/export/planExportDocument';
 import { computeFinanceEffect } from '@/lib/financeEffect';
 import { STAGE3_SNAPSHOT_STRATEGIES } from '@/lib/stage4/planView/fixtures/stage3Snapshot';
 import { buildDocModel } from '@/lib/stage4/planView/documentModel';
@@ -33,8 +34,14 @@ const NO_FINANCE: ProjectPlanFinance = { effects: [], investments: [] };
 const allText = (doc: ReturnType<typeof projectPlanExportDocument>) =>
   JSON.stringify(doc.blocks) + doc.subtitle.join(' ') + doc.title;
 
+/* 見出しと表は、まとめのブロックの中に入るため、中身も含めて順に並べ直して探す */
+const flatBlocks = (doc: ReturnType<typeof projectPlanExportDocument>): PlanBlock[] => {
+  const flat = (blocks: PlanBlock[]): PlanBlock[] => blocks.flatMap((b) => (b.type === 'group' ? flat(b.blocks) : [b]));
+  return flat(doc.blocks);
+};
+
 const tableWithHeader = (doc: ReturnType<typeof projectPlanExportDocument>, first: string) => {
-  const table = doc.blocks.find((b) => b.type === 'table' && b.header[0]?.[0]?.text === first);
+  const table = flatBlocks(doc).find((b) => b.type === 'table' && b.header[0]?.[0]?.text === first);
   if (!table || table.type !== 'table') throw new Error(`table with header ${first} is missing`);
   return table;
 };
@@ -58,11 +65,11 @@ describe('プロジェクト別の実行計画書（PDF の内容）', () => {
     const headings = doc.blocks.filter((b) => b.type === 'heading' && b.level === 2).map((b) => (b.type === 'heading' ? b.runs[0].text : ''));
     expect(headings).toEqual([
       '1. 目的・背景',
-      '2. 目標・KPI',
-      '3. 実施事項',
+      '2. 目標・期待成果',
+      '3. 具体的な実施事項',
       '4. 推進体制',
       '5. 財務効果・必要投資額',
-      '6. リスク・規制・安全',
+      '6. 実行前の確認・リスク',
     ]);
     expect(allText(doc)).not.toContain('補足');
   });
@@ -74,7 +81,7 @@ describe('プロジェクト別の実行計画書（PDF の内容）', () => {
     const edited = projectPlanExportDocument(
       input({ userEdits: { [kpi.targetKey]: '3社（修正後）', [kpi.dueKey]: '2028-03', [kpi.ownerKey]: '修正後の担当' } }),
     );
-    const table = tableWithHeader(edited, 'KPI');
+    const table = tableWithHeader(edited, '指標');
     const row = table.rows.find((r) => r[0]?.[0]?.text === kpi.label);
     expect(row?.[1]?.[0]?.text).toBe('3社（修正後）');
     expect(row?.[2]?.[0]?.text).toContain('2028年3月');
@@ -91,20 +98,41 @@ describe('プロジェクト別の実行計画書（PDF の内容）', () => {
   it('実施事項は、開始した計画の実施事項をすべてブロックで出し、名称・期限・完了の条件を含める', () => {
     const doc = projectPlanExportDocument(input());
     const base = buildDocModel(draft, {});
-    const headings = doc.blocks.filter((b) => b.type === 'heading' && b.level === 3);
+    const headings = flatBlocks(doc).filter((b) => b.type === 'heading' && b.level === 3);
     expect(headings).toHaveLength(base.actions.length);
     const first = headings[0];
     expect(first.type === 'heading' && first.runs[0].text).toContain(base.actions[0].title.replace(/。$/, ''));
     const text = allText(doc);
     expect(text).toContain('完了の条件');
     expect(text).toContain('期限');
-    expect(doc.blocks.some((b) => b.type === 'table' && b.header[0]?.[0]?.text === 'No')).toBe(false);
+    expect(flatBlocks(doc).some((b) => b.type === 'table' && b.header[0]?.[0]?.text === 'No')).toBe(false);
   });
 
-  it('実施事項と重複するスケジュール表を出さない', () => {
+  it('主要な実施時期は、時期ごとの実施事項の番号で示し、名称を繰り返さない', () => {
     const doc = projectPlanExportDocument(input());
-    const scheduleTable = doc.blocks.find((b) => b.type === 'table' && b.header[0]?.[0]?.text === '時期');
-    expect(scheduleTable).toBeUndefined();
+    const scheduleTable = flatBlocks(doc).find((b) => b.type === 'table' && b.header[0]?.[0]?.text === '時期');
+    if (!scheduleTable || scheduleTable.type !== 'table') throw new Error('schedule table is missing');
+    expect(scheduleTable.header.map((h) => h[0]?.text)).toEqual(['時期', '実施事項']);
+    const base = buildDocModel(draft, {});
+    for (const row of scheduleTable.rows) {
+      expect(row[1][0].text).toMatch(/^実施事項 [0-9、]+$/);
+    }
+    expect(JSON.stringify(scheduleTable.rows)).not.toContain(base.actions[0].title.replace(/。$/, ''));
+  });
+
+  it('第4章に開始前の確認事項を置かず、第6章に置く', () => {
+    const doc = projectPlanExportDocument(input());
+    const chapters = doc.blocks.filter((b) => b.type === 'heading' && b.level === 2);
+    const idx = (label: string) => doc.blocks.findIndex((b) => b.type === 'heading' && b.level === 2 && b.runs[0].text.startsWith(label));
+    const org = doc.blocks.slice(idx('4. 推進体制'), idx('5. 財務効果'));
+    expect(JSON.stringify(org)).not.toContain('実行前に確認する事項');
+    const risk = doc.blocks.slice(idx('6. 実行前の確認・リスク'));
+    expect(JSON.stringify(risk)).toContain('実行前に確認する事項');
+    expect(chapters).toHaveLength(6);
+  });
+
+  it('文書は、画面と同じ見た目の種類（STAGE4）で作る', () => {
+    expect(projectPlanExportDocument(input()).theme).toBe('stage4');
   });
 
   it('リスク表は担当ではなく確認期限を出す', () => {
@@ -116,7 +144,7 @@ describe('プロジェクト別の実行計画書（PDF の内容）', () => {
     bundle.rawOutput = JSON.stringify(raw);
     const doc = projectPlanExportDocument(input({ aiDraft: bundle }));
     const table = tableWithHeader(doc, 'リスク');
-    expect(table.header.map((h) => h[0]?.text)).toEqual(['リスク', '対策', '確認期限']);
+    expect(table.header.map((h) => h[0]?.text)).toEqual(['リスク', '対策', '確認時期']);
   });
 
   it('文末の句点を重ねない', () => {
@@ -166,7 +194,7 @@ describe('プロジェクト別の実行計画書（PDF の内容）', () => {
       };
       const doc = projectPlanExportDocument(input({ finance }));
       const table = tableWithHeader(doc, '項目');
-      const amountRow = table.rows.find((r) => r[0][0].text === '費用削減額');
+      const amountRow = table.rows.find((r) => r[0][0].text === 'コスト削減額');
       expect(amountRow?.[1][0].text).toContain('（年額）');
       expect(amountRow?.[1][0].text).toContain('未確認の入力');
       expect(allText(doc)).toContain('STAGE6の正式な試算には未反映');
@@ -181,7 +209,7 @@ describe('プロジェクト別の実行計画書（PDF の内容）', () => {
       const table = tableWithHeader(doc, '項目');
       const amountRow = table.rows.find((r) => r[0][0].text === '売上増加額');
       expect(amountRow?.[1][0].text).toMatch(/^未算定/);
-      expect(allText(doc)).toContain('未算定のため未反映');
+      expect(allText(doc)).toContain('未算定（STAGE6には未反映）');
     });
 
     it('投資・追加費用は、CAPEXの計上と、OPEXの営業利益との関係・反映状態を出す', () => {

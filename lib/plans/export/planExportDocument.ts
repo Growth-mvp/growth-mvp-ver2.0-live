@@ -23,12 +23,16 @@ export type PlanBlock =
   | { type: 'table'; align: PlanAlign[]; header: PlanInline[][]; rows: PlanInline[][][]; weights?: number[] }
   | { type: 'note'; runs: PlanInline[] }
   | { type: 'rule' }
-  | { type: 'pageBreak' };
+  | { type: 'pageBreak' }
+  /** まとめて扱うブロック。keep が true なら、改ページで途中から分けない（短い実施事項などに使う） */
+  | { type: 'group'; keep: boolean; blocks: PlanBlock[] };
 
 export type PlanExportDocument = {
   title: string;
   subtitle: string[];
   blocks: PlanBlock[];
+  /** 見た目の種類。省略時は共通の書式（銀行向け・株主向け・社員向けの計画書と同じ） */
+  theme?: 'stage4';
 };
 
 export type PlanListNode = {
@@ -112,24 +116,30 @@ export function buildListTree(items: PlanListItem[]): PlanListNode[] {
 
 export function planDocumentPlainText(doc: PlanExportDocument): string {
   const parts: string[] = [doc.title, ...doc.subtitle];
-  for (const block of doc.blocks) {
-    switch (block.type) {
-      case 'heading':
-      case 'paragraph':
-      case 'note':
-        parts.push(joinText(block.runs));
-        break;
-      case 'list':
-        parts.push(...block.items.map((item) => joinText(item.runs)));
-        break;
-      case 'table':
-        parts.push(...block.header.map(joinText));
-        for (const row of block.rows) parts.push(...row.map(joinText));
-        break;
-      default:
-        break;
+  const visit = (blocks: PlanBlock[]) => {
+    for (const block of blocks) {
+      switch (block.type) {
+        case 'heading':
+        case 'paragraph':
+        case 'note':
+          parts.push(joinText(block.runs));
+          break;
+        case 'list':
+          parts.push(...block.items.map((item) => joinText(item.runs)));
+          break;
+        case 'table':
+          parts.push(...block.header.map(joinText));
+          for (const row of block.rows) parts.push(...row.map(joinText));
+          break;
+        case 'group':
+          visit(block.blocks);
+          break;
+        default:
+          break;
+      }
     }
-  }
+  };
+  visit(doc.blocks);
   return parts.join('\n');
 }
 
