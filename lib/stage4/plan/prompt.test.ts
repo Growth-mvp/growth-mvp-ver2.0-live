@@ -85,3 +85,49 @@ describe('プロンプト v2（活動と成果・契約・簡潔さ）', () => {
     expect(prompt).toContain('計測・記録に必要な作業時間の削減率');
   });
 });
+
+describe('プロンプト v3（文章表現：章ごとの役割と、社員が動ける文）', () => {
+  it('「〜された状態に変える」「〜できる状態にする」を使わず、「〜する」で書くよう求める', () => {
+    expect(prompt).toContain('「〜された状態に変える」「〜できる状態にする」は使わない');
+    expect(prompt).toContain('誰が何をするかを「〜する」で書き');
+  });
+
+  it('1文を長くしない（目安60文字）と、文字数の目安で生成を失敗させないことを明記する', () => {
+    expect(prompt).toContain('1文を長くしない（目安は1文60文字程度）');
+    expect(prompt).toContain('文字数は目安であり、超えても生成が失敗する扱いにはしない');
+  });
+
+  it('第1章の項目ごとの役割（取り組む理由・現状・目指す状態・戦略上の位置づけ）を示す', () => {
+    expect(prompt).toContain('problemCause（取り組む理由）：なぜ今取り組むのか');
+    expect(prompt).toContain('customerProblem（現状・解決する顧客の課題）');
+    expect(prompt).toContain('goalState（目指す状態）');
+    expect(prompt).toContain('ourValue（戦略上の位置づけ）');
+  });
+
+  it('第3章は、実施事項名を短く、実施内容を「〜する」の行動文、完了条件を確認できる事実で書くよう求める', () => {
+    expect(prompt).toContain('title：何を行うかを端的に示す名称（目安40文字程度）');
+    expect(prompt).toContain('stateChange（主な実施内容）：具体的に何をするかを「〜する」の行動文で書く');
+    expect(prompt).toContain('exitCondition（完了条件）：何を確認できれば完了かを、確認できる事実で「〜していること」の形に書く');
+    expect(prompt).toContain('deliverable（成果物）');
+  });
+
+  it('KPI名称は短くし、単位・期間・条件は unit と measurement に分ける（STAGE3入力KPIは言い換えない）', () => {
+    expect(prompt).toContain('追加KPIの label は、指標の意味が分かる短い名称にする（目安25文字程度）');
+    expect(prompt).toContain('単位・期間・条件は unit と measurement に書き');
+    expect(prompt).toContain('STAGE3入力KPIの名称・目標・期限・担当は、短くしても言い換えない');
+  });
+
+  it('客観的な成果と自社の業績を区別し、リスクと対策を分けて書くよう求める', () => {
+    expect(prompt).toContain('誰にとっての成果かが分かるように分けて書く');
+    expect(prompt).toContain('risk は「起きると困ること」（事象）、countermeasure は「取る対策」（行動文）');
+    expect(prompt).toContain('規制・法令・安全上の確認事項と重要なリスクは、文章を短くしても削らない');
+  });
+
+  it('財務の説明は簡潔にしても、計算条件・数値・根拠・不確実性を省かないよう求める', () => {
+    expect(prompt).toContain('計算条件・数値・根拠・不確実性（仮説か、未確認か）は省略しない');
+  });
+
+  it('title に厳格な文字数上限（80文字以内）を残さない', () => {
+    expect(prompt).not.toContain('80文字以内');
+  });
+});
