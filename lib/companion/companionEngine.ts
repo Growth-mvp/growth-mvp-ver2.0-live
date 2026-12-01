@@ -73,7 +73,7 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
     return {
       id: 'ENTER_COMPANY_NAME',
       title: '次は会社の基本情報を入力しましょう',
-      message: '会社名が未入力のため、分析の対象がまだ決まっていません。STAGE1の「① 企業情報・事業内容」で会社名を入れると、次の分析に進めます。',
+      message: 'まず御社の事業や経営の状況を把握させてください。会社の基本情報から一緒に整理していきましょう。',
       href: '/stage1',
       linkLabel: 'STAGE1を開く',
       operationId: 'stage1.company-name',
@@ -83,7 +83,7 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
     return {
       id: 'ENTER_FINANCE',
       title: '財務データを入れると、現状分析が始まります',
-      message: 'STAGE1の財務データがまだ入っていないため、企業価値の分析と論点の作成に進めません。AI経営コンサルタントのチャット欄から決算資料（PDF・Excel・CSV）を添付すると、STAGE1の候補欄で確認して反映できます。手入力は「② 財務データ（読込・手入力）」の全社財務データの表で行えます。',
+      message: '御社の収益力や財務の状況を把握し、今後の経営課題を一緒に考えたいと思います。決算資料（PDF・Excel・CSV）をご用意いただけますか？ チャットへの添付、または財務データの入力から進められます。',
       href: '/stage1',
       linkLabel: 'STAGE1の財務データを開く',
       operationId: 'common.attach-documents',
@@ -93,7 +93,7 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
     return {
       id: 'ADD_ISSUE',
       title: '論点を1件作りましょう',
-      message: '財務データは入力済みです。STAGE2（経営戦略）へ進む前に、「② 論点整理」で経営課題を1件以上作る必要があります。',
+      message: '財務データがそろいました。次は数値をもとに、御社が優先して取り組むべき経営課題を整理していきましょう。気になっていることがあれば、ぜひ聞かせてください。',
       href: '/stage1',
       linkLabel: 'STAGE1の論点整理を開く',
       operationId: 'stage1.add-issue',
@@ -103,7 +103,7 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
     return {
       id: 'GO_STAGE2',
       title: 'STAGE2（経営戦略）へ進めます',
-      message: `論点が${s.issueCount}件そろいました。STAGE1の「この分析をもとに、経営戦略を考える」で、論点を持ってSTAGE2へ進めます。`,
+      message: `経営課題が${s.issueCount}件整理されています。これを踏まえて、御社がどのような企業を目指し、どの顧客にどんな価値を提供するか、一緒に経営戦略を考えていきませんか？`,
       href: '/stage1',
       linkLabel: 'STAGE1でSTAGE2へ進む',
       operationId: 'stage1.go-to-stage2',
@@ -113,7 +113,7 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
     return {
       id: 'STAGE2_GENERATE',
       title: '経営戦略を生成しましょう',
-      message: 'STAGE2の戦略議論の回答をもとに、経営戦略（最終ストーリー）を生成します。生成した内容は、確定するまで部門の戦略に反映されません。',
+      message: '経営戦略の検討を進めましょう。戦略議論で御社のお考えを伺い、経営戦略の原案にまとめることができます。原案はご確認・確定いただくまで部門戦略には反映しません。',
       href: '/stage2',
       linkLabel: 'STAGE2を開く',
       operationId: 'stage2.generate-final',
@@ -123,7 +123,7 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
     return {
       id: 'STAGE2_CONFIRM',
       title: '経営戦略を確定しましょう',
-      message: '経営戦略が生成されています。内容を確かめて確定すると、STAGE3（部門の戦略）へ引き渡されます。確定するまでは、部門の戦略は変わりません。',
+      message: '経営戦略の原案ができています。御社が目指す姿や戦略の根拠に納得できるか、一緒に確認しましょう。合意できた戦略を確定すると、各部門の役割の検討に進めます。',
       href: '/stage2',
       linkLabel: 'STAGE2で確定する',
       operationId: 'stage2.commit-final-strategy',
@@ -133,7 +133,7 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
     return {
       id: 'STAGE3_ADD_DEPARTMENT',
       title: '事業・部門を追加しましょう',
-      message: '全社戦略が確定しました。各部門の戦略を作るには、まず事業・部門を追加します。',
+      message: '全社戦略が確定しました。次はその実現に向けて各事業・部門が果たす役割を考えたいと思います。まず御社の組織構成を確認させてください。',
       href: '/cascade',
       linkLabel: 'STAGE3を開く',
       operationId: 'stage3.add-department',
@@ -143,7 +143,7 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
     return {
       id: 'STAGE3_PROJECT',
       title: '部門の戦略書を作りましょう',
-      message: '部門の戦略書（たたき台）を作り、重点プロジェクトを選ぶと、STAGE4（実行計画）へ進めます。',
+      message: '全社戦略を実現するために、各部門がどのような役割を担い、どんな取り組みを進めるべきか、一緒に検討しましょう。部門戦略の原案から重点プロジェクトを選べます。',
       href: '/cascade',
       linkLabel: 'STAGE3を開く',
       operationId: 'stage3.generate-department-draft',
@@ -153,7 +153,7 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
     return {
       id: 'STAGE4_PLAN',
       title: '実行計画を作りましょう',
-      message: '重点プロジェクトが選ばれています。STAGE4で実行計画（目指す状態・KPI・担当）を作ると、実行を始められます。',
+      message: '重点プロジェクトが選ばれています。戦略を実際の成果につなげるため、目指す状態・具体的な行動・担当・成果指標を明確にしていきましょう。実行計画の検討を支援します。',
       href: '/okr',
       linkLabel: 'STAGE4を開く',
       operationId: 'stage4.generate-plan',
