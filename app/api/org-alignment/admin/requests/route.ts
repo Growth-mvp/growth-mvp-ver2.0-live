@@ -102,12 +102,16 @@ export async function GET(req: NextRequest) {
         let posterName: string | null = null;
         let posterEmail: string | null = null;
 
+        // 匿名投稿の本人による依頼は、移行前の行でも依頼者を返さない（保護領域への移行が済むまでの保護）
+        const isAnonymousAuthorRequest = visibilityMode === 'anonymous' && !!caseData.created_by && req.requested_by === caseData.created_by;
+        const requestedBy = isAnonymousAuthorRequest ? null : req.requested_by;
+
         // 依頼者情報
-        if (req.requested_by) {
+        if (requestedBy) {
           const { data: requester, error: requesterError } = await admin
             .from('profiles')
             .select('full_name, email')
-            .eq('id', req.requested_by)
+            .eq('id', requestedBy)
             .single();
 
           if (!requesterError && requester) {
@@ -133,7 +137,7 @@ export async function GET(req: NextRequest) {
         return {
           id: req.id,
           caseId: req.case_id,
-          requestedBy: req.requested_by,
+          requestedBy,
           requesterName,
           requesterEmail,
           requestedAt: req.requested_at,

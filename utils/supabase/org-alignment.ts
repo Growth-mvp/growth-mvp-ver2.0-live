@@ -24,9 +24,12 @@ export type SaveOrgAlignmentCaseInput = {
  * status は 'generated' で初期化される
  */
 export async function saveOrgAlignmentCase(input: SaveOrgAlignmentCaseInput) {
-  const { data, error } = await supabase
+  // 読み返さない（匿名の行は作成者を保護領域へ移すため、読み返しの権限判定が作成直後の行に効かない）
+  const id = crypto.randomUUID();
+  const { error } = await supabase
     .from('org_alignment_cases')
     .insert({
+      id,
       company_id: input.companyId ?? null,
       created_by: input.userId ?? null,
 
@@ -43,15 +46,13 @@ export async function saveOrgAlignmentCase(input: SaveOrgAlignmentCaseInput) {
 
       ai_result: input.aiResult,
       updated_at: new Date().toISOString(),
-    })
-    .select('id')
-    .single();
+    });
 
   if (error) {
     throw error;
   }
 
-  return data;
+  return { id };
 }
 
 /**
@@ -102,6 +103,18 @@ export type OrgAlignmentCaseListItem = {
  * 新しい順でソートされます
  */
 export async function getOrgAlignmentCasesByUser(userId: string) {
+  const { data: owned, error: ownedError } = await supabase
+    .from('org_alignment_case_owners')
+    .select('case_id')
+    .eq('user_id', userId);
+
+  if (ownedError) {
+    throw new Error(ownedError.message || '自分のすり合わせ履歴の取得に失敗しました。');
+  }
+
+  const caseIds = (owned ?? []).map((row) => row.case_id);
+  if (caseIds.length === 0) return [];
+
   const { data, error } = await supabase
     .from('org_alignment_cases')
     .select(
@@ -121,7 +134,7 @@ export async function getOrgAlignmentCasesByUser(userId: string) {
       updated_at
       `,
     )
-    .eq('created_by', userId)
+    .in('id', caseIds)
     .order('created_at', { ascending: false });
 
   if (error) {
@@ -142,7 +155,7 @@ export async function getOrgAlignmentCasesByUser(userId: string) {
 
 /**
  * 組織変革ケースを削除する
- * created_by で本人確認を行い、自分の履歴のみ削除可能
+ * 所有者（保護領域）で本人確認を行い、自分の履歴のみ削除可能
  */
 export async function deleteOrgAlignmentCase(
   caseId: string,
@@ -152,11 +165,21 @@ export async function deleteOrgAlignmentCase(
     throw new Error('削除対象またはユーザー情報が不足しています。');
   }
 
+  const { data: owned, error: ownedError } = await supabase
+    .from('org_alignment_case_owners')
+    .select('case_id')
+    .eq('case_id', caseId)
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (ownedError || !owned) {
+    throw new Error('すり合わせ履歴の削除に失敗しました。');
+  }
+
   const { error } = await supabase
     .from('org_alignment_cases')
     .delete()
-    .eq('id', caseId)
-    .eq('created_by', userId);
+    .eq('id', caseId);
 
   if (error) {
     console.error('[deleteOrgAlignmentCase] failed:', error);

@@ -40,7 +40,7 @@ const visibilityOptions = [
   {
     value: "anonymous" as const,
     label: "匿名で共有",
-    description: "入力者名を出さずに、認識のズレとして共有します。",
+    description: "一般社員には入力者名を表示しません。ただし、会社の管理者には入力者の情報が表示される場合があります。",
   },
   {
     value: "manager_only" as const,

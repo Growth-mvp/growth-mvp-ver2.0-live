@@ -65,7 +65,17 @@ export async function POST(req: NextRequest, context: RouteContext) {
     }
 
     const isAdmin = (memberships[0] as any).role === 'admin';
-    const isAuthor = (caseRow as any).created_by === userId;
+    const { data: ownerRow, error: ownerError } = await admin
+      .from('org_alignment_case_owners')
+      .select('user_id')
+      .eq('case_id', caseId)
+      .maybeSingle();
+
+    if (ownerError) {
+      return NextResponse.json({ error: 'internal_server_error' }, { status: 500 });
+    }
+
+    const isAuthor = (caseRow as any).created_by === userId || (ownerRow as any)?.user_id === userId;
 
     // 他人の投稿への依頼は、会社の管理者のみ。一般社員・管理職は自分の投稿だけ
     if (!isAuthor && !isAdmin) {
