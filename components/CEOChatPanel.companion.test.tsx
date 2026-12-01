@@ -310,20 +310,11 @@ describe('自律伴走：重複発話と上限', () => {
     await flush();
     expect(companionCardText()).toContain(TITLE_GO_STAGE2);
 
-    // 直前の案内から1分以内は、次の案内を間隔の後に出す（失わずに、間隔が過ぎたら表示する）
-    jest.useFakeTimers({ advanceTimers: true });
-    try {
-      setStoreData({ answers12: [{ id: 'ch0-q1', answer: '回答' }] });
-      await flush();
-      expect(companionCardText()).toBe('');
-      act(() => {
-        jest.advanceTimersByTime(61_000);
-      });
-      await flush();
-      expect(companionCardText()).toContain('経営戦略を生成しましょう');
-    } finally {
-      jest.useRealTimers();
-    }
+    // 閉じた案内と違い、段階が進んだ（明確な状況の変化）次の一歩は、すぐに出す
+    setStoreData({ answers12: [{ id: 'ch0-q1', answer: '回答' }] });
+    await flush();
+    expect(companionCardText()).toContain('経営戦略を生成しましょう');
+    expect(companionCardText()).not.toContain(TITLE_GO_STAGE2);
   });
 });
 
@@ -464,12 +455,13 @@ describe('自律伴走：見えた時にだけ表示済みにする', () => {
     await renderReadyPanel();
     await turnCompanionOn();
     expect(companionCardText()).toContain(TITLE_ENTER_NAME);
-    expect(localStorage.getItem('growth.ceoCompanion.days.v1:user-1:' + COMPANY_A)).toBeNull();
+    const pacingKey = 'growth.ceoCompanion.pacing.v2:user-1:' + COMPANY_A;
+    expect(JSON.parse(localStorage.getItem(pacingKey) ?? '{}').shownToday ?? []).toEqual([]);
 
     act(() => {
       onIntersect?.([{ isIntersecting: true }]);
     });
-    expect(localStorage.getItem('growth.ceoCompanion.days.v1:user-1:' + COMPANY_A)).not.toBeNull();
+    expect(JSON.parse(localStorage.getItem(pacingKey) ?? '{}').shownToday ?? []).toHaveLength(1);
   });
 });
 
@@ -766,5 +758,37 @@ describe('自律伴走：再読み込みと入力中の抑制', () => {
     expect(mockFetch).not.toHaveBeenCalled();
     fireEvent.change(textbox(), { target: { value: '' } });
     await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('自律伴走：旧仕様の端末内の記録が、新しい頻度制御を阻害しない', () => {
+  it('旧仕様のタブ単位の上限（3回）に達していても、進行の案内は出る', async () => {
+    sessionStorage.setItem('growth.ceoCompanion.session.v1:user-1:' + COMPANY_A, JSON.stringify({ count: 3, lastAt: 0 }));
+    setStoreData({ companyName: '' });
+    await renderReadyPanel();
+    await turnCompanionOn();
+    expect(companionCardText()).toContain(TITLE_ENTER_NAME);
+  });
+
+  it('旧仕様の日ごとの記録があっても、新しい記録が無ければ進行の案内は出る', async () => {
+    localStorage.setItem('growth.ceoCompanion.days.v1:user-1:' + COMPANY_A, JSON.stringify({ ['ENTER_COMPANY_NAME:' + COMPANY_A + ':' + STRATEGY_A]: '2026-01-01' }));
+    setStoreData({ companyName: '' });
+    await renderReadyPanel();
+    await turnCompanionOn();
+    expect(companionCardText()).toContain(TITLE_ENTER_NAME);
+  });
+
+  it('明示的に閉じた進行の案内は、再読み込みしても復活しない（状況が変わるまで）', async () => {
+    setStoreData({ companyName: '' });
+    const first = await renderReadyPanel();
+    await turnCompanionOn();
+    expect(companionCardText()).toContain(TITLE_ENTER_NAME);
+    fireEvent.click(screen.getByRole('button', { name: '閉じる' }));
+    await flush();
+    first.unmount();
+
+    await renderReadyPanel();
+    await turnCompanionOn();
+    expect(companionCardText()).not.toContain(TITLE_ENTER_NAME);
   });
 });

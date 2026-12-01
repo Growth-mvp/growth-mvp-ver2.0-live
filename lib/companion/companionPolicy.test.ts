@@ -1,7 +1,5 @@
 import {
-  COMPANION_COOLDOWN_MS,
   COMPANION_MAX_ADVICE_PER_DAY,
-  COMPANION_MAX_PER_SESSION,
   canRequestAdvice,
   canLeadCompanyConsulting,
   canRequestRiskReview,
@@ -9,12 +7,9 @@ import {
   isCompanionKilled,
   readCompanionPref,
   recordAdviceRequested,
-  recordCompanionShown,
-  shouldShowCompanion,
   writeCompanionPref,
   type CompanionStores,
 } from './companionPolicy';
-import type { CompanionAction } from './companionEngine';
 import { jstDayKey } from './jst';
 
 function memoryStorage() {
@@ -32,17 +27,6 @@ function tab(local: ReturnType<typeof memoryStorage>, session = memoryStorage())
   return { local, session };
 }
 
-const action = (key: string): CompanionAction => ({
-  kind: 'progress',
-  key,
-  title: 't',
-  message: 'm',
-  href: '/stage1',
-  linkLabel: 'l',
-  canEdit: true,
-  steps: [],
-});
-
 // 2026-11-19 10:00（ローカル時刻）
 const DAY1 = new Date(2026, 10, 19, 10, 0, 0).getTime();
 const DAY1_LATER = new Date(2026, 10, 19, 18, 0, 0).getTime();
@@ -53,7 +37,7 @@ describe('伴走の初期状態と無効化', () => {
     expect(readCompanionPref(memoryStorage(), 'user-1')).toBe(false);
   });
 
-  it('検証用の既定ONでも、明示的なOFFと不明な設定を尊重する', () => {
+  it('既定ONでも、利用者が選んだOFFと不明な設定を尊重する', () => {
     const s = memoryStorage();
     expect(readCompanionPref(s, 'u', true)).toBe(true);
     writeCompanionPref(s, 'u', false);
@@ -80,62 +64,12 @@ describe('伴走の初期状態と無効化', () => {
     expect(isCompanionKilled(undefined)).toBe(false);
     expect(isCompanionKilled('false')).toBe(false);
   });
-});
-
-describe('未完了の作業の案内（24時間の固定抑止をしない）', () => {
-  it('同じ日なら、別のタブでも、同じ案内は出さない', () => {
-    const local = memoryStorage();
-    recordCompanionShown(tab(local), 'u', 'co-a', action('ADD_ISSUE:co-a:st-a'), DAY1);
-    expect(shouldShowCompanion(tab(local), 'u', 'co-a', action('ADD_ISSUE:co-a:st-a'), DAY1_LATER)).toBe(false);
-  });
-
-  it('同じタブを翌日まで開いたままでも、未完了の作業は再び案内される', () => {
-    const local = memoryStorage();
-    const session = memoryStorage();
-    recordCompanionShown(tab(local, session), 'u', 'co-a', action('ADD_ISSUE:co-a:st-a'), DAY1);
-    expect(shouldShowCompanion(tab(local, session), 'u', 'co-a', action('ADD_ISSUE:co-a:st-a'), DAY2)).toBe(true);
-  });
 
   it('日付の境界は日本時間で決まる（UTCの15時が日本時間の翌日0時）', () => {
     expect(jstDayKey(Date.parse('2026-11-27T14:59:59Z'))).toBe('2026-11-27');
     expect(jstDayKey(Date.parse('2026-11-27T15:00:00Z'))).toBe('2026-11-28');
     expect(jstDayKey(DAY1)).toBe(jstDayKey(DAY1_LATER));
     expect(jstDayKey(DAY1)).not.toBe(jstDayKey(DAY2));
-  });
-});
-
-describe('表示の上限と間隔', () => {
-  it('直前の案内から1分以内は、別の案内も出さない（連続発話の防止）', () => {
-    const s = tab(memoryStorage());
-    recordCompanionShown(s, 'u', 'co-a', action('A'), DAY1);
-    expect(shouldShowCompanion(s, 'u', 'co-a', action('B'), DAY1 + COMPANION_COOLDOWN_MS - 1)).toBe(false);
-    expect(shouldShowCompanion(s, 'u', 'co-a', action('B'), DAY1 + COMPANION_COOLDOWN_MS)).toBe(true);
-  });
-
-  it('1セッションで出すのは上限回数まで', () => {
-    const s = tab(memoryStorage());
-    let now = DAY1;
-    for (let i = 0; i < COMPANION_MAX_PER_SESSION; i++) {
-      const a = action(`K${i}`);
-      expect(shouldShowCompanion(s, 'u', 'co-a', a, now)).toBe(true);
-      recordCompanionShown(s, 'u', 'co-a', a, now);
-      now += COMPANION_COOLDOWN_MS;
-    }
-    expect(shouldShowCompanion(s, 'u', 'co-a', action('K-last'), now)).toBe(false);
-  });
-
-  it('会社が違えば、履歴も上限も別々に数える（企業の混在を防ぐ）', () => {
-    const s = tab(memoryStorage());
-    const a = action('GO_STAGE2:co-a:st-a');
-    recordCompanionShown(s, 'u', 'co-a', a, DAY1);
-    expect(shouldShowCompanion(s, 'u', 'co-b', a, DAY1 + 1)).toBe(true);
-  });
-
-  it('利用者が違えば、履歴も別々に数える', () => {
-    const s = tab(memoryStorage());
-    const a = action('K');
-    recordCompanionShown(s, 'user-1', 'co-a', a, DAY1);
-    expect(shouldShowCompanion(s, 'user-2', 'co-a', a, DAY1 + 1)).toBe(true);
   });
 });
 

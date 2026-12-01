@@ -100,15 +100,13 @@ import {
   readCompanionPref,
   canLeadCompanyConsulting,
   writeCompanionPref,
-  shouldShowCompanion,
-  recordCompanionShown,
   canRequestAdvice,
   recordAdviceRequested,
   readAdviceText,
   writeAdviceText,
-  COMPANION_COOLDOWN_MS,
   type CompanionStores,
 } from '@/lib/companion/companionPolicy';
+import { saveStatusTypeOf } from '@/lib/strategy/saveStatus';
 import { consultPayloadFor } from '@/lib/consult/consultFocus';
 import { useConsultFocusStore } from '@/store/consultFocusStore';
 import { consultKeyOf, useSelectedProjectStore } from '@/lib/stage5/selectedProjectStore';
@@ -1293,12 +1291,12 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const adviceKeyRef = useRef<string | null>(null);
   const adviceInFlightRef = useRef<boolean>(false);
   const riskKeyRef = useRef<string | null>(null);
-  const companionRetryRef = useRef<number | null>(null);
   const companionStores = useMemo<CompanionStores | null>(
     () => (typeof window === 'undefined' ? null : { local: window.localStorage, session: window.sessionStorage }),
     [],
   );
-  const cDirty = useStrategyStore((s: StrategyState) => s.dirty);
+  /* 画面左下の保存状態と同じ判定（財務計画の未保存も含む）。案内は未保存の編集中に出さない */
+  const cDirty = useStrategyStore((s: StrategyState) => saveStatusTypeOf(s) === 'dirty');
   /* 相談の送信中・入力中・未保存の編集中は、能動的な案内で作業を妨げない（終わってから表示する） */
   const proactiveBusy = sending || input.trim().length > 0 || cDirty;
   const companionCard = proactiveBusy ? null : pickCompanionCard({ risk: riskCard, advice: adviceCard, progress: progressCard });
@@ -1426,10 +1424,6 @@ export default function CEOChatPanel({ embedded = true }: Props) {
 
   // 進行・操作の案内（画面遷移・保存状態の変化でも判断し直す。表示する1枚は pickCompanionCard が決める）
   useEffect(() => {
-    if (companionRetryRef.current !== null) {
-      window.clearTimeout(companionRetryRef.current);
-      companionRetryRef.current = null;
-    }
     if (!companionProgress || !companionStores || !user?.id || !companyId) {
       shownCompanionKeyRef.current = null;
       recordedCompanionKeyRef.current = null;
@@ -1448,13 +1442,6 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     if (!mayShowProactive(readPacing(companionStores, user.id, companyId), progressCandidate, Date.now())) {
       shownCompanionKeyRef.current = null;
       setProgressCard(null);
-      return;
-    }
-    if (!shouldShowCompanion(companionStores, user.id, companyId, companionProgress, Date.now())) {
-      shownCompanionKeyRef.current = null;
-      setProgressCard(null);
-      // 間隔の制限で見送った案内は、間隔が過ぎた後に判断し直す（作業の直後の次の一歩を失わない）
-      companionRetryRef.current = window.setTimeout(() => setCompanionTick((n) => n + 1), COMPANION_COOLDOWN_MS);
       return;
     }
     recordedCompanionKeyRef.current = null;
@@ -1675,7 +1662,6 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     recordedCompanionKeyRef.current = companionCard.key;
     const now = Date.now();
     if (companionCard.kind === 'progress') {
-      recordCompanionShown(companionStores, user.id, companyId, companionCard, now);
       recordProactiveShown(companionStores, user.id, companyId, { key: companionCard.key, kind: 'progress', state: companionCard.key.split(':')[0] }, now);
     } else if (companionCard.key.startsWith('RISK:') && riskResultRef.current) {
       recordProactiveShown(companionStores, user.id, companyId, riskCandidateOf(riskResultRef.current), now);
@@ -1683,7 +1669,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   };
   /** 表示中の1枚だけを閉じる。経営点検・節目の助言・進行の案内は、それぞれの枠から外す */
   const dismissCompanion = () => {
-    if (companionCard && companionStores && user?.id && companyId) recordDismissed(companionStores, user.id, companyId, Date.now());
+    if (companionCard && companionStores && user?.id && companyId) {
+      const dismissedKey = companionCard.key.startsWith('RISK:') && riskResultRef.current ? riskCandidateOf(riskResultRef.current).key : companionCard.key;
+      recordDismissed(companionStores, user.id, companyId, dismissedKey, Date.now());
+    }
     shownCompanionKeyRef.current = null;
     if (companionCard?.key.startsWith('RISK:')) {
       setRiskCard(null);

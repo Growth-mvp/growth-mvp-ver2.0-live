@@ -1,26 +1,18 @@
-/* 自律伴走の表示制御。会社ごとに分け、重複・過剰な案内と助言のAI呼び出しを防ぐ。
- * 保存先は利用者の端末のみ（会話本文は保存しない）。
- * - local：案内を出した日（日本時間の日付）、AI助言を依頼した節目と1日の回数、伴走のオン/オフ
- * - session：このタブのセッションで出した回数と最後の時刻（タブを閉じるとリセット）
- * 未完了の作業は、同じ日には繰り返さず、翌日には再び案内する（タブを開いたままでも）。 */
+/* 自律伴走の表示制御のうち、設定・AI助言の依頼・経営点検の依頼の記録。
+ * 案内の頻度と表示済み・閉じた記録は companionPacing が一本化して扱う。
+ * 保存先は利用者の端末のみ（会話本文は保存しない）。 */
 
-import type { CompanionAction } from './companionEngine';
 import { jstDayKey } from './jst';
 
 export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem'>;
 export type CompanionStores = { local: KeyValueStorage; session: KeyValueStorage };
 
-export const COMPANION_MAX_PER_SESSION = 3;
-export const COMPANION_COOLDOWN_MS = 60 * 1000;
 export const COMPANION_MAX_ADVICE_PER_DAY = 2;
 
-type SessionState = { count: number; lastAt: number };
 type AdviceDay = { day: string; count: number };
 
 const PREF_PREFIX = 'growth.ceoCompanion.pref.v1';
-const DAY_PREFIX = 'growth.ceoCompanion.days.v1';
 const ADVICE_PREFIX = 'growth.ceoCompanion.advice.v1';
-const SESSION_PREFIX = 'growth.ceoCompanion.session.v1';
 
 /** 環境変数で伴走を止められる（true のときは利用者の設定に関わらず出さない） */
 export function isCompanionKilled(disabledFlag: string | undefined): boolean {
@@ -32,7 +24,7 @@ export function canLeadCompanyConsulting(role: unknown): boolean {
   return role === 'admin';
 }
 
-/** 明示的なOFFを尊重する。設定が無い場合だけ検証用の初期値を採用する。 */
+/** 利用者が選んだ設定（ON/OFF）を優先する。設定が無い場合だけ既定値を採用する。 */
 export function readCompanionPref(storage: KeyValueStorage, userId: string, defaultOn = false): boolean {
   try {
     const saved = storage.getItem(`${PREF_PREFIX}:${userId}`);
@@ -60,55 +52,6 @@ function readJson<T>(storage: KeyValueStorage, key: string, fallback: T): T {
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
-  }
-}
-
-function readSession(storage: KeyValueStorage, userId: string, companyId: string): SessionState {
-  const parsed = readJson<Partial<SessionState>>(storage, scoped(SESSION_PREFIX, userId, companyId), {});
-  return {
-    count: typeof parsed.count === 'number' ? parsed.count : 0,
-    lastAt: typeof parsed.lastAt === 'number' ? parsed.lastAt : 0,
-  };
-}
-
-function sessionAllows(storage: KeyValueStorage, userId: string, companyId: string, now: number): boolean {
-  const session = readSession(storage, userId, companyId);
-  if (session.count >= COMPANION_MAX_PER_SESSION) return false;
-  if (session.lastAt > 0 && now - session.lastAt < COMPANION_COOLDOWN_MS) return false;
-  return true;
-}
-
-/** 今、この案内（操作・進行）を出してよいか。
- * 同じ日には同じ案内を出さない（別のタブ・再ログインでも）。翌日は未完了の作業を再び案内する。 */
-export function shouldShowCompanion(
-  stores: CompanionStores,
-  userId: string,
-  companyId: string,
-  action: CompanionAction,
-  now: number,
-): boolean {
-  const days = readJson<Record<string, string>>(stores.local, scoped(DAY_PREFIX, userId, companyId), {});
-  if (days[action.key] === jstDayKey(now)) return false;
-  return sessionAllows(stores.session, userId, companyId, now);
-}
-
-/** 案内を表示したことを記録する（画面内に見えた時に呼ぶ） */
-export function recordCompanionShown(
-  stores: CompanionStores,
-  userId: string,
-  companyId: string,
-  action: CompanionAction,
-  now: number,
-): void {
-  try {
-    const days = readJson<Record<string, string>>(stores.local, scoped(DAY_PREFIX, userId, companyId), {});
-    days[action.key] = jstDayKey(now);
-    stores.local.setItem(scoped(DAY_PREFIX, userId, companyId), JSON.stringify(days));
-    const session = readSession(stores.session, userId, companyId);
-    const next: SessionState = { count: session.count + 1, lastAt: now };
-    stores.session.setItem(scoped(SESSION_PREFIX, userId, companyId), JSON.stringify(next));
-  } catch {
-    /* 記録できない環境では、表示は上限と間隔の判定に任せる */
   }
 }
 

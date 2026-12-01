@@ -80,6 +80,8 @@ const DATA_ENTERED =
 const DATA_CONFIRMED =
   "useStrategyStore.setState({ finalStory: [{ title: '危機', body: '既存顧客の深耕' }], finalStoryFinal: [{ title: '危機', body: '既存顧客の深耕' }], " +
   "stage3_strategy_bridge: { strategicCore: { conclusion: '既存顧客の深耕' } } });\n";
+const DATA_TRYFUT_LIKE =
+  "useStrategyStore.setState({ companyName: '有限会社TRYFUT（評価用）', financePL: [{ year: 2025, revenue: 1000, operatingIncome: 50 }], stage1Issues: [], answers12: [], finalStory: [], finalStoryDraft: [], finalStoryEdited: [], finalStoryFinal: [], dirty: false, departments: [{ name: '営業部', projects: [] }, { name: '製造部', projects: [] }] });\n";
 const DATA_BLANK =
   "useStrategyStore.setState({ companyName: '', financePL: [], stage1Issues: [], answers12: [], finalStory: [], finalStoryDraft: [], finalStoryEdited: [], finalStoryFinal: [], departments: [] });\n";
 
@@ -103,6 +105,7 @@ function setupCode(opt) {
 
 /* 各ページ：key（ファイル名）と、保存済みデータ・取得の応答 */
 const PAGES = [
+  { key: 'companion-tryfut', opt: { data: DATA_TRYFUT_LIKE, progress: PROGRESS_START, risk: RISK_NONE } },
   { key: 'companion-start', opt: { data: DATA_BLANK, progress: PROGRESS_START, risk: RISK_NONE } },
   { key: 'companion-strategy', opt: { data: DATA_ENTERED, progress: PROGRESS_STRATEGY, risk: RISK_NONE } },
   { key: 'companion-stage3', opt: { data: DATA_ENTERED + DATA_CONFIRMED, progress: PROGRESS_STAGE3, risk: RISK_NONE } },
