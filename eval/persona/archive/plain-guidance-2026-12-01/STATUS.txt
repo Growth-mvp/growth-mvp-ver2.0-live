@@ -1,0 +1,4 @@
+before-complete-35: 修正前。35回答すべて取得済み（中断なし）。
+after-partial-aborted-23turns: 修正後（1回目）。23ターンまで取得。OpenAI接続エラーで中断。残り12ターンは未取得。
+after-attempt2-no-data: 修正後（2回目）。0ターン。クレジット切れ（insufficient_quota）で最初の呼び出しから失敗。データなし。
+実AI検証は未完了。修正後の結果は上記の部分取得のみ。

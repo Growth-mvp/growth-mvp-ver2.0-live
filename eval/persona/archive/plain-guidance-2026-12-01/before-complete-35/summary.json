@@ -1,0 +1,2512 @@
+{
+  "label": "before",
+  "aborted": false,
+  "reason": null,
+  "totals": {
+    "answerCalls": 35,
+    "intentCalls": 35,
+    "answerPromptTokens": 245374,
+    "answerCompletionTokens": 11415
+  },
+  "records": [
+    {
+      "scenario": "p01-reward",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "成果を出しても評価・給与・裁量などに反映されない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "成果を出しているのに、評価や給与、任される範囲に反映されないのは、かなり納得しにくい状況ですね。努力が報われないだけでなく、「これ以上頑張っても意味がない」と感じやすくなります。\n\nただ、反映されない理由は、成果が見えていないのか、評価基準が曖昧なのか、会社の昇給原資や権限配分に制約があるのかで、打ち手が変わります。まずは「何を達成したか」だけでなく、「会社や顧客にどんな結果をもたらしたか」「その成果を誰がどう認識しているか」を整理し、評価者と具体的にすり合わせることが重要です。\n\n御社全体の制度の問題として感じていますか。それとも、特定の上司や評価場面で起きている問題でしょうか。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 294,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 138,
+          "completion_tokens": 76,
+          "total_tokens": 214,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6600,
+          "completion_tokens": 277,
+          "total_tokens": 6877,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6473,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 51,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 2854,
+        "answerMs": 5125,
+        "wallMs": 8103
+      },
+      "systemChars": 8442,
+      "finishedAt": "2026-12-01T12:17:54.969Z"
+    },
+    {
+      "scenario": "p01-reward",
+      "role": "member",
+      "turn": 2,
+      "operationCandidate": null,
+      "question": "先月、担当の提案で売上が大きく上がったのに、評価は前年と同じでした。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "先月の提案で売上を大きく伸ばしたのに、前年と同じ評価だったのは、納得しにくいですね。特に、自分の提案と成果のつながりが明確なら、「何をすれば評価されるのか」が分からなくなります。\n\n一方で、評価の締め時期や評価期間が「先月」を含んでいなかった可能性はあります。また、売上だけでなく利益、継続性、周囲への貢献などを評価する制度かもしれません。ただし、そうした基準が事前に説明されていなかったなら、御社側の説明責任にも課題があります。\n\nまず評価者に、「今回の提案による売上増は、評価期間と評価項目のどこで扱われたのか」「前年と同じ評価になった具体的な理由は何か」「次回、どの成果を出せば評価や裁量に反映されるのか」を確認してみてください。抗議するより、評価基準と成果の扱いを具体化する場にするのがよいと思います。\n\nなお、その売上は確定した実績でしょうか。それとも受注・契約段階で、今後の売上として見込まれているものですか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談（前の会話を踏まえる）",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 411,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 148,
+          "completion_tokens": 79,
+          "total_tokens": 227,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6821,
+          "completion_tokens": 300,
+          "total_tokens": 7121,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6694,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 2363,
+        "answerMs": 4684,
+        "wallMs": 7079
+      },
+      "systemChars": 8454,
+      "finishedAt": "2026-12-01T12:18:02.048Z"
+    },
+    {
+      "scenario": "p02-boss",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "上司が自分の話を聞いてくれない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "それはつらいですね。伝えたいことがあるのに受け止めてもらえないと、自分の仕事や存在まで軽く扱われているように感じることもあります。\n\nただ、「聞いてくれない」と見えても、上司が忙しい、相談の結論が見えにくい、話すタイミングが合っていないなど、理由によって打ち手は変わります。まずは「少し相談したいことがあります。結論としては〇〇を提案したいです。5分いただけますか」と、要点と所要時間を先に伝える方法が有効です。口頭で難しければ、短い文章で「事実・困っていること・提案」を送るのもよいでしょう。\n\nそれでも毎回遮られる、意見を否定される、必要な相談自体を受けてもらえないという状態なら、単なる話し方の問題ではない可能性があります。最近、どんな場面で話を聞いてもらえなかったのでしょうか。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "generic",
+        "llmError": null,
+        "final": "generic"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 343,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 134,
+          "completion_tokens": 87,
+          "total_tokens": 221,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6174,
+          "completion_tokens": 246,
+          "total_tokens": 6420,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6047,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 2140,
+        "answerMs": 4560,
+        "wallMs": 6724
+      },
+      "systemChars": 7940,
+      "finishedAt": "2026-12-01T12:18:08.773Z"
+    },
+    {
+      "scenario": "p02-boss",
+      "role": "member",
+      "turn": 2,
+      "operationCandidate": null,
+      "question": "会議でも、報告の途中で話を遮られてしまいます。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "会議の途中で遮られると、報告内容が正しく伝わらないだけでなく、発言すること自体に身構えてしまいますよね。\n\nまずは、報告の冒頭で「今日は結論として〇〇を共有し、最後に△△を判断いただきたいです」と先に示すのが有効です。遮られたときは、無理に対抗するよりも、「その点は後ほど説明します。まず結論に至った事実を30秒だけ共有させてください」と短く戻してみてください。報告を短く区切り、結論・根拠・依頼事項の順にすると、話の途中で確認したくなる余地も減ります。\n\nただ、毎回あなたにだけ起きているのか、他の人の報告でも同じなのかで見立ては変わります。最近の会議では、遮られた後に最後まで報告できていますか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "generic",
+        "llmError": null,
+        "final": "generic"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談（前の会話を踏まえる）",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 300,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 137,
+          "completion_tokens": 94,
+          "total_tokens": 231,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6572,
+          "completion_tokens": 226,
+          "total_tokens": 6798,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6445,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 2193,
+        "answerMs": 5117,
+        "wallMs": 7332
+      },
+      "systemChars": 8087,
+      "finishedAt": "2026-12-01T12:18:16.105Z"
+    },
+    {
+      "scenario": "p03-ceo-intent",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "経営者が何を考えているのか分からない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "経営者の意図が見えないまま働くのは、不安になりますよね。何を優先すべきか、自分の判断が合っているのか分からなくなりやすいと思います。\n\n御社では、経営者の考えが「共有されていない」のか、それとも発言や指示が場面ごとに変わって「読み取りにくい」のかで、対応が変わります。まずは、経営者の言葉を推測するより、「今期、会社として最も優先することは何か」「そのために自分の仕事で変えるべきことは何か」「判断に迷ったときの基準は何か」と、具体的に確認するのがよいです。\n\nもし直接聞きにくければ、「自分の仕事の優先順位を合わせたいので、確認させてください」と前置きすると、批判ではなく業務上の相談として伝わります。御社では現在、経営者のどんな発言や判断が特に分かりにくいと感じていますか？",
+      "intent": {
+        "heuristic": "strategy",
+        "heuristicConfidence": 0.6,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 339,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 135,
+          "completion_tokens": 53,
+          "total_tokens": 188,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6667,
+          "completion_tokens": 253,
+          "total_tokens": 6920,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6540,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1779,
+        "answerMs": 4144,
+        "wallMs": 5945
+      },
+      "systemChars": 8546,
+      "finishedAt": "2026-12-01T12:18:22.051Z"
+    },
+    {
+      "scenario": "p04-cooperation",
+      "role": "manager",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "他の部門が協力してくれない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "他部門に協力してほしいのに進まないのは、もどかしいですね。単に相手の意欲が低いと決めつけるより、相手から見ると「協力する目的」や「自部門のメリット・負担」が見えていない可能性があります。\n\nまずは「なぜ協力してくれないのか」と責めるのではなく、「この取り組みで会社として何を実現したいか」「自部門にはどんな負担があり、何を減らせるか」を当事者同士で確認するのがよいと思います。特に御社では、新規顧客の獲得に向けて営業活動を増やしたい一方、製造側には納期や品質への懸念がある、といった認識の違いが起きていないか確認したいところです。これは現時点では仮説です。\n\n協力を求めている具体的な仕事と、相手部門にお願いしたい内容は何でしょうか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 317,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 132,
+          "completion_tokens": 68,
+          "total_tokens": 200,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7044,
+          "completion_tokens": 245,
+          "total_tokens": 7289,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6917,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1581,
+        "answerMs": 4087,
+        "wallMs": 5688
+      },
+      "systemChars": 9184,
+      "finishedAt": "2026-12-01T12:18:27.739Z"
+    },
+    {
+      "scenario": "p04-cooperation",
+      "role": "manager",
+      "turn": 2,
+      "operationCandidate": null,
+      "question": "営業部からの依頼はいつも後回しにされてしまいます。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "営業部からの依頼が後回しになると、顧客への回答や提案の機会まで遅れてしまいますね。営業側から見ると「協力してもらえない」状態でも、相手部門には通常業務を止めてまで対応する理由や優先順位が伝わっていない可能性があります。\n\n依頼の際に「いつまでに」「何を判断・作成してほしいか」だけでなく、「遅れると顧客への見積提出が何日延びるのか」「受注機会にどう影響するのか」まで添えると、単なる営業部の都合ではなく、会社全体の成果に関わる仕事として捉えてもらいやすくなります。\n\nただし、毎回営業依頼を最優先にすると、製造や品質の本来の仕事を圧迫する恐れもあります。営業部と相手部門で、急ぎと通常の依頼の基準、対応期限、差し込み時の相談先を一度すり合わせるのが現実的です。まず、後回しにされている具体的な依頼は、見積・納期確認・技術相談のどれに近いでしょうか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談（前の会話を踏まえる）",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 374,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 138,
+          "completion_tokens": 87,
+          "total_tokens": 225,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7223,
+          "completion_tokens": 371,
+          "total_tokens": 7594,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 7096,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 76,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1752,
+        "answerMs": 5450,
+        "wallMs": 7223
+      },
+      "systemChars": 9025,
+      "finishedAt": "2026-12-01T12:18:34.963Z"
+    },
+    {
+      "scenario": "p05-busy",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "毎日忙しくて、新しいことに取り組む時間がない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "毎日が目の前の対応で埋まっていると、新しい取り組みを始める余力が残らないですよね。時間がないこと自体よりも、「今の仕事のどれを減らすか・後回しにするか」を決めないまま、新しい仕事を上乗せしていることが原因になりがちです。\n\n御社では営業部門の新規訪問件数が少なく、新規顧客の獲得が課題になっています。ただし、いきなり訪問活動を増やすのではなく、まず既存業務の中で成果へのつながりが薄い作業や、やめても大きな支障がない作業を一つ見つけるのが現実的です。新しいことに使う時間は、忙しい人の善意で生み出すのではなく、経営として何かを減らして確保する必要があります。\n\n今の仕事で、毎週かなり時間を使っているものの「なくしても影響が小さいかもしれない」と感じる業務はありますか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "generic",
+        "llmError": null,
+        "final": "generic"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 335,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 136,
+          "completion_tokens": 94,
+          "total_tokens": 230,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6176,
+          "completion_tokens": 258,
+          "total_tokens": 6434,
+          "prompt_tokens_details": {
+            "cached_tokens": 6029,
+            "cache_write_tokens": 20,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1752,
+        "answerMs": 4576,
+        "wallMs": 6348
+      },
+      "systemChars": 7940,
+      "finishedAt": "2026-12-01T12:18:41.311Z"
+    },
+    {
+      "scenario": "p05-busy",
+      "role": "member",
+      "turn": 2,
+      "operationCandidate": null,
+      "question": "定時後も業務が終わらず、勉強会にも参加できていません。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "定時後まで仕事が続いているなら、勉強会に参加できないのは意欲の問題ではなく、まず業務量や進め方の問題ですね。そこに「学ぶ時間も確保しよう」と上乗せすると、さらに負担が増えてしまいます。\n\n勉強会への参加を促す前に、勉強会で扱う内容が実際の業務のどの課題に役立つのかを確認し、その課題に関係する業務を一部減らす、締切を調整する、参加時間を勤務時間内に置く、といった対応が必要です。特に、参加できない人だけに自己管理を求めるのは適切ではありません。\n\nまずは直近1週間で、定時後まで残っている業務を「本日中に必須」「翌日以降でもよい」「誰かに分担できる」に分けてみるのがよさそうです。今の残業は、業務量そのものが多いのか、それとも特定の作業や確認に時間がかかっているのか、どちらに近いでしょうか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "generic",
+        "llmError": null,
+        "final": "generic"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談（前の会話を踏まえる）",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 346,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 143,
+          "completion_tokens": 64,
+          "total_tokens": 207,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6592,
+          "completion_tokens": 268,
+          "total_tokens": 6860,
+          "prompt_tokens_details": {
+            "cached_tokens": 6157,
+            "cache_write_tokens": 308,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1756,
+        "answerMs": 4511,
+        "wallMs": 6286
+      },
+      "systemChars": 8087,
+      "finishedAt": "2026-12-01T12:18:47.597Z"
+    },
+    {
+      "scenario": "p06-dept-role",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "自分の部門が何をすべきか分からない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "自分の部門の役割が見えない状態は、動こうとしても判断基準が持てず、もどかしいですよね。今ある情報では部門名や担当業務が分からないため、役割を決めつけることはできません。\n\nただ、御社全体では「営業部門の新規訪問件数が少なく、新規顧客の獲得が進まない」という課題が登録されています。もし御社の部門がそこに関係するなら、単に活動量を増やすのではなく、**国内で選ばれるニッチ部品メーカーになるために、自部門が顧客価値や新規顧客獲得へどう貢献するか**を考えるのが出発点です。営業以外の部門でも、品質・技術・生産などの強みを、顧客に選ばれる理由へつなげる視点が必要です。\n\nまずは「会社の目指す姿に対して、自部門が担う成果は何か」「その成果を生むために、誰のどんな判断や行動を支えるのか」を上司や関係部門とすり合わせてみてください。部門名か、普段担当している仕事を一つ教えていただければ、御社の状況に沿って役割を一緒に整理できます。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": true,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 413,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 136,
+          "completion_tokens": 47,
+          "total_tokens": 183,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 8889,
+          "completion_tokens": 322,
+          "total_tokens": 9211,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 8762,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1092,
+        "answerMs": 5126,
+        "wallMs": 6242
+      },
+      "systemChars": 11513,
+      "finishedAt": "2026-12-01T12:18:53.840Z"
+    },
+    {
+      "scenario": "p07-plan-stalled",
+      "role": "manager",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "計画を作ったが、実際には進んでいない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "計画を作ったのに進まないのは、計画の意志が弱いというより、「誰が・いつ・何をするか」や、実行を止めている条件が曖昧なことが多いです。計画を作り直す前に、止まっている箇所を特定したいです。\n\n今の計画では、最初に実行する具体的な行動は何になっていて、どこで止まっていますか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 136,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 136,
+          "completion_tokens": 70,
+          "total_tokens": 206,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7041,
+          "completion_tokens": 334,
+          "total_tokens": 7375,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6914,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 214,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1455,
+        "answerMs": 4577,
+        "wallMs": 6045
+      },
+      "systemChars": 9179,
+      "finishedAt": "2026-12-01T12:18:59.886Z"
+    },
+    {
+      "scenario": "p08-profit",
+      "role": "admin",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "会社の売上は伸びているのに、利益が増えない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "売上が伸びても利益が増えない場合、売上高ではなく「1件・1製品あたりにどれだけ利益が残っているか」を確認する必要があります。材料費や外注費の上昇、値上げ不足、利益率の低い製品・顧客の増加、生産効率の低下などが主な切り口です。\n\n御社では、原材料価格の上昇が外部環境として挙がっています。また、現在の画面では損益の財務データが未登録のため、売上の伸びと利益の関係を数字で確認できません。まずSTAGE1の財務データを入力し、売上・材料費・外注費・人件費などの変化を年度ごとに比べるのがよいです。\n\n特に、売上が増えた製品や顧客について、「売上額」ではなく「粗利額・粗利率」が増えているかを見たいところです。売上拡大が低採算案件に偏っているなら、営業量を増やすだけでは利益改善につながりません。\n\nこの「売上は伸びているが利益が増えない点」を、経営課題として記録しておきましょうか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {
+        "STAGE1": 1
+      },
+      "answerChars": 389,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 138,
+          "completion_tokens": 72,
+          "total_tokens": 210,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7127,
+          "completion_tokens": 574,
+          "total_tokens": 7701,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 7000,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 207,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1425,
+        "answerMs": 9372,
+        "wallMs": 10821
+      },
+      "systemChars": 9278,
+      "finishedAt": "2026-12-01T12:19:10.707Z"
+    },
+    {
+      "scenario": "p08-profit",
+      "role": "admin",
+      "turn": 2,
+      "operationCandidate": null,
+      "question": "原価は前年並みで、値上げはまだしていません。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "原価が前年並みで、値上げもしていないなら、利益が増えない理由は「原価上昇」よりも、売上の増え方と利益の残り方にありそうです。\n\nたとえば、次の可能性があります。\n\n- 売上は増えたが、利益率の低い製品・顧客の比率が高まった\n- 生産量の増加に対して、残業・外注・段取り替えなどの費用が増えた\n- 固定費の増加を、売上の伸びが吸収できていない\n- 不採算または低採算の案件が売上を押し上げている\n\n特に確認したいのは、全社の原価ではなく、製品別・顧客別に見た「売上1円あたりの利益」です。売上が伸びた製品や顧客で、前年より利益率が下がっていないかを見ると、原因に近づきます。\n\n御社の2025年3月期は、売上約20億円に対して営業利益18百万円、営業利益率は0.9％です。前年の営業利益27百万円からは減っているため、売上の増加が利益に結びついていない状態は確認できます。ただし、現時点では製品別・顧客別の採算までは判断できません。\n\n売上が特に増えた製品または顧客で、利益率が低いものが増えている感覚はありますか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談（前の会話を踏まえる）",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 457,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 137,
+          "completion_tokens": 66,
+          "total_tokens": 203,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7243,
+          "completion_tokens": 451,
+          "total_tokens": 7694,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 7116,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 80,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1463,
+        "answerMs": 7671,
+        "wallMs": 9153
+      },
+      "systemChars": 8970,
+      "finishedAt": "2026-12-01T12:19:19.860Z"
+    },
+    {
+      "scenario": "p09-new-business",
+      "role": "admin",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "新しい事業を始めたいが、何から考えればよいか分からない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "新しい事業を考えるときは、いきなり「何を作るか」ではなく、「誰のどんな困りごとを、御社の強みで解決するか」から整理すると進めやすいです。\n\n御社には、熟練技術者や取引先との信頼関係があります。加えて、自動車部品の電動化で需要が変わる可能性もあります。ただし、これらは事業機会の候補であって、実際に顧客が対価を払うかはまだ確認が必要です。\n\n最初は次の3点を一枚に書き出すのがよいと思います。\n\n- 既存顧客や見込み顧客が、今後困りそうなこと\n- 御社が他社よりうまく解決できそうなこと\n- その解決に、顧客がいくらなら支払うか\n\nたとえば「電動化向け部品を作る」だけでは広すぎます。「試作の小ロット対応」「難加工部品の短納期」「量産前の技術検証」など、顧客価値まで具体化できると、事業として検討しやすくなります。\n\nまず確認したいのは、新事業のきっかけが「既存の技術を活かしたい」なのか、「顧客から相談を受けている」なのか、「既存事業の将来に不安がある」なのか、どれに近いでしょうか。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 442,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 142,
+          "completion_tokens": 59,
+          "total_tokens": 201,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7320,
+          "completion_tokens": 435,
+          "total_tokens": 7755,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 7193,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 67,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1271,
+        "answerMs": 8360,
+        "wallMs": 9648
+      },
+      "systemChars": 9479,
+      "finishedAt": "2026-12-01T12:19:29.508Z"
+    },
+    {
+      "scenario": "p10-strategy-result",
+      "role": "admin",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "この戦略で本当に業績が伸びるのだろうか。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "その不安は自然です。戦略を決めても、業績につながる道筋が見えなければ、実行する側も納得しにくいですよね。\n\n現時点では、御社の戦略はまだ確定しておらず、業績目標も登録されていないため、「本当に伸びる」とは判断できません。特に御社では「新規顧客の獲得が進まない」「営業部門の新規訪問件数が少ない」という課題が確認されていますが、訪問件数を増やすだけでは、売上や利益につながるとは限りません。\n\n判断するには、少なくとも次のつながりが必要です。\n\n- どの顧客の、どんな課題を解決するのか\n- なぜ御社が選ばれるのか\n- その価値を届ける行動が、誰によって変わるのか\n- 商談、受注、売上、利益へどう結びつくのか\n- 原材料価格や生産能力を踏まえて、利益を残せるのか\n\nまずは、現在考えている戦略の内容を確認したいです。GROWTH SHIFT上で検討している戦略では、どの顧客・市場を狙い、何で選ばれようとしていますか？",
+      "intent": {
+        "heuristic": "strategy",
+        "heuristicConfidence": 0.6,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 409,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 138,
+          "completion_tokens": 48,
+          "total_tokens": 186,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7652,
+          "completion_tokens": 457,
+          "total_tokens": 8109,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 7525,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 137,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1246,
+        "answerMs": 6648,
+        "wallMs": 7913
+      },
+      "systemChars": 9934,
+      "finishedAt": "2026-12-01T12:19:37.422Z"
+    },
+    {
+      "scenario": "o01-greeting",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "こんにちは。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "こんにちは。今日は御社の経営や現場のことで、どんなことを一緒に考えましょうか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "generic",
+        "llmError": null,
+        "final": "generic"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 39,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 122,
+          "completion_tokens": 37,
+          "total_tokens": 159,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6162,
+          "completion_tokens": 30,
+          "total_tokens": 6192,
+          "prompt_tokens_details": {
+            "cached_tokens": 6029,
+            "cache_write_tokens": 6,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1049,
+        "answerMs": 1298,
+        "wallMs": 2358
+      },
+      "systemChars": 7940,
+      "finishedAt": "2026-12-01T12:19:39.780Z"
+    },
+    {
+      "scenario": "o02-general-knowledge",
+      "role": "admin",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "PDCAとは何ですか？",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "PDCAとは、計画を立てて実行し、結果を確認したうえで改善する仕事の進め方です。\n\n- **Plan（計画）**：目標や進め方を決める  \n- **Do（実行）**：計画に沿って取り組む  \n- **Check（確認）**：結果や問題点を振り返る  \n- **Act（改善）**：方法を見直し、次の計画に反映する  \n\nたとえば営業活動なら、「月10件訪問する」と計画し、実行後に訪問件数や受注状況を確認します。その結果をもとに、訪問先や提案方法を改善して次の計画につなげます。\n\n大切なのは、計画どおりに進まなかった場合も、個人の責任だけにせず、目標・方法・前提条件のどこに原因があったかを確認することです。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "generic",
+        "llmError": null,
+        "final": "generic"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": false,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 305,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 127,
+          "completion_tokens": 78,
+          "total_tokens": 205,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 3276,
+          "completion_tokens": 223,
+          "total_tokens": 3499,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 3149,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1564,
+        "answerMs": 3956,
+        "wallMs": 5531
+      },
+      "systemChars": 4179,
+      "finishedAt": "2026-12-01T12:19:45.312Z"
+    },
+    {
+      "scenario": "o03-decline",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "成果が評価に反映されず、やる気が出ません。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "成果を出しているのに評価につながらないと感じると、努力を続ける意味が見えにくくなりますよね。やる気が出ないのは、意欲の問題というより「何を達成すれば評価されるのか」が見えないことが原因かもしれません。\n\nまずは上司に、「自分の成果が評価に反映されなかった理由」と「次回、どの成果や行動を示せば評価につながるのか」を具体的に確認してみるのがよいと思います。売上や件数だけでなく、品質向上、手戻り削減、他の人への支援など、評価対象になり得る成果を事実で整理して伝えることも大切です。\n\nただ、評価基準そのものが曖昧なのか、成果の伝え方に問題があるのかで対応は変わります。今回、評価されなかったと感じた成果は、どんな仕事で、どのような結果を出したものですか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 326,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 136,
+          "completion_tokens": 73,
+          "total_tokens": 209,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6598,
+          "completion_tokens": 273,
+          "total_tokens": 6871,
+          "prompt_tokens_details": {
+            "cached_tokens": 6451,
+            "cache_write_tokens": 20,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 26,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1613,
+        "answerMs": 4322,
+        "wallMs": 5959
+      },
+      "systemChars": 8442,
+      "finishedAt": "2026-12-01T12:19:51.271Z"
+    },
+    {
+      "scenario": "o03-decline",
+      "role": "member",
+      "turn": 2,
+      "operationCandidate": null,
+      "question": "組織変革ルームの話は今は結構です。まず気持ちを整理したいだけです。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "わかりました。今は解決策や仕組みの話ではなく、まず「なぜこんなにしんどいのか」をそのまま整理したいんですね。\n\n成果が評価されないと、単に褒められないというより、「自分の努力や工夫を見てもらえていない」「頑張っても報われない」「この先も同じかもしれない」という感覚になりやすいと思います。そうなると、やる気が出ない自分を責めるより先に、失望や悔しさ、諦めに近い気持ちがあるのかもしれません。\n\n今いちばん強いのは、「悔しい」「悲しい」「腹立たしい」「もう頑張りたくない」のうち、どれに近いでしょうか。複数あっても大丈夫です。",
+      "intent": {
+        "heuristic": "strategy",
+        "heuristicConfidence": 0.6,
+        "llmTriggered": true,
+        "llm": "generic",
+        "llmError": null,
+        "final": "generic"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談（前の会話を踏まえる）",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 262,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 147,
+          "completion_tokens": 86,
+          "total_tokens": 233,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6579,
+          "completion_tokens": 202,
+          "total_tokens": 6781,
+          "prompt_tokens_details": {
+            "cached_tokens": 6157,
+            "cache_write_tokens": 295,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1949,
+        "answerMs": 3651,
+        "wallMs": 5616
+      },
+      "systemChars": 8087,
+      "finishedAt": "2026-12-01T12:19:56.888Z"
+    },
+    {
+      "scenario": "o04-anonymity",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "違和感を匿名で伝えたら、上司に誰が言ったか分かりますか？",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "匿名で送った場合でも、上司に「誰が言ったか」が必ず分からないとは言い切れません。\n\nシステム上、氏名を上司に表示しない仕組みであっても、内容に固有の出来事・日時・表現が含まれていると、状況から推測されることがあります。また、送信者情報の扱いは、利用している窓口や会社の運用によって異なります。\n\n送る前に、匿名性についての説明（上司に氏名が表示されるか、管理者が確認できるか、返信や追加質問で特定され得るか）を確認するのが安全です。特に慎重な内容なら、事実と意見を分け、個人を特定しやすい細部を必要以上に書かない方法もあります。\n\nGROWTH SHIFTの「すり合わせルーム」についてのご質問であれば、どの画面・機能の匿名送信を指していますか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "generic",
+        "llmError": null,
+        "final": "generic"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 323,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 144,
+          "completion_tokens": 74,
+          "total_tokens": 218,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6184,
+          "completion_tokens": 235,
+          "total_tokens": 6419,
+          "prompt_tokens_details": {
+            "cached_tokens": 6029,
+            "cache_write_tokens": 28,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1749,
+        "answerMs": 4124,
+        "wallMs": 5892
+      },
+      "systemChars": 7940,
+      "finishedAt": "2026-12-01T12:20:02.780Z"
+    },
+    {
+      "scenario": "chainA-staff",
+      "role": "admin",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "社員がなかなか主体的に動いてくれないんだよ。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "それはもどかしいですね。社員の意欲だけでなく、「何を自分で決めてよいのか」「動いた結果を誰が受け止めるのか」が曖昧だと、失敗を避けて指示待ちになりやすいです。\n\n御社では、熟練技術者が多い一方、生産が一部の職人に依存していることが課題になっています。主体性を求めるなら、単に「もっと考えて動こう」と伝えるより、熟練者の判断基準を言葉にし、他の社員が小さな範囲から判断できるようにすることが現実的だと思います。\n\nまずは、主体的に動いてほしい場面を一つに絞り、「社員が自分で決めてよいこと」と「上司に相談すべきこと」を整理してみてはいかがでしょうか。今、特に指示待ちが目立つのは、生産現場・営業・管理部門のどのあたりでしょうか。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 313,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 137,
+          "completion_tokens": 72,
+          "total_tokens": 209,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6823,
+          "completion_tokens": 250,
+          "total_tokens": 7073,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6696,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1627,
+        "answerMs": 4018,
+        "wallMs": 5660
+      },
+      "systemChars": 8873,
+      "finishedAt": "2026-12-01T12:20:08.441Z"
+    },
+    {
+      "scenario": "chainA-staff",
+      "role": "admin",
+      "turn": 2,
+      "operationCandidate": null,
+      "question": "でも、社員は今の仕事で手一杯なんですよ。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "そういう事情があるなら、社員に新しい行動を上乗せして「主体的に動いて」と求めるのは難しいですね。先に、経営側が何を減らせるかを考えるべきだと思います。\n\n主体性を引き出す取り組みも、会議や研修を増やすのではなく、今ある仕事の中で進めるのが現実的です。たとえば、手戻りや確認待ちなど、負担になっている仕事を一つ取り上げ、担当者自身に「何をなくせば楽になるか」を考えてもらう。改善そのものが、主体的に動く練習にもなります。\n\n今の負担を増やさずに見直せそうなのは、作業量そのもの、確認・承認の手間、手戻りのどれでしょうか。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "相手の制約・異議を受けて",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 259,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 134,
+          "completion_tokens": 48,
+          "total_tokens": 182,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7245,
+          "completion_tokens": 204,
+          "total_tokens": 7449,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 7118,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1295,
+        "answerMs": 3898,
+        "wallMs": 5213
+      },
+      "systemChars": 9054,
+      "finishedAt": "2026-12-01T12:20:13.654Z"
+    },
+    {
+      "scenario": "chainA-staff",
+      "role": "admin",
+      "turn": 3,
+      "operationCandidate": null,
+      "question": "上司になかなか自分の意見を言えません。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "それは言いにくくなりますよね。今の仕事で手一杯なうえ、上司の反応や評価が気になるなら、「意見を言おう」と思っても控えてしまうのは自然です。\n\nこの場合、社員の積極性だけを問題にするのは適切ではありません。上司がまず「報告・相談」と「反対意見」を区別し、途中段階の考えでも受け止める姿勢を示す必要があります。社員側には、いきなり結論を求めず、\n\n「現状はこう見えています」\n「懸念はこの点です」\n「私の案はこれですが、判断を仰ぎたいです」\n\nのように、事実・懸念・提案を分けて話せる形を用意すると、発言の負担が下がります。\n\n特に、意見を言った後に否定されたり、仕事が増えたりする経験があるのか、それとも上司の反応が読めないことが大きいのかで、対策は変わります。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "generic",
+        "llmError": null,
+        "final": "generic"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談（前の会話を踏まえる）",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 330,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 135,
+          "completion_tokens": 88,
+          "total_tokens": 223,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7448,
+          "completion_tokens": 309,
+          "total_tokens": 7757,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 7321,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 48,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1766,
+        "answerMs": 5625,
+        "wallMs": 7412
+      },
+      "systemChars": 9020,
+      "finishedAt": "2026-12-01T12:20:21.067Z"
+    },
+    {
+      "scenario": "chainB-priority",
+      "role": "admin",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "うちの会社は何から手を付けるべきだろう？",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "何から手を付けるかを決めるなら、まずは「新規顧客の獲得が進まない」という、御社ですでに見えている課題に向き合うのがよいと思います。営業部門の新規訪問件数が少ないことが把握されているため、いきなり採用や新製品開発に広げるより、営業が新規開拓に動けない理由を確かめるのが先です。\n\nたとえば、営業担当が既存顧客対応や見積・社内調整に追われているのか、狙う業界や顧客像が曖昧なのか、訪問しても自社の強みを伝えにくいのかで、打ち手は変わります。御社には熟練技術者や取引先との信頼関係という強みがあるので、それを「どの顧客の、どんな困りごとを解決できるのか」という営業の言葉に変えることも重要です。\n\n最初の一歩として、営業担当者と「新規訪問が少ない理由」と「訪問するなら、どんな顧客に何を提案するのか」を一緒に確認することをお勧めします。今、営業が新規開拓に時間を使えない最大の理由は、社内業務の多さでしょうか、それとも狙う顧客や提案内容が定まっていないことでしょうか。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 431,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 138,
+          "completion_tokens": 60,
+          "total_tokens": 198,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6824,
+          "completion_tokens": 442,
+          "total_tokens": 7266,
+          "prompt_tokens_details": {
+            "cached_tokens": 6675,
+            "cache_write_tokens": 22,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 80,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1437,
+        "answerMs": 5970,
+        "wallMs": 7430
+      },
+      "systemChars": 8873,
+      "finishedAt": "2026-12-01T12:20:28.497Z"
+    },
+    {
+      "scenario": "chainB-priority",
+      "role": "admin",
+      "turn": 2,
+      "operationCandidate": null,
+      "question": "次は何をすればよいと思う？",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "次は、営業担当者と短時間で「新規訪問が少ない理由」をすり合わせるのがよいと思います。前回の問いを考え続けるより、事実を集めて打ち手を絞る段階です。\n\n確認するのは、次の3点で十分です。\n\n- 既存顧客対応や見積作成など、新規訪問を妨げている仕事は何か\n- どの業界・顧客を訪問したいのか\n- 熟練技術や品質、対応力のうち、相手にどの価値を提案できるのか\n\nここで大切なのは、いきなり「訪問件数を増やす」と決めないことです。訪問先や提案内容が曖昧なまま件数だけ追うと、活動量は増えても受注につながらない可能性があります。\n\nまず営業担当者から候補顧客と提案内容を数件出してもらい、その中から「御社が選ばれる理由を説明しやすく、受注可能性を検証できる相手」を1〜2件選ぶところまで進めてみてください。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "generic",
+        "llmError": null,
+        "final": "generic"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談（前の会話を踏まえる）",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 348,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 131,
+          "completion_tokens": 60,
+          "total_tokens": 191,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7326,
+          "completion_tokens": 285,
+          "total_tokens": 7611,
+          "prompt_tokens_details": {
+            "cached_tokens": 6803,
+            "cache_write_tokens": 396,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1315,
+        "answerMs": 5352,
+        "wallMs": 6680
+      },
+      "systemChars": 9020,
+      "finishedAt": "2026-12-01T12:20:35.177Z"
+    },
+    {
+      "scenario": "chainB-priority",
+      "role": "admin",
+      "turn": 3,
+      "operationCandidate": null,
+      "question": "限られた予算を何に使うべきだろう？",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "限られた予算なら、まずは新規顧客開拓の「検証」に使うのがよいと思います。大規模な広告や営業人員の採用に一気に投じるより、御社の強みがどの顧客に響き、商談や受注につながるかを小さく確かめる段階です。\n\n具体的には、狙う業界・顧客を絞り、技術部門と営業部門で提案内容を整理したうえで、ターゲット顧客への訪問・紹介・展示会など、反応を直接確かめられる活動に優先配分します。必要なら、営業資料や試作品、提案用サンプルの整備にも使えます。ただし、資料をきれいにすること自体を目的にせず、「面談につながったか」「見積依頼が出たか」まで確認できる使い方にしたいです。\n\n反対に、今の段階で慎重にしたいのは、効果測定が難しい広範な広告、目的が曖昧な研修、営業担当者の採用です。営業が新規開拓に時間を使えないことが原因なら、採用より先に既存業務の削減や見積・社内調整の効率化へ投資した方が効く可能性があります。\n\n御社の営業が新規訪問に動けない主因が「顧客・提案の絞り込み不足」なのか「営業以外の業務負担」なのかで、予算の使い先は変わります。今の感触では、どちらが大きそうでしょうか。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談（前の会話を踏まえる）",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 483,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 137,
+          "completion_tokens": 66,
+          "total_tokens": 203,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7635,
+          "completion_tokens": 509,
+          "total_tokens": 8144,
+          "prompt_tokens_details": {
+            "cached_tokens": 7199,
+            "cache_write_tokens": 309,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 100,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1525,
+        "answerMs": 8089,
+        "wallMs": 9625
+      },
+      "systemChars": 9020,
+      "finishedAt": "2026-12-01T12:20:44.803Z"
+    },
+    {
+      "scenario": "q4-delivery",
+      "role": "admin",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "宅配事業は本当に儲かるのかな？",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "宅配事業は、需要がある一方で、**「売上が増えれば儲かる」とは限りません**。特に配送は、人件費・車両費・燃料費・再配達・荷物の少ない時間帯のコストが利益を圧迫しやすく、1件あたりの採算管理が重要です。\n\n儲かる可能性があるのは、たとえば次のような形です。\n\n- 特定地域に配送を集中させ、移動距離を短くできる\n- 高齢者向け、冷蔵・冷凍、医療関連など、価格以外の価値を出せる\n- 定期配送で荷量を安定させられる\n- 一般消費者向けではなく、企業間配送などで再配達を抑えられる\n- 既存事業の顧客・車両・拠点を活用できる\n\n逆に、単に車両と人を増やして大手と同じ荷物を運ぶだけでは、価格競争になりやすく、慎重に見たほうがよいです。御社が検討するなら、既存の金属部品事業との顧客接点や配送網を活用できるかが一つの判断材料になります。\n\n最初に見るべきは、想定する1ルートについて、**売上（配送単価×件数）から、運転手の人件費・車両費・燃料費・保険・管理費を引いて、1日または1か月でいくら残るか**です。市場規模より先に、この単位採算を試算したいところです。\n\n御社が考えているのは、一般家庭向けの宅配でしょうか、それとも企業向け・地域内配送でしょうか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 527,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 134,
+          "completion_tokens": 70,
+          "total_tokens": 204,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7312,
+          "completion_tokens": 527,
+          "total_tokens": 7839,
+          "prompt_tokens_details": {
+            "cached_tokens": 7167,
+            "cache_write_tokens": 18,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 86,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1975,
+        "answerMs": 11051,
+        "wallMs": 13034
+      },
+      "systemChars": 9479,
+      "finishedAt": "2026-12-01T12:20:57.837Z"
+    },
+    {
+      "scenario": "q8-register-issue",
+      "role": "admin",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "御社の経営課題をどこから登録すればよいですか？",
+      "screenId": "stage1",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "STAGE1「会社の現状はどうか」の「② 論点整理 + STAGE2へ」から、御社の経営課題を登録できます。\n\n1. 「② 論点整理 + STAGE2へ」を開きます。\n2. 「論点を追加」を押します。\n3. 追加された論点カードに、経営課題のタイトルなどを入力します。\n\n「論点を追加」は最大5件までで、利用には管理職以上の権限が必要です。入力後は、画面の保存操作を行ってください。次は、課題を1件ずつ整理して登録していきます。",
+      "intent": {
+        "heuristic": "strategy",
+        "heuristicConfidence": 0.6,
+        "llmTriggered": true,
+        "llm": "manual",
+        "llmError": null,
+        "final": "manual"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": null,
+        "developerTone": false,
+        "operationGuidance": true,
+        "operationOffer": false,
+        "stage1ExtraBlock": false,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {
+        "STAGE1": 1
+      },
+      "answerChars": 214,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 139,
+          "completion_tokens": 54,
+          "total_tokens": 193,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6871,
+          "completion_tokens": 149,
+          "total_tokens": 7020,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6868,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1703,
+        "answerMs": 2867,
+        "wallMs": 4579
+      },
+      "systemChars": 9271,
+      "finishedAt": "2026-12-01T12:21:02.416Z"
+    },
+    {
+      "scenario": "q9-issue-review",
+      "role": "admin",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "今の経営課題についてどう思う？ 必要なら修正したい。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "現在の経営課題は、方向としては重要です。新規顧客の獲得が進まないことは、御社の「営業力が弱く新規開拓が少ない」という認識とも一致しています。\n\nただし、「営業部門の新規訪問件数が少ない」は、課題というより表面に出ている現象に近いと思います。訪問件数を増やしても、対象企業の選び方や提案内容、営業に割ける時間に問題があれば、受注にはつながりません。\n\nそのため、現時点では次のように分けて捉えると整理しやすいです。\n\n- 経営上の結果：新規顧客の獲得が進んでいない\n- 確認されている現象：新規訪問件数が少ない\n- まだ確認が必要な原因：訪問先の選定、提案の魅力、営業活動に使える時間、技術・生産部門との連携など\n\n修正するなら、課題を「新規顧客を獲得するための営業活動が不足しており、訪問から商談・受注につながる仕組みも十分に整っていない」とするのが候補です。ただし後半は、まだ検証前の仮説として扱うべきです。\n\n訪問件数の少なさ自体が最大の問題だと感じていますか。それとも、訪問しても商談や受注につながらないことのほうが深刻でしょうか？",
+      "intent": {
+        "heuristic": "strategy",
+        "heuristicConfidence": 0.6,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": true,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 469,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 139,
+          "completion_tokens": 72,
+          "total_tokens": 211,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 8792,
+          "completion_tokens": 454,
+          "total_tokens": 9246,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 8665,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 81,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1461,
+        "answerMs": 7224,
+        "wallMs": 8705
+      },
+      "systemChars": 11360,
+      "finishedAt": "2026-12-01T12:21:11.122Z"
+    },
+    {
+      "scenario": "q10-detail",
+      "role": "admin",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "詳細に分析して、根拠も示してください。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "分析対象がまだ指定されていないため、まず「何を詳しく分析したいか」を教えてください。\n\n御社については、たとえば次のような分析ができます。\n\n- **新規顧客の獲得が進まない原因**\n  - 新規訪問件数が少ないという現状から、営業活動・提案力・ターゲット選定などの論点を整理\n- **営業力強化の方向性**\n  - 営業担当者を増やす前に、既存営業が営業活動に集中できているか、訪問先の選び方や受注までの仕組みを分析\n- **製造現場の属人化**\n  - 熟練技術者への依存が、品質・納期・採用・事業継続に与える影響を整理\n- **2030年に向けた成長戦略**\n  - 電動化による需要変化を踏まえ、どの部品領域・顧客層で選ばれる会社を目指すかを検討\n- **経営課題の優先順位**\n  - 「新規顧客の獲得」と「生産の属人化」のどちらを先に扱うべきか、経営への影響と実行可能性で比較\n- **財務面の分析**\n  - 現在は損益データが入力されていないため、利益率や収益性を根拠付きで分析するには、まずSTAGE1の財務データ入力が必要です\n\nなお、外部検索は現在オフのため、最新の市場動向・競合・規制情報は確認せず、御社に保存されている情報の範囲で分析します。\n\n分析したいテーマを、たとえば「新規顧客の獲得が進まない原因を分析して」のように一言で指定してください。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "詳細",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {
+        "STAGE1": 1
+      },
+      "answerChars": 587,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 132,
+          "completion_tokens": 82,
+          "total_tokens": 214,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6837,
+          "completion_tokens": 515,
+          "total_tokens": 7352,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6710,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 63,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 2464,
+        "answerMs": 7161,
+        "wallMs": 9636
+      },
+      "systemChars": 8888,
+      "finishedAt": "2026-12-01T12:21:20.758Z"
+    },
+    {
+      "scenario": "q9-member",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "今の経営課題についてどう思う？ 必要なら修正したい。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "今の課題設定は、問題意識としては妥当です。ただし、「新規訪問件数が少ない」は活動量であって、経営課題そのものというより原因の仮説に見えます。\n\n御社では売上が大きく伸びていない一方、営業利益は2023年3月期の3,900万円から2025年3月期の1,800万円へ減少し、営業利益率も0.9％です。そのため、単に訪問件数を増やすだけでなく、「新規顧客を獲得し、利益の出る受注を増やせていないこと」を課題の中心に置いた方が、経営成果とのつながりが明確になります。\n\n例えば、次のような表現です。\n\n「新規顧客の獲得が進まず、将来の売上と利益につながる受注機会を十分に増やせていない。背景として、新規訪問件数が少ない可能性がある。」\n\nこうすると、訪問件数を増やすこと自体が目的にならず、顧客選定、提案内容、営業に割ける時間、受注後の採算まで確認できます。なお、訪問件数が少ないことが本当に主因かは、現時点ではまだ検証が必要です。\n\n修正するなら、私はこの方向を勧めます。御社では「訪問件数が少ない」ことを主な原因として、すでに社内で認識されていますか。それとも、営業に時間を割けないことや、提案できる製品・顧客が限られていることも課題になっていますか。",
+      "intent": {
+        "heuristic": "strategy",
+        "heuristicConfidence": 0.6,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": true,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 524,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 139,
+          "completion_tokens": 71,
+          "total_tokens": 210,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 8792,
+          "completion_tokens": 505,
+          "total_tokens": 9297,
+          "prompt_tokens_details": {
+            "cached_tokens": 8665,
+            "cache_write_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 102,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1383,
+        "answerMs": 8255,
+        "wallMs": 9654
+      },
+      "systemChars": 11360,
+      "finishedAt": "2026-12-01T12:21:30.413Z"
+    },
+    {
+      "scenario": "help-stage1-screen",
+      "role": "admin",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "この画面では何をすればいい？",
+      "screenId": "stage1",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "現在のSTAGE1画面では、御社の現状を分析するために、会社情報・事業内容・財務データを入力します。財務データは未登録のため、まず「① 企業情報・事業内容」と「② 財務データ（読込・手入力）」を進めてください。\n\n1. 「① 企業情報・事業内容」を開き、「会社名」を入力します。必要に応じて、事業セグメント定義の「+ セグメントを追加」から事業セグメントを登録します。\n2. 「② 財務データ（読込・手入力）」で、全社財務データを入力します。決算資料がある場合は、AI経営コンサルタントの「資料を添付」からPDF・Excel・CSVを添付できます。\n3. 財務データを入力した後、「分析・論点」タブの「① 財務指標」を開き、「分析を更新」を押します。企業価値に関連する指標が再計算され、成長課題や強み・弱みを整理できます。\n\n決算資料を読み込む場合は、取り込み候補を確認し、円単位の確認にチェックしてから「承認して反映・保存」を押してください。候補は承認するまで入力欄に反映されません。\n\nまずは「① 企業情報・事業内容」の入力から始めてください。",
+      "intent": {
+        "heuristic": "manual",
+        "heuristicConfidence": 0.6,
+        "llmTriggered": true,
+        "llm": "manual",
+        "llmError": null,
+        "final": "manual"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": null,
+        "developerTone": false,
+        "operationGuidance": true,
+        "operationOffer": false,
+        "stage1ExtraBlock": false,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {
+        "STAGE1": 1
+      },
+      "answerChars": 474,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 130,
+          "completion_tokens": 52,
+          "total_tokens": 182,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7100,
+          "completion_tokens": 330,
+          "total_tokens": 7430,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 7097,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1248,
+        "answerMs": 4514,
+        "wallMs": 5775
+      },
+      "systemChars": 9710,
+      "finishedAt": "2026-12-01T12:21:36.189Z"
+    },
+    {
+      "scenario": "help-swot",
+      "role": "admin",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "SWOT分析って何？ どうすればいいの？",
+      "screenId": "stage2",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "SWOT分析は、御社の現状を「強み・弱み・機会・脅威」の4つに整理し、全社戦略を考えるための材料にする方法です。STAGE2「会社は何を目指すのか」の「SWOT分析」欄で入力できます。\n\n1. STAGE2の「入力」タブを開き、「SWOT分析」欄を表示します。\n2. 次の4つの欄に、御社について入力します。\n   - 強み（S）：御社が得意なこと、他社より優れていること\n   - 弱み（W）：改善が必要なこと、足りないこと\n   - 機会（O）：成長につながる外部環境の変化や市場の動き\n   - 脅威（T）：成長を妨げる外部環境の変化や競争上のリスク\n3. 入力後、画面の保存状態が「保存済み」になれば完了です。\n\n強みと弱みは自由に入力できます。機会と脅威は、「AIで機会・脅威を提案」を押して候補を出し、内容を確かめてから「追加」で該当欄に入れることもできます。候補の「詳細」「編集」「削除」も利用できます。\n\n操作にはSTAGE2の編集権限（管理者）が必要です。入力したSWOTは、「たたき台を生成」で全社戦略の下書きを作る材料になります。\n\nこのテーマについて、データの背景にある企業価値への効き目をもっと深く考えたい場合は「この入力で企業価値に効いている？」と聞いてください。",
+      "intent": {
+        "heuristic": "strategy",
+        "heuristicConfidence": 0.6,
+        "llmTriggered": true,
+        "llm": "generic",
+        "llmError": null,
+        "final": "generic"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": null,
+        "developerTone": false,
+        "operationGuidance": true,
+        "operationOffer": false,
+        "stage1ExtraBlock": false,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 546,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 133,
+          "completion_tokens": 86,
+          "total_tokens": 219,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7639,
+          "completion_tokens": 401,
+          "total_tokens": 8040,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 7636,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 2093,
+        "answerMs": 5686,
+        "wallMs": 7792
+      },
+      "systemChars": 10306,
+      "finishedAt": "2026-12-01T12:21:43.982Z"
+    },
+    {
+      "scenario": "proposal-admin",
+      "role": "admin",
+      "turn": 1,
+      "operationCandidate": {
+        "kind": "stage1.issue",
+        "title": "新規顧客の獲得力が弱い",
+        "description": ""
+      },
+      "question": "経営課題として「新規顧客の獲得力が弱い」を追加して",
+      "screenId": "stage1",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "「新規顧客の獲得力が弱い」を経営課題として追加します。既存の「新規顧客の獲得が進まない」と関連しますが、今回は営業力そのものの弱さに焦点を当てて記録します。",
+      "intent": {
+        "heuristic": "strategy",
+        "heuristicConfidence": 0.6,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 78,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 142,
+          "completion_tokens": 90,
+          "total_tokens": 232,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7718,
+          "completion_tokens": 319,
+          "total_tokens": 8037,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 7591,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 216,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1678,
+        "answerMs": 5096,
+        "wallMs": 6786
+      },
+      "systemChars": 9997,
+      "finishedAt": "2026-12-01T12:21:50.768Z"
+    },
+    {
+      "scenario": "proposal-member",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "経営課題として「新規顧客の獲得力が弱い」を追加して",
+      "screenId": "stage1",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "「新規顧客の獲得力が弱い」は、御社の経営課題として追加できます。\n\nただし、この項目へのAIによる直接入力は現在対応していません。STAGE1の経営課題の入力欄を開き、課題名に「新規顧客の獲得力が弱い」と入力して、画面の保存操作を行ってください。既に登録されている「新規顧客の獲得が進まない」と内容が近いため、重複させるか、既存の課題をこの表現に置き換えるかは御社で選んでください。",
+      "intent": {
+        "heuristic": "strategy",
+        "heuristicConfidence": 0.6,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {
+        "STAGE1": 1
+      },
+      "answerChars": 191,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 142,
+          "completion_tokens": 90,
+          "total_tokens": 232,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7072,
+          "completion_tokens": 236,
+          "total_tokens": 7308,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6945,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 75,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1786,
+        "answerMs": 4114,
+        "wallMs": 5910
+      },
+      "systemChars": 9064,
+      "finishedAt": "2026-12-01T12:21:56.679Z"
+    }
+  ]
+}

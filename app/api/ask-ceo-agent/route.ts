@@ -13,6 +13,7 @@ import { buildConsultingReasoningBlock, consultingEffort, selectConsultingPlan, 
 import { consultationQueryOf } from '@/lib/ceoChat/followUpContext';
 import { buildAnswerStyleBlock, decideAnswerStyle, isConsultDialogue, isManualAdvisorChat, isServiceIntroQuestion } from '@/lib/ceoChat/answerStyle';
 import { CONSULTANT_PERSONA, HELP_TONE } from '@/lib/ceoChat/consultantPersona';
+import { buildFeatureGuidanceBlock } from '@/lib/ceoChat/featureGuidance';
 import { composeExtraBlock, isExecutionQuestion, type ExtraParts } from '@/lib/ceoChat/extraContext';
 import { stage6PlanDepartments } from '@/lib/cascade/projectLifecycle';
 import { attributableOkrs } from '@/lib/cascade/okrAttribution';
@@ -1127,6 +1128,7 @@ export async function POST(req: Request) {
 
     const askMessages = sanitizeAskMessages(messages);
     if (isConsultPersona) {
+      if (companyContextUsed && !guidance.text) systemBase += '\n\n' + buildFeatureGuidanceBlock();
       const answerStyle = decideAnswerStyle({
         userText: lastUser,
         hasPriorAssistantTurn: askMessages.some((m) => m.role === 'assistant'),

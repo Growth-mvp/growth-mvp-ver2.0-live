@@ -1,0 +1,55 @@
+{
+  "label": "after",
+  "aborted": true,
+  "reason": "HTTP 429 のため中止（自動再試行なし）",
+  "totals": {
+    "answerCalls": 0,
+    "intentCalls": 1,
+    "answerPromptTokens": 0,
+    "answerCompletionTokens": 0
+  },
+  "records": [
+    {
+      "scenario": "p01-reward",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "成果を出しても評価・給与・裁量などに反映されない。",
+      "screenId": "home",
+      "httpStatus": 500,
+      "error": "ask-ceo-agent failed",
+      "answer": "サーバーエラーが発生しました。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": null,
+        "llmError": "Connection error.",
+        "final": "generic"
+      },
+      "flags": {
+        "persona": false,
+        "helpTone": false,
+        "answerStyle": null,
+        "developerTone": false,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": false,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 15,
+      "usage": {
+        "intent": null,
+        "answer": null
+      },
+      "timing": {
+        "intentMs": 611,
+        "answerMs": null,
+        "wallMs": 3249
+      },
+      "systemChars": 0,
+      "finishedAt": "2026-12-01T12:26:39.188Z"
+    }
+  ]
+}

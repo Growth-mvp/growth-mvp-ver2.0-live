@@ -14,6 +14,12 @@ describe('通常の相談の読みやすさと、分析の依頼の扱い', () =
     expect(block).toContain('番号付きの手順や太字の小見出しで組み立てない');
   });
 
+  it('通常の相談は、難しい経営用語の言い換えと、初回の短い悩みへの短い回答を指示する', () => {
+    const block = buildAnswerStyleBlock('conversation');
+    expect(block).toContain('相手が普段の仕事で使う言葉に置き換える');
+    expect(block).toContain('初回の回答は100〜250字を目安にする');
+  });
+
   it('詳細型の指示は、構造化を妨げない（従来どおり詳しく回答する）', () => {
     const block = buildAnswerStyleBlock('detailed');
     expect(block).toContain('従来どおり十分に詳しく回答する');
