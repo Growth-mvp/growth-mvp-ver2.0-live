@@ -140,6 +140,7 @@ import {
 // ★ Sprint 6A: Light RAG 統合
 import { getGrowthRagIndex } from '@/lib/rag/indexer';
 import { buildMilestoneGuard, isMilestone } from '@/lib/companion/companionAdvice';
+import { isCompanionKilled, canLeadCompanyConsulting } from '@/lib/companion/companionPolicy';
 import { retrieveGrowthKnowledge } from '@/lib/rag/retriever';
 import { buildRagContextBlock, buildRagDebugFooter } from '@/lib/rag/prompt';
 import type { StrategyData } from '@/types/strategy';
@@ -467,6 +468,16 @@ export async function POST(req: Request) {
       return NextResponse.json({ content: 'この企業へのアクセス権がありません。', error: 'no membership' }, { status: 403 });
     }
     const companyId = membership.companyId;
+
+    // 全社の節目に対する自動助言に限る。通常の経営相談には影響させない。
+    if (isMilestone(meta?.companion?.milestone)) {
+      if (isCompanionKilled(process.env.NEXT_PUBLIC_CEO_COMPANION_DISABLED)) {
+        return NextResponse.json({ error: 'companion_disabled' }, { status: 503 });
+      }
+      if (!canLeadCompanyConsulting(membership.role)) {
+        return NextResponse.json({ error: 'companion_scope_forbidden' }, { status: 403 });
+      }
+    }
 
     // 実行支援の対象（選択中のプロジェクト）。会社・戦略・部門・プロジェクトの整合と、対象の範囲だけを参照する
     let executionPrompt = '';
