@@ -1,0 +1,84 @@
+{
+  "label": "fix2-p07",
+  "aborted": false,
+  "reason": null,
+  "totals": {
+    "answerCalls": 1,
+    "intentCalls": 1,
+    "answerPromptTokens": 8715,
+    "answerCompletionTokens": 208
+  },
+  "records": [
+    {
+      "scenario": "p07-plan-stalled",
+      "role": "manager",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "計画を作ったが、実際には進んでいない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "計画を作ったのに進まないのは、実行する人の意欲だけが原因とは限りません。計画が日々の仕事に落ちていない、担当者が決まっていない、優先順位が合っていないなど、動きにくい形になっている可能性があります。\n\nまずは計画全体を見直すより、「止まっている一つの項目」を選び、誰が・次に何を・いつまでに行うのかを具体化するのがよいです。現在、特に止まっているのはどの取り組みでしょうか。\n\nGROWTH SHIFTのSTAGE5では、計画の進み具合や困っている点を整理し、次に取る行動を考えられます。共有されている計画があれば、その内容をもとに進め方を見直せます。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": true
+      },
+      "internalTermHits": {},
+      "answerChars": 276,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 136,
+          "completion_tokens": 70,
+          "total_tokens": 206,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 8715,
+          "completion_tokens": 208,
+          "total_tokens": 8923,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 8528,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 2427,
+        "answerMs": 4413,
+        "wallMs": 6937
+      },
+      "systemChars": 11203,
+      "finishedAt": "2026-12-01T13:06:50.072Z"
+    }
+  ]
+}
