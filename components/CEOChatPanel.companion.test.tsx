@@ -209,6 +209,39 @@ describe('自律伴走：初期状態と判定の安全性', () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
+  it('検証フラグが有効な管理者は、設定がなければ自ら現状分析をリードする', async () => {
+    const old = process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED;
+    process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED = 'true';
+    try {
+      useUserStore.setState({ role: 'admin' } as any);
+      setStoreData({ companyName: '' });
+      await renderReadyPanel();
+      await waitFor(() => expect(companionCardText()).toContain('まず御社の事業や経営の状況を把握させてください'));
+      expect(companionToggle()?.textContent).toContain('オン（オフにする）');
+      expect(mockFetch).not.toHaveBeenCalled();
+    } finally {
+      if (old === undefined) delete process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED;
+      else process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED = old;
+    }
+  });
+
+  it('検証フラグが有効でも、利用者が明示的にOFFにしていれば案内しない', async () => {
+    const old = process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED;
+    process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED = 'true';
+    try {
+      useUserStore.setState({ role: 'admin' } as any);
+      localStorage.setItem('growth.ceoCompanion.pref.v1:user-1', 'off');
+      setStoreData({ companyName: '' });
+      await renderReadyPanel();
+      expect(companionToggle()?.textContent).toContain('オフ（オンにする）');
+      expect(companionCardText()).toBe('');
+      expect(mockFetch).not.toHaveBeenCalled();
+    } finally {
+      if (old === undefined) delete process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED;
+      else process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED = old;
+    }
+  });
+
   it('オンにすると、会社名が未入力の案内を出す（リンク付き）。AIは呼ばない', async () => {
     setStoreData({ companyName: '' });
     await renderReadyPanel();
