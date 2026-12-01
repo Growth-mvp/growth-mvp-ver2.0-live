@@ -73,6 +73,8 @@ import { runAutofillPipeline } from '@/lib/autofill/client';
 import { runDocumentFinance, runPublicProfile } from '@/lib/autofill/publicClient';
 import { judgeCompanion, type CompanionAction } from '@/lib/companion/companionEngine';
 import { buildCompanionSnapshot } from '@/lib/companion/companionSnapshot';
+import { requestProgressFacts } from '@/lib/companion/companionProgressClient';
+import type { ProgressFacts } from '@/lib/companion/companionProgressFacts';
 import { detectMilestone, fingerprint, MILESTONE_LABEL } from '@/lib/companion/companionMilestones';
 import { requestMilestoneAdvice } from '@/lib/companion/companionAdviceClient';
 import {
@@ -1305,9 +1307,14 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const companyConsultingAllowed = canLeadCompanyConsulting(userRole);
   const proactivePilotDefault = process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED === 'true' && companyConsultingAllowed;
 
+  const [progressFacts, setProgressFacts] = useState<{ key: string; facts: ProgressFacts } | null>(null);
+  const progressFactsKey = companyId && strategyId ? `${companyId}:${strategyId}` : null;
+  const progressFactsForScope = progressFacts && progressFacts.key === progressFactsKey ? progressFacts.facts : null;
+
   const companionSnapshot = useMemo(
     () =>
       buildCompanionSnapshot({
+        progress: progressFactsForScope,
         restoreReady,
         loaded: Boolean(cLoaded),
         fetching: Boolean(isFetchingFromServer),
@@ -1333,7 +1340,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     [
       restoreReady, cLoaded, isFetchingFromServer, cLoadError, storeCompanyId, strategyId, cDirty, pathname,
       cCompanyName, cFinancePL, cIssues, cAnswers, cFinalStory, cFinalStoryDraft, cFinalStoryEdited,
-      cFinalStoryFinal, cBridge, cDepartments, user?.id, companyId, userRole,
+      cFinalStoryFinal, cBridge, cDepartments, user?.id, companyId, userRole, progressFactsForScope,
     ],
   );
 
@@ -1361,6 +1368,26 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     }
     setCompanionOn(readCompanionPref(companionStores.local, user.id, proactivePilotDefault));
   }, [companionAvailable, user?.id, companionStores, proactivePilotDefault]);
+
+  // STAGE3・4の保存状態は、伴走ONで保存済みの時に読む（保存・画面の移動・部門の変更で読み直す）
+  useEffect(() => {
+    if (!companionAvailable || !companionOn || !companionSnapshot.ready || companionSnapshot.dirty || !user?.id || !companyId || !strategyId) return;
+    const requestedKey = `${companyId}:${strategyId}`;
+    let active = true;
+    void requestProgressFacts({
+      companyId,
+      strategyId,
+      getAccessToken: async () => {
+        const { data } = await supabase.auth.getSession();
+        return data?.session?.access_token ?? null;
+      },
+    }).then((facts) => {
+      if (active && facts) setProgressFacts({ key: requestedKey, facts });
+    });
+    return () => {
+      active = false;
+    };
+  }, [companionAvailable, companionOn, companionSnapshot.ready, companionSnapshot.dirty, user?.id, companyId, strategyId, cDepartments, pathname]);
 
   // 会社が切り替わったら、表示中の案内と助言の状態を消す（会社をまたいで残さない）
   useEffect(() => {

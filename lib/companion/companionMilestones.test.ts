@@ -17,7 +17,8 @@ const BASE: CompanionSnapshot = {
   stage2Confirmed: false,
   departmentCount: 0,
   projectCount: 0,
-  stage4Started: false,
+  stage3Status: 'not_started',
+  stage4Status: 'not_started',
 };
 
 const FP = { issues: 'i1', finalStory: 'f1', bridge: 'b1' };

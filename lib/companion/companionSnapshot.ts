@@ -2,8 +2,10 @@
  * 読み込みが完了していない・失敗した・画面と保存データの会社が一致しない場合は ready=false とし、判定しない。 */
 
 import type { CompanionRole, CompanionSnapshot } from './companionEngine';
+import type { ProgressFacts } from './companionProgressFacts';
 
 export type CompanionStoreFacts = {
+  progress: ProgressFacts | null;
   restoreReady: boolean;
   loaded: boolean;
   fetching: boolean;
@@ -45,19 +47,10 @@ function answered(answers: unknown): boolean {
     && answers.some((a) => a && typeof a === 'object' && hasText((a as { answer?: unknown }).answer));
 }
 
-type Project = { planStatus?: unknown; okrsV2?: unknown; okrs?: unknown };
-function departmentStats(departments: unknown): { departmentCount: number; projectCount: number; stage4Started: boolean } {
+function departmentStats(departments: unknown): { departmentCount: number; projectCount: number } {
   const depts = Array.isArray(departments) ? departments.filter((d) => d && typeof d === 'object') as { projects?: unknown }[] : [];
-  let projectCount = 0;
-  let stage4Started = false;
-  for (const d of depts) {
-    const projects = Array.isArray(d.projects) ? (d.projects as Project[]) : [];
-    for (const p of projects) {
-      projectCount += 1;
-      if (hasText(p?.planStatus)) stage4Started = true;
-    }
-  }
-  return { departmentCount: depts.length, projectCount, stage4Started };
+  const projectCount = depts.reduce((n, d) => n + (Array.isArray(d.projects) ? d.projects.length : 0), 0);
+  return { departmentCount: depts.length, projectCount };
 }
 
 export function buildCompanionSnapshot(f: CompanionStoreFacts): CompanionSnapshot {
@@ -91,6 +84,7 @@ export function buildCompanionSnapshot(f: CompanionStoreFacts): CompanionSnapsho
     stage2Confirmed: f.stage3Bridge !== null && f.stage3Bridge !== undefined,
     departmentCount: dept.departmentCount,
     projectCount: dept.projectCount,
-    stage4Started: dept.stage4Started,
+    stage3Status: f.progress?.stage3 ?? 'unknown',
+    stage4Status: f.progress?.stage4 ?? 'unknown',
   };
 }

@@ -16,7 +16,8 @@ const READY: CompanionSnapshot = {
   stage2Confirmed: true,
   departmentCount: 2,
   projectCount: 3,
-  stage4Started: true,
+  stage3Status: 'confirmed',
+  stage4Status: 'started',
 };
 
 describe('進行と操作の判定（プログラムで決定する）', () => {
@@ -34,9 +35,13 @@ describe('進行と操作の判定（プログラムで決定する）', () => {
     ['STAGE2へ未着手', { stage2Started: false, stage2Generated: false, stage2Confirmed: false }, 'GO_STAGE2', 'stage1.go-to-stage2'],
     ['経営戦略が未生成', { stage2Generated: false, stage2Confirmed: false }, 'STAGE2_GENERATE', 'stage2.generate-final'],
     ['経営戦略が未確定', { stage2Confirmed: false }, 'STAGE2_CONFIRM', 'stage2.commit-final-strategy'],
-    ['事業・部門が未追加', { departmentCount: 0, projectCount: 0, stage4Started: false }, 'STAGE3_ADD_DEPARTMENT', 'stage3.add-department'],
-    ['重点プロジェクトが未選択', { projectCount: 0, stage4Started: false }, 'STAGE3_PROJECT', 'stage3.generate-department-draft'],
-    ['実行計画が未作成', { stage4Started: false }, 'STAGE4_PLAN', 'stage4.generate-plan'],
+    ['事業・部門が未追加', { departmentCount: 0, projectCount: 0, stage3Status: 'not_started', stage4Status: 'not_started' }, 'STAGE3_ADD_DEPARTMENT', 'stage3.add-department'],
+    ['重点プロジェクトが未選択', { projectCount: 0, stage3Status: 'not_started', stage4Status: 'not_started' }, 'STAGE3_PROJECT', 'stage3.generate-department-draft'],
+    ['部門の戦略書が未確定（作業中）', { stage3Status: 'in_progress', stage4Status: 'not_started' }, 'STAGE3_CONFIRM', 'stage3.confirm-strategy-book'],
+    ['部門の戦略書が未確定（未着手）', { stage3Status: 'not_started', stage4Status: 'not_started' }, 'STAGE3_CONFIRM', 'stage3.confirm-strategy-book'],
+    ['実行計画が未作成', { stage3Status: 'confirmed', stage4Status: 'not_started' }, 'STAGE4_PLAN', 'stage4.generate-plan'],
+    ['実行計画が未採用', { stage3Status: 'confirmed', stage4Status: 'saved' }, 'STAGE4_ADOPT', 'stage4.adopt-plan'],
+    ['実行計画が採用済みで未開始', { stage3Status: 'confirmed', stage4Status: 'adopted' }, 'STAGE4_START', 'stage4.start-execution'],
   ])('%s → %s を案内する（操作手順は登録簿から）', (_label, patch, id, opId) => {
     const a = judgeCompanion({ ...READY, ...(patch as Partial<CompanionSnapshot>) });
     expect(a?.key.startsWith(`${id}:`)).toBe(true);
@@ -47,6 +52,16 @@ describe('進行と操作の判定（プログラムで決定する）', () => {
 
   it('すべて完了していれば、案内しない', () => {
     expect(judgeCompanion(READY)).toBeNull();
+  });
+
+  it('STAGE3・4の状態を取得できていなければ、その先の段階を推測で案内しない', () => {
+    expect(judgeCompanion({ ...READY, stage3Status: 'unknown', stage4Status: 'unknown' })).toBeNull();
+    expect(judgeCompanion({ ...READY, stage4Status: 'unknown' })).toBeNull();
+  });
+
+  it('事業・部門の追加を案内する文面は、戦略確定後に部門の役割を一緒に考える流れにする', () => {
+    const a = judgeCompanion({ ...READY, departmentCount: 0, projectCount: 0, stage3Status: 'not_started', stage4Status: 'not_started' });
+    expect(a?.message).toBe('御社の経営戦略が固まりましたね。次は、この戦略を実現するために各部門がどのような役割を果たすべきか、一緒に考えていきましょう。');
   });
 
   it('保存データを読めていない（ready=false）ときは、何も判定しない（未入力と誤認しない）', () => {
@@ -89,6 +104,7 @@ describe('保存データの読み取り状態（取得できないものを未�
     userId: 'user-1',
     userCompanyId: 'co-a',
     role: 'admin',
+    progress: null,
   };
 
   it('読み込みが完了し、会社が一致していれば判定できる', () => {
@@ -126,7 +142,22 @@ describe('保存データの読み取り状態（取得できないものを未�
     expect(snap.stage2Confirmed).toBe(true);
     expect(snap.departmentCount).toBe(1);
     expect(snap.projectCount).toBe(2);
-    expect(snap.stage4Started).toBe(true);
+  });
+
+  it('旧データのplanStatusや戦略ブリッジだけでは、STAGE3の確定・STAGE4の開始と判定しない', () => {
+    const snap = buildCompanionSnapshot({
+      ...FACTS,
+      stage3Bridge: { strategicCore: {} },
+      departments: [{ name: '営業部', projects: [{ title: 'A', planStatus: 'approved' }] }],
+    });
+    expect(snap.stage3Status).toBe('unknown');
+    expect(snap.stage4Status).toBe('unknown');
+  });
+
+  it('保存済みの進行状態は、取得できた値をそのまま使う', () => {
+    const snap = buildCompanionSnapshot({ ...FACTS, progress: { stage3: 'in_progress', stage4: 'saved' } });
+    expect(snap.stage3Status).toBe('in_progress');
+    expect(snap.stage4Status).toBe('saved');
   });
 
   it('空白だけの会社名は未入力として扱う', () => {

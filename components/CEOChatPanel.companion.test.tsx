@@ -60,7 +60,9 @@ const GENERIC_ERROR = '通信エラー。ネットワーク/ログイン/権限�
 
 const mockFetch = jest.fn();
 const RISK_REVIEW_URL = '/api/companion/risk-review';
+const PROGRESS_FACTS_URL = '/api/companion/progress-facts';
 const mockRiskFetch = jest.fn();
+const mockProgressFetch = jest.fn();
 const NO_RISK_RESPONSE = { ok: true, status: 200, text: async () => JSON.stringify({ facts: [], text: null, serious: false }) };
 
 Element.prototype.scrollIntoView = jest.fn();
@@ -164,8 +166,14 @@ beforeEach(() => {
   mockFetch.mockReset();
   mockRiskFetch.mockReset();
   mockRiskFetch.mockImplementation(async () => NO_RISK_RESPONSE);
-  global.fetch = ((url: string, init?: unknown) =>
-    String(url).includes(RISK_REVIEW_URL) ? mockRiskFetch(url, init) : mockFetch(url, init)) as unknown as typeof fetch;
+  mockProgressFetch.mockReset();
+  mockProgressFetch.mockImplementation(async () => ({ ok: false, status: 403, text: async () => '{}' }));
+  global.fetch = ((url: string, init?: unknown) => {
+    const target = String(url);
+    if (target.includes(RISK_REVIEW_URL)) return mockRiskFetch(url, init);
+    if (target.includes(PROGRESS_FACTS_URL)) return mockProgressFetch(url, init);
+    return mockFetch(url, init);
+  }) as unknown as typeof fetch;
   mockGetSession.mockResolvedValue({ data: { session: { access_token: 'token-1' } } });
   useUserStore.setState({ user: null, companyId: null } as any);
   useUserStore.setState({ user: { id: 'user-1' } as any, companyId: COMPANY_A } as any);

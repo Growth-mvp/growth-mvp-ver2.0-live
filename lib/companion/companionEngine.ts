@@ -3,6 +3,7 @@
  * 取得できていない情報は判定しない（呼び出し側で ready=false にする）。 */
 
 import { getOperation } from '@/lib/operationKnowledge/lookup';
+import type { Stage3Status, Stage4Status } from './companionProgressFacts';
 
 export type CompanionRole = 'admin' | 'manager' | 'member';
 
@@ -21,7 +22,8 @@ export type CompanionSnapshot = {
   stage2Confirmed: boolean;
   departmentCount: number;
   projectCount: number;
-  stage4Started: boolean;
+  stage3Status: Stage3Status;
+  stage4Status: Stage4Status;
 };
 
 export type CompanionAction = {
@@ -133,7 +135,7 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
     return {
       id: 'STAGE3_ADD_DEPARTMENT',
       title: '事業・部門を追加しましょう',
-      message: '全社戦略が確定しました。次はその実現に向けて各事業・部門が果たす役割を考えたいと思います。まず御社の組織構成を確認させてください。',
+      message: '御社の経営戦略が固まりましたね。次は、この戦略を実現するために各部門がどのような役割を果たすべきか、一緒に考えていきましょう。',
       href: '/cascade',
       linkLabel: 'STAGE3を開く',
       operationId: 'stage3.add-department',
@@ -149,7 +151,19 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
       operationId: 'stage3.generate-department-draft',
     };
   }
-  if (!s.stage4Started) {
+  if (s.stage3Status === 'unknown') return null;
+  if (s.stage3Status !== 'confirmed') {
+    return {
+      id: 'STAGE3_CONFIRM',
+      title: '部門の戦略書を確定しましょう',
+      message: '部門の戦略書の内容がそろってきました。内容を確かめて確定すると、実行計画の検討に進めます。確定するまでは、部門の戦略は正式な戦略になりません。',
+      href: '/cascade',
+      linkLabel: 'STAGE3で確定する',
+      operationId: 'stage3.confirm-strategy-book',
+    };
+  }
+  if (s.stage4Status === 'unknown') return null;
+  if (s.stage4Status === 'not_started') {
     return {
       id: 'STAGE4_PLAN',
       title: '実行計画を作りましょう',
@@ -157,6 +171,26 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
       href: '/okr',
       linkLabel: 'STAGE4を開く',
       operationId: 'stage4.generate-plan',
+    };
+  }
+  if (s.stage4Status === 'saved') {
+    return {
+      id: 'STAGE4_ADOPT',
+      title: '実行計画を採用しましょう',
+      message: '作成した実行計画の内容を確かめ、採用すると実行の準備に進めます。',
+      href: '/okr',
+      linkLabel: 'STAGE4で採用する',
+      operationId: 'stage4.adopt-plan',
+    };
+  }
+  if (s.stage4Status === 'adopted') {
+    return {
+      id: 'STAGE4_START',
+      title: '実行を始めましょう',
+      message: '採用した実行計画を開始すると、実行状況と実績をもとに、次の一手を一緒に確認できます。',
+      href: '/okr',
+      linkLabel: 'STAGE4で実行を開始する',
+      operationId: 'stage4.start-execution',
     };
   }
   return null;
