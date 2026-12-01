@@ -62,6 +62,7 @@ export default function Sidebar({ onMobileClose }: { onMobileClose?: () => void 
   const currentUserId: string | undefined = user?.id;
 
   const isPasswordPage = pathname === '/account/password';
+  const isProfilePage = pathname === '/account/profile';
 
   return (
     <>
@@ -211,6 +212,16 @@ export default function Sidebar({ onMobileClose }: { onMobileClose?: () => void 
             <div className="text-[12px] font-medium text-zinc-600 mb-1">アカウント</div>
             <div className="text-[12px] text-zinc-600 mb-3 truncate">{user.email}</div>
             <div className="space-y-1.5">
+              <Link
+                href="/account/profile"
+                className={`no-underline flex h-10 items-center justify-center rounded-xl text-[14px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
+                  isProfilePage
+                    ? 'bg-accent-soft font-semibold text-zinc-900'
+                    : 'border border-zinc-300 bg-white font-medium text-zinc-900 hover:bg-zinc-100'
+                }`}
+              >
+                個人プロフィール
+              </Link>
               <Link
                 href="/account/password"
                 className={`no-underline flex h-10 items-center justify-center rounded-xl text-[14px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${

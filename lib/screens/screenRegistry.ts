@@ -129,6 +129,7 @@ export const SCREENS: readonly ScreenEntry[] = [
   { id: 'auth-mfa-challenge', pathname: '/auth/mfa/challenge', label: '2段階認証の確認', area: 'auth', navVisible: false, status: 'active' },
 
   { id: 'account-password', pathname: '/account/password', label: 'アカウント設定（パスワード変更）', area: 'account', navVisible: true, status: 'active' },
+  { id: 'account-profile', pathname: '/account/profile', label: '個人プロフィール', area: 'account', navVisible: true, status: 'active' },
 
   { id: 'support-forbidden', pathname: '/403', label: 'アクセス権限がありません', area: 'support', navVisible: false, status: 'active' },
   { id: 'support-contact', pathname: '/contact', label: 'お問い合わせ', area: 'support', navVisible: false, status: 'active' },

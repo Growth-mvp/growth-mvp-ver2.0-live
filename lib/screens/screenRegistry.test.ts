@@ -31,8 +31,8 @@ const sidebarHrefs = Array.from(
 ).sort();
 
 describe('画面レジストリの属性', () => {
-  it('登録画面は47件（旧 story-process 画面の削除後）', () => {
-    expect(SCREENS).toHaveLength(47);
+  it('登録画面は48件（個人プロフィール画面の追加後）', () => {
+    expect(SCREENS).toHaveLength(48);
   });
 
   it('lifecycle は active / legacy / undetermined のいずれかで、用途未確定の画面は指定の5件だけ', () => {

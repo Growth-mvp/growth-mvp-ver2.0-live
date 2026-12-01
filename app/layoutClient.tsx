@@ -5,6 +5,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import Sidebar from '@/components/Sidebar';
 import CEOChatPanel from '@/components/CEOChatPanel';
+import PersonalProfileIntro from '@/components/personalProfile/PersonalProfileIntro';
 import {
   supabase,
   safeGetSession,
@@ -436,7 +437,7 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
       try {
         const { data: memberships, error, status } = await supabase
           .from('company_members')
-          .select('company_id, role, created_at, companies(deleted_at)')
+          .select('company_id, role, department_id, created_at, companies(deleted_at)')
           .eq('user_id', user.id)
           .order('created_at', { ascending: false })
           .abortSignal(signal);
@@ -508,7 +509,7 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
         });
 
         if (!cleaned.current) {
-          setMembership({ companyId: cidNorm, departmentId: undefined });
+          setMembership({ companyId: cidNorm, departmentId: data.department_id ?? undefined });
           setRole((data.role as 'admin' | 'manager' | 'member') ?? 'member');
         }
 
@@ -1043,6 +1044,7 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
         )}
 
         <MfaGate skip={isAuthPath(pathname)} pathname={pathname ?? ''} />
+        <PersonalProfileIntro />
         {children}
         </div>
       </div>
