@@ -1051,6 +1051,8 @@ export async function POST(req: Request) {
       companyId,
       departmentId: membership.departmentId,
       departments: (strategy as any)?.departments,
+      role: membership.role,
+      question: lastUser,
     }).catch((e) => {
       console.warn('[ask-ceo-agent] personal context skipped:', e);
       return '';

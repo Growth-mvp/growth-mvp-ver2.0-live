@@ -1,9 +1,13 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Department } from '@/types/strategy';
+import { selectStage56Sources } from '@/lib/ceoChat/contextSelection';
+import { companionScopeOf, filterDepartmentsForScope } from '@/lib/companion/companionScope';
 import {
   buildPersonalContextBlock,
-  selectOwnedProjects,
+  departmentContextOf,
+  needsPersonalDetail,
+  selectScopedProjects,
   type ConsultingStyle,
   type PersonalProfile,
   type PersonalProfileInput,
@@ -82,18 +86,23 @@ export async function loadPersonalContextBlock(
     companyId: string;
     departmentId: string | null;
     departments: Department[] | null | undefined;
+    role: string | null;
+    question: string;
   }
 ): Promise<string> {
   const profile = await getPersonalProfile(admin, params.userId, params.companyId);
   if (!profile) return '';
 
-  const department = params.departmentId
-    ? (params.departments ?? []).find((d) => String(d?.id) === String(params.departmentId))
-    : undefined;
+  const department = departmentContextOf(params.departments, params.departmentId);
+  const scope = companionScopeOf({ role: params.role, userId: params.userId, departmentId: params.departmentId });
+  const scoped = scope ? filterDepartmentsForScope(params.departments ?? [], scope) : [];
+  const sources = selectStage56Sources(params.question);
 
   return buildPersonalContextBlock({
     profile,
     departmentName: department?.name ?? null,
-    ownedProjects: selectOwnedProjects(params.departments, params.userId),
+    department,
+    ownedProjects: selectScopedProjects(scoped, params.userId, scope?.kind === 'DEPARTMENT'),
+    detail: needsPersonalDetail(params.question) || sources.progress || sources.plan,
   });
 }

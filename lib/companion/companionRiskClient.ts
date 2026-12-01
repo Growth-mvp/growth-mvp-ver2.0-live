@@ -80,6 +80,7 @@ const AI_STATES: readonly AiState[] = [
   'OTHER_STRATEGY',
   'UNAVAILABLE',
   'FAILED',
+  'SCOPE_LIMITED',
 ];
 
 function isAiState(v: unknown): v is AiState {

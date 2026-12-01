@@ -186,10 +186,12 @@ export type AiState =
   | 'STALE'
   | 'OTHER_STRATEGY'
   | 'UNAVAILABLE'
-  | 'FAILED';
+  | 'FAILED'
+  | 'SCOPE_LIMITED';
 
 /** 所見が無い状態の説明（所見がある状態は null） */
 export const AI_NOTE: Partial<Record<AiState, string>> = {
+  SCOPE_LIMITED: '所見は全社向けの点検でだけ作成します。上の事実は、あなたの担当範囲の保存済みデータに基づきます。',
   IN_PROGRESS: '当日の所見は、別の利用者の点検で作成中です。「最新の点検を確認」で、作成後の所見を取得できます。',
   FAILED_TODAY: '当日の所見は作成できませんでした。次の点検は明日以降に行われます。',
   STALE: '当日作成した所見は、点検の事実が更新されたため表示していません。上の事実は最新の保存済みデータに基づきます。',

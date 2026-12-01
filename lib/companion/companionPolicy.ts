@@ -24,6 +24,11 @@ export function canLeadCompanyConsulting(role: unknown): boolean {
   return role === 'admin';
 }
 
+/** 担当の範囲に限った個人向けの積極支援を使えるか。範囲はサーバーが役割と所属から決める。 */
+export function canUsePersonalCompanion(role: unknown): boolean {
+  return role === 'admin' || role === 'manager' || role === 'member';
+}
+
 /** 利用者が選んだ設定（ON/OFF）を優先する。設定が無い場合だけ既定値を採用する。 */
 export function readCompanionPref(storage: KeyValueStorage, userId: string, defaultOn = false): boolean {
   try {

@@ -12,7 +12,8 @@ import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGua
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { logAuditEvent } from '@/lib/server/auditLog';
 import { loadRiskInputs } from '@/lib/companion/companionRiskLoader';
-import { isCompanionKilled, canLeadCompanyConsulting } from '@/lib/companion/companionPolicy';
+import { isCompanionKilled } from '@/lib/companion/companionPolicy';
+import { companionScopeOf, isCompanyWideScope } from '@/lib/companion/companionScope';
 import { RISK_GUARD, buildRiskPrompt, isSeriousRisk, renderRiskFacts, riskStatusOf } from '@/lib/companion/companionRisk';
 import { riskSummaryOf } from '@/lib/companion/companionRiskSummary';
 import {
@@ -43,11 +44,12 @@ export async function POST(req: Request) {
 
   const membership = await requireMembership(admin, userId, companyId);
   if (!membership) return NextResponse.json({ error: 'no membership' }, { status: 403 });
-  // 全社の財務・部門データを読むため、個別の閲覧範囲が整うまでは管理者だけ。
-  if (!canLeadCompanyConsulting(membership.role)) return NextResponse.json({ error: 'companion_scope_forbidden' }, { status: 403 });
+  // 役割と所属から範囲を決める。管理者は全社、管理職は所属部門、一般は担当プロジェクトだけ。
+  const scope = companionScopeOf({ role: membership.role, userId, departmentId: membership.departmentId });
+  if (!scope) return NextResponse.json({ error: 'companion_scope_forbidden' }, { status: 403 });
 
   const now = new Date();
-  const loaded = await loadRiskInputs(admin, companyId, strategyId, now);
+  const loaded = await loadRiskInputs(admin, companyId, strategyId, now, scope);
   if (!loaded.ok) return NextResponse.json({ error: loaded.error }, { status: loaded.status });
   const { facts, coverage, highlights } = loaded.inputs;
   const status = riskStatusOf(facts, coverage);
@@ -58,6 +60,10 @@ export async function POST(req: Request) {
   }
 
   const lines = renderRiskFacts(facts);
+  // 所見は全社向けに一度だけ作って共有するため、範囲を限定した点検では作らず、事実だけを返す
+  if (!isCompanyWideScope(scope)) {
+    return NextResponse.json({ status, facts: lines, text: null, serious: isSeriousRisk(facts), coverage, aiState: 'SCOPE_LIMITED', checkedAt, summary });
+  }
   const key: ClaimKey = { companyId, strategyId, day: jstDateOf(now), fingerprint: riskFingerprint(facts) };
   const serious = isSeriousRisk(facts);
 

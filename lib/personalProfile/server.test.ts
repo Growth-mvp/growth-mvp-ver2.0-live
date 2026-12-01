@@ -60,7 +60,7 @@ describe('loadPersonalContextBlock', () => {
   it('returns an empty string when the profile is not set, so normal consulting continues', async () => {
     const { admin } = fakeAdmin({ data: null, error: null });
     await expect(
-      loadPersonalContextBlock(admin, { userId: 'user-a', companyId: 'company-1', departmentId: '7', departments })
+      loadPersonalContextBlock(admin, { userId: 'user-a', companyId: 'company-1', departmentId: '7', departments, role: 'member', question: '' })
     ).resolves.toBe('');
   });
 
@@ -79,15 +79,57 @@ describe('loadPersonalContextBlock', () => {
       companyId: 'company-1',
       departmentId: '7',
       departments,
+      role: 'member',
+      question: '',
     });
     expect(block).toContain('所属部門: 営業部');
     expect(block).toContain('新規開拓（営業部）');
   });
 
+  it('gives a manager the projects of their department, and a member only the projects they own', async () => {
+    const deptWithOthers = [
+      {
+        id: 7,
+        name: '営業部',
+        projects: [
+          { title: '新規開拓', ownerUserId: 'user-a' },
+          { title: '既存深耕', ownerUserId: 'user-b' },
+        ],
+      },
+    ] as unknown as Department[];
+    const row = {
+      position_category: 'dept_manager',
+      job_title: null,
+      responsibilities: null,
+      consulting_style: 'auto',
+    };
+    const manager = await loadPersonalContextBlock(fakeAdmin({ data: row, error: null }).admin, {
+      userId: 'user-a',
+      companyId: 'company-1',
+      departmentId: '7',
+      departments: deptWithOthers,
+      role: 'manager',
+      question: '',
+    });
+    expect(manager).toContain('新規開拓（営業部）［担当］');
+    expect(manager).toContain('既存深耕（営業部）［所属部門の施策・担当は別］');
+
+    const member = await loadPersonalContextBlock(fakeAdmin({ data: row, error: null }).admin, {
+      userId: 'user-a',
+      companyId: 'company-1',
+      departmentId: '7',
+      departments: deptWithOthers,
+      role: 'member',
+      question: '',
+    });
+    expect(member).toContain('新規開拓（営業部）［担当］');
+    expect(member).not.toContain('既存深耕');
+  });
+
   it('propagates read errors so the caller can fall back without personal context', async () => {
     const { admin } = fakeAdmin({ data: null, error: { message: 'relation does not exist' } });
     await expect(
-      loadPersonalContextBlock(admin, { userId: 'user-a', companyId: 'company-1', departmentId: null, departments })
+      loadPersonalContextBlock(admin, { userId: 'user-a', companyId: 'company-1', departmentId: null, departments, role: 'member', question: '' })
     ).rejects.toThrow('personal_profile_read_failed');
   });
 });
