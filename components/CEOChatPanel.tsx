@@ -76,6 +76,13 @@ import { buildCompanionSnapshot } from '@/lib/companion/companionSnapshot';
 import { COMPANION_PROGRESS_CHANGED_EVENT, requestProgressFacts } from '@/lib/companion/companionProgressClient';
 import type { ProgressFacts } from '@/lib/companion/companionProgressFacts';
 import { pickCompanionCard } from '@/lib/companion/companionCardPriority';
+import {
+  factsFingerprint,
+  mayShow as mayShowProactive,
+  readPacing,
+  recordShown as recordProactiveShown,
+  type Candidate as ProactiveCandidate,
+} from '@/lib/companion/companionPacing';
 import { detectMilestone, fingerprint, MILESTONE_LABEL } from '@/lib/companion/companionMilestones';
 import { requestMilestoneAdvice } from '@/lib/companion/companionAdviceClient';
 import {
@@ -1275,13 +1282,12 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     }
   };
 
-  /** ====== 自律伴走（既定はOFF。操作・進行は決定的に判定し、節目の経営助言だけAIが作る） ====== */
+  /** ====== 自律伴走（積極支援モード。管理者は既定ON。案内は決定的に判定し、節目の経営助言と点検だけAIが作る） ====== */
   const companionAvailable = !isCompanionKilled(process.env.NEXT_PUBLIC_CEO_COMPANION_DISABLED);
   const [companionOn, setCompanionOn] = useState(false);
   const [progressCard, setProgressCard] = useState<CompanionAction | null>(null);
   const [adviceCard, setAdviceCard] = useState<CompanionAction | null>(null);
   const [riskCard, setRiskCard] = useState<{ card: CompanionAction; serious: boolean } | null>(null);
-  const companionCard = pickCompanionCard({ risk: riskCard, advice: adviceCard, progress: progressCard });
   const [companionTick, setCompanionTick] = useState(0);
   const shownCompanionKeyRef = useRef<string | null>(null);
   const recordedCompanionKeyRef = useRef<string | null>(null);
@@ -1294,6 +1300,9 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     [],
   );
   const cDirty = useStrategyStore((s: StrategyState) => s.dirty);
+  /* 相談の送信中・入力中・未保存の編集中は、能動的な案内で作業を妨げない（終わってから表示する） */
+  const proactiveBusy = sending || input.trim().length > 0 || cDirty;
+  const companionCard = proactiveBusy ? null : pickCompanionCard({ risk: riskCard, advice: adviceCard, progress: progressCard });
   const cLoaded = useStrategyStore((s: StrategyState) => s.loaded);
   const cLoadError = useStrategyStore((s: StrategyState) => (s as any).__lastServerError);
   const cCompanyName = useStrategyStore((s: StrategyState) => s.companyName);
@@ -1309,7 +1318,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const storeVersion = useStrategyStore((s: StrategyState) => s.version ?? 0);
   const userRole = useUserStore((s) => s.role);
   const companyConsultingAllowed = canLeadCompanyConsulting(userRole);
-  const proactivePilotDefault = process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED === 'true' && companyConsultingAllowed;
+  const companionDefaultOn = companyConsultingAllowed;
 
   const [progressFacts, setProgressFacts] = useState<{ key: string; facts: ProgressFacts } | null>(null);
   const [progressRefresh, setProgressRefresh] = useState(0);
@@ -1365,14 +1374,14 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   }, [companionAvailable, companionOn, companyConsultingAllowed, companionSnapshot, cIssues, cFinalStoryFinal, cFinalStory, cBridge]);
   const milestoneKey = companionMilestone?.key ?? null;
 
-  // 設定の読み込み（検証フラグが有効な管理者のみ既定ON。明示的OFFは維持）
+  // 設定の読み込み（積極支援モードは管理者の既定ON。利用者が明示的に選んだ設定は維持）
   useEffect(() => {
     if (!companionAvailable || !user?.id || !companionStores) {
       setCompanionOn(false);
       return;
     }
-    setCompanionOn(readCompanionPref(companionStores.local, user.id, proactivePilotDefault));
-  }, [companionAvailable, user?.id, companionStores, proactivePilotDefault]);
+    setCompanionOn(readCompanionPref(companionStores.local, user.id, companionDefaultOn));
+  }, [companionAvailable, user?.id, companionStores, companionDefaultOn]);
 
   // 保存・確定・採用・開始の完了時に、保存済みの進行状態を読み直す
   useEffect(() => {
@@ -1436,6 +1445,12 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       shownCompanionKeyRef.current = companionProgress.key;
       return;
     }
+    const progressCandidate: ProactiveCandidate = { key: companionProgress.key, kind: 'progress', state: companionProgress.key.split(':')[0] };
+    if (!mayShowProactive(readPacing(companionStores, user.id, companyId), progressCandidate, Date.now())) {
+      shownCompanionKeyRef.current = null;
+      setProgressCard(null);
+      return;
+    }
     if (!shouldShowCompanion(companionStores, user.id, companyId, companionProgress, Date.now())) {
       shownCompanionKeyRef.current = null;
       setProgressCard(null);
@@ -1477,7 +1492,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     }
     const now = Date.now();
     if (!canRequestAdvice(companionStores, user.id, companyId, key, now)) return;
+    const adviceCandidate: ProactiveCandidate = { key, kind: 'advice', state: null };
+    if (!mayShowProactive(readPacing(companionStores, user.id, companyId), adviceCandidate, now)) return;
     recordAdviceRequested(companionStores, user.id, companyId, key, now);
+    recordProactiveShown(companionStores, user.id, companyId, adviceCandidate, now);
 
     const milestone = companionMilestone.milestone;
     const requestedCompany = companyId;
@@ -1549,10 +1567,19 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     checkedLabel: r.checkedLabel,
   });
 
+  const riskCandidateOf = (r: { key: string; serious: boolean; factsKey?: string }): ProactiveCandidate => ({
+    key: `RISKFACTS:${r.factsKey ?? r.key}`,
+    kind: 'risk',
+    state: r.factsKey ?? null,
+    serious: r.serious,
+  });
+
   const showRiskIfDue = () => {
     const r = riskResultRef.current;
     if (!r || riskShownKeyRef.current === r.key) return;
     if (!r.serious && progressKeyRef.current) return;
+    if (!companionStores || !user?.id || !companyId) return;
+    if (!mayShowProactive(readPacing(companionStores, user.id, companyId), riskCandidateOf(r), Date.now())) return;
     riskShownKeyRef.current = r.key;
     shownCompanionKeyRef.current = null;
     setRiskCard({ card: riskCardOf(r.key, r), serious: r.serious });
@@ -1583,6 +1610,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         summary: view.summary,
         detail: view.detail ?? undefined,
         checkedLabel: view.checkedLabel ?? undefined,
+        factsKey: factsFingerprint(result.facts),
       };
       writeAdviceText(companionStores.session, requestedUser, requestedCompany, key, encodeRiskStored(stored));
       if (riskKeyRef.current !== key) return;
@@ -1641,11 +1669,18 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [progressKey]);
 
+  /** 画面に見えた案内を記録する（以後、同じ内容は状況が変わるまで出さない） */
   const recordCompanionVisible = () => {
-    if (!companionCard || companionCard.kind !== 'progress' || !companionStores || !user?.id || !companyId) return;
+    if (!companionCard || !companionStores || !user?.id || !companyId) return;
     if (recordedCompanionKeyRef.current === companionCard.key) return;
     recordedCompanionKeyRef.current = companionCard.key;
-    recordCompanionShown(companionStores, user.id, companyId, companionCard, Date.now());
+    const now = Date.now();
+    if (companionCard.kind === 'progress') {
+      recordCompanionShown(companionStores, user.id, companyId, companionCard, now);
+      recordProactiveShown(companionStores, user.id, companyId, { key: companionCard.key, kind: 'progress', state: companionCard.key.split(':')[0] }, now);
+    } else if (companionCard.key.startsWith('RISK:') && riskResultRef.current) {
+      recordProactiveShown(companionStores, user.id, companyId, riskCandidateOf(riskResultRef.current), now);
+    }
   };
   /** 表示中の1枚だけを閉じる。経営点検・節目の助言・進行の案内は、それぞれの枠から外す */
   const dismissCompanion = () => {
@@ -1680,6 +1715,8 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       riskKeyRef.current = null;
       riskResultRef.current = null;
       riskShownKeyRef.current = null;
+      progressRequestSeqRef.current += 1;
+      setProgressFacts(null);
       dismissAllCompanion();
     }
   };
@@ -1720,7 +1757,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
               aria-pressed={companionOn}
               className="text-[11px] text-zinc-500 hover:text-zinc-800"
             >
-              自律伴走：{companionOn ? 'オン（オフにする）' : 'オフ（オンにする）'}
+              {companionOn ? '積極支援モード（オン）' : '相談対応モード（オフ）'}
             </button>
           </div>
           {companionCard ? (

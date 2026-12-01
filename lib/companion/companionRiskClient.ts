@@ -99,6 +99,8 @@ export type StoredRisk = {
   summary?: string;
   detail?: string;
   checkedLabel?: string;
+  /** 点検の事実の指紋。同じ事実の点検は繰り返し表示しない */
+  factsKey?: string;
 };
 
 export function encodeRiskStored(v: StoredRisk): string {
@@ -119,6 +121,7 @@ export function decodeRiskStored(raw: string | null): StoredRisk | null {
       summary: optional('summary'),
       detail: optional('detail'),
       checkedLabel: optional('checkedLabel'),
+      factsKey: optional('factsKey'),
     };
   } catch {
     return null;

@@ -200,54 +200,42 @@ function companionCardText(): string {
 }
 
 function companionToggle(): HTMLButtonElement | null {
-  return Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('自律伴走')) ?? null;
+  return Array.from(document.querySelectorAll('button')).find((b) => /積極支援モード|相談対応モード/.test(b.textContent ?? '')) ?? null;
 }
 
 async function turnCompanionOn() {
-  fireEvent.click(companionToggle() as HTMLButtonElement);
+  const toggle = companionToggle();
+  if (toggle?.textContent?.includes('相談対応モード')) fireEvent.click(toggle);
   await flush();
 }
 
 describe('自律伴走：初期状態と判定の安全性', () => {
-  it('初期状態はOFF。条件を満たしていても、案内もAI呼び出しも出ない', async () => {
+  it('管理者以外の初期状態は相談対応モード（OFF）。案内もAI呼び出しも出ない', async () => {
+    useUserStore.setState({ role: 'member' } as any);
     setStoreData({ companyName: '' });
     await renderReadyPanel();
-    expect(companionToggle()?.textContent).toContain('オフ（オンにする）');
+    expect(companionToggle()?.textContent).toContain('相談対応モード（オフ）');
     expect(companionCardText()).toBe('');
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it('検証フラグが有効な管理者は、設定がなければ自ら現状分析をリードする', async () => {
-    const old = process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED;
-    process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED = 'true';
-    try {
-      useUserStore.setState({ role: 'admin' } as any);
-      setStoreData({ companyName: '' });
-      await renderReadyPanel();
-      await waitFor(() => expect(companionCardText()).toContain('まず御社の事業や経営の状況を把握させてください'));
-      expect(companionToggle()?.textContent).toContain('オン（オフにする）');
-      expect(mockFetch).not.toHaveBeenCalled();
-    } finally {
-      if (old === undefined) delete process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED;
-      else process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED = old;
-    }
+  it('管理者は、設定がなければ積極支援モード（ON）で、自ら現状分析をリードする', async () => {
+    useUserStore.setState({ role: 'admin' } as any);
+    setStoreData({ companyName: '' });
+    await renderReadyPanel();
+    await waitFor(() => expect(companionCardText()).toContain('まず御社の事業や経営の状況を把握させてください'));
+    expect(companionToggle()?.textContent).toContain('積極支援モード（オン）');
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it('検証フラグが有効でも、利用者が明示的にOFFにしていれば案内しない', async () => {
-    const old = process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED;
-    process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED = 'true';
-    try {
-      useUserStore.setState({ role: 'admin' } as any);
-      localStorage.setItem('growth.ceoCompanion.pref.v1:user-1', 'off');
-      setStoreData({ companyName: '' });
-      await renderReadyPanel();
-      expect(companionToggle()?.textContent).toContain('オフ（オンにする）');
-      expect(companionCardText()).toBe('');
-      expect(mockFetch).not.toHaveBeenCalled();
-    } finally {
-      if (old === undefined) delete process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED;
-      else process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED = old;
-    }
+  it('利用者が明示的にOFFにしていれば、管理者でも既定に戻さず案内しない', async () => {
+    useUserStore.setState({ role: 'admin' } as any);
+    localStorage.setItem('growth.ceoCompanion.pref.v1:user-1', 'off');
+    setStoreData({ companyName: '' });
+    await renderReadyPanel();
+    expect(companionToggle()?.textContent).toContain('相談対応モード（オフ）');
+    expect(companionCardText()).toBe('');
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it('オンにすると、会社名が未入力の案内を出す（リンク付き）。AIは呼ばない', async () => {
@@ -423,7 +411,7 @@ describe('自律伴走：AIを使うのは利用者が選んだ時だけ', () =>
     fireEvent.click(companionToggle() as HTMLButtonElement);
     await flush();
     expect(companionCardText()).toBe('');
-    expect(companionToggle()?.textContent).toContain('オフ（オンにする）');
+    expect(companionToggle()?.textContent).toContain('相談対応モード（オフ）');
   });
 });
 
@@ -502,14 +490,25 @@ describe('自律伴走：助言の失敗と再依頼', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
-  it('未保存の変更がある間は、助言を依頼しない（保存済みの内容だけで助言する）', async () => {
+  it('未保存の変更がある間は、助言を依頼せず、案内も出さない（作業を妨げない）', async () => {
     mockFetch.mockResolvedValue(okResponse('助言本文'));
     setStoreData({ companyName: '会社A', financePL: [{ year: 2025, revenue: 1000 }], stage1Issues: [{ id: 'i1' }], answers12: [], dirty: true });
     await renderReadyPanel();
     await turnCompanionOn();
     await flush();
     expect(mockFetch).not.toHaveBeenCalled();
-    expect(companionCardText()).toContain('未保存の変更があります');
+    expect(companionCardText()).toBe('');
+  });
+
+  it('入力中の文字がある間は、案内を出さない（送信後に表示する）', async () => {
+    useUserStore.setState({ role: 'admin' } as any);
+    setStoreData({ companyName: '', dirty: false });
+    await renderReadyPanel();
+    await turnCompanionOn();
+    expect(companionCardText()).toContain(TITLE_ENTER_NAME);
+    fireEvent.change(textbox(), { target: { value: '下書き' } });
+    await flush();
+    expect(companionCardText()).toBe('');
   });
 });
 
