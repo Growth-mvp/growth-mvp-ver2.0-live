@@ -14,6 +14,7 @@ let raw: Record<string, unknown> = {
   departmentId: undefined,
   membership: { companyId: MOCK_COMPANY_ID, departmentId: undefined },
   membershipLoaded: true,
+  membershipVerified: true,
   bootstrapReady: true,
 };
 

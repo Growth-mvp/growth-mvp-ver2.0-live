@@ -88,8 +88,47 @@ const DATA_CONFIRMED =
   "stage3_strategy_bridge: { strategicCore: { conclusion: '既存顧客の深耕' } } });\n";
 const DATA_TRYFUT_LIKE =
   "useStrategyStore.setState({ companyName: '有限会社TRYFUT（評価用）', financePL: [{ year: 2025, revenue: 1000, operatingIncome: 50 }], stage1Issues: [], answers12: [], finalStory: [], finalStoryDraft: [], finalStoryEdited: [], finalStoryFinal: [], dirty: false, departments: [{ name: '営業部', projects: [] }, { name: '製造部', projects: [] }] });\n";
+const DATA_OWNED_PROJECT =
+  "useStrategyStore.setState({ departments: [{ id: 'dept-sales', name: '営業部', mission: '顧客の課題に寄り添う', projects: [{ title: '新規顧客の開拓', ownerUserId: 'u-mock', okrsV2: [] }] }] });\n";
+
 const DATA_BLANK =
   "useStrategyStore.setState({ companyName: '', financePL: [], stage1Issues: [], answers12: [], finalStory: [], finalStoryDraft: [], finalStoryEdited: [], finalStoryFinal: [], departments: [] });\n";
+
+/* 個人プロフィールAPIの架空の応答。利用者×企業ごとに保存し（localStorage の mockPP）、保存の遅延と全企業分の消去を再現する */
+const PP_MOCK =
+  "const __ppKey = 'mockPP';\n" +
+  "const __ppStore = () => JSON.parse(localStorage.getItem(__ppKey) || '{}');\n" +
+  "const __ppSave = (s) => localStorage.setItem(__ppKey, JSON.stringify(s));\n" +
+  "const __ppWho = () => { const u = window.__userStore && window.__userStore.getState().user; return (u && u.id) || 'u-mock'; };\n" +
+  'const __ppMock = async (url, init) => {\n' +
+  "  const method = (init && init.method) || 'GET';\n" +
+  '  const body = init && init.body ? JSON.parse(init.body) : null;\n' +
+  "  (window.__ppLog = window.__ppLog || []).push({ method, url: url.replace(/^https?:\\/\\/[^/]+/, ''), body });\n" +
+  '  const u = new URL(url, location.href);\n' +
+  '  const who = __ppWho();\n' +
+  '  const store = __ppStore();\n' +
+  "  const cid = u.searchParams.get('companyId') || (body && body.companyId);\n" +
+  "  if (method === 'GET') return __mockJson({ profile: store[who + ':' + cid] || null });\n" +
+  "  if (method === 'PUT') {\n" +
+  '    if (window.__ppDelay) await new Promise((r) => setTimeout(r, window.__ppDelay));\n' +
+  '    const { companyId, ...fields } = body;\n' +
+  '    store[who + \':\' + companyId] = fields;\n' +
+  '    __ppSave(store);\n' +
+  '    return __mockJson({ ok: true, profile: fields });\n' +
+  '  }\n' +
+  "  if (method === 'DELETE') {\n" +
+  "    if (u.searchParams.get('scope') === 'all') {\n" +
+  "      const keys = Object.keys(store).filter((k) => k.startsWith(who + ':'));\n" +
+  '      keys.forEach((k) => delete store[k]);\n' +
+  '      __ppSave(store);\n' +
+  '      return __mockJson({ ok: true, deleted: keys.length });\n' +
+  '    }\n' +
+  "    delete store[who + ':' + cid];\n" +
+  '    __ppSave(store);\n' +
+  '    return __mockJson({ ok: true });\n' +
+  '  }\n' +
+  "  return __mockJson({ error: 'mock_method' }, 405);\n" +
+  '};\n';
 
 /* 通信の差し替え。伴走の取得と点検だけ架空の応答を返し、ほかの /api は使えない応答にする */
 function setupCode(opt) {
@@ -99,9 +138,11 @@ function setupCode(opt) {
     isolate + (opt.data || '') + pref +
     'const __mockFetch = window.fetch.bind(window);\n' +
     "const __mockJson = (body, status) => new Response(JSON.stringify(body), { status: status || 200, headers: { 'content-type': 'application/json' } });\n" +
+    PP_MOCK +
     'window.fetch = (input, init) => {\n' +
     '  const url = String(input);\n' +
     '  (window.__fetchLog = window.__fetchLog || []).push(url);\n' +
+    "  if (url.includes('/api/personal-profile')) return __ppMock(url, init);\n" +
     "  if (url.includes('/api/companion/progress-facts')) return Promise.resolve(__mockJson(" + JSON.stringify(opt.progress) + '));\n' +
     "  if (url.includes('/api/companion/risk-review')) return Promise.resolve(__mockJson(" + JSON.stringify(opt.risk) + '));\n' +
     "  if (url.includes('/api/ask-ceo-agent')) return Promise.resolve(__mockJson({ content: '承知しました。保存済みの財務データと会社情報をもとに、経営課題の案を整理します。まず、収益の構造と主な事業の状況から、優先して検討すべき論点を3点お示しします。' }));\n" +
@@ -121,7 +162,10 @@ const PAGES = [
   { key: 'companion-risk', opt: { data: DATA_ENTERED + DATA_CONFIRMED, progress: PROGRESS_EXECUTION, risk: RISK_SERIOUS } },
   { key: 'companion-off', opt: { off: true, data: DATA_ENTERED + DATA_CONFIRMED, progress: PROGRESS_STAGE3, risk: RISK_NONE } },
   { key: 'companion-member', opt: { role: 'member', data: DATA_ENTERED + DATA_CONFIRMED, progress: PROGRESS_STAGE3, risk: RISK_NONE } },
-  { key: 'companion-member-scoped', opt: { role: 'member', data: DATA_ENTERED + DATA_CONFIRMED, progress: PROGRESS_STAGE3, risk: RISK_SCOPED } },
+  { key: 'companion-member-scoped', opt: { role: 'member', data: DATA_ENTERED + DATA_CONFIRMED + DATA_OWNED_PROJECT, progress: PROGRESS_STAGE3, risk: RISK_SCOPED } },
+  { key: 'pp-first', opt: { role: 'member', data: DATA_BLANK, progress: PROGRESS_START, risk: RISK_NONE } },
+  { key: 'pp-account', opt: { role: 'member', page: 'account', path: '/account/profile', data: DATA_BLANK, progress: PROGRESS_START, risk: RISK_NONE } },
+  { key: 'pp-invite', opt: { role: 'member', path: '/invite/accept', data: DATA_BLANK, progress: PROGRESS_START, risk: RISK_NONE } },
 ];
 
 function html(title, bundleName, role) {
@@ -143,9 +187,11 @@ function html(title, bundleName, role) {
         "import { createRoot } from 'react-dom/client';\n" +
         "import LayoutClient from '@/app/layoutClient';\n" +
         "import { setMockPathname } from 'next/navigation';\n" +
-        "import Page from '@/app/stage1/page';\n" +
+        (p.opt.page === 'account' ? "import Page from '@/app/account/profile/page';\n" : "import Page from '@/app/stage1/page';\n") +
         "import { useStrategyStore } from '@/store/strategyStore';\n" +
-        "setMockPathname('/stage1');\n" +
+        "import { useUserStore as __userStoreForTest } from '@/store/userStore';\n" +
+        "(window as any).__userStore = __userStoreForTest;\n" +
+        "setMockPathname('" + (p.opt.path || '/stage1') + "');\n" +
         setupCode(p.opt) +
         "createRoot(document.getElementById('root')!).render(<LayoutClient><Page /></LayoutClient>);\n",
     );

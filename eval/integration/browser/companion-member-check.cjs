@@ -26,6 +26,8 @@ async function inspect(browser, page) {
       scopedOffer: document.body.innerText.includes('一緒に整理しましょうか'),
       scopedConsultButton: [...document.querySelectorAll('button')].some((b) => (b.textContent || '').includes('担当の件を一緒に考える')),
       limitedNoteShown: document.body.innerText.includes('全社向けの点検でだけ作成します'),
+      outreachShown: document.body.innerText.includes('業務のご相談'),
+      outreachConsultButton: [...document.querySelectorAll('button')].some((b) => (b.textContent || '').includes('業務の改善を一緒に考える')),
     };
   });
   await p.screenshot({ path: path.join(outDir, page + '-check.png'), fullPage: false });
