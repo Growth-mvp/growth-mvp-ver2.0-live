@@ -3,6 +3,7 @@ import {
   COMPANION_MAX_ADVICE_PER_DAY,
   COMPANION_MAX_PER_SESSION,
   canRequestAdvice,
+  canLeadCompanyConsulting,
   canRequestRiskReview,
   recordRiskReviewRequested,
   isCompanionKilled,
@@ -50,6 +51,21 @@ const DAY2 = new Date(2026, 10, 20, 9, 0, 0).getTime();
 describe('伴走の初期状態と無効化', () => {
   it('利用者の設定が無ければOFF（初期状態）', () => {
     expect(readCompanionPref(memoryStorage(), 'user-1')).toBe(false);
+  });
+
+  it('検証用の既定ONでも、明示的なOFFと不明な設定を尊重する', () => {
+    const s = memoryStorage();
+    expect(readCompanionPref(s, 'u', true)).toBe(true);
+    writeCompanionPref(s, 'u', false);
+    expect(readCompanionPref(s, 'u', true)).toBe(false);
+    expect(readCompanionPref(s, 'other', true)).toBe(true);
+  });
+
+  it('全社データによる能動支援は初期検証では管理者だけに許可する', () => {
+    expect(canLeadCompanyConsulting('admin')).toBe(true);
+    for (const role of ['manager', 'member', null, undefined, 'unknown']) {
+      expect(canLeadCompanyConsulting(role)).toBe(false);
+    }
   });
 
   it('設定をオンにすると、その利用者だけオンになる', () => {
