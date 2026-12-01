@@ -4,7 +4,7 @@ const mockGetSupabaseAdmin = jest.fn(() => ({}));
 jest.mock('@/lib/supabaseAdmin', () => ({ getSupabaseAdmin: () => mockGetSupabaseAdmin() }));
 jest.mock('@/lib/server/rbacGuard', () => ({
   getAuthUserIdFromBearer: (...args: unknown[]) => mockGetAuthUserIdFromBearer(...args),
-  requireMembership: jest.fn(async () => ({ companyId: 'co-a' })),
+  requireMembership: jest.fn(async () => ({ companyId: 'co-a', role: 'admin' })),
 }));
 jest.mock('@/lib/server/auditLog', () => ({ logAuditEvent: jest.fn(async () => true) }));
 jest.mock('@/lib/openai', () => ({ openai: { chat: { completions: { create: jest.fn() } } } }));
@@ -54,6 +54,17 @@ describe('経営点検の停止（自律伴走だけを止める設定）', () =
     const read = getFullStrategyDataByStrategyId as unknown as jest.Mock;
     read.mockClear();
     const res = await POST(req({ companyId: 'co-b', strategyId: 'st-b' }));
+    expect(res.status).toBe(403);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it.each(['manager', 'member'])('全社点検は %s に許可せずデータも読まない', async (role) => {
+    delete process.env.NEXT_PUBLIC_CEO_COMPANION_DISABLED;
+    mockGetAuthUserIdFromBearer.mockResolvedValue('user-x');
+    (requireMembership as unknown as jest.Mock).mockResolvedValueOnce({ companyId: 'co-a', role });
+    const read = getFullStrategyDataByStrategyId as unknown as jest.Mock;
+    read.mockClear();
+    const res = await POST(req({ companyId: 'co-a', strategyId: 'st-a' }));
     expect(res.status).toBe(403);
     expect(read).not.toHaveBeenCalled();
   });
