@@ -77,6 +77,14 @@ import { COMPANION_PROGRESS_CHANGED_EVENT, requestProgressFacts } from '@/lib/co
 import type { ProgressFacts } from '@/lib/companion/companionProgressFacts';
 import { pickCompanionCard } from '@/lib/companion/companionCardPriority';
 import {
+  outreachCardOf,
+  outreachKeyOf,
+  readOutreachShown,
+  recordOutreachShown,
+} from '@/lib/companion/personalOutreach';
+import { fetchPersonalProfile } from '@/lib/personalProfile/client';
+import { POSITION_LABELS } from '@/lib/personalProfile/profile';
+import {
   factsFingerprint,
   mayShow as mayShowProactive,
   readPacing,
@@ -1285,6 +1293,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const [companionOn, setCompanionOn] = useState(false);
   const [progressCard, setProgressCard] = useState<CompanionAction | null>(null);
   const [adviceCard, setAdviceCard] = useState<CompanionAction | null>(null);
+  const [outreachCard, setOutreachCard] = useState<CompanionAction | null>(null);
   const [riskCard, setRiskCard] = useState<{ card: CompanionAction; serious: boolean } | null>(null);
   /* 提案が画面に出たら、まだ利用者が話し始めていない間は、定型の挨拶を画面上で隠す（履歴には残す） */
   const [proactiveOpened, setProactiveOpened] = useState(false);
@@ -1302,7 +1311,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const cDirty = useStrategyStore((s: StrategyState) => saveStatusTypeOf(s) === 'dirty');
   /* 相談の送信中・入力中・未保存の編集中は、能動的な案内で作業を妨げない（終わってから表示する） */
   const proactiveBusy = sending || input.trim().length > 0 || cDirty;
-  const companionCard = proactiveBusy ? null : pickCompanionCard({ risk: riskCard, advice: adviceCard, progress: progressCard });
+  const companionCard = proactiveBusy ? null : pickCompanionCard({ risk: riskCard, advice: adviceCard, progress: progressCard, outreach: outreachCard });
   const cLoaded = useStrategyStore((s: StrategyState) => s.loaded);
   const cLoadError = useStrategyStore((s: StrategyState) => (s as any).__lastServerError);
   const cCompanyName = useStrategyStore((s: StrategyState) => s.companyName);
@@ -1317,6 +1326,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const cDepartments = useStrategyStore((s: StrategyState) => s.departments);
   const storeVersion = useStrategyStore((s: StrategyState) => s.version ?? 0);
   const userRole = useUserStore((s) => s.role);
+  const userDepartmentId = useUserStore((s) => s.departmentId);
   const companyConsultingAllowed = canLeadCompanyConsulting(userRole);
   const personalCompanionAllowed = canUsePersonalCompanion(userRole);
   const companionDefaultOn = personalCompanionAllowed;
@@ -1360,9 +1370,9 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   );
 
   const companionProgress = useMemo<CompanionAction | null>(() => {
-    if (!companionAvailable || !companionOn) return null;
+    if (!companionAvailable || !companionOn || !companyConsultingAllowed) return null;
     return judgeCompanion(companionSnapshot);
-  }, [companionAvailable, companionOn, companionSnapshot]);
+  }, [companionAvailable, companionOn, companyConsultingAllowed, companionSnapshot]);
   const progressKey = companionProgress?.key ?? null;
 
   const companionMilestone = useMemo(() => {
@@ -1665,13 +1675,48 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [progressKey]);
 
+  // 担当プロジェクトが無い一般社員への初回の申し出。所属部門と個人プロフィールに限って踏まえ、同じ内容は繰り返さない
+  const ownsProject = (cDepartments ?? []).some((d) => (d.projects ?? []).some((p) => p.ownerUserId === user?.id));
+  const outreachEligible = companionAvailable && companionOn && userRole === 'member' && cLoaded && Boolean(user?.id && companyId) && !ownsProject;
+  const outreachDeptName = userDepartmentId
+    ? (cDepartments ?? []).find((d) => String(d.id) === String(userDepartmentId))?.name ?? null
+    : null;
+  useEffect(() => {
+    setOutreachCard(null);
+    if (!outreachEligible || !companionStores || !user?.id || !companyId) return;
+    const userId = user.id;
+    const company = companyId;
+    let cancelled = false;
+    void fetchPersonalProfile(company)
+      .catch(() => null)
+      .then((profile) => {
+        if (cancelled) return;
+        const input = {
+          companyId: company,
+          userId,
+          departmentName: outreachDeptName,
+          positionLabel: profile ? POSITION_LABELS[profile.positionCategory] : null,
+        };
+        const key = outreachKeyOf(input);
+        if (readOutreachShown(companionStores.local, userId, company) === key) return;
+        if (!mayShowProactive(readPacing(companionStores, userId, company), { key, kind: 'advice', state: null }, Date.now())) return;
+        setOutreachCard(outreachCardOf(input));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [outreachEligible, companionStores, user?.id, companyId, outreachDeptName]);
+
   /** 画面に見えた案内を記録する（以後、同じ内容は状況が変わるまで出さない） */
   const recordCompanionVisible = () => {
     if (!companionCard || !companionStores || !user?.id || !companyId) return;
     if (recordedCompanionKeyRef.current === companionCard.key) return;
     recordedCompanionKeyRef.current = companionCard.key;
     const now = Date.now();
-    if (companionCard.kind === 'progress') {
+    if (companionCard.key.startsWith('OUTREACH:')) {
+      recordProactiveShown(companionStores, user.id, companyId, { key: companionCard.key, kind: 'advice', state: null }, now);
+      recordOutreachShown(companionStores.local, user.id, companyId, companionCard.key);
+    } else if (companionCard.kind === 'progress') {
       recordProactiveShown(companionStores, user.id, companyId, { key: companionCard.key, kind: 'progress', state: companionCard.key.split(':')[0] }, now);
     } else if (companionCard.key.startsWith('RISK:') && riskResultRef.current) {
       recordProactiveShown(companionStores, user.id, companyId, riskCandidateOf(riskResultRef.current), now);
@@ -1684,7 +1729,9 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       recordDismissed(companionStores, user.id, companyId, dismissedKey, Date.now());
     }
     shownCompanionKeyRef.current = null;
-    if (companionCard?.key.startsWith('RISK:')) {
+    if (companionCard?.key.startsWith('OUTREACH:')) {
+      setOutreachCard(null);
+    } else if (companionCard?.key.startsWith('RISK:')) {
       setRiskCard(null);
     } else if (companionCard?.kind === 'advice') {
       setAdviceCard(null);
@@ -1696,6 +1743,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const dismissAllCompanion = () => {
     shownCompanionKeyRef.current = null;
     setProgressCard(null);
+    setOutreachCard(null);
     setAdviceCard(null);
     setRiskCard(null);
     setCompanionTick((n) => n + 1);

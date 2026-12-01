@@ -210,13 +210,23 @@ async function turnCompanionOn() {
 }
 
 describe('自律伴走：初期状態と判定の安全性', () => {
-  it('一般利用者は担当の範囲に限った積極支援が既定ON。全社の進行の事実は取得しない', async () => {
+  it('一般利用者は担当の範囲に限った積極支援が既定ON。全社の進行の案内と事実は取得しない', async () => {
     useUserStore.setState({ role: 'member' } as any);
     setStoreData({ companyName: '' });
     await renderReadyPanel();
     expect(companionToggle()?.textContent).toContain('積極支援モード（オン）');
-    expect(companionCardText()).toContain('まずは御社の基本情報を伺わせてください');
-    expect(mockFetch).not.toHaveBeenCalled();
+    expect(companionCardText()).not.toContain('まずは御社の基本情報を伺わせてください');
+    const urls = mockFetch.mock.calls.map((c) => String(c[0]));
+    expect(urls.some((u) => u.includes('/api/companion/progress-facts'))).toBe(false);
+  });
+
+  it('担当プロジェクトが無い一般利用者には、業務の申し出が一度出る', async () => {
+    useUserStore.setState({ role: 'member', departmentId: 'dept-1' } as any);
+    setStoreData({ companyName: '会社A', departments: [{ id: 'dept-1', name: '営業部', mission: '', projects: [] }] } as any);
+    await renderReadyPanel();
+    await waitFor(() => expect(companionCardText()).toContain('業務のご相談'));
+    expect(companionCardText()).toContain('営業部の方針を踏まえて');
+    expect(companionCardText()).toContain('業務の改善を一緒に考える');
   });
 
   it('管理者は、設定がなければ積極支援モード（ON）で、自ら現状分析をリードする', async () => {
@@ -407,12 +417,12 @@ describe('自律伴走：AIを使うのは利用者が選んだ時だけ', () =>
 });
 
 describe('自律伴走：権限', () => {
-  it('編集権限がない利用者には、編集は管理者・管理職が行うと添える', async () => {
+  it('一般利用者には、編集を促す全社向けの進行の案内を出さない', async () => {
     useUserStore.setState({ role: 'member' } as any);
     setStoreData({ companyName: '' });
     await renderReadyPanel();
     await turnCompanionOn();
-    expect(companionCardText()).toContain('編集は管理者・管理職が行います');
+    expect(companionCardText()).not.toContain('編集は管理者・管理職が行います');
   });
 });
 

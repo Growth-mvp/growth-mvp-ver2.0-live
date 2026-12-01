@@ -106,7 +106,7 @@ export default function CEOChatCompanionCard({ action, onDismiss, onAsk, askDisa
             {consultLabel}
           </button>
         )}
-        {!isAdvice && (
+        {!isAdvice && action.href && (
           <a href={action.href} className="text-[12px] text-zinc-500 underline-offset-2 hover:text-zinc-800 hover:underline">
             {action.linkLabel}
           </a>

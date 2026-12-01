@@ -15,6 +15,7 @@ jest.mock('@/lib/cascade/projectLifecycle', () => ({ stage6PlanDepartments: (x: 
 jest.mock('@/lib/companion/companionRiskSource', () => ({ riskInputsOf: () => ({ facts: [], coverage: [] }) }));
 
 import { requireMembership } from '@/lib/server/rbacGuard';
+import { openai } from '@/lib/openai';
 import { getFullStrategyDataByStrategyId } from '@/utils/supabase/strategy';
 import { POST } from './route';
 
@@ -58,10 +59,23 @@ describe('経営点検の停止（自律伴走だけを止める設定）', () =
     expect(read).not.toHaveBeenCalled();
   });
 
-  it.each(['manager', 'member'])('全社点検は %s に許可せずデータも読まない', async (role) => {
+  it.each(['manager', 'member'])('%s は担当の範囲の事実だけを読み、全社向けの所見は作らない', async (role) => {
     delete process.env.NEXT_PUBLIC_CEO_COMPANION_DISABLED;
     mockGetAuthUserIdFromBearer.mockResolvedValue('user-x');
-    (requireMembership as unknown as jest.Mock).mockResolvedValueOnce({ companyId: 'co-a', role });
+    (requireMembership as unknown as jest.Mock).mockResolvedValueOnce({ companyId: 'co-a', role, departmentId: null });
+    const read = getFullStrategyDataByStrategyId as unknown as jest.Mock;
+    read.mockClear();
+    read.mockResolvedValueOnce({ data: { id: 'st-a', departments: [] }, error: null });
+    const res = await POST(req({ companyId: 'co-a', strategyId: 'st-a' }));
+    expect(res.status).toBe(200);
+    expect(read).toHaveBeenCalled();
+    expect(openai.chat.completions.create).not.toHaveBeenCalled();
+  });
+
+  it('役割が範囲に当たらない利用者は、点検の事実も読まずに403を返す', async () => {
+    delete process.env.NEXT_PUBLIC_CEO_COMPANION_DISABLED;
+    mockGetAuthUserIdFromBearer.mockResolvedValue('user-x');
+    (requireMembership as unknown as jest.Mock).mockResolvedValueOnce({ companyId: 'co-a', role: 'viewer', departmentId: null });
     const read = getFullStrategyDataByStrategyId as unknown as jest.Mock;
     read.mockClear();
     const res = await POST(req({ companyId: 'co-a', strategyId: 'st-a' }));
