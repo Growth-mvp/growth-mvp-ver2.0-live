@@ -83,3 +83,6 @@ prompt.txt
 /eval/stage3-browser/out/
 /eval/integration/e2e/.build/
 /eval/integration/e2e/.results/
+
+# DB由来のバックアップデータ（Git管理外）
+backups/
