@@ -9,7 +9,12 @@ import { PGlite } from '@electric-sql/pglite';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const standin = fs.readFileSync(path.join(here, 'standin.sql'), 'utf8');
-const migration = fs.readFileSync(path.join(root, 'supabase/pending/20261201_user_company_profiles.sql'), 'utf8');
+const migration = [
+  'supabase/migrations/20261201000000_user_company_profiles.sql',
+  'supabase/migrations/20261201000100_user_company_profiles_privileges.sql',
+]
+  .map((p) => fs.readFileSync(path.join(root, p), 'utf8'))
+  .join('\n');
 const rollback = fs.readFileSync(path.join(root, 'supabase/pending/20261201_user_company_profiles_rollback.sql'), 'utf8');
 
 const COMPANY_A = '00000000-0000-4000-8000-0000000000a1';
