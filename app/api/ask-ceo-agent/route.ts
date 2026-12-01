@@ -1128,7 +1128,7 @@ export async function POST(req: Request) {
 
     const askMessages = sanitizeAskMessages(messages);
     if (isConsultPersona) {
-      if (companyContextUsed && !guidance.text) systemBase += '\n\n' + buildFeatureGuidanceBlock();
+      if (companyContextUsed) systemBase += '\n\n' + buildFeatureGuidanceBlock();
       const answerStyle = decideAnswerStyle({
         userText: lastUser,
         hasPriorAssistantTurn: askMessages.some((m) => m.role === 'assistant'),

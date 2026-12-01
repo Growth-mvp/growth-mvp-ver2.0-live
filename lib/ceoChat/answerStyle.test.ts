@@ -107,7 +107,8 @@ describe('回答スタイル指示の内容', () => {
     const block = buildAnswerStyleBlock('conversation');
     expect(block).toContain('見出しは使わない');
     expect(block).toContain('一度の回答で分析・施策・実行計画をすべて説明しない');
-    expect(block).toContain('次の一歩は、相手が求めた場合か判断に必要な場合だけ1つ示す');
+    expect(block).toContain('次の一歩（手順や行動）は、相手が求めた場合か判断に必要な場合だけ1つ示す');
+    expect(block).toContain('機能の活用の提案は、この規則の対象外');
   });
 
   it('共通原則は agentPrompt 側に一本化し、回答スタイル指示には重複させない', () => {

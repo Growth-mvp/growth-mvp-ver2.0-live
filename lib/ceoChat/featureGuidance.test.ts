@@ -14,25 +14,36 @@ describe('相談経路の機能案内ブロック', () => {
     expect(block).not.toContain('（/');
   });
 
+  it('コンサルタントの役割と、①②③の判断を示す', () => {
+    expect(block).toContain('相談者の問題解決を支援することです');
+    expect(block).toContain('③STAGE1〜6または組織変革ルームの活用によって');
+    expect(block).toContain('③が明確に有効なら、');
+    expect(block).toContain('有効でない場合は提案しない');
+  });
+
+  it('提案を問いより優先してよく、締めくくりの形式を固定しない', () => {
+    expect(block).toContain('提案は、回答末尾の問いかけより優先してよい');
+    expect(block).toContain('締めくくりの形式は固定しない');
+  });
+
+  it('原因の特定や利用者の質問を待たず、操作だけの質問や挨拶では提案しない', () => {
+    expect(block).toContain('原因の完全な特定や、機能利用の質問を待たない');
+    expect(block).toContain('操作の手順だけを尋ねられた場合や、挨拶・一般的な知識の質問では提案しない');
+  });
+
   it('匿名性を保証せず、共有を勧めない', () => {
     expect(block).toContain('匿名が確実に守られるとは言えない');
     expect(block).toContain('共有を勧めたり');
+    expect(block).toContain('管理者に相談者の情報が見える場合がある');
     expect(block).not.toContain('匿名で安全');
   });
 
-  it('見解を先に示し、原因の特定を待たずに提案できる', () => {
-    expect(block).toContain('まず相談に対する自分の見解を示し');
-    expect(block).toContain('原因が完全に特定できるまで提案を待たない');
-    expect(block).not.toContain('問題が分かってから一つだけ提案');
-  });
-
   it('画面を開くことと、相談内容の転記・保存・共有を、本人の同意で区別する', () => {
-    expect(block).toContain('画面を開くのは、本人が同意したときだけ');
+    expect(block).toContain('画面を開くのは本人が同意したときだけ');
     expect(block).toContain('本人の同意なく転記・保存・共有しない');
   });
 
-  it('提案の頻度と断られた後の扱いを定める', () => {
-    expect(block).toContain('同じ機能を繰り返し勧めない');
-    expect(block).toContain('相手が断ったら');
+  it('断られた提案は繰り返さない', () => {
+    expect(block).toContain('相手が断った提案は、その後繰り返さない');
   });
 });

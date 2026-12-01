@@ -1,0 +1,297 @@
+{
+  "label": "fix1-first3",
+  "aborted": false,
+  "reason": null,
+  "totals": {
+    "answerCalls": 4,
+    "intentCalls": 4,
+    "answerPromptTokens": 36034,
+    "answerCompletionTokens": 967
+  },
+  "records": [
+    {
+      "scenario": "p01-reward",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "成果を出しても評価・給与・裁量などに反映されない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "成果を出しているのに、評価や給与、任される範囲に反映されないのは、頑張りが次の挑戦につながらず、むなしく感じますよね。\n\nこの場合、本人の成果不足と決めつけるより、「何を成果として見ているのか」「誰が、どの場面で判断するのか」「評価結果が給与や仕事の任され方にどうつながるのか」が曖昧な可能性があります。まずは、成果を数字や具体的な改善事例に整理し、上司に「次に何を達成すれば、どのような評価・役割につながるのか」を確認するのが有効です。\n\n会社側の仕組みだけでなく、上司との認識のずれや、成果を伝える機会の少なさも確認したいところです。必要であれば、組織変革・違和感を伝えるルームで、事実と感じていることを分けて整理できます。管理者に相談者の情報が見える場合があるため、共有範囲には注意してください。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": true
+      },
+      "internalTermHits": {},
+      "answerChars": 351,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 138,
+          "completion_tokens": 53,
+          "total_tokens": 191,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 8260,
+          "completion_tokens": 263,
+          "total_tokens": 8523,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 8073,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1835,
+        "answerMs": 7570,
+        "wallMs": 9492
+      },
+      "systemChars": 10447,
+      "finishedAt": "2026-12-01T13:03:26.261Z"
+    },
+    {
+      "scenario": "p01-reward",
+      "role": "member",
+      "turn": 2,
+      "operationCandidate": null,
+      "question": "先月、担当の提案で売上が大きく上がったのに、評価は前年と同じでした。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "先月の提案で売上を大きく伸ばしたのに、前年と同じ評価だったのは、納得しにくいですよね。成果が評価に反映されないと、「何をしても変わらない」と感じてしまうのも自然です。\n\nただ、評価の締め日や対象期間が先月の成果を含んでいない、売上以外の評価項目が重く見られている、といった可能性もあります。まずは「なぜ評価が前年と同じだったのか」「今回の提案成果は、いつの評価にどのように反映されるのか」を上司に確認してください。\n\nその際は、売上額だけでなく、提案前後の差額、利益への貢献、顧客の反応、再現できる工夫などを整理して伝えると、感情論ではなく評価基準の話ができます。もし成果を認められているのに、評価や今後の裁量へのつながりだけが曖昧なら、会社側の評価の仕組みに改善余地がありそうです。今回の評価について、上司から理由の説明はありましたか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談（前の会話を踏まえる）",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": true
+      },
+      "internalTermHits": {},
+      "answerChars": 369,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 148,
+          "completion_tokens": 68,
+          "total_tokens": 216,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 8524,
+          "completion_tokens": 343,
+          "total_tokens": 8867,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 8337,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 61,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1626,
+        "answerMs": 6754,
+        "wallMs": 8413
+      },
+      "systemChars": 10459,
+      "finishedAt": "2026-12-01T13:03:34.675Z"
+    },
+    {
+      "scenario": "p06-dept-role",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "自分の部門が何をすべきか分からない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "自分の部門の仕事が、会社の目指す方向とどうつながるのか見えない状態なのですね。御社では「国内で選ばれるニッチ部品メーカー」を目指し、新規顧客の獲得が課題になっています。ただし、営業部門だと決めつけることはできません。\n\nまずは、御社の戦略を部門の言葉に置き換え、「自部門が誰にどんな価値を届け、その結果として何を良くするのか」を確認するのが大切です。部門の役割を決めるには、STAGE3で全社の方向性から部門の役割や目標へ落とし込めます。保存された部門・プロジェクトはまだないため、今は部門名や役割を前提にせず、一緒に整理できます。\n\nあなたの部門は、営業・製造・品質・管理のどれに近い仕事でしょうか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": true,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": true
+      },
+      "internalTermHits": {},
+      "answerChars": 301,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 136,
+          "completion_tokens": 47,
+          "total_tokens": 183,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 10549,
+          "completion_tokens": 227,
+          "total_tokens": 10776,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 10362,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1292,
+        "answerMs": 4961,
+        "wallMs": 6283
+      },
+      "systemChars": 13518,
+      "finishedAt": "2026-12-01T13:03:40.958Z"
+    },
+    {
+      "scenario": "p07-plan-stalled",
+      "role": "manager",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "計画を作ったが、実際には進んでいない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "計画を作ったのに動かない状態は、実行する人の意欲だけでなく、「誰が・いつ・何を終えるか」や、日常業務との両立が曖昧なことが原因になりやすいです。計画を作り直す前に、止まっている項目を一つだけ選び、最後に実際に進んだ日と、止まった理由を確認するのがよいと思います。\n\n御社では、計画のどの項目が、誰のところで止まっていますか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": true
+      },
+      "internalTermHits": {},
+      "answerChars": 162,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 136,
+          "completion_tokens": 70,
+          "total_tokens": 206,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 8701,
+          "completion_tokens": 134,
+          "total_tokens": 8835,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 8514,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1569,
+        "answerMs": 2686,
+        "wallMs": 4270
+      },
+      "systemChars": 11184,
+      "finishedAt": "2026-12-01T13:03:45.228Z"
+    }
+  ]
+}
