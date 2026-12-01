@@ -15,7 +15,7 @@ import { getFullStrategyDataByStrategyId } from '@/utils/supabase/strategy';
 import { normalizeStrategyData } from '@/utils/supabase/normalize';
 import { stage6PlanDepartments } from '@/lib/cascade/projectLifecycle';
 import { riskInputsOf } from '@/lib/companion/companionRiskSource';
-import { isCompanionKilled } from '@/lib/companion/companionPolicy';
+import { isCompanionKilled, canLeadCompanyConsulting } from '@/lib/companion/companionPolicy';
 import { RISK_GUARD, buildRiskPrompt, isSeriousRisk, renderRiskFacts, riskStatusOf } from '@/lib/companion/companionRisk';
 import { riskSummaryOf, type RiskHighlights } from '@/lib/companion/companionRiskSummary';
 import {
@@ -46,6 +46,8 @@ export async function POST(req: Request) {
 
   const membership = await requireMembership(admin, userId, companyId);
   if (!membership) return NextResponse.json({ error: 'no membership' }, { status: 403 });
+  // 全社の財務・部門データを読むため、個別の閲覧範囲が整うまでは管理者だけ。
+  if (!canLeadCompanyConsulting(membership.role)) return NextResponse.json({ error: 'companion_scope_forbidden' }, { status: 403 });
 
   const { data: row, error } = await getFullStrategyDataByStrategyId(strategyId, companyId, admin);
   if (error || !row) return NextResponse.json({ error: 'strategy not found' }, { status: 404 });
