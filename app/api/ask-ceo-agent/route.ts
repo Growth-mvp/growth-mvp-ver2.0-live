@@ -141,6 +141,7 @@ import {
 import { getGrowthRagIndex } from '@/lib/rag/indexer';
 import { buildMilestoneGuard, isMilestone } from '@/lib/companion/companionAdvice';
 import { isCompanionKilled, canLeadCompanyConsulting } from '@/lib/companion/companionPolicy';
+import { loadPersonalContextBlock } from '@/lib/personalProfile/server';
 import { retrieveGrowthKnowledge } from '@/lib/rag/retriever';
 import { buildRagContextBlock, buildRagDebugFooter } from '@/lib/rag/prompt';
 import type { StrategyData } from '@/types/strategy';
@@ -1042,6 +1043,20 @@ export async function POST(req: Request) {
     const companionMilestone = meta?.companion?.milestone;
     if (isMilestone(companionMilestone)) {
       systemBase += '\n\n' + buildMilestoneGuard(companionMilestone);
+    }
+
+    // 個人プロフィールが無い・読めない場合は、従来どおり企業の経営相談だけで答える
+    const personalContext = await loadPersonalContextBlock(admin, {
+      userId: authUserId,
+      companyId,
+      departmentId: membership.departmentId,
+      departments: (strategy as any)?.departments,
+    }).catch((e) => {
+      console.warn('[ask-ceo-agent] personal context skipped:', e);
+      return '';
+    });
+    if (personalContext) {
+      systemBase += '\n\n' + personalContext;
     }
 
     // 登録状況の質問は、相談の経路（モード）に関係なく、保存済みの値の集計を根拠に答える
