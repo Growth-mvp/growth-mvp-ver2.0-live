@@ -57,10 +57,10 @@ export default function PersonalProfileForm({ initial, submitLabel, onSubmit, on
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
-      <fieldset className="space-y-2">
-        <legend className="mb-2 text-[14px] font-semibold text-zinc-900">経営上の立場</legend>
+      <fieldset className="space-y-2 text-left">
+        <legend className="mb-2 block text-left text-[14px] font-semibold text-zinc-900">経営上の立場</legend>
         {POSITION_CATEGORIES.map((key) => (
-          <label key={key} className="flex items-center gap-2 text-[14px] text-zinc-800">
+          <label key={key} className="flex items-center gap-2 text-left text-[14px] text-zinc-800">
             <input
               type="radio"
               name="positionCategory"
@@ -104,10 +104,10 @@ export default function PersonalProfileForm({ initial, submitLabel, onSubmit, on
         </p>
       </div>
 
-      <fieldset className="space-y-2">
-        <legend className="mb-2 text-[14px] font-semibold text-zinc-900">希望するコンサルティングスタイル（任意）</legend>
+      <fieldset className="space-y-2 text-left">
+        <legend className="mb-2 block text-left text-[14px] font-semibold text-zinc-900">希望するコンサルティングスタイル（任意）</legend>
         {CONSULTING_STYLES.map((key) => (
-          <label key={key} className="flex items-center gap-2 text-[14px] text-zinc-800">
+          <label key={key} className="flex items-center gap-2 text-left text-[14px] text-zinc-800">
             <input
               type="radio"
               name="consultingStyle"

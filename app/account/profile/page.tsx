@@ -4,7 +4,12 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useUserStore } from '@/store/userStore';
 import PersonalProfileForm from '@/components/personalProfile/PersonalProfileForm';
-import { fetchPersonalProfile, removePersonalProfile, savePersonalProfile } from '@/lib/personalProfile/client';
+import {
+  fetchPersonalProfile,
+  removeAllPersonalProfiles,
+  removePersonalProfile,
+  savePersonalProfile,
+} from '@/lib/personalProfile/client';
 import type { PersonalProfile, PersonalProfileInput } from '@/lib/personalProfile/profile';
 
 export default function PersonalProfilePage() {
@@ -41,15 +46,8 @@ export default function PersonalProfilePage() {
     };
   }, [companyId]);
 
-  if (!companyId) {
-    return (
-      <div className="p-6 text-[14px] text-zinc-700">
-        所属企業を確認できないため、個人プロフィールは設定できません。
-      </div>
-    );
-  }
-
   const handleSave = async (input: PersonalProfileInput) => {
+    if (!companyId) return;
     const target = companyId;
     await savePersonalProfile(target, input);
     if (companyRef.current !== target) return;
@@ -59,7 +57,8 @@ export default function PersonalProfilePage() {
   };
 
   const handleDelete = async () => {
-    if (!window.confirm('個人プロフィールを消去します。よろしいですか？')) return;
+    if (!companyId) return;
+    if (!window.confirm('この企業での個人プロフィールを消去します。よろしいですか？')) return;
     const target = companyId;
     try {
       await removePersonalProfile(target);
@@ -69,6 +68,18 @@ export default function PersonalProfilePage() {
       setFormKey((k) => k + 1);
     } catch {
       if (companyRef.current !== target) return;
+      setMessage('消去できませんでした。時間をおいて再度お試しください。');
+    }
+  };
+
+  const handleDeleteAll = async () => {
+    if (!window.confirm('所属していない企業の分も含めて、個人プロフィールをすべて消去します。よろしいですか？')) return;
+    try {
+      const deleted = await removeAllPersonalProfiles();
+      setProfile(null);
+      setMessage(`個人プロフィールを${deleted}件消去しました。`);
+      setFormKey((k) => k + 1);
+    } catch {
       setMessage('消去できませんでした。時間をおいて再度お試しください。');
     }
   };
@@ -84,6 +95,9 @@ export default function PersonalProfilePage() {
         <p className="text-[13px] leading-6 text-zinc-600">
           所属部門や担当プロジェクトは、会社の登録情報から自動で読み取ります。ここで権限は変わりません。
         </p>
+        <p className="text-[13px] leading-6 text-zinc-600">
+          所属を外れた企業の内容は、表示もAIへの提供もされません。再び所属したときは、ここで内容を確認・変更できます。
+        </p>
         <Link href="/account/password" className="text-[13px] text-accent">
           パスワード変更へ
         </Link>
@@ -92,7 +106,11 @@ export default function PersonalProfilePage() {
       {message && <p className="rounded-lg bg-zinc-100 px-3 py-2 text-[13px] text-zinc-800">{message}</p>}
       {loadError && <p className="text-[13px] text-red-600">{loadError}</p>}
 
-      {loaded && !loadError && (
+      {!companyId && (
+        <p className="text-[14px] text-zinc-700">現在の所属企業を確認できないため、ここでは企業ごとの内容を表示しません。</p>
+      )}
+
+      {companyId && loaded && !loadError && (
         <>
           <PersonalProfileForm
             key={`${companyId}:${formKey}`}
@@ -107,12 +125,25 @@ export default function PersonalProfilePage() {
                 onClick={handleDelete}
                 className="h-10 rounded-xl border border-red-300 bg-white px-5 text-[14px] font-medium text-red-700"
               >
-                個人プロフィールを消去
+                この企業の個人プロフィールを消去
               </button>
             </div>
           )}
         </>
       )}
+
+      <div className="space-y-2 border-t border-zinc-200 pt-4">
+        <p className="text-[13px] leading-6 text-zinc-600">
+          所属を外れた企業の分は、ここでは表示しません。すべての企業分をまとめて消去できます。
+        </p>
+        <button
+          type="button"
+          onClick={handleDeleteAll}
+          className="h-10 rounded-xl border border-red-300 bg-white px-5 text-[14px] font-medium text-red-700"
+        >
+          個人プロフィールをすべて消去（全企業分）
+        </button>
+      </div>
     </div>
   );
 }

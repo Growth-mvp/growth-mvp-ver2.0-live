@@ -1,4 +1,4 @@
-import { loadPersonalContextBlock, getPersonalProfile } from './server';
+import { deleteAllPersonalProfiles, loadPersonalContextBlock, getPersonalProfile } from './server';
 import type { Department } from '@/types/strategy';
 
 function fakeAdmin(result: { data: unknown; error: { message: string } | null }) {
@@ -131,5 +131,22 @@ describe('loadPersonalContextBlock', () => {
     await expect(
       loadPersonalContextBlock(admin, { userId: 'user-a', companyId: 'company-1', departmentId: null, departments, role: 'member', question: '' })
     ).rejects.toThrow('personal_profile_read_failed');
+  });
+});
+
+describe('deleteAllPersonalProfiles', () => {
+  it('deletes only the user’s own rows across companies and returns how many were removed', async () => {
+    const eqCalls: [string, unknown][] = [];
+    const chain: Record<string, unknown> = {};
+    chain.delete = () => chain;
+    chain.eq = (column: string, value: unknown) => {
+      eqCalls.push([column, value]);
+      return chain;
+    };
+    chain.select = async () => ({ data: [{ company_id: 'company-1' }, { company_id: 'company-2' }], error: null });
+    const admin = { from: () => chain } as unknown as Parameters<typeof getPersonalProfile>[0];
+
+    await expect(deleteAllPersonalProfiles(admin, 'user-a')).resolves.toBe(2);
+    expect(eqCalls).toEqual([['user_id', 'user-a']]);
   });
 });

@@ -35,6 +35,13 @@ export async function savePersonalProfile(companyId: string, input: PersonalProf
   if (!res.ok) throw new Error(`personal_profile_save_${res.status}`);
 }
 
+export async function removeAllPersonalProfiles(): Promise<number> {
+  const res = await request('/api/personal-profile?scope=all', { method: 'DELETE' });
+  if (!res.ok) throw new Error(`personal_profile_delete_all_${res.status}`);
+  const body = (await res.json()) as { deleted?: number };
+  return typeof body.deleted === 'number' ? body.deleted : 0;
+}
+
 export async function removePersonalProfile(companyId: string): Promise<void> {
   const res = await request(`/api/personal-profile?companyId=${encodeURIComponent(companyId)}`, { method: 'DELETE' });
   if (!res.ok) throw new Error(`personal_profile_delete_${res.status}`);

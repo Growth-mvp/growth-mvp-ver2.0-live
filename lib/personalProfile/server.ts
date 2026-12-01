@@ -79,6 +79,13 @@ export async function deletePersonalProfile(
   if (error) throw new Error(`personal_profile_delete_failed: ${error.message}`);
 }
 
+/* 所属を解除された企業の分を含め、本人の個人プロフィールをすべて消す。内容は返さない（件数のみ） */
+export async function deleteAllPersonalProfiles(admin: SupabaseClient, userId: string): Promise<number> {
+  const { data, error } = await admin.from('user_company_profiles').delete().eq('user_id', userId).select('company_id');
+  if (error) throw new Error(`personal_profile_delete_failed: ${error.message}`);
+  return Array.isArray(data) ? data.length : 0;
+}
+
 export async function loadPersonalContextBlock(
   admin: SupabaseClient,
   params: {

@@ -7,6 +7,7 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { logAuditEvent } from '@/lib/server/auditLog';
 import { PersonalProfileInputSchema } from '@/lib/personalProfile/profile';
 import {
+  deleteAllPersonalProfiles,
   deletePersonalProfile,
   getPersonalProfile,
   upsertPersonalProfile,
@@ -58,8 +59,23 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const companyId = new URL(req.url).searchParams.get('companyId');
-  const ctx = await authorize(req, companyId);
+  const params = new URL(req.url).searchParams;
+  if (params.get('scope') === 'all') {
+    const admin = getSupabaseAdmin();
+    const userId = await getAuthUserIdFromBearer(admin, req);
+    if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const deleted = await deleteAllPersonalProfiles(admin, userId);
+    await logAuditEvent({
+      actorUserId: userId,
+      action: 'PERSONAL_PROFILE_DELETE_ALL',
+      targetType: 'user_company_profile',
+      targetId: userId,
+      metadata: { deleted },
+    });
+    return NextResponse.json({ ok: true, deleted });
+  }
+
+  const ctx = await authorize(req, params.get('companyId'));
   if ('error' in ctx) return ctx.error;
 
   await deletePersonalProfile(ctx.admin, ctx.userId, ctx.companyId);
