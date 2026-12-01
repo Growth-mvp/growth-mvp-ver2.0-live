@@ -1,0 +1,7 @@
+    [ask-ceo-agent] 8a952bd9-b963-4b23-91dd-a20c73e52d8d consult_proposal_trace {
+      proposal: true,
+      proposalKind: 'stage1.issue',
+      candidate: false,
+      direct: false,
+      rejected: false,
+      asked: true,

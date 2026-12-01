@@ -1,0 +1,6 @@
+自発的な経営課題の提案（operationProposal）の判定。
+- main（修正前）p08: 2回中1回（run-b のターン1）に有効な提案。trace は proposal-trace-run-b.txt。
+- 修正後（a79a1380〜e136385b）p08ターン1: 3回すべて提案なし（phaseB-final、p08-recheck、ops-fix）。
+- 明示的な登録（proposal-admin）と一般社員への拒否（proposal-member）は正常。
+- 財務参照（p08の2ターン）は正常。
+- 統計的な確度は低い（サンプルが少ない）。
