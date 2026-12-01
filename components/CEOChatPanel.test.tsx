@@ -277,7 +277,7 @@ describe('企業切替と送信ゲート', () => {
 
     expect(chatBubbles()).not.toContain('A社の回答');
     expect(chatBubbles()).not.toContain('A社への質問');
-    expect(chatBubbles()).toContain('一緒に考えていきましょう。');
+    expect(chatBubbles()).toContain('何でも相談してください。');
   });
 
   it('A社からB社へ切り替えると A社の会話履歴を破棄し、B社の送信には A社の履歴を含めない', async () => {
@@ -540,7 +540,7 @@ describe('会話履歴の保持', () => {
     await flush();
 
     expect(screen.queryByText('回答です')).toBeNull();
-    expect(chatBubbles()).toContain('一緒に考えていきましょう。');
+    expect(chatBubbles()).toContain('何でも相談してください。');
   });
 
   it('企業を A→B→A と切り替えても、A の会話は復元されない', async () => {

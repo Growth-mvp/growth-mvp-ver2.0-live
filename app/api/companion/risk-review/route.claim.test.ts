@@ -55,7 +55,7 @@ describe('経営点検の実行枠と所見の共有', () => {
     mockCreate.mockReset();
     mockGetFullStrategy.mockReset();
     mockRequireMembership.mockReset();
-    mockRequireMembership.mockResolvedValue({ companyId: FICTIONAL_COMPANY_ID, role: 'member' });
+    mockRequireMembership.mockResolvedValue({ companyId: FICTIONAL_COMPANY_ID, role: 'admin' });
     mockGetFullStrategy.mockImplementation(async (_strategyId: string, companyId: string) => {
       const row = riskStrategyFixture(fixture);
       if (companyId !== FICTIONAL_COMPANY_ID) row.csvFinanceData.financePlanAssumptions.companyId = companyId;
