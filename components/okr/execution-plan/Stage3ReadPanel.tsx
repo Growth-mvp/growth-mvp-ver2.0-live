@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
+import { notifyCompanionProgressChanged } from '@/lib/companion/companionProgressClient';
 import { useStrategyStore } from '@/store/strategyStore';
 import { useUserStore } from '@/store/userStore';
 import { runAiProcess } from '@/store/aiProcessingStore';
@@ -414,6 +415,7 @@ function Stage3ProjectBrowser({
       (r) => r.status !== 'CREATED' && r.status !== 'EXISTS',
     );
     if (out.status === 'CREATED' || out.status === 'EXISTS') {
+      notifyCompanionProgressChanged();
       setEntries((p) => ({ ...p, [targetId]: entryFromRecord(out.record) }));
       setGen((prev) => {
         const next = { ...prev };
@@ -456,6 +458,7 @@ function Stage3ProjectBrowser({
     }
     const out = await ops.transition(key, version, action, regulatory);
     if (out.status === 'OK') {
+      notifyCompanionProgressChanged();
       setEntries((p) => (p[id] ? { ...p, [id]: entryAfterTransition(p[id], out.record) } : p));
       return { ok: true, version: out.record.version };
     }
@@ -486,6 +489,7 @@ function Stage3ProjectBrowser({
     else delete edits.responsible;
     const out = await store.update(actor, key, version, { userEdits: edits, adopted: entry.plan.adopted });
     if (out.status === 'SAVED') {
+      notifyCompanionProgressChanged();
       setEntries((p) => (p[id] ? { ...p, [id]: entryAfterTransition(p[id], out.record) } : p));
       return { ok: true, version: out.record.version };
     }

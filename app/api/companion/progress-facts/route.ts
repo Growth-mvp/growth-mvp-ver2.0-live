@@ -1,4 +1,4 @@
-// AI経営コンサルタントの進行判定に使う、STAGE3・4の保存済みの状態を返す（読み取りのみ・AIは呼ばない）
+// AI経営コンサルタントの進行判定に使う、STAGE2〜4の保存済みの状態を返す（読み取りのみ・AIは呼ばない）
 import 'server-only';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -10,11 +10,19 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { loadStrategyAccess } from '@/lib/server/stage3Adjustment';
 import { loadWorkspace } from '@/lib/server/stage3StrategyBook';
 import { loadStage4PlanRows } from '@/lib/ceoChat/stage4PlanBlock';
-import { stage3StatusOf, stage4StatusOf } from '@/lib/companion/companionProgressFacts';
+import { isCompanionKilled, canLeadCompanyConsulting } from '@/lib/companion/companionPolicy';
+import {
+  activeProjectIdsOf,
+  planProgressOf,
+  stage3StatusOf,
+} from '@/lib/companion/companionProgressFacts';
 
 const QuerySchema = z.object({ companyId: z.string().uuid(), strategyId: z.string().uuid() });
 
 export async function GET(req: Request) {
+  if (isCompanionKilled(process.env.NEXT_PUBLIC_CEO_COMPANION_DISABLED)) {
+    return NextResponse.json({ error: 'companion_disabled' }, { status: 503 });
+  }
   try {
     const url = new URL(req.url);
     const parsed = QuerySchema.safeParse({
@@ -26,14 +34,21 @@ export async function GET(req: Request) {
     const admin = getSupabaseAdmin();
     const access = await loadStrategyAccess(admin, req, parsed.data);
     if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
+    if (!canLeadCompanyConsulting(access.access.role)) {
+      return NextResponse.json({ error: 'companion_scope_forbidden' }, { status: 403 });
+    }
 
-    const [workspace, plans] = await Promise.all([
-      loadWorkspace(admin, parsed.data.strategyId),
-      loadStage4PlanRows(admin, parsed.data.companyId, parsed.data.strategyId),
+    const { companyId, strategyId } = parsed.data;
+    const [workspace, rows] = await Promise.all([
+      loadWorkspace(admin, strategyId),
+      loadStage4PlanRows(admin, companyId, strategyId),
     ]);
+    const stage2 = access.access.stage2;
     return NextResponse.json({
+      stage2: stage2.status,
+      stage2Pending: stage2.status === 'confirmed' && stage2.pendingChanges,
       stage3: workspace.ok ? stage3StatusOf(workspace.workspace) : 'unknown',
-      stage4: plans ? stage4StatusOf(plans) : 'unknown',
+      plans: rows ? planProgressOf(activeProjectIdsOf(access.access.departments), rows) : null,
     });
   } catch {
     return NextResponse.json({ error: 'internal_error' }, { status: 500 });

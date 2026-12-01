@@ -1,4 +1,4 @@
-import { stage3StatusOf, stage4StatusOf } from './companionProgressFacts';
+import { activeProjectIdsOf, planProgressOf, stage3StatusOf } from './companionProgressFacts';
 import { requestProgressFacts } from './companionProgressClient';
 
 describe('STAGE3の状態（現行の作業版から読む）', () => {
@@ -16,43 +16,68 @@ describe('STAGE3の状態（現行の作業版から読む）', () => {
   });
 });
 
-describe('STAGE4の状態（計画書の保存・採用・開始）', () => {
-  it('計画書が無ければ未着手', () => {
-    expect(stage4StatusOf([])).toBe('not_started');
+describe('STAGE4の進行（有効な施策ごとに数える）', () => {
+  const departments = [
+    { name: '営業', projects: [{ id: 'p1' }, { id: 'p2', lifecycle: { status: 'STOPPED' } }] },
+    { name: '開発', projects: [{ id: 'p3' }, { id: 'p4', lifecycle: { status: 'EXCLUDED' } }, { id: 'p5' }] },
+  ];
+
+  it('中止・除外された施策は数えない', () => {
+    expect(activeProjectIdsOf(departments)).toEqual(['p1', 'p3', 'p5']);
   });
 
-  it('保存されただけなら保存済み', () => {
-    expect(stage4StatusOf([{ started: false, adopted: false, start_info: null }])).toBe('saved');
+  it('計画書が無い施策は未作成として数える', () => {
+    expect(planProgressOf(['p1', 'p3'], [])).toEqual({ activeProjects: 2, notPlanned: 2, saved: 0, adopted: 0, started: 0 });
   });
 
-  it('1件でも採用があれば採用済み', () => {
-    expect(stage4StatusOf([{ started: false, adopted: false }, { started: false, adopted: true }])).toBe('adopted');
-  });
-
-  it('開始の記録（開始済みの情報つき）があれば開始済み', () => {
-    expect(stage4StatusOf([{ started: true, adopted: true, start_info: { startedAt: '2026-11-02' } }])).toBe('started');
+  it('施策ごとに、保存・採用・開始を1件ずつ数える（1件の開始で全体を開始にしない）', () => {
+    const rows = [
+      { project_id: 'p1', started: true, adopted: true, start_info: { startedAt: '2026-11-02' } },
+      { project_id: 'p3', started: false, adopted: true, start_info: null },
+      { project_id: 'p5', started: false, adopted: false, start_info: null },
+    ];
+    expect(planProgressOf(['p1', 'p3', 'p5'], rows)).toEqual({ activeProjects: 3, notPlanned: 0, saved: 1, adopted: 1, started: 1 });
   });
 
   it('開始の印だけで開始情報が無ければ開始と判定しない', () => {
-    expect(stage4StatusOf([{ started: true, adopted: true, start_info: null }])).toBe('adopted');
+    expect(planProgressOf(['p1'], [{ project_id: 'p1', started: true, adopted: true, start_info: null }]))
+      .toEqual({ activeProjects: 1, notPlanned: 0, saved: 0, adopted: 1, started: 0 });
+  });
+
+  it('計画書の行は、有効な施策に対応するものだけを数える', () => {
+    const rows = [{ project_id: 'p-stopped', started: false, adopted: true, start_info: null }];
+    expect(planProgressOf(['p1'], rows)).toEqual({ activeProjects: 1, notPlanned: 1, saved: 0, adopted: 0, started: 0 });
   });
 });
 
 describe('進行状態の取得（失敗や不正な値は不明として扱う）', () => {
   const token = async () => 'tok';
+  const body = {
+    stage2: 'confirmed',
+    stage2Pending: true,
+    stage3: 'in_progress',
+    plans: { activeProjects: 2, notPlanned: 0, saved: 1, adopted: 0, started: 1 },
+  };
 
   it('正しい値を返せばそのまま使う', async () => {
-    const fetchImpl = jest.fn(async () => new Response(JSON.stringify({ stage3: 'confirmed', stage4: 'adopted' }), { status: 200 }));
+    const fetchImpl = jest.fn(async () => new Response(JSON.stringify(body), { status: 200 }));
     const facts = await requestProgressFacts({ companyId: 'c', strategyId: 's', getAccessToken: token, fetchImpl: fetchImpl as unknown as typeof fetch });
-    expect(facts).toEqual({ stage3: 'confirmed', stage4: 'adopted' });
+    expect(facts).toEqual({ stage2: 'confirmed', stage2Pending: true, stage3: 'in_progress', plans: body.plans });
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('/api/companion/progress-facts?companyId=c&strategyId=s');
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok');
   });
 
+  it('計画書を取得できていない場合は、計画の進行だけを不明にする', async () => {
+    const fetchImpl = async () => new Response(JSON.stringify({ ...body, plans: null }), { status: 200 });
+    const facts = await requestProgressFacts({ companyId: 'c', strategyId: 's', getAccessToken: token, fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(facts?.plans).toBeNull();
+  });
+
   it.each([
     ['権限外などのエラー', new Response('{}', { status: 403 })],
-    ['不正な値', new Response(JSON.stringify({ stage3: 'done', stage4: 'adopted' }), { status: 200 })],
+    ['不正な値', new Response(JSON.stringify({ ...body, stage2: 'done' }), { status: 200 })],
+    ['計画の件数が不正', new Response(JSON.stringify({ ...body, plans: { activeProjects: 'x' } }), { status: 200 })],
   ])('%sは不明（null）', async (_label, res) => {
     const facts = await requestProgressFacts({ companyId: 'c', strategyId: 's', getAccessToken: token, fetchImpl: (async () => res) as unknown as typeof fetch });
     expect(facts).toBeNull();

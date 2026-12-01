@@ -1,9 +1,9 @@
 /* AI経営コンサルタントの自律伴走：次の一歩（操作・進行）を、保存済みデータから決定的に判定する。
  * AIは使わない（経営上の助言は companionMilestones が節目で別に扱う）。
- * 取得できていない情報は判定しない（呼び出し側で ready=false にする）。 */
+ * 取得できていない情報は判定しない（呼び出し側で ready=false や不明にする）。 */
 
 import { getOperation } from '@/lib/operationKnowledge/lookup';
-import type { Stage3Status, Stage4Status } from './companionProgressFacts';
+import type { PlanProgress, Stage3Status } from './companionProgressFacts';
 
 export type CompanionRole = 'admin' | 'manager' | 'member';
 
@@ -19,11 +19,15 @@ export type CompanionSnapshot = {
   issueCount: number;
   stage2Started: boolean;
   stage2Generated: boolean;
+  /** 保存済みのSTAGE2の状態を取得できたか（取得できなければ確定の判定はしない） */
+  stage2Known: boolean;
   stage2Confirmed: boolean;
+  /** 確定版と編集内容が異なる（確定後の未反映の変更がある） */
+  stage2Pending: boolean;
   departmentCount: number;
   projectCount: number;
   stage3Status: Stage3Status;
-  stage4Status: Stage4Status;
+  stage4Plans: PlanProgress | null;
 };
 
 export type CompanionAction = {
@@ -121,6 +125,7 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
       operationId: 'stage2.generate-final',
     };
   }
+  if (!s.stage2Known) return null;
   if (!s.stage2Confirmed) {
     return {
       id: 'STAGE2_CONFIRM',
@@ -128,6 +133,16 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
       message: '経営戦略の原案ができています。御社が目指す姿や戦略の根拠に納得できるか、一緒に確認しましょう。合意できた戦略を確定すると、各部門の役割の検討に進めます。',
       href: '/stage2',
       linkLabel: 'STAGE2で確定する',
+      operationId: 'stage2.commit-final-strategy',
+    };
+  }
+  if (s.stage2Pending) {
+    return {
+      id: 'STAGE2_PENDING',
+      title: '確定後の変更が、まだ確定版に反映されていません',
+      message: '経営戦略の編集内容が、確定版と異なっています。内容を確かめて確定し直すと、各部門の検討に進めます。',
+      href: '/stage2',
+      linkLabel: 'STAGE2で確認する',
       operationId: 'stage2.commit-final-strategy',
     };
   }
@@ -162,32 +177,34 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
       operationId: 'stage3.confirm-strategy-book',
     };
   }
-  if (s.stage4Status === 'unknown') return null;
-  if (s.stage4Status === 'not_started') {
+  const plans = s.stage4Plans;
+  if (!plans) return null;
+  if (plans.notPlanned > 0) {
     return {
       id: 'STAGE4_PLAN',
       title: '実行計画を作りましょう',
-      message: '重点プロジェクトが選ばれています。戦略を実際の成果につなげるため、目指す状態・具体的な行動・担当・成果指標を明確にしていきましょう。実行計画の検討を支援します。',
+      message: `重点プロジェクトのうち、実行計画がまだ${plans.notPlanned}件あります。目指す状態・具体的な行動・担当・成果指標を明確にしていきましょう。実行計画の検討を支援します。`,
       href: '/okr',
       linkLabel: 'STAGE4を開く',
       operationId: 'stage4.generate-plan',
     };
   }
-  if (s.stage4Status === 'saved') {
+  if (plans.saved > 0) {
     return {
       id: 'STAGE4_ADOPT',
       title: '実行計画を採用しましょう',
-      message: '作成した実行計画の内容を確かめ、採用すると実行の準備に進めます。',
+      message: `保存済みの実行計画のうち、採用がまだ${plans.saved}件あります。内容を確かめて採用すると、実行の準備に進めます。`,
       href: '/okr',
       linkLabel: 'STAGE4で採用する',
       operationId: 'stage4.adopt-plan',
     };
   }
-  if (s.stage4Status === 'adopted') {
+  if (plans.adopted > 0) {
+    const startedNote = plans.started > 0 ? `開始済みの施策は${plans.started}件です。` : '';
     return {
       id: 'STAGE4_START',
       title: '実行を始めましょう',
-      message: '採用した実行計画を開始すると、実行状況と実績をもとに、次の一手を一緒に確認できます。',
+      message: `採用した実行計画のうち、開始がまだ${plans.adopted}件あります。${startedNote}開始すると、実行状況と実績をもとに次の一手を一緒に確認できます。`,
       href: '/okr',
       linkLabel: 'STAGE4で実行を開始する',
       operationId: 'stage4.start-execution',

@@ -14,11 +14,13 @@ const BASE: CompanionSnapshot = {
   issueCount: 0,
   stage2Started: false,
   stage2Generated: false,
+  stage2Known: true,
   stage2Confirmed: false,
+  stage2Pending: false,
   departmentCount: 0,
   projectCount: 0,
   stage3Status: 'not_started',
-  stage4Status: 'not_started',
+  stage4Plans: null,
 };
 
 const FP = { issues: 'i1', finalStory: 'f1', bridge: 'b1' };

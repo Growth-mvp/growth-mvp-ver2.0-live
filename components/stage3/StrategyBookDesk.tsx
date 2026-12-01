@@ -94,6 +94,7 @@ import { PLAN_DOC_CSS } from '@/components/okr/execution-plan/planDocStyles';
 import { useConsultFocus } from '@/hooks/useConsultFocus';
 import type { ConsultFocus } from '@/lib/consult/consultFocus';
 import { useStage3CommandStore } from '@/lib/aiOperations/stage3Command';
+import { notifyCompanionProgressChanged } from '@/lib/companion/companionProgressClient';
 
 type AnyRecord = Record<string, unknown>;
 type TextDraft = Partial<Record<TextItemKey, string>>;
@@ -826,11 +827,14 @@ export function StrategyBookDesk({
     }
   };
 
-  const putWorkspace = (g: { companyId: string; strategyId: string }, state: WorkspaceState, expectedVersion: number) =>
-    authFetchJson<SaveResponse>('/api/stage3/strategy-book', {
+  const putWorkspace = async (g: { companyId: string; strategyId: string }, state: WorkspaceState, expectedVersion: number) => {
+    const saved = await authFetchJson<SaveResponse>('/api/stage3/strategy-book', {
       method: 'PUT',
       json: { companyId: g.companyId, strategyId: g.strategyId, expectedVersion, state },
     });
+    notifyCompanionProgressChanged();
+    return saved;
+  };
 
   const fetchWorkspace = (g: { companyId: string; strategyId: string }) =>
     authFetchJson<StateResponse>(
@@ -1775,6 +1779,7 @@ export function StrategyBookDesk({
         json: { companyId: g.companyId, strategyId: g.strategyId, expectedRevision: g.revision, expectedVersion: versionRef.current },
       });
       markBusySucceeded();
+      notifyCompanionProgressChanged();
       await load();
       setViewByDept({});
       setConfirmedView('summary');

@@ -534,12 +534,22 @@ describe('自律伴走：経営点検（STAGE5・6）は会社ごとに1日1回'
 
   beforeEach(() => {
     mockPathname = '/stage6';
-    mockFetch.mockImplementation(async () => okResponse('節目の助言'));
+    mockFetch.mockImplementation(async () => ({ ok: false, status: 500, text: async () => '{}' }));
     mockRiskFetch.mockImplementation(async () => ({
       ok: true,
       status: 200,
       text: async () => JSON.stringify({ facts: ['- 2027年度：施策反映後の期末現預金が不足の見込み'], text: '仮説：回収の遅れが原因の可能性' }),
     }));
+  });
+
+  it('節目の助言が表示されている間は、点検の結果で上書きせず、一つの案内だけ出す', async () => {
+    mockFetch.mockImplementation(async () => okResponse('節目の助言'));
+    completeStoreForReview();
+    await renderReadyPanel();
+    await turnCompanionOn();
+    await waitFor(() => expect(companionCardText()).toContain('節目の助言'));
+    await waitFor(() => expect(riskCalls().length).toBeGreaterThan(0));
+    expect(companionCardText()).not.toContain('仮説：回収の遅れが原因の可能性');
   });
 
   it('STAGE6で、事実があれば所見を一度だけ依頼し、事実を先に表示する。同じ日の再表示では依頼しない', async () => {

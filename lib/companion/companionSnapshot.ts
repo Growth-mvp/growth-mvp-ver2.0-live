@@ -5,6 +5,7 @@ import type { CompanionRole, CompanionSnapshot } from './companionEngine';
 import type { ProgressFacts } from './companionProgressFacts';
 
 export type CompanionStoreFacts = {
+  /** 保存済みのSTAGE2〜4の状態。取得できていない・古い会社の結果なら null（不明） */
   progress: ProgressFacts | null;
   restoreReady: boolean;
   loaded: boolean;
@@ -22,7 +23,6 @@ export type CompanionStoreFacts = {
   finalStoryDraft: unknown;
   finalStoryEdited: unknown;
   finalStoryFinal: unknown;
-  stage3Bridge: unknown;
   departments: unknown;
   userId: string | null;
   userCompanyId: string | null;
@@ -81,10 +81,12 @@ export function buildCompanionSnapshot(f: CompanionStoreFacts): CompanionSnapsho
     stage2Started: answered(f.answers12) || stage2Generated
       || nonEmptyArray(f.finalStoryDraft) || nonEmptyArray(f.finalStoryEdited),
     stage2Generated,
-    stage2Confirmed: f.stage3Bridge !== null && f.stage3Bridge !== undefined,
+    stage2Known: f.progress !== null && f.progress.stage2 !== 'unknown',
+    stage2Confirmed: f.progress?.stage2 === 'confirmed',
+    stage2Pending: f.progress?.stage2Pending ?? false,
     departmentCount: dept.departmentCount,
     projectCount: dept.projectCount,
     stage3Status: f.progress?.stage3 ?? 'unknown',
-    stage4Status: f.progress?.stage4 ?? 'unknown',
+    stage4Plans: f.progress?.plans ?? null,
   };
 }
