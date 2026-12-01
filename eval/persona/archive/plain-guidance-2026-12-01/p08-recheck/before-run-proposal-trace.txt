@@ -1,0 +1,11 @@
+    [ask-ceo-agent] 09d02abc-5312-4ebc-8f01-c45eaac5dc55 consult_proposal_trace {
+      proposal: true,
+      proposalKind: 'stage1.issue',
+      candidate: false,
+      direct: false,
+      rejected: false,
+      asked: true,
+      unbacked: false
+    }
+
+      at POST (app/api/ask-ceo-agent/route.ts:1283:17)

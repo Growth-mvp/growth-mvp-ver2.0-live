@@ -1,0 +1,5 @@
+p08 の最終確認（同一の最終コード d6ec6812、2ターン）
+- operationProposal: 再実行の2ターンとも null。修正前の実行ログには consult_proposal_trace（proposal: true, asked: true, unbacked: false）が1件あり、修正前ターン1に有効な提案が付いていたと判断できる（before-run-proposal-trace.txt）。
+- 財務参照: 財務ブロック（2023〜2025年度）は渡されている。ターン2で営業利益39→18百万円、売上約20億円を参照。参照能力は維持。
+- 「nggun」: 再実行では再現せず。生の出力と最終回答の末尾は一致。extractReviewMarkers / extractConsultOperation / withoutUnbackedProposal は文字を追加しないため、モデル出力由来と判断（PHASE Bの該当回答は生の出力を未保存）。
+- 結論: 経営課題の提案（自発）は、修正前に出て修正後は2/2回出ていない。問題が再現したため、最小限の修正案を提示する（報告参照）。
