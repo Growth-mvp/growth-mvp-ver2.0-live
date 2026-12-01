@@ -27,9 +27,16 @@ export function isCompanionKilled(disabledFlag: string | undefined): boolean {
   return disabledFlag === 'true';
 }
 
-export function readCompanionPref(storage: KeyValueStorage, userId: string): boolean {
+/** 全社データを使う能動支援の初期検証は管理者に限定する。役職の推定には使わない。 */
+export function canLeadCompanyConsulting(role: unknown): boolean {
+  return role === 'admin';
+}
+
+/** 明示的なOFFを尊重する。設定が無い場合だけ検証用の初期値を採用する。 */
+export function readCompanionPref(storage: KeyValueStorage, userId: string, defaultOn = false): boolean {
   try {
-    return storage.getItem(`${PREF_PREFIX}:${userId}`) === 'on';
+    const saved = storage.getItem(`${PREF_PREFIX}:${userId}`);
+    return saved === null ? defaultOn : saved === 'on';
   } catch {
     return false;
   }
