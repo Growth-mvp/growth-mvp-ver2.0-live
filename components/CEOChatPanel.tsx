@@ -1555,7 +1555,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const riskCardOf = (key: string, r: StoredRisk): CompanionAction => ({
     kind: 'advice',
     key,
-    title: STATUS_TITLE[r.status],
+    title: r.status === 'ISSUES' && r.aiState !== 'GENERATED' && r.aiState !== 'REUSED' ? '経営点検（STAGE5・6）：事実の確認' : STATUS_TITLE[r.status],
     message: '',
     href: '',
     linkLabel: '',

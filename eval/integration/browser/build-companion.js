@@ -1,5 +1,6 @@
 /* 伴走（能動的なコンサルティング）の画面を、実レイアウトのまま描画するページだけをビルドする（評価専用）。
- * 認証・ストア・通信は stubs/ の架空の値に差し替える。通信は行わない。/api/companion/* は架空の応答を返す。 */
+ * 認証・ストア・通信は stubs/ の架空の値に差し替える。通信は行わない。/api/companion/* は架空の応答を返す。
+ * 各ページは、STAGE1〜6の状態（入力・戦略・確定・実行・リスク）に合わせて、保存済みの架空データを持つ。 */
 const fs = require('fs');
 const path = require('path');
 const esbuild = require('esbuild');
@@ -51,16 +52,19 @@ const COMMON = {
   logLevel: 'warning',
 };
 
+/* 伴走の取得（progress-facts）の架空の応答。STAGE2〜4の保存状態とSTAGE5・6の計算結果に相当する */
 const PROGRESS_START = { stage2: 'not_confirmed', stage2Pending: false, stage3: 'not_started', plans: null, execution: null };
+const PROGRESS_STRATEGY = { stage2: 'not_confirmed', stage2Pending: false, stage3: 'not_started', plans: null, execution: null };
 const PROGRESS_STAGE3 = {
   stage2: 'confirmed', stage2Pending: false, stage3: 'in_progress',
-  plans: { activeProjects: 3, notPlanned: 0, saved: 1, adopted: 1, started: 1 }, execution: null,
+  plans: { activeProjects: 3, notPlanned: 1, saved: 1, adopted: 0, started: 1 }, execution: null,
 };
 const PROGRESS_EXECUTION = {
   stage2: 'confirmed', stage2Pending: false, stage3: 'confirmed',
   plans: { activeProjects: 3, notPlanned: 0, saved: 0, adopted: 0, started: 3 },
-  execution: { cashShortfalls: 0, targetGaps: 1, krMissed: 1, krUnregistered: 2, krAchieved: 0, stalledActions: 1, planGaps: 0 },
+  execution: { cashShortfalls: 0, targetGaps: 0, krMissed: 1, krUnregistered: 2, krAchieved: 0, stalledActions: 1, planGaps: 0 },
 };
+/* 点検（risk-review）の架空の応答。重大でない点検は進行の案内に譲り、重大なリスクは優先して出す */
 const RISK_NONE = { status: 'NO_ISSUE', facts: [], text: null, serious: false, coverage: [], aiState: 'NOT_NEEDED', checkedAt: '2026-12-01T03:00:00.000Z' };
 const RISK_SERIOUS = {
   status: 'ISSUES',
@@ -68,14 +72,23 @@ const RISK_SERIOUS = {
   text: null, serious: true, coverage: [], aiState: 'STALE', checkedAt: '2026-12-01T03:00:00.000Z',
 };
 
+/* 保存済みの架空データ（STAGE1：会社情報・財務・論点／STAGE2：戦略の回答・確定） */
+const DATA_ENTERED =
+  "useStrategyStore.setState({ companyName: '架空製造株式会社（評価用）', financePL: [{ year: 2025, revenue: 1000, operatingIncome: 50 }], " +
+  "stage1Issues: [{ id: 'i1', title: '受注の伸び悩み' }, { id: 'i2', title: '在庫の増加' }], " +
+  "answers12: [{ id: 'ch0-q1', answer: '既存顧客の深耕を進めている' }], finalStory: [], finalStoryDraft: [], finalStoryEdited: [], finalStoryFinal: [], dirty: false });\n";
+const DATA_CONFIRMED =
+  "useStrategyStore.setState({ finalStory: [{ title: '危機', body: '既存顧客の深耕' }], finalStoryFinal: [{ title: '危機', body: '既存顧客の深耕' }], " +
+  "stage3_strategy_bridge: { strategicCore: { conclusion: '既存顧客の深耕' } } });\n";
+const DATA_BLANK =
+  "useStrategyStore.setState({ companyName: '', financePL: [], stage1Issues: [], answers12: [], finalStory: [], finalStoryDraft: [], finalStoryEdited: [], finalStoryFinal: [], departments: [] });\n";
+
 /* 通信の差し替え。伴走の取得と点検だけ架空の応答を返し、ほかの /api は使えない応答にする */
 function setupCode(opt) {
-  const blank = opt.blank
-    ? "useStrategyStore.setState({ companyName: '', financePL: [], stage1Issues: [], answers12: [], finalStory: [], finalStoryDraft: [], finalStoryEdited: [], finalStoryFinal: [], departments: [] });\n"
-    : '';
+  const isolate = "if (!location.search.includes('keep')) { localStorage.clear(); sessionStorage.clear(); }\n";
   const pref = opt.off ? "localStorage.setItem('growth.ceoCompanion.pref.v1:u-mock', 'off');\n" : '';
   return (
-    blank + pref +
+    isolate + (opt.data || '') + pref +
     'const __mockFetch = window.fetch.bind(window);\n' +
     "const __mockJson = (body, status) => new Response(JSON.stringify(body), { status: status || 200, headers: { 'content-type': 'application/json' } });\n" +
     'window.fetch = (input, init) => {\n' +
@@ -88,11 +101,14 @@ function setupCode(opt) {
   );
 }
 
+/* 各ページ：key（ファイル名）と、保存済みデータ・取得の応答 */
 const PAGES = [
-  { key: 'companion-start', opt: { blank: true, progress: PROGRESS_START, risk: RISK_NONE } },
-  { key: 'companion-stage3', opt: { progress: PROGRESS_STAGE3, risk: RISK_NONE } },
-  { key: 'companion-risk', opt: { progress: PROGRESS_EXECUTION, risk: RISK_SERIOUS } },
-  { key: 'companion-off', opt: { off: true, progress: PROGRESS_STAGE3, risk: RISK_NONE } },
+  { key: 'companion-start', opt: { data: DATA_BLANK, progress: PROGRESS_START, risk: RISK_NONE } },
+  { key: 'companion-strategy', opt: { data: DATA_ENTERED, progress: PROGRESS_STRATEGY, risk: RISK_NONE } },
+  { key: 'companion-stage3', opt: { data: DATA_ENTERED + DATA_CONFIRMED, progress: PROGRESS_STAGE3, risk: RISK_NONE } },
+  { key: 'companion-exec', opt: { data: DATA_ENTERED + DATA_CONFIRMED, progress: PROGRESS_EXECUTION, risk: RISK_NONE } },
+  { key: 'companion-risk', opt: { data: DATA_ENTERED + DATA_CONFIRMED, progress: PROGRESS_EXECUTION, risk: RISK_SERIOUS } },
+  { key: 'companion-off', opt: { off: true, data: DATA_ENTERED + DATA_CONFIRMED, progress: PROGRESS_STAGE3, risk: RISK_NONE } },
 ];
 
 function html(title, bundleName) {
@@ -107,7 +123,6 @@ function html(title, bundleName) {
   fs.mkdirSync(entryDir, { recursive: true });
   for (const p of PAGES) {
     const entry = path.join(entryDir, p.key + '.tsx');
-    const needsStore = true;
     fs.writeFileSync(
       entry,
       "import React from 'react';\n" +
@@ -115,9 +130,9 @@ function html(title, bundleName) {
         "import LayoutClient from '@/app/layoutClient';\n" +
         "import { setMockPathname } from 'next/navigation';\n" +
         "import Page from '@/app/stage1/page';\n" +
+        "import { useStrategyStore } from '@/store/strategyStore';\n" +
         "setMockPathname('/stage1');\n" +
-        (needsStore ? "import { useStrategyStore } from '@/store/strategyStore';\n" : '') +
-        setupCode(p.opt).split('useStrategyStore.setState').join('useStrategyStore.setState') +
+        setupCode(p.opt) +
         "createRoot(document.getElementById('root')!).render(<LayoutClient><Page /></LayoutClient>);\n",
     );
     await esbuild.build({

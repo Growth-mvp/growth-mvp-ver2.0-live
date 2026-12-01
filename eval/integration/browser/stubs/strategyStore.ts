@@ -15,10 +15,13 @@ w.__storeLog = w.__storeLog || [];
 
 const TEST_DRAFT_TITLE = '既存顧客の保守契約更新';
 
+/* 利用者（shell-userStore）の会社と一致させる。読み込み済みで、判定の前提（会社・戦略・読み込み完了）を満たす */
+const MOCK_COMPANY_ID = '00000000-0000-4000-8000-00000000c0de';
 let state: any = {
-  companyId: 'FICTIONAL-CO',
-  strategyId: 'FICTIONAL-STRATEGY',
+  companyId: MOCK_COMPANY_ID,
+  strategyId: '00000000-0000-4000-8000-0000000057a1',
   hydrated: true,
+  loaded: true,
   restoreReady: true,
   isRestoring: false,
   boot: { isHydrating: false, isHydrated: true, isSaving: false, isRestoring: false },
@@ -95,7 +98,9 @@ state.setDepartments = (deps: any) => {
   setState({ departments: typeof deps === 'function' ? deps(state.departments) : deps });
 };
 state.setHydrated = () => {};
-state.setCompanyScope = () => {};
+state.setCompanyScope = (companyId: string) => {
+  setState({ companyId });
+};
 state.refetchFromServer = async () => {};
 state.saveStrategyData = async (...args: any[]) => {
   w.__storeLog.push({ action: 'saveStrategyData', args: args.length });
