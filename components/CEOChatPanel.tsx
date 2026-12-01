@@ -87,6 +87,7 @@ import { jstDayKey } from '@/lib/companion/jst';
 import {
   isCompanionKilled,
   readCompanionPref,
+  canLeadCompanyConsulting,
   writeCompanionPref,
   shouldShowCompanion,
   recordCompanionShown,
@@ -1301,6 +1302,8 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const cBridge = useStrategyStore((s: StrategyState) => (s as any).stage3_strategy_bridge);
   const cDepartments = useStrategyStore((s: StrategyState) => s.departments);
   const userRole = useUserStore((s) => s.role);
+  const companyConsultingAllowed = canLeadCompanyConsulting(userRole);
+  const proactivePilotDefault = process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED === 'true' && companyConsultingAllowed;
 
   const companionSnapshot = useMemo(
     () =>
@@ -1341,23 +1344,23 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const progressKey = companionProgress?.key ?? null;
 
   const companionMilestone = useMemo(() => {
-    if (!companionAvailable || !companionOn) return null;
+    if (!companionAvailable || !companionOn || !companyConsultingAllowed) return null;
     return detectMilestone(companionSnapshot, {
       issues: fingerprint(cIssues),
       finalStory: fingerprint(cFinalStoryFinal ?? cFinalStory),
       bridge: fingerprint(cBridge),
     });
-  }, [companionAvailable, companionOn, companionSnapshot, cIssues, cFinalStoryFinal, cFinalStory, cBridge]);
+  }, [companionAvailable, companionOn, companyConsultingAllowed, companionSnapshot, cIssues, cFinalStoryFinal, cFinalStory, cBridge]);
   const milestoneKey = companionMilestone?.key ?? null;
 
-  // 設定の読み込み（利用者ごと。初期値はOFF）
+  // 設定の読み込み（検証フラグが有効な管理者のみ既定ON。明示的OFFは維持）
   useEffect(() => {
     if (!companionAvailable || !user?.id || !companionStores) {
       setCompanionOn(false);
       return;
     }
-    setCompanionOn(readCompanionPref(companionStores.local, user.id));
-  }, [companionAvailable, user?.id, companionStores]);
+    setCompanionOn(readCompanionPref(companionStores.local, user.id, proactivePilotDefault));
+  }, [companionAvailable, user?.id, companionStores, proactivePilotDefault]);
 
   // 会社が切り替わったら、表示中の案内と助言の状態を消す（会社をまたいで残さない）
   useEffect(() => {
@@ -1369,7 +1372,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     riskResultRef.current = null;
     riskShownKeyRef.current = null;
     setCompanionCard(null);
-  }, [companyId]);
+  }, [companyId, user?.id, strategyId, userRole]);
 
   // 進行・操作の案内（画面遷移・保存状態の変化でも判断し直す。表示中の案内は消さない）
   useEffect(() => {
@@ -1456,7 +1459,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     }).then((text) => {
       adviceInFlightRef.current = false;
       if (adviceKeyRef.current !== key) return;
-      if (activeCompanyIdRef.current !== requestedCompany) {
+      if (activeCompanyIdRef.current !== requestedCompany || useUserStore.getState().user?.id !== requestedUser || !canLeadCompanyConsulting(useUserStore.getState().role) || useStrategyStore.getState().strategyId !== requestedStrategy) {
         adviceKeyRef.current = null;
         adviceCardActiveRef.current = false;
         return;
@@ -1475,7 +1478,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   // 経営点検：会社ごとに1日1回、保存済みの事実を点検する。重大なリスク（資金不足・目標未達）は進行の案内より優先し、
   // それ以外は進行の案内が無い時だけ出す。事実が無ければAIは呼ばない。
   const riskEligible =
-    companionAvailable && companionOn && companionSnapshot.ready && !companionSnapshot.dirty && Boolean(user?.id && companyId && strategyId);
+    companionAvailable && companionOn && companyConsultingAllowed && companionSnapshot.ready && !companionSnapshot.dirty && Boolean(user?.id && companyId && strategyId);
   const progressKeyRef = useRef<string | null>(null);
   progressKeyRef.current = progressKey;
   const riskResultRef = useRef<({ key: string } & StoredRisk) | null>(null);
@@ -1518,7 +1521,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         return data?.session?.access_token ?? null;
       },
     }).then((result) => {
-      if (!result || activeCompanyIdRef.current !== requestedCompany) {
+      if (!result || activeCompanyIdRef.current !== requestedCompany || useUserStore.getState().user?.id !== requestedUser || !canLeadCompanyConsulting(useUserStore.getState().role) || useStrategyStore.getState().strategyId !== requestedStrategy || riskKeyRef.current !== key) {
         if (riskKeyRef.current === key) riskKeyRef.current = null;
         return;
       }
@@ -1609,6 +1612,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     writeCompanionPref(companionStores.local, user.id, next);
     setCompanionOn(next);
     if (!next) {
+      adviceKeyRef.current = null;
       riskKeyRef.current = null;
       riskResultRef.current = null;
       riskShownKeyRef.current = null;
