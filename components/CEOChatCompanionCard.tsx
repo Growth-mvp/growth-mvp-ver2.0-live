@@ -56,6 +56,7 @@ export default function CEOChatCompanionCard({ action, onDismiss, onAsk, askDisa
       data-companion-key={action.key}
       data-companion-kind={action.kind}
     >
+      <div className="text-[11px] font-medium text-zinc-500">AI経営コンサルタントからの提案</div>
       <div className="font-semibold">{action.title}</div>
       {isAdvice ? (
         loading ? (
@@ -83,11 +84,14 @@ export default function CEOChatCompanionCard({ action, onDismiss, onAsk, askDisa
         <>
           <p className="mt-1">{action.message}</p>
           {action.steps.length > 0 && (
-            <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-[12px] text-zinc-700">
-              {action.steps.map((s) => (
-                <li key={s}>{s}</li>
-              ))}
-            </ol>
+            <details className="mt-2">
+              <summary className="cursor-pointer text-[12px] text-zinc-600">進め方を確認する</summary>
+              <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-[12px] text-zinc-700">
+                {action.steps.map((s) => (
+                  <li key={s}>{s}</li>
+                ))}
+              </ol>
+            </details>
           )}
         </>
       )}
