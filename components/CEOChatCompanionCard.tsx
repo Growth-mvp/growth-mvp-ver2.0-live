@@ -22,7 +22,6 @@ export default function CEOChatCompanionCard({ action, onDismiss, onAsk, askDisa
   onVisibleRef.current = onVisible;
 
   useEffect(() => {
-    if (action.kind !== 'progress') return;
     const el = cardRef.current;
     if (!el) return;
     if (typeof IntersectionObserver === 'undefined') {

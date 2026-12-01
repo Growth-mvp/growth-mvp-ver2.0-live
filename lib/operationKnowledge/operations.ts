@@ -258,7 +258,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.web-company-profile',
     screenIds: ['stage1'],
     label: 'Webから会社情報を取得',
-    source: { file: 'components/CEOChatPanel.tsx', line: 218 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 217 },
     purpose:
       'AI経営コンサルタントのチャットに「〇〇株式会社の会社情報を調べて」と入力すると、会社名だけを使って公式サイトなどの公開情報を調べ、会社名・所在地・業種・従業員数・事業内容の候補を作る。候補は出典URLと確認日つきで、STAGE1の候補欄に渡される。入力欄は変わらない。',
     steps: [
@@ -1397,7 +1397,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.companion-risk-detail',
     screenIds: [],
     label: '経営点検の詳細を見る',
-    source: { file: 'components/CEOChatCompanionCard.tsx', line: 70 },
+    source: { file: 'components/CEOChatCompanionCard.tsx', line: 69 },
     purpose: '経営点検の結果のうち、初期表示の要約の下に隠れている全文（事実、仮説、見直しの候補、判断できなかった項目、点検していない範囲）を読む。',
     steps: ['積極支援モードがオンのときに、経営点検の要約が表示される', '要約の下の「経営点検の詳細を見る」を押す', 'もう一度押すと閉じる'],
     conditions: '経営点検の結果が表示されているときだけ出る。詳細は省略されず、長い場合は案内の中で上下にスクロールして読む',
@@ -1408,7 +1408,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.companion-risk-refresh',
     screenIds: [],
     label: '最新の点検を確認',
-    source: { file: 'components/CEOChatCompanionCard.tsx', line: 123 },
+    source: { file: 'components/CEOChatCompanionCard.tsx', line: 122 },
     purpose: '経営点検の結果を、保存済みの最新のデータから取り直す。作成中の所見は、完成後の所見に置き換わる。',
     steps: ['経営点検の案内の下の「最新の点検を確認」を押す', '点検日時が更新され、最新のデータに基づく結果が表示される'],
     conditions: 'AIの所見は会社につき1日1回だけ作られ、取り直しでは新しくAIを呼ばない。データが変わっていれば、古い所見は表示せず事実だけを示す',

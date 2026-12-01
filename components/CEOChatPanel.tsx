@@ -80,6 +80,7 @@ import {
   factsFingerprint,
   mayShow as mayShowProactive,
   readPacing,
+  recordDismissed,
   recordShown as recordProactiveShown,
   type Candidate as ProactiveCandidate,
 } from '@/lib/companion/companionPacing';
@@ -103,8 +104,6 @@ import {
   recordCompanionShown,
   canRequestAdvice,
   recordAdviceRequested,
-  canRequestRiskReview,
-  recordRiskReviewRequested,
   readAdviceText,
   writeAdviceText,
   COMPANION_COOLDOWN_MS,
@@ -1478,10 +1477,12 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   // 節目の経営助言（保存済みの内容について、節目ごとに一度だけAIへ依頼する）
   useEffect(() => {
     if (!companionMilestone || !companionStores || !user?.id || !companyId || !strategyId) return;
+    if (proactiveBusy) return;
     const key = companionMilestone.key;
     if (adviceKeyRef.current === key || adviceInFlightRef.current) return;
     const savedText = readAdviceText(companionStores.session, user.id, companyId, key);
     if (savedText) {
+      if (!mayShowProactive(readPacing(companionStores, user.id, companyId), { key, kind: 'advice', state: null }, Date.now())) return;
       adviceKeyRef.current = key;
       shownCompanionKeyRef.current = null;
       setAdviceCard({
@@ -1495,7 +1496,6 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     const adviceCandidate: ProactiveCandidate = { key, kind: 'advice', state: null };
     if (!mayShowProactive(readPacing(companionStores, user.id, companyId), adviceCandidate, now)) return;
     recordAdviceRequested(companionStores, user.id, companyId, key, now);
-    recordProactiveShown(companionStores, user.id, companyId, adviceCandidate, now);
 
     const milestone = companionMilestone.milestone;
     const requestedCompany = companyId;
@@ -1538,9 +1538,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       }
       if (companionStores) writeAdviceText(companionStores.session, requestedUser, requestedCompany, key, text);
       setAdviceCard({ ...base, body: text, status: 'ready' });
+      recordProactiveShown(companionStores, requestedUser, requestedCompany, adviceCandidate, Date.now());
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [milestoneKey, companionStores, user?.id, companyId, strategyId]);
+  }, [milestoneKey, companionStores, user?.id, companyId, strategyId, proactiveBusy]);
 
   // 経営点検：会社ごとに1日1回、保存済みの事実を点検する。重大なリスク（資金不足・目標未達）は進行の案内より優先し、
   // それ以外は進行の案内が無い時だけ出す。事実が無ければAIは呼ばない。
@@ -1639,7 +1640,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   }, [riskEligible]);
 
   useEffect(() => {
-    if (!riskEligible || !companionStores || !user?.id || !companyId || !strategyId) return;
+    if (!riskEligible || proactiveBusy || !companionStores || !user?.id || !companyId || !strategyId) return;
     const requestedCompany = companyId;
     const requestedUser = user.id;
     const requestedStrategy = strategyId;
@@ -1657,11 +1658,9 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       if (saved.aiState === 'IN_PROGRESS') requestRiskFor(key, requestedCompany, requestedUser, requestedStrategy, true);
       return;
     }
-    if (!canRequestRiskReview(companionStores, requestedUser, requestedCompany, Date.now())) return;
-    recordRiskReviewRequested(companionStores, requestedUser, requestedCompany, Date.now());
     requestRiskFor(key, requestedCompany, requestedUser, requestedStrategy, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [riskEligible, companionStores, user?.id, companyId, strategyId, storeVersion, progressRefresh]);
+  }, [riskEligible, proactiveBusy, companionStores, user?.id, companyId, strategyId, storeVersion, progressRefresh]);
 
   // 進行の案内の有無が変わった時は、表示する1枚を判断し直す（重大でない点検は進行の案内に譲る）
   useEffect(() => {
@@ -1684,6 +1683,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   };
   /** 表示中の1枚だけを閉じる。経営点検・節目の助言・進行の案内は、それぞれの枠から外す */
   const dismissCompanion = () => {
+    if (companionCard && companionStores && user?.id && companyId) recordDismissed(companionStores, user.id, companyId, Date.now());
     shownCompanionKeyRef.current = null;
     if (companionCard?.key.startsWith('RISK:')) {
       setRiskCard(null);

@@ -589,7 +589,7 @@ describe('自律伴走：経営点検（STAGE5・6）は会社ごとに1日1回'
     expect(companionCardText()).toContain('まだ結論は出せません');
   });
 
-  it('事実が0件で問題がなければ、問題なしを示す。点検の処理に失敗したときは、失敗として示す', async () => {
+  it('事実が0件で問題がなければ、問題なしを示す。同じ日に別の案内を出した後は、点検の失敗を重ねて出さない', async () => {
     completeStoreForReview();
     mockRiskFetch.mockImplementation(async () => ({
       ok: true,
@@ -608,8 +608,9 @@ describe('自律伴走：経営点検（STAGE5・6）は会社ごとに1日1回'
     }
     mockRiskFetch.mockImplementation(async () => ({ ok: false, status: 500, text: async () => '{}' }));
     await renderReadyPanel();
-    await waitFor(() => expect(companionCardText()).toContain('点検できませんでした'));
-    expect(companionCardText()).toContain('経営点検を完了できませんでした');
+    await turnCompanionOn();
+    await flush();
+    expect(companionCardText()).not.toContain('点検できませんでした');
   });
 
   it('作成中の所見は、利用者が「最新の点検を確認」を押した時だけ取り直し、完成後の所見に置き換える（点検日時を示す）', async () => {
@@ -730,5 +731,40 @@ describe('AI経営コンサルタントへの公開資料からの入力の依�
     expect(urls.some((u) => u.includes('/api/ask-ceo-agent'))).toBe(false);
     expect(chatBubbles()).toContain('候補を作りました');
     expect(useStrategyStore.getState().companyName).toBe('');
+  });
+});
+
+describe('自律伴走：再読み込みと入力中の抑制', () => {
+  const ANALYZABLE = { companyName: '会社A', financePL: [{ year: 2025, revenue: 1000 }], stage1Issues: [{ id: 'i1' }], answers12: [] };
+
+  it('閉じた助言は、再読み込みしても復活しない', async () => {
+    useUserStore.setState({ role: 'admin' } as any);
+    mockFetch.mockResolvedValue(okResponse('分析の助言本文'));
+    setStoreData(ANALYZABLE);
+    const first = await renderReadyPanel();
+    await turnCompanionOn();
+    await waitFor(() => expect(companionCardText()).toContain('分析の助言本文'));
+    fireEvent.click(screen.getByRole('button', { name: '閉じる' }));
+    await flush();
+    first.unmount();
+
+    await renderReadyPanel();
+    await flush();
+    expect(companionCardText()).not.toContain('分析の助言本文');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('入力中は助言を依頼せず、入力が終わってから必要性を判断する', async () => {
+    useUserStore.setState({ role: 'admin' } as any);
+    mockFetch.mockResolvedValue(okResponse('分析の助言本文'));
+    setStoreData({ companyName: '' });
+    await renderReadyPanel();
+    fireEvent.change(textbox(), { target: { value: '下書き' } });
+    await flush();
+    setStoreData({ ...ANALYZABLE, dirty: false });
+    await flush();
+    expect(mockFetch).not.toHaveBeenCalled();
+    fireEvent.change(textbox(), { target: { value: '' } });
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
   });
 });
