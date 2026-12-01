@@ -43,7 +43,7 @@ export default function CEOChatCompanionCard({ action, onDismiss, onAsk, askDisa
   const question = isAdvice
     ? `次の助言の内容を、根拠と合わせて詳しく説明してください。\n---\n${action.body ?? ''}`
     : action.consultPrompt ?? `${action.title}。${action.message} 経営の観点から、次に何を優先すべきか教えてください。`;
-  const consultLabel = isAdvice ? 'この助言について相談する' : action.consultLabel ?? 'この件をAIに相談する';
+  const consultLabel = action.consultLabel ?? (isAdvice ? 'この助言について相談する' : 'この件をAIに相談する');
 
   return (
     <section

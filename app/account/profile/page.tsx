@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useUserStore } from '@/store/userStore';
 import PersonalProfileForm from '@/components/personalProfile/PersonalProfileForm';
 import { fetchPersonalProfile, removePersonalProfile, savePersonalProfile } from '@/lib/personalProfile/client';
@@ -9,6 +9,8 @@ import type { PersonalProfile, PersonalProfileInput } from '@/lib/personalProfil
 
 export default function PersonalProfilePage() {
   const companyId = useUserStore((s) => s.companyId);
+  const companyRef = useRef(companyId);
+  companyRef.current = companyId;
   const [profile, setProfile] = useState<PersonalProfile | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -16,9 +18,13 @@ export default function PersonalProfilePage() {
   const [formKey, setFormKey] = useState(0);
 
   useEffect(() => {
+    setProfile(null);
+    setLoaded(false);
+    setLoadError('');
+    setMessage('');
+    setFormKey((k) => k + 1);
     if (!companyId) return;
     let cancelled = false;
-    setLoadError('');
     fetchPersonalProfile(companyId)
       .then((value) => {
         if (cancelled) return;
@@ -44,7 +50,9 @@ export default function PersonalProfilePage() {
   }
 
   const handleSave = async (input: PersonalProfileInput) => {
-    await savePersonalProfile(companyId, input);
+    const target = companyId;
+    await savePersonalProfile(target, input);
+    if (companyRef.current !== target) return;
     setProfile(input);
     setMessage('個人プロフィールを保存しました。');
     setFormKey((k) => k + 1);
@@ -52,12 +60,15 @@ export default function PersonalProfilePage() {
 
   const handleDelete = async () => {
     if (!window.confirm('個人プロフィールを消去します。よろしいですか？')) return;
+    const target = companyId;
     try {
-      await removePersonalProfile(companyId);
+      await removePersonalProfile(target);
+      if (companyRef.current !== target) return;
       setProfile(null);
       setMessage('個人プロフィールを消去しました。');
       setFormKey((k) => k + 1);
     } catch {
+      if (companyRef.current !== target) return;
       setMessage('消去できませんでした。時間をおいて再度お試しください。');
     }
   };
@@ -84,7 +95,7 @@ export default function PersonalProfilePage() {
       {loaded && !loadError && (
         <>
           <PersonalProfileForm
-            key={formKey}
+            key={`${companyId}:${formKey}`}
             initial={profile}
             submitLabel={profile ? '変更を保存' : '登録する'}
             onSubmit={handleSave}

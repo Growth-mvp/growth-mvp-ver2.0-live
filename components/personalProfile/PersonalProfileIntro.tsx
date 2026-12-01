@@ -30,16 +30,20 @@ export default function PersonalProfileIntro() {
   const userId = useUserStore((s) => s.user?.id ?? null);
   const companyId = useUserStore((s) => s.companyId);
   const membershipVerified = useUserStore((s) => s.membershipVerified);
-  const [open, setOpen] = useState(false);
 
   const skipPath = SKIP_PATH_PREFIXES.some((prefix) => pathname.startsWith(prefix));
   const eligible = !skipPath && membershipVerified && !!userId && !!companyId;
+  if (!eligible || !userId || !companyId) return null;
+
+  return <IntroDialog key={`${userId}:${companyId}`} userId={userId} companyId={companyId} />;
+}
+
+/* 利用者と企業の組み合わせごとに作り直す。切り替えると、表示中のフォームと取得済みの状態は破棄される。
+ * 保存中に切り替わった場合も、保存は開始時の企業に対して行われ、表示は切り替え後の画面には残らない。 */
+function IntroDialog({ userId, companyId }: { userId: string; companyId: string }) {
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    if (!eligible || !userId || !companyId) {
-      setOpen(false);
-      return;
-    }
     const key = flagKey(userId, companyId);
     if (readFlag(key)) return;
 
@@ -57,9 +61,9 @@ export default function PersonalProfileIntro() {
     return () => {
       cancelled = true;
     };
-  }, [eligible, userId, companyId]);
+  }, [userId, companyId]);
 
-  if (!open || !userId || !companyId) return null;
+  if (!open) return null;
 
   const close = () => {
     writeFlag(flagKey(userId, companyId));

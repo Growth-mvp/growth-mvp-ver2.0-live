@@ -210,12 +210,12 @@ async function turnCompanionOn() {
 }
 
 describe('自律伴走：初期状態と判定の安全性', () => {
-  it('管理者以外の初期状態は相談対応モード（OFF）。案内もAI呼び出しも出ない', async () => {
+  it('一般利用者は担当の範囲に限った積極支援が既定ON。全社の進行の事実は取得しない', async () => {
     useUserStore.setState({ role: 'member' } as any);
     setStoreData({ companyName: '' });
     await renderReadyPanel();
-    expect(companionToggle()?.textContent).toContain('相談対応モード（オフ）');
-    expect(companionCardText()).toBe('');
+    expect(companionToggle()?.textContent).toContain('積極支援モード（オン）');
+    expect(companionCardText()).toContain('まずは御社の基本情報を伺わせてください');
     expect(mockFetch).not.toHaveBeenCalled();
   });
 

@@ -99,6 +99,7 @@ import {
   isCompanionKilled,
   readCompanionPref,
   canLeadCompanyConsulting,
+  canUsePersonalCompanion,
   writeCompanionPref,
   canRequestAdvice,
   recordAdviceRequested,
@@ -1317,7 +1318,8 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const storeVersion = useStrategyStore((s: StrategyState) => s.version ?? 0);
   const userRole = useUserStore((s) => s.role);
   const companyConsultingAllowed = canLeadCompanyConsulting(userRole);
-  const companionDefaultOn = companyConsultingAllowed;
+  const personalCompanionAllowed = canUsePersonalCompanion(userRole);
+  const companionDefaultOn = personalCompanionAllowed;
 
   const [progressFacts, setProgressFacts] = useState<{ key: string; facts: ProgressFacts } | null>(null);
   const [progressRefresh, setProgressRefresh] = useState(0);
@@ -1535,16 +1537,20 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   // 経営点検：会社ごとに1日1回、保存済みの事実を点検する。重大なリスク（資金不足・目標未達）は進行の案内より優先し、
   // それ以外は進行の案内が無い時だけ出す。事実が無ければAIは呼ばない。
   const riskEligible =
-    companionAvailable && companionOn && companyConsultingAllowed && companionSnapshot.ready && !companionSnapshot.dirty && Boolean(user?.id && companyId && strategyId);
+    companionAvailable && companionOn && personalCompanionAllowed && companionSnapshot.ready && !companionSnapshot.dirty && Boolean(user?.id && companyId && strategyId);
   const progressKeyRef = useRef<string | null>(null);
   progressKeyRef.current = progressKey;
   const riskResultRef = useRef<({ key: string } & StoredRisk) | null>(null);
   const riskShownKeyRef = useRef<string | null>(null);
 
-  const riskCardOf = (key: string, r: StoredRisk): CompanionAction => ({
+  const riskCardOf = (key: string, r: StoredRisk): CompanionAction => {
+    const scoped = r.aiState === 'SCOPE_LIMITED';
+    return {
     kind: 'advice',
     key,
-    title: r.status === 'ISSUES' && r.aiState !== 'GENERATED' && r.aiState !== 'REUSED' ? '経営点検（STAGE5・6）：事実の確認' : STATUS_TITLE[r.status],
+    title: scoped
+      ? '担当の範囲の点検：確認できた事実'
+      : r.status === 'ISSUES' && r.aiState !== 'GENERATED' && r.aiState !== 'REUSED' ? '経営点検（STAGE5・6）：事実の確認' : STATUS_TITLE[r.status],
     message: '',
     href: '',
     linkLabel: '',
@@ -1552,10 +1558,12 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     steps: [],
     body: r.body,
     status: 'ready',
-    summary: r.summary ?? r.body,
+    summary: scoped ? `${r.summary ?? r.body}\n\n担当のお仕事で気になる点を、一緒に整理しましょうか？` : r.summary ?? r.body,
+    consultLabel: scoped ? '担当の件を一緒に考える' : undefined,
     detail: r.detail,
     checkedLabel: r.checkedLabel,
-  });
+    };
+  };
 
   const riskCandidateOf = (r: { key: string; serious: boolean; factsKey?: string }): ProactiveCandidate => ({
     key: `RISKFACTS:${r.factsKey ?? r.key}`,
@@ -1586,7 +1594,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         return data?.session?.access_token ?? null;
       },
     }).then((result) => {
-      if (!result || activeCompanyIdRef.current !== requestedCompany || useUserStore.getState().user?.id !== requestedUser || !canLeadCompanyConsulting(useUserStore.getState().role) || useStrategyStore.getState().strategyId !== requestedStrategy || riskKeyRef.current !== key) {
+      if (!result || activeCompanyIdRef.current !== requestedCompany || useUserStore.getState().user?.id !== requestedUser || !canUsePersonalCompanion(useUserStore.getState().role) || useStrategyStore.getState().strategyId !== requestedStrategy || riskKeyRef.current !== key) {
         if (riskKeyRef.current === key) riskKeyRef.current = null;
         return;
       }

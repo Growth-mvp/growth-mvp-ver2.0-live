@@ -71,6 +71,12 @@ const RISK_SERIOUS = {
   facts: ['- 2027年度の売上：STAGE6の経営目標に対して 70,000,000円 不足（施策反映後の見通し）'],
   text: null, serious: true, coverage: [], aiState: 'STALE', checkedAt: '2026-12-01T03:00:00.000Z',
 };
+const RISK_SCOPED = {
+  status: 'ISSUES',
+  facts: ['- 担当プロジェクト「新規顧客の開拓」（営業部）：新規受注件数 78件（目標 120件・期限 2026-11）'],
+  text: null, serious: false, coverage: ['- 資金繰り・全社の目標：担当の範囲では点検していません'], aiState: 'SCOPE_LIMITED',
+  checkedAt: '2026-12-01T03:00:00.000Z', summary: '担当の範囲で、期限を過ぎた項目が1件あります。',
+};
 
 /* 保存済みの架空データ（STAGE1：会社情報・財務・論点／STAGE2：戦略の回答・確定） */
 const DATA_ENTERED =
@@ -95,6 +101,7 @@ function setupCode(opt) {
     "const __mockJson = (body, status) => new Response(JSON.stringify(body), { status: status || 200, headers: { 'content-type': 'application/json' } });\n" +
     'window.fetch = (input, init) => {\n' +
     '  const url = String(input);\n' +
+    '  (window.__fetchLog = window.__fetchLog || []).push(url);\n' +
     "  if (url.includes('/api/companion/progress-facts')) return Promise.resolve(__mockJson(" + JSON.stringify(opt.progress) + '));\n' +
     "  if (url.includes('/api/companion/risk-review')) return Promise.resolve(__mockJson(" + JSON.stringify(opt.risk) + '));\n' +
     "  if (url.includes('/api/ask-ceo-agent')) return Promise.resolve(__mockJson({ content: '承知しました。保存済みの財務データと会社情報をもとに、経営課題の案を整理します。まず、収益の構造と主な事業の状況から、優先して検討すべき論点を3点お示しします。' }));\n" +
@@ -113,13 +120,16 @@ const PAGES = [
   { key: 'companion-exec', opt: { data: DATA_ENTERED + DATA_CONFIRMED, progress: PROGRESS_EXECUTION, risk: RISK_NONE } },
   { key: 'companion-risk', opt: { data: DATA_ENTERED + DATA_CONFIRMED, progress: PROGRESS_EXECUTION, risk: RISK_SERIOUS } },
   { key: 'companion-off', opt: { off: true, data: DATA_ENTERED + DATA_CONFIRMED, progress: PROGRESS_STAGE3, risk: RISK_NONE } },
+  { key: 'companion-member', opt: { role: 'member', data: DATA_ENTERED + DATA_CONFIRMED, progress: PROGRESS_STAGE3, risk: RISK_NONE } },
+  { key: 'companion-member-scoped', opt: { role: 'member', data: DATA_ENTERED + DATA_CONFIRMED, progress: PROGRESS_STAGE3, risk: RISK_SCOPED } },
 ];
 
-function html(title, bundleName) {
+function html(title, bundleName, role) {
+  const prelude = role ? '<script>window.__mockRole=' + JSON.stringify(role) + ';</script>' : '';
   return (
     '<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>' + title + '</title><link rel="stylesheet" href="app.css">' +
     '<style>body{font-family:sans-serif;padding:16px;font-size:14px}</style>' +
-    '</head><body><div id="root"></div><script src="' + bundleName + '"></script></body></html>'
+    '</head><body><div id="root"></div>' + prelude + '<script src="' + bundleName + '"></script></body></html>'
   );
 }
 
@@ -145,7 +155,7 @@ function html(title, bundleName) {
       outfile: path.join(outDir, p.key + '-bundle.js'),
       plugins: [stubPlugin(SHELL_STUB_MAP)],
     });
-    fs.writeFileSync(path.join(outDir, p.key + '.html'), html('伴走 ' + p.key, p.key + '-bundle.js'));
+    fs.writeFileSync(path.join(outDir, p.key + '.html'), html('伴走 ' + p.key, p.key + '-bundle.js', p.opt.role));
     console.log('built', p.key);
   }
 })().catch((e) => {

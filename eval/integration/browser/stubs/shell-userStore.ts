@@ -9,7 +9,7 @@ w.__userLog = w.__userLog || [];
 
 let raw: Record<string, unknown> = {
   user: { id: 'u-mock', email: 'mock@example.invalid' },
-  role: 'admin',
+  role: w.__mockRole || 'admin',
   companyId: MOCK_COMPANY_ID,
   departmentId: undefined,
   membership: { companyId: MOCK_COMPANY_ID, departmentId: undefined },
