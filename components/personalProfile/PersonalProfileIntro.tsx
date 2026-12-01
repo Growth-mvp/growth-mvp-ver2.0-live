@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useUserStore } from '@/store/userStore';
 import { fetchPersonalProfile, savePersonalProfile } from '@/lib/personalProfile/client';
 import type { PersonalProfileInput } from '@/lib/personalProfile/profile';
+import AbstractCoachAvatar from '@/components/AbstractCoachAvatar';
 import PersonalProfileForm from './PersonalProfileForm';
 
 const SKIP_PATH_PREFIXES = ['/login', '/auth', '/invite'];
@@ -77,20 +78,41 @@ function IntroDialog({ userId, companyId }: { userId: string; companyId: string 
 
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 p-4" role="presentation">
-      <div role="dialog" aria-modal="true" aria-labelledby="pp-intro-title" className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl max-h-[90vh] overflow-y-auto">
-        <p className="text-[12px] font-semibold text-accent">AI経営コンサルタント</p>
-        <h2 id="pp-intro-title" className="mt-2 whitespace-pre-line text-[15px] leading-7 text-zinc-900">
-          {'はじめまして。\nこれから、あなたの専属の経営コンサルタントとして、仕事や挑戦を支援します。\nまずは、あなたの立場やお仕事について少し教えていただけますか？'}
-        </h2>
-        <div className="mt-4 rounded-xl bg-zinc-50 p-3 text-[12px] leading-5 text-zinc-600">
-          <p>保存する情報：経営上の立場、役職、主な仕事・役割、コンサルティングスタイル。</p>
-          <p>利用目的：相談への回答と提案を、あなたの仕事に合わせるためにだけ使います。</p>
-          <p>会社の権限は変わりません。個人的な相談内容は入力・保存しません。</p>
-          <p>後からアカウント設定でいつでも変更・消去できます。</p>
-        </div>
-        <div className="mt-5">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pp-intro-title"
+        className="flex max-h-[92vh] w-[calc(100vw-2rem)] max-w-[720px] flex-col rounded-2xl bg-white p-5 shadow-xl sm:p-6"
+      >
+        <header className="flex shrink-0 items-center gap-4">
+          <div className="shrink-0" aria-hidden="true">
+            <AbstractCoachAvatar size={64} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-[12px] font-semibold text-accent">AI経営コンサルタント</p>
+            <h2 id="pp-intro-title" className="mt-0.5 text-[20px] font-semibold leading-7 text-zinc-900">はじめまして。</h2>
+            <p className="mt-1 text-[14px] leading-6 text-zinc-700">
+              これから、あなたの専属の経営コンサルタントとして、仕事や挑戦を支援します。
+              <br />
+              あなたのお仕事について、少し教えていただけますか？
+            </p>
+          </div>
+        </header>
+
+        <details className="group mt-3 shrink-0 rounded-xl bg-zinc-50 px-3 py-2 text-[12px] leading-5 text-zinc-600">
+          <summary className="cursor-pointer select-none font-medium text-zinc-700">保存する情報・利用目的・権限について</summary>
+          <div className="mt-2 space-y-1">
+            <p>保存する情報：経営上の立場、役職、主な仕事・役割、コンサルティングスタイル。</p>
+            <p>利用目的：相談への回答と提案を、あなたの仕事に合わせるためにだけ使います。</p>
+            <p>会社の権限は変わりません。個人的な相談内容は入力・保存しません。</p>
+            <p>後からアカウント設定でいつでも変更・消去できます。</p>
+          </div>
+        </details>
+
+        <div className="mt-4 flex min-h-0 flex-1 flex-col">
           <PersonalProfileForm
             initial={null}
+            layout="modal"
             submitLabel="コンサルティングを始める"
             onSubmit={handleSave}
             onCancel={close}
