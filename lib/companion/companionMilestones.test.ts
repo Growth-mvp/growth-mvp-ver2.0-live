@@ -21,6 +21,7 @@ const BASE: CompanionSnapshot = {
   projectCount: 0,
   stage3Status: 'not_started',
   stage4Plans: null,
+  execution: null,
 };
 
 const FP = { issues: 'i1', finalStory: 'f1', bridge: 'b1' };

@@ -5,6 +5,7 @@ import {
   buildRiskPrompt,
   dueEndOf,
   detectRiskFacts,
+  executionFactsOf,
   isSeriousRisk,
   renderRiskFacts,
   type RiskInput,
@@ -76,17 +77,42 @@ describe('経営点検：事実の判定（プログラムで決める）', () =
     expect(facts[0].text).toContain('「新規販路」');
   });
 
-  it('期限を過ぎたKRは、実績の未登録を事実にする（期限前は出さない）', () => {
-    const facts = detectRiskFacts({
+  it('期限を過ぎたKRの実績が未登録なのは、未達の事実にしない（実行の件数として別に数える）', () => {
+    const krs = [
+      { label: '受注件数', where: '営業部', kind: 'ACQ', unit: '件', due: '2026-10' },
+      { label: '受注件数', where: '営業部', kind: 'ACQ', unit: '件', due: '2026-12' },
+    ];
+    expect(detectRiskFacts({ ...EMPTY, krs })).toHaveLength(0);
+    expect(executionFactsOf({ ...EMPTY, krs }).krUnregistered).toBe(1);
+  });
+
+  it('期限を過ぎて実績が目標に届かないKRは、未達の事実にする', () => {
+    const krs = [{ label: '受注件数', where: '営業部', kind: 'ACQ', unit: '件', due: '2026-10', target: 10, actual: 6 }];
+    const facts = detectRiskFacts({ ...EMPTY, krs });
+    expect(facts.map((f) => f.category)).toEqual(['KR_OVERDUE']);
+    expect(executionFactsOf({ ...EMPTY, krs }).krMissed).toBe(1);
+  });
+
+  it('実行の件数：達成・停滞・計画との差を数え、未登録や未算定は問題として数えない', () => {
+    const input = {
       ...EMPTY,
       krs: [
-        { label: '受注件数', where: '営業部', kind: 'ACQ', unit: '件', due: '2026-10' },
-        { label: '受注件数', where: '営業部', kind: 'ACQ', unit: '件', due: '2026-12' },
+        { label: 'A', where: '営業部', kind: 'ACQ', unit: '件', due: '2026-10', target: 10, actual: 12 },
+        { label: 'B', where: '営業部', kind: 'ACQ', unit: '件', due: '2026-10' },
+        { label: 'C', where: '営業部', kind: 'ACQ', unit: '件', due: '2026-12', target: 10 },
       ],
+      actions: [{ where: '施策X', inProgress: true, updatedAt: '2026-01-01T00:00:00Z' }],
+      planGaps: [{ label: 'P', where: '営業部', fiscalYear: 2025, planYen: 1000, actualYen: null, complete: true }],
+    };
+    expect(executionFactsOf(input)).toEqual({
+      cashShortfalls: 0,
+      targetGaps: 0,
+      krMissed: 0,
+      krUnregistered: 1,
+      krAchieved: 1,
+      stalledActions: 1,
+      planGaps: 0,
     });
-    expect(facts).toHaveLength(1);
-    expect(facts[0].category).toBe('KR_OVERDUE');
-    expect(facts[0].text).toContain('実績が未登録');
   });
 
   it('期限を過ぎたKRは、目標に届かない時だけ事実にする（低い方が良い指標は逆向きに判定する）', () => {
@@ -122,7 +148,7 @@ describe('経営点検：事実の判定（プログラムで決める）', () =
   });
 
   it('事実は上限件数までに絞る（AIに渡す量を抑える）', () => {
-    const krs = Array.from({ length: 12 }, (_, i) => ({ label: `KR${i}`, where: '営業部', kind: 'ACQ', unit: '件', due: '2026-01' }));
+    const krs = Array.from({ length: 12 }, (_, i) => ({ label: `KR${i}`, where: '営業部', kind: 'ACQ', unit: '件', due: '2026-01', target: 10, actual: 1 }));
     expect(detectRiskFacts({ ...EMPTY, krs })).toHaveLength(MAX_FACTS);
   });
 });

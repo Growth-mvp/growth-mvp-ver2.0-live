@@ -4,6 +4,7 @@
 
 import { getOperation } from '@/lib/operationKnowledge/lookup';
 import type { PlanProgress, Stage3Status } from './companionProgressFacts';
+import { PLAN_GAP_RATIO, STALL_DAYS, type ExecutionFacts } from './companionRisk';
 
 export type CompanionRole = 'admin' | 'manager' | 'member';
 
@@ -28,6 +29,8 @@ export type CompanionSnapshot = {
   projectCount: number;
   stage3Status: Stage3Status;
   stage4Plans: PlanProgress | null;
+  /** 実行開始後の状態。取得できなければ null（未登録・未算定は問題として扱わない） */
+  execution: ExecutionFacts | null;
 };
 
 export type CompanionAction = {
@@ -62,6 +65,82 @@ type ProgressStep = {
 
 function stepsOf(operationId: string): string[] {
   return getOperation(operationId)?.steps.map((s) => s) ?? [];
+}
+
+/* 実行開始後の働きかけ。重大な資金・目標の見込みを先に出し、次に未達・停滞・計画との差、登録の案内、最後に順調な実行の振り返り */
+function executionStepOf(e: ExecutionFacts | null): ProgressStep | null {
+  if (!e) return null;
+  if (e.cashShortfalls > 0) {
+    return {
+      id: 'EXEC_CASH',
+      title: '資金繰りの見込みに注意が必要です',
+      message: `施策を反映した後の資金繰りで、${e.cashShortfalls}年度に不足の見込みがあります。資金の手当てと支出の順序を、一緒に確かめましょう。`,
+      href: '/stage6',
+      linkLabel: 'STAGE6の資金繰りを開く',
+      operationId: 'stage6.open-cashflow-tab',
+    };
+  }
+  if (e.targetGaps > 0) {
+    return {
+      id: 'EXEC_TARGET',
+      title: '経営目標に届かない見込みがあります',
+      message: `施策を反映した見通しで、経営目標に届かない見込みが${e.targetGaps}件あります。目標との差を埋める打ち手を、一緒に検討しましょう。`,
+      href: '/stage6',
+      linkLabel: 'STAGE6の目標を開く',
+      operationId: 'stage6.open-target-tab',
+    };
+  }
+  if (e.krMissed > 0) {
+    return {
+      id: 'EXEC_MISSED',
+      title: '実績が目標に届いていない取り組みがあります',
+      message: `期限を過ぎた経営指標のうち${e.krMissed}件で、実績が目標に届いていません。届かなかった理由を一緒に整理し、次の打ち手を決めましょう。`,
+      href: '/execution',
+      linkLabel: 'STAGE5で実績を確認する',
+      operationId: 'stage5.open-project-execution-panel',
+    };
+  }
+  if (e.stalledActions > 0) {
+    return {
+      id: 'EXEC_STALLED',
+      title: '実行が止まっている取り組みがあります',
+      message: `${e.stalledActions}件の実施事項が、進行中のまま${STALL_DAYS}日以上更新されていません。止まっている原因を確かめ、次の一歩を決めましょう。`,
+      href: '/execution',
+      linkLabel: 'STAGE5で進捗を確認する',
+      operationId: 'stage5.save-progress',
+    };
+  }
+  if (e.planGaps > 0) {
+    return {
+      id: 'EXEC_GAP',
+      title: '計画と実績に差が出ています',
+      message: `完了した年度で、計画に対して実績が${Math.round(PLAN_GAP_RATIO * 100)}％以上届いていない売上効果の施策が${e.planGaps}件あります。差の理由を確かめ、計画を見直すかを一緒に検討しましょう。`,
+      href: '/execution',
+      linkLabel: 'STAGE5で実績を確認する',
+      operationId: 'stage5.register-actuals',
+    };
+  }
+  if (e.krUnregistered > 0) {
+    return {
+      id: 'EXEC_UNREGISTERED',
+      title: '実績を登録しましょう',
+      message: `期限を過ぎた経営指標のうち${e.krUnregistered}件は、実績がまだ登録されていません。登録すると、目標との差を一緒に確かめられます。`,
+      href: '/execution',
+      linkLabel: 'STAGE5で実績を登録する',
+      operationId: 'stage5.register-actuals',
+    };
+  }
+  if (e.krAchieved > 0) {
+    return {
+      id: 'EXEC_REFLECT',
+      title: '順調に進んでいます。振り返りましょう',
+      message: `期限を過ぎた経営指標${e.krAchieved}件が目標に届いています。うまくいっている要因を振り返り、次の成果につなげましょう。`,
+      href: '/execution',
+      linkLabel: 'STAGE5で振り返る',
+      operationId: 'stage5.save-feedback',
+    };
+  }
+  return null;
 }
 
 function pickStep(s: CompanionSnapshot): ProgressStep | null {
@@ -210,7 +289,7 @@ function pickStep(s: CompanionSnapshot): ProgressStep | null {
       operationId: 'stage4.start-execution',
     };
   }
-  return null;
+  return executionStepOf(s.execution);
 }
 
 export function judgeCompanion(s: CompanionSnapshot): CompanionAction | null {

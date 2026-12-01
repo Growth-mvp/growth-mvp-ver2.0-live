@@ -11,11 +11,14 @@ import {
   STALL_DAYS,
   TARGET_SOURCE_LABEL,
   detectRiskFacts,
+  executionFactsOf,
   type ActionInput,
   type CashYearInput,
+  type ExecutionFacts,
   type KrInput,
   type PlanGapInput,
   type RiskFact,
+  type RiskInput,
   type TargetGapInput,
   type TargetSource,
 } from './companionRisk';
@@ -23,7 +26,7 @@ import type { RiskHighlights } from './companionRiskSummary';
 
 export type RiskSourceArgs = Stage6ArgsForOutlook & { departments: unknown; now: Date };
 
-export type RiskInputs = { facts: RiskFact[]; coverage: string[]; highlights: RiskHighlights };
+export type RiskInputs = { facts: RiskFact[]; coverage: string[]; highlights: RiskHighlights; execution: ExecutionFacts };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -221,14 +224,15 @@ export function riskInputsOf(args: RiskSourceArgs): RiskInputs {
   }
   if (actions.length === 0) coverage.push('- 実施事項の進捗：未登録（進捗が1件も記録されていません）');
 
-  const facts = detectRiskFacts({
+  const input: RiskInput = {
     now: args.now,
     cash: finance.cash,
     targets: finance.targets,
     planGaps: planActualGapsOf(args),
     krs,
     actions,
-  });
+  };
+  const facts = detectRiskFacts(input);
 
   const stallCutoff = args.now.getTime() - STALL_DAYS * DAY_MS;
   const seenTargets = new Set<string>();
@@ -253,5 +257,5 @@ export function riskInputsOf(args: RiskSourceArgs): RiskInputs {
     planGapCount: facts.filter((f) => f.category === 'PLAN_GAP').length,
     inconsistentTargets: finance.inconsistentTargets,
   };
-  return { facts, coverage, highlights };
+  return { facts, coverage, highlights, execution: executionFactsOf(input) };
 }

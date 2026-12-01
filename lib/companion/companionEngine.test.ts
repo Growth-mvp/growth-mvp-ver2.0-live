@@ -20,6 +20,11 @@ const READY: CompanionSnapshot = {
   projectCount: 3,
   stage3Status: 'confirmed',
   stage4Plans: { activeProjects: 3, notPlanned: 0, saved: 0, adopted: 0, started: 3 },
+  execution: null,
+};
+
+const NO_PROBLEM = {
+  cashShortfalls: 0, targetGaps: 0, krMissed: 0, krUnregistered: 0, krAchieved: 0, stalledActions: 0, planGaps: 0,
 };
 
 describe('進行と操作の判定（プログラムで決定する）', () => {
@@ -81,6 +86,48 @@ describe('進行と操作の判定（プログラムで決定する）', () => {
     const a = judgeCompanion({ ...READY, issueCount: 0 });
     const b = judgeCompanion({ ...READY, issueCount: 0, companyId: 'co-b' });
     expect(a?.key).not.toBe(b?.key);
+  });
+
+  it.each([
+    ['資金繰りの不足の見込み', { cashShortfalls: 1 }, 'EXEC_CASH', 'stage6.open-cashflow-tab'],
+    ['経営目標の未達の見込み', { targetGaps: 1 }, 'EXEC_TARGET', 'stage6.open-target-tab'],
+    ['実績が目標に届いていないKR', { krMissed: 2 }, 'EXEC_MISSED', 'stage5.open-project-execution-panel'],
+    ['30日以上止まっている実施事項', { stalledActions: 1 }, 'EXEC_STALLED', 'stage5.save-progress'],
+    ['計画との差', { planGaps: 1 }, 'EXEC_GAP', 'stage5.register-actuals'],
+    ['実績が未登録のKR', { krUnregistered: 1 }, 'EXEC_UNREGISTERED', 'stage5.register-actuals'],
+    ['順調なKR', { krAchieved: 2 }, 'EXEC_REFLECT', 'stage5.save-feedback'],
+  ])('実行開始後の%sを案内する', (_label, patch, id, opId) => {
+    const a = judgeCompanion({ ...READY, execution: { ...NO_PROBLEM, ...patch } });
+    expect(a?.key.startsWith(`${id}:`)).toBe(true);
+    expect(a?.steps.length).toBeGreaterThan(0);
+    expect(opId).toBeTruthy();
+  });
+
+  it('実行の案内は、重大な資金・目標の見込みを最も優先し、未登録より前に出す', () => {
+    const a = judgeCompanion({ ...READY, execution: { ...NO_PROBLEM, targetGaps: 1, krUnregistered: 3, stalledActions: 1 } });
+    expect(a?.key.startsWith('EXEC_TARGET:')).toBe(true);
+    const b = judgeCompanion({ ...READY, execution: { ...NO_PROBLEM, krUnregistered: 3, krAchieved: 2 } });
+    expect(b?.key.startsWith('EXEC_UNREGISTERED:')).toBe(true);
+  });
+
+  it('未登録は未達として案内しない（問題が無く、実績の登録だけ無ければ、振り返りも出さない）', () => {
+    expect(judgeCompanion({ ...READY, execution: { ...NO_PROBLEM } })).toBeNull();
+    const a = judgeCompanion({ ...READY, execution: { ...NO_PROBLEM, krUnregistered: 1 } });
+    expect(a?.key.startsWith('EXEC_UNREGISTERED:')).toBe(true);
+    expect(a?.message).not.toContain('目標に届いていません');
+  });
+
+  it('実行の状態が取得できなければ、実行の案内は出さない', () => {
+    expect(judgeCompanion({ ...READY, execution: null })).toBeNull();
+  });
+
+  it('実行の案内は、STAGE4の開始がまだ残っている間は出さない', () => {
+    const a = judgeCompanion({
+      ...READY,
+      stage4Plans: { activeProjects: 3, notPlanned: 0, saved: 0, adopted: 1, started: 2 },
+      execution: { ...NO_PROBLEM, krMissed: 1 },
+    });
+    expect(a?.key.startsWith('STAGE4_START:')).toBe(true);
   });
 
   it('事業・部門の追加を案内する文面は、戦略確定後に部門の役割を一緒に考える流れにする', () => {
@@ -152,6 +199,7 @@ describe('保存データの読み取り状態（取得できないものを未�
         stage2Pending: false,
         stage3: 'in_progress',
         plans: { activeProjects: 2, notPlanned: 1, saved: 0, adopted: 0, started: 1 },
+        execution: null,
       },
     });
     expect(snap.issueCount).toBe(2);
@@ -178,7 +226,7 @@ describe('保存データの読み取り状態（取得できないものを未�
   });
 
   it('STAGE2の確定状態が取得できた場合、確定と未確定を区別する', () => {
-    const snap = buildCompanionSnapshot({ ...FACTS, progress: { stage2: 'not_confirmed', stage2Pending: false, stage3: 'unknown', plans: null } });
+    const snap = buildCompanionSnapshot({ ...FACTS, progress: { stage2: 'not_confirmed', stage2Pending: false, stage3: 'unknown', plans: null, execution: null } });
     expect(snap.stage2Known).toBe(true);
     expect(snap.stage2Confirmed).toBe(false);
   });

@@ -69,7 +69,7 @@ describe('経営点検の一気通貫（API → AI所見 → 表示本文）', (
     expect(facts).toContain('2026年度：施策反映・借入反映後の期末現預金が最低現預金を 16,760,000円 下回る見込み');
     expect(facts).toContain('2027年度の売上：STAGE6の経営目標に対して 70,000,000円 不足');
     expect(facts).toContain('2027年度の営業利益：STAGE6の経営目標に対して 18,000,000円 不足');
-    expect(facts).toContain('期限（2027-01）を過ぎたが、実績が未登録');
+    expect(facts).not.toContain('実績が未登録');
     expect(facts).toContain('期限（2027-03）を過ぎ、実績 80件 が目標 120件 に届いていない');
     expect(facts).toContain('進行中のまま30日以上更新がない実施事項');
     expect(result!.serious).toBe(true);

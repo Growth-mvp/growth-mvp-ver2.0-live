@@ -11,6 +11,7 @@ import { loadStrategyAccess } from '@/lib/server/stage3Adjustment';
 import { loadWorkspace } from '@/lib/server/stage3StrategyBook';
 import { loadStage4PlanRows } from '@/lib/ceoChat/stage4PlanBlock';
 import { isCompanionKilled, canLeadCompanyConsulting } from '@/lib/companion/companionPolicy';
+import { loadRiskInputs } from '@/lib/companion/companionRiskLoader';
 import {
   activeProjectIdsOf,
   planProgressOf,
@@ -39,9 +40,10 @@ export async function GET(req: Request) {
     }
 
     const { companyId, strategyId } = parsed.data;
-    const [workspace, rows] = await Promise.all([
+    const [workspace, rows, risk] = await Promise.all([
       loadWorkspace(admin, strategyId),
       loadStage4PlanRows(admin, companyId, strategyId),
+      loadRiskInputs(admin, companyId, strategyId, new Date()),
     ]);
     const stage2 = access.access.stage2;
     return NextResponse.json({
@@ -49,6 +51,7 @@ export async function GET(req: Request) {
       stage2Pending: stage2.status === 'confirmed' && stage2.pendingChanges,
       stage3: workspace.ok ? stage3StatusOf(workspace.workspace) : 'unknown',
       plans: rows ? planProgressOf(activeProjectIdsOf(access.access.departments), rows) : null,
+      execution: risk.ok ? risk.inputs.execution : null,
     });
   } catch {
     return NextResponse.json({ error: 'internal_error' }, { status: 500 });

@@ -88,5 +88,6 @@ export function buildCompanionSnapshot(f: CompanionStoreFacts): CompanionSnapsho
     projectCount: dept.projectCount,
     stage3Status: f.progress?.stage3 ?? 'unknown',
     stage4Plans: f.progress?.plans ?? null,
+    execution: f.progress?.execution ?? null,
   };
 }

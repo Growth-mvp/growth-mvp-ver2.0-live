@@ -1,8 +1,10 @@
 const mockAccess = jest.fn();
 const mockLoadWorkspace = jest.fn();
 const mockLoadRows = jest.fn();
+const mockLoadRisk = jest.fn();
 
 jest.mock('server-only', () => ({}));
+jest.mock('@/lib/companion/companionRiskLoader', () => ({ loadRiskInputs: (...a: unknown[]) => mockLoadRisk(...a) }));
 jest.mock('@/lib/supabaseAdmin', () => ({ getSupabaseAdmin: () => ({}) }));
 jest.mock('@/lib/server/stage3Adjustment', () => ({ loadStrategyAccess: (...a: unknown[]) => mockAccess(...a) }));
 jest.mock('@/lib/server/stage3StrategyBook', () => ({ loadWorkspace: (...a: unknown[]) => mockLoadWorkspace(...a) }));
@@ -35,6 +37,7 @@ describe('進行状態の読み取り（管理者だけに限定し、判定で�
     mockAccess.mockResolvedValue(access('admin'));
     mockLoadWorkspace.mockResolvedValue({ ok: true, workspace: { version: 2, state: { status: 'draft' } } });
     mockLoadRows.mockResolvedValue([{ project_id: 'p1', started: true, adopted: true, start_info: { startedAt: 'x' } }]);
+    mockLoadRisk.mockResolvedValue({ ok: false, status: 404, error: 'strategy not found' });
   });
 
   it('管理者には、STAGE2の確定・未反映の変更・STAGE3の作業・有効な施策ごとの進行を返す', async () => {
@@ -45,7 +48,16 @@ describe('進行状態の読み取り（管理者だけに限定し、判定で�
       stage2Pending: true,
       stage3: 'in_progress',
       plans: { activeProjects: 1, notPlanned: 0, saved: 0, adopted: 0, started: 1 },
+      execution: null,
     });
+  });
+
+  it('STAGE5・6の状態は、保存済みデータから計算した件数を返す（取得できなければ null）', async () => {
+    const execution = { cashShortfalls: 0, targetGaps: 0, krMissed: 1, krUnregistered: 0, krAchieved: 0, stalledActions: 0, planGaps: 0 };
+    mockLoadRisk.mockResolvedValue({ ok: true, inputs: { facts: [], coverage: [], highlights: {}, execution } });
+    const body = await (await GET(req())).json();
+    expect(body.execution).toEqual(execution);
+    expect(mockLoadRisk).toHaveBeenCalledWith(expect.anything(), COMPANY, STRATEGY, expect.any(Date));
   });
 
   it.each(['manager', 'member'])('%s には、全社の進行状態を返さない（データも読まない）', async (role) => {

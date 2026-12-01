@@ -11,13 +11,10 @@ import { getOpenAIModelParamsForProcess } from '@/lib/modelConfig';
 import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGuard';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { logAuditEvent } from '@/lib/server/auditLog';
-import { getFullStrategyDataByStrategyId } from '@/utils/supabase/strategy';
-import { normalizeStrategyData } from '@/utils/supabase/normalize';
-import { stage6PlanDepartments } from '@/lib/cascade/projectLifecycle';
-import { riskInputsOf } from '@/lib/companion/companionRiskSource';
+import { loadRiskInputs } from '@/lib/companion/companionRiskLoader';
 import { isCompanionKilled, canLeadCompanyConsulting } from '@/lib/companion/companionPolicy';
 import { RISK_GUARD, buildRiskPrompt, isSeriousRisk, renderRiskFacts, riskStatusOf } from '@/lib/companion/companionRisk';
-import { riskSummaryOf, type RiskHighlights } from '@/lib/companion/companionRiskSummary';
+import { riskSummaryOf } from '@/lib/companion/companionRiskSummary';
 import {
   claimDailyRiskReview,
   finishClaim,
@@ -49,30 +46,10 @@ export async function POST(req: Request) {
   // 全社の財務・部門データを読むため、個別の閲覧範囲が整うまでは管理者だけ。
   if (!canLeadCompanyConsulting(membership.role)) return NextResponse.json({ error: 'companion_scope_forbidden' }, { status: 403 });
 
-  const { data: row, error } = await getFullStrategyDataByStrategyId(strategyId, companyId, admin);
-  if (error || !row) return NextResponse.json({ error: 'strategy not found' }, { status: 404 });
-  const strategy = normalizeStrategyData(row) as unknown as Record<string, unknown>;
-
   const now = new Date();
-  let facts;
-  let coverage: string[];
-  let highlights: RiskHighlights;
-  try {
-    ({ facts, coverage, highlights } = riskInputsOf({
-      csvFinanceData: strategy.csvFinanceData,
-      companyId,
-      financePL: strategy.financePL,
-      financeBS: strategy.financeBS,
-      departments: stage6PlanDepartments(strategy.departments),
-      fiscalYearEnd: strategy.fiscalYearEnd as string | undefined,
-      currentYear: now.getFullYear(),
-      companyTargets: strategy.companyTargets,
-      now,
-    }));
-  } catch (e: any) {
-    console.error('[companion-risk-review] FACTS_FAILED', { message: e?.message });
-    return NextResponse.json({ error: 'facts_failed' }, { status: 500 });
-  }
+  const loaded = await loadRiskInputs(admin, companyId, strategyId, now);
+  if (!loaded.ok) return NextResponse.json({ error: loaded.error }, { status: loaded.status });
+  const { facts, coverage, highlights } = loaded.inputs;
   const status = riskStatusOf(facts, coverage);
   const checkedAt = now.toISOString();
   const summary = riskSummaryOf(status, highlights);

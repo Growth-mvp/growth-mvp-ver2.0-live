@@ -1287,7 +1287,6 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const recordedCompanionKeyRef = useRef<string | null>(null);
   const adviceKeyRef = useRef<string | null>(null);
   const adviceInFlightRef = useRef<boolean>(false);
-  const adviceCardActiveRef = useRef<boolean>(false);
   const riskKeyRef = useRef<string | null>(null);
   const companionRetryRef = useRef<number | null>(null);
   const companionStores = useMemo<CompanionStores | null>(
@@ -1307,6 +1306,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const cFinalStoryFinal = useStrategyStore((s: StrategyState) => s.finalStoryFinal);
   const cBridge = useStrategyStore((s: StrategyState) => (s as any).stage3_strategy_bridge);
   const cDepartments = useStrategyStore((s: StrategyState) => s.departments);
+  const storeVersion = useStrategyStore((s: StrategyState) => s.version ?? 0);
   const userRole = useUserStore((s) => s.role);
   const companyConsultingAllowed = canLeadCompanyConsulting(userRole);
   const proactivePilotDefault = process.env.NEXT_PUBLIC_CEO_PROACTIVE_CONSULTING_ENABLED === 'true' && companyConsultingAllowed;
@@ -1389,6 +1389,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       return;
     }
     const requestedKey = `${companyId}:${strategyId}`;
+    setProgressFacts(null);
     void requestProgressFacts({
       companyId,
       strategyId,
@@ -1407,7 +1408,6 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     shownCompanionKeyRef.current = null;
     recordedCompanionKeyRef.current = null;
     adviceKeyRef.current = null;
-    adviceCardActiveRef.current = false;
     riskKeyRef.current = null;
     riskResultRef.current = null;
     riskShownKeyRef.current = null;
@@ -1416,20 +1416,26 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     setRiskCard(null);
   }, [companyId, user?.id, strategyId, userRole]);
 
-  // 進行・操作の案内（画面遷移・保存状態の変化でも判断し直す。表示中の案内は消さない）
+  // 進行・操作の案内（画面遷移・保存状態の変化でも判断し直す。表示する1枚は pickCompanionCard が決める）
   useEffect(() => {
     if (companionRetryRef.current !== null) {
       window.clearTimeout(companionRetryRef.current);
       companionRetryRef.current = null;
     }
-    if (adviceCardActiveRef.current) return;
     if (!companionProgress || !companionStores || !user?.id || !companyId) {
       shownCompanionKeyRef.current = null;
       recordedCompanionKeyRef.current = null;
       setProgressCard(null);
       return;
     }
+    // 節目の助言がこれから出る場面では、進行の案内を先に見せない（助言を閉じた後に、次の一歩として出す）
+    if (!adviceCard && companionMilestone && canRequestAdvice(companionStores, user.id, companyId, companionMilestone.key, Date.now())) return;
     if (shownCompanionKeyRef.current === companionProgress.key) return;
+    // 既に表示の枠に入っている案内は、表示された時点で記録済みなので、判定し直して外さない
+    if (progressCard?.key === companionProgress.key) {
+      shownCompanionKeyRef.current = companionProgress.key;
+      return;
+    }
     if (!shouldShowCompanion(companionStores, user.id, companyId, companionProgress, Date.now())) {
       shownCompanionKeyRef.current = null;
       setProgressCard(null);
@@ -1441,13 +1447,18 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     shownCompanionKeyRef.current = companionProgress.key;
     setProgressCard(companionProgress);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [progressKey, user?.id, companyId, pathname, companionTick]);
+  }, [progressKey, user?.id, companyId, pathname, companionTick, adviceCard?.key]);
 
   // 同じ案内の中で文言が変わったら（論点数など）、表示中のカードも更新する
   useEffect(() => {
     if (!companionProgress) return;
     setProgressCard((prev) => (prev && prev.key === companionProgress.key ? companionProgress : prev));
   }, [companionProgress]);
+
+  // 節目が変わった・消えた時は、前の節目の助言を残さない
+  useEffect(() => {
+    setAdviceCard((prev) => (prev && prev.key === milestoneKey ? prev : null));
+  }, [milestoneKey]);
 
   // 節目の経営助言（保存済みの内容について、節目ごとに一度だけAIへ依頼する）
   useEffect(() => {
@@ -1457,7 +1468,6 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     const savedText = readAdviceText(companionStores.session, user.id, companyId, key);
     if (savedText) {
       adviceKeyRef.current = key;
-      adviceCardActiveRef.current = true;
       shownCompanionKeyRef.current = null;
       setAdviceCard({
         kind: 'advice', key, title: MILESTONE_LABEL[companionMilestone.milestone] + '：AIの助言', message: '', href: '', linkLabel: '',
@@ -1475,7 +1485,6 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     const requestedUser = user.id;
     adviceKeyRef.current = key;
     adviceInFlightRef.current = true;
-    adviceCardActiveRef.current = true;
     shownCompanionKeyRef.current = null;
     const base: CompanionAction = {
       kind: 'advice',
@@ -1503,11 +1512,9 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       if (adviceKeyRef.current !== key) return;
       if (activeCompanyIdRef.current !== requestedCompany || useUserStore.getState().user?.id !== requestedUser || !canLeadCompanyConsulting(useUserStore.getState().role) || useStrategyStore.getState().strategyId !== requestedStrategy) {
         adviceKeyRef.current = null;
-        adviceCardActiveRef.current = false;
         return;
       }
       if (!text) {
-        adviceCardActiveRef.current = false;
         setAdviceCard(null);
         return;
       }
@@ -1547,7 +1554,6 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     if (!r || riskShownKeyRef.current === r.key) return;
     if (!r.serious && progressKeyRef.current) return;
     riskShownKeyRef.current = r.key;
-    adviceCardActiveRef.current = true;
     shownCompanionKeyRef.current = null;
     setRiskCard({ card: riskCardOf(r.key, r), serious: r.serious });
   };
@@ -1595,14 +1601,26 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     requestRiskFor(r.key, companyId, user.id, strategyId, true);
   };
 
+  // 保存内容が変わった（点検の対象が編集・保存・進行の更新された）時は、前の点検結果を残さない
+  useEffect(() => {
+    if (riskEligible) return;
+    riskKeyRef.current = null;
+    riskResultRef.current = null;
+    riskShownKeyRef.current = null;
+    setRiskCard(null);
+  }, [riskEligible]);
+
   useEffect(() => {
     if (!riskEligible || !companionStores || !user?.id || !companyId || !strategyId) return;
     const requestedCompany = companyId;
     const requestedUser = user.id;
     const requestedStrategy = strategyId;
-    const key = `RISK:${requestedCompany}:${requestedStrategy}:${jstDayKey(Date.now())}`;
+    const key = `RISK:${requestedCompany}:${requestedStrategy}:${jstDayKey(Date.now())}:${storeVersion}-${progressRefresh}`;
     if (riskKeyRef.current === key) return;
     riskKeyRef.current = key;
+    riskResultRef.current = null;
+    riskShownKeyRef.current = null;
+    setRiskCard(null);
 
     const saved = decodeRiskStored(readAdviceText(companionStores.session, requestedUser, requestedCompany, key));
     if (saved) {
@@ -1615,19 +1633,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     recordRiskReviewRequested(companionStores, requestedUser, requestedCompany, Date.now());
     requestRiskFor(key, requestedCompany, requestedUser, requestedStrategy, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [riskEligible, companionStores, user?.id, companyId, strategyId]);
+  }, [riskEligible, companionStores, user?.id, companyId, strategyId, storeVersion, progressRefresh]);
 
-  // 進行の案内の有無が変わった時の調整：重大なリスクは進行の案内より前に出し、それ以外は進行の案内を優先する
+  // 進行の案内の有無が変わった時は、表示する1枚を判断し直す（重大でない点検は進行の案内に譲る）
   useEffect(() => {
-    const r = riskResultRef.current;
-    if (!r) return;
-    if (progressKey && !r.serious && riskShownKeyRef.current === r.key) {
-      riskShownKeyRef.current = null;
-      adviceCardActiveRef.current = false;
-      setRiskCard(null);
-      setCompanionTick((n) => n + 1);
-      return;
-    }
     showRiskIfDue();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [progressKey]);
@@ -1638,20 +1647,23 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     recordedCompanionKeyRef.current = companionCard.key;
     recordCompanionShown(companionStores, user.id, companyId, companionCard, Date.now());
   };
-  const dismissCompanion = (all = false) => {
+  /** 表示中の1枚だけを閉じる。経営点検・節目の助言・進行の案内は、それぞれの枠から外す */
+  const dismissCompanion = () => {
     shownCompanionKeyRef.current = null;
-    adviceCardActiveRef.current = false;
-    if (all) {
-      setProgressCard(null);
-      setAdviceCard(null);
+    if (companionCard?.key.startsWith('RISK:')) {
       setRiskCard(null);
     } else if (companionCard?.kind === 'advice') {
       setAdviceCard(null);
-    } else if (companionCard?.key.startsWith('RISK:')) {
-      setRiskCard(null);
     } else {
       setProgressCard(null);
     }
+    setCompanionTick((n) => n + 1);
+  };
+  const dismissAllCompanion = () => {
+    shownCompanionKeyRef.current = null;
+    setProgressCard(null);
+    setAdviceCard(null);
+    setRiskCard(null);
     setCompanionTick((n) => n + 1);
   };
   const askCompanion = (question: string) => {
@@ -1668,7 +1680,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       riskKeyRef.current = null;
       riskResultRef.current = null;
       riskShownKeyRef.current = null;
-      dismissCompanion(true);
+      dismissAllCompanion();
     }
   };
 
@@ -1718,7 +1730,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
             >
               <CEOChatCompanionCard
                 action={companionCard}
-                onDismiss={dismissCompanion}
+                onDismiss={() => dismissCompanion()}
                 onAsk={askCompanion}
                 askDisabled={sending}
                 onVisible={recordCompanionVisible}

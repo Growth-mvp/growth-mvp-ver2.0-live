@@ -68,28 +68,64 @@ function krValueText(v: number, unit: string): string {
   return unit === '%' ? `${Math.round(v * 1000) / 10}%` : `${v}${unit}`;
 }
 
+export type KrState = 'NOT_DUE' | 'UNREGISTERED' | 'NO_TARGET' | 'MISSED' | 'ACHIEVED';
+
+/** 期限を過ぎたKRの状態。実績の未登録は未達ではない（登録の案内として別に数える） */
+export function krStateOf(kr: KrInput, now: Date): KrState {
+  if (!kr.due) return 'NOT_DUE';
+  const end = dueEndOf(kr.due);
+  if (!end || end.getTime() >= now.getTime()) return 'NOT_DUE';
+  if (kr.actual === undefined) return 'UNREGISTERED';
+  if (kr.target === undefined) return 'NO_TARGET';
+  const lower = LOWER_IS_BETTER.has(kr.kind);
+  const missed = lower ? kr.actual > kr.target : kr.actual < kr.target;
+  return missed ? 'MISSED' : 'ACHIEVED';
+}
+
+export function isStalledAction(a: ActionInput, now: Date): boolean {
+  if (!a.inProgress) return false;
+  const at = Date.parse(a.updatedAt);
+  return Number.isFinite(at) && at <= now.getTime() - STALL_DAYS * DAY_MS;
+}
+
+export function isPlanGap(g: PlanGapInput): boolean {
+  return g.complete && g.actualYen !== null && g.planYen > 0 && g.actualYen < g.planYen * (1 - PLAN_GAP_RATIO);
+}
+
 function krFacts(input: RiskInput): RiskFact[] {
   const out: RiskFact[] = [];
   for (const kr of input.krs) {
-    if (!kr.due) continue;
-    const end = dueEndOf(kr.due);
-    if (!end || end.getTime() >= input.now.getTime()) continue;
-    const name = `「${kr.label}」（${kr.where}）`;
-    if (kr.actual === undefined) {
-      out.push({ category: 'KR_OVERDUE', text: `期限（${kr.due}）を過ぎたが、実績が未登録：${name}` });
-      continue;
-    }
-    if (kr.target === undefined) continue;
-    const lower = LOWER_IS_BETTER.has(kr.kind);
-    const missed = lower ? kr.actual > kr.target : kr.actual < kr.target;
-    if (missed) {
-      out.push({
-        category: 'KR_OVERDUE',
-        text: `期限（${kr.due}）を過ぎ、実績 ${krValueText(kr.actual, kr.unit)} が目標 ${krValueText(kr.target, kr.unit)} に届いていない：${name}`,
-      });
-    }
+    if (krStateOf(kr, input.now) !== 'MISSED' || kr.actual === undefined || kr.target === undefined) continue;
+    out.push({
+      category: 'KR_OVERDUE',
+      text: `期限（${kr.due}）を過ぎ、実績 ${krValueText(kr.actual, kr.unit)} が目標 ${krValueText(kr.target, kr.unit)} に届いていない：「${kr.label}」（${kr.where}）`,
+    });
   }
   return out;
+}
+
+/** 実行の状態の件数（点検の事実・進行の案内の両方で使う。未登録・未算定は含めない） */
+export type ExecutionFacts = {
+  cashShortfalls: number;
+  targetGaps: number;
+  krMissed: number;
+  krUnregistered: number;
+  krAchieved: number;
+  stalledActions: number;
+  planGaps: number;
+};
+
+export function executionFactsOf(input: RiskInput): ExecutionFacts {
+  const krStates = input.krs.map((kr) => krStateOf(kr, input.now));
+  return {
+    cashShortfalls: input.cash.filter((y) => y.shortfallYen !== null && y.shortfallYen > 0).length,
+    targetGaps: input.targets.filter((t) => t.gapYen !== null && t.gapYen > 0).length,
+    krMissed: krStates.filter((s) => s === 'MISSED').length,
+    krUnregistered: krStates.filter((s) => s === 'UNREGISTERED').length,
+    krAchieved: krStates.filter((s) => s === 'ACHIEVED').length,
+    stalledActions: input.actions.filter((a) => isStalledAction(a, input.now)).length,
+    planGaps: input.planGaps.filter(isPlanGap).length,
+  };
 }
 
 export function detectRiskFacts(input: RiskInput): RiskFact[] {
@@ -113,8 +149,7 @@ export function detectRiskFacts(input: RiskInput): RiskFact[] {
   }
 
   for (const g of input.planGaps) {
-    if (!g.complete || g.actualYen === null || g.planYen <= 0) continue;
-    if (g.actualYen >= g.planYen * (1 - PLAN_GAP_RATIO)) continue;
+    if (!isPlanGap(g) || g.actualYen === null) continue;
     const pct = Math.round((g.actualYen / g.planYen) * 100);
     facts.push({
       category: 'PLAN_GAP',
@@ -124,12 +159,7 @@ export function detectRiskFacts(input: RiskInput): RiskFact[] {
 
   facts.push(...krFacts(input));
 
-  const cutoff = input.now.getTime() - STALL_DAYS * DAY_MS;
-  const stalled = input.actions.filter((a) => {
-    if (!a.inProgress) return false;
-    const at = Date.parse(a.updatedAt);
-    return Number.isFinite(at) && at <= cutoff;
-  });
+  const stalled = input.actions.filter((a) => isStalledAction(a, input.now));
   if (stalled.length > 0) {
     const names = stalled.slice(0, 3).map((a) => a.where).join('、');
     facts.push({

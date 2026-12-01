@@ -11,13 +11,16 @@ describe('案内カードの表示（優先順位は1枚だけ決める）', () 
     expect(picked?.key).toBe('RISK:a');
   });
 
-  it('重大でない点検は、節目の助言の後・進行より前に出る', () => {
-    expect(pickCompanionCard({ risk: { card: card('RISK:a'), serious: false }, advice: card('ADVICE'), progress: card('P') })?.key).toBe('ADVICE');
-    expect(pickCompanionCard({ risk: { card: card('RISK:a'), serious: false }, advice: null, progress: card('P') })?.key).toBe('RISK:a');
+  it('節目の助言は、進行の案内より前に出る', () => {
+    expect(pickCompanionCard({ risk: null, advice: card('ADVICE'), progress: card('P') })?.key).toBe('ADVICE');
   });
 
-  it('助言が無ければ進行を出し、何も無ければ何も出さない', () => {
-    expect(pickCompanionCard({ risk: null, advice: null, progress: card('P') })?.key).toBe('P');
+  it('重大でない点検は、進行の案内がある間は出さず、無い時だけ出る', () => {
+    expect(pickCompanionCard({ risk: { card: card('RISK:a'), serious: false }, advice: null, progress: card('P') })?.key).toBe('P');
+    expect(pickCompanionCard({ risk: { card: card('RISK:a'), serious: false }, advice: null, progress: null })?.key).toBe('RISK:a');
+  });
+
+  it('何も無ければ何も出さない', () => {
     expect(pickCompanionCard({ risk: null, advice: null, progress: null })).toBeNull();
   });
 

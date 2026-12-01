@@ -57,15 +57,29 @@ describe('進行状態の取得（失敗や不正な値は不明として扱う�
     stage2Pending: true,
     stage3: 'in_progress',
     plans: { activeProjects: 2, notPlanned: 0, saved: 1, adopted: 0, started: 1 },
+    execution: null,
   };
+  const EXECUTION = { cashShortfalls: 0, targetGaps: 0, krMissed: 1, krUnregistered: 0, krAchieved: 2, stalledActions: 0, planGaps: 0 };
 
   it('正しい値を返せばそのまま使う', async () => {
     const fetchImpl = jest.fn(async () => new Response(JSON.stringify(body), { status: 200 }));
     const facts = await requestProgressFacts({ companyId: 'c', strategyId: 's', getAccessToken: token, fetchImpl: fetchImpl as unknown as typeof fetch });
-    expect(facts).toEqual({ stage2: 'confirmed', stage2Pending: true, stage3: 'in_progress', plans: body.plans });
+    expect(facts).toEqual({ stage2: 'confirmed', stage2Pending: true, stage3: 'in_progress', plans: body.plans, execution: null });
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('/api/companion/progress-facts?companyId=c&strategyId=s');
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+  });
+
+  it('実行の状態を取得できれば、件数をそのまま使う', async () => {
+    const fetchImpl = async () => new Response(JSON.stringify({ ...body, execution: EXECUTION }), { status: 200 });
+    const facts = await requestProgressFacts({ companyId: 'c', strategyId: 's', getAccessToken: token, fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(facts?.execution).toEqual(EXECUTION);
+  });
+
+  it('実行の件数が不正なら、取得全体を不明にする', async () => {
+    const fetchImpl = async () => new Response(JSON.stringify({ ...body, execution: { ...EXECUTION, krMissed: -1 } }), { status: 200 });
+    const facts = await requestProgressFacts({ companyId: 'c', strategyId: 's', getAccessToken: token, fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(facts).toBeNull();
   });
 
   it('計画書を取得できていない場合は、計画の進行だけを不明にする', async () => {

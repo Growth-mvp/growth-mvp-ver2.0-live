@@ -1,5 +1,6 @@
 /* 進行判定に使うSTAGE2〜4の保存状態を読む（読み取りのみ・AIは呼ばない）。失敗や未ログイン、権限外は null（不明）。 */
 import type { PlanProgress, ProgressFacts, Stage2Fact, Stage3Status } from './companionProgressFacts';
+import type { ExecutionFacts } from './companionRisk';
 
 export const COMPANION_PROGRESS_CHANGED_EVENT = 'growth:companion-progress-changed';
 
@@ -40,6 +41,20 @@ function plansOf(v: unknown): PlanProgress | null {
   return { activeProjects: activeProjects!, notPlanned: notPlanned!, saved: saved!, adopted: adopted!, started: started! };
 }
 
+const EXECUTION_KEYS = ['cashShortfalls', 'targetGaps', 'krMissed', 'krUnregistered', 'krAchieved', 'stalledActions', 'planGaps'] as const;
+
+function executionOf(v: unknown): ExecutionFacts | null {
+  if (v === null || !v || typeof v !== 'object') return null;
+  const r = v as Record<string, unknown>;
+  const out = {} as Record<(typeof EXECUTION_KEYS)[number], number>;
+  for (const k of EXECUTION_KEYS) {
+    const n = countOf(r[k]);
+    if (n === null) return null;
+    out[k] = n;
+  }
+  return out;
+}
+
 export async function requestProgressFacts(req: ProgressFactsRequest): Promise<ProgressFacts | null> {
   const doFetch = req.fetchImpl ?? fetch;
   try {
@@ -51,10 +66,17 @@ export async function requestProgressFacts(req: ProgressFactsRequest): Promise<P
       credentials: 'include',
     });
     if (!res.ok) return null;
-    const data = (await res.json()) as { stage2?: unknown; stage2Pending?: unknown; stage3?: unknown; plans?: unknown };
+    const data = (await res.json()) as { stage2?: unknown; stage2Pending?: unknown; stage3?: unknown; plans?: unknown; execution?: unknown };
     if (!oneOf(data.stage2, STAGE2_FACTS) || typeof data.stage2Pending !== 'boolean' || !oneOf(data.stage3, STAGE3_STATUSES)) return null;
     if (data.plans !== null && plansOf(data.plans) === null) return null;
-    return { stage2: data.stage2, stage2Pending: data.stage2Pending, stage3: data.stage3, plans: plansOf(data.plans) };
+    if (data.execution !== null && executionOf(data.execution) === null) return null;
+    return {
+      stage2: data.stage2,
+      stage2Pending: data.stage2Pending,
+      stage3: data.stage3,
+      plans: plansOf(data.plans),
+      execution: executionOf(data.execution),
+    };
   } catch {
     return null;
   }

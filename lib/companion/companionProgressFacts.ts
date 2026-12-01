@@ -1,6 +1,7 @@
 /* 伴走の進行判定に使う、保存済みのSTAGE2・3・4の状態（現行の保存先とサーバーの判定関数の結果だけを扱う）。
  * 旧データ構造（planStatus・stage3_strategy_bridge の有無など）は確定や開始の根拠にしない。 */
 import { activePlanDepartments } from '@/lib/cascade/projectLifecycle';
+import type { ExecutionFacts } from './companionRisk';
 
 export type Stage2Fact = 'unknown' | 'not_confirmed' | 'story_missing' | 'confirmed';
 export type Stage3Status = 'unknown' | 'not_started' | 'in_progress' | 'confirmed';
@@ -19,6 +20,8 @@ export type ProgressFacts = {
   stage2Pending: boolean;
   stage3: Stage3Status;
   plans: PlanProgress | null;
+  /** 実行開始後の状態（STAGE5・6の保存済みデータから計算）。取得できなければ null */
+  execution: ExecutionFacts | null;
 };
 
 export type Stage3WorkspaceFact = { version: number; state: { status: string; confirmed?: unknown } };
