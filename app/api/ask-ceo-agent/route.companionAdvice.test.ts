@@ -172,6 +172,12 @@ describe('自律伴走の助言：サーバーの規則は、節目の指定が�
     mockChatCreate.mockResolvedValue({ choices: [{ message: { content: '助言' } }] });
   });
 
+  it.each(['manager', 'member'])('全社向け自動助言は %s に許可しない', async (role) => {
+    (requireMembership as jest.Mock).mockResolvedValue({ companyId: COMPANY_A, role });
+    const res = await POST(companionReq({ mode: 'facilitator', output: 'text', companion: { milestone: 'CONFIRM' } }));
+    expect(res.status).toBe(403);
+  });
+
   it('節目（確定）が指定されたら、根拠・未登録・判断の規則を追加する', async () => {
     const system = await askWithMeta({ mode: 'facilitator', output: 'text', companion: { milestone: 'CONFIRM' } });
     expect(system).toContain('【自律伴走の助言の規則】');
