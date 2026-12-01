@@ -1285,6 +1285,8 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const [progressCard, setProgressCard] = useState<CompanionAction | null>(null);
   const [adviceCard, setAdviceCard] = useState<CompanionAction | null>(null);
   const [riskCard, setRiskCard] = useState<{ card: CompanionAction; serious: boolean } | null>(null);
+  /* 提案が画面に出たら、まだ利用者が話し始めていない間は、定型の挨拶を画面上で隠す（履歴には残す） */
+  const [proactiveOpened, setProactiveOpened] = useState(false);
   const [companionTick, setCompanionTick] = useState(0);
   const shownCompanionKeyRef = useRef<string | null>(null);
   const recordedCompanionKeyRef = useRef<string | null>(null);
@@ -1759,7 +1761,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
                 onDismiss={() => dismissCompanion()}
                 onAsk={askCompanion}
                 askDisabled={sending}
-                onVisible={recordCompanionVisible}
+                onVisible={() => {
+                  setProactiveOpened(true);
+                  recordCompanionVisible();
+                }}
                 onRefresh={companionCard.key.startsWith('RISK:') ? refreshRisk : undefined}
               />
             </div>
@@ -1767,7 +1772,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         </div>
       ) : null}
       <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-3" aria-live="polite">
-        {messages.map((m, i) => (
+        {messages.filter((m) => !(proactiveOpened && !messages.some((x) => x.role === 'user') && greetingBubble(m))).map((m, i) => (
           <div key={i}
             className={[
               'flex max-w-[92%] flex-col gap-1',

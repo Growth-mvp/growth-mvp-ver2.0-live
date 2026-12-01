@@ -186,8 +186,8 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-const TITLE_ENTER_NAME = '次は会社の基本情報を入力しましょう';
-const TITLE_GO_STAGE2 = 'STAGE2（経営戦略）へ進めます';
+const TITLE_ENTER_NAME = 'まずは御社の基本情報を伺わせてください';
+const TITLE_GO_STAGE2 = '経営戦略の検討に進みましょう';
 
 function setStoreData(over: Record<string, unknown>) {
   act(() => {
@@ -223,7 +223,7 @@ describe('自律伴走：初期状態と判定の安全性', () => {
     useUserStore.setState({ role: 'admin' } as any);
     setStoreData({ companyName: '' });
     await renderReadyPanel();
-    await waitFor(() => expect(companionCardText()).toContain('まず御社の事業や経営の状況を把握させてください'));
+    await waitFor(() => expect(companionCardText()).toContain(TITLE_ENTER_NAME));
     expect(companionToggle()?.textContent).toContain('積極支援モード（オン）');
     expect(mockFetch).not.toHaveBeenCalled();
   });
@@ -285,7 +285,7 @@ describe('自律伴走：重複発話と上限', () => {
     setStoreData({ companyName: '会社A', financePL: [{ year: 2025, revenue: 1000, operatingIncome: 50 }], stage1Issues: [] });
     await renderReadyPanel();
     await turnCompanionOn();
-    expect(companionCardText()).toContain('論点を1件作りましょう');
+    expect(companionCardText()).toContain('経営課題を一緒に整理しましょう');
     expect(mockFetch).not.toHaveBeenCalled();
 
     // 論点の保存（未保存の変更がない状態）として判定させる
@@ -313,7 +313,7 @@ describe('自律伴走：重複発話と上限', () => {
     // 閉じた案内と違い、段階が進んだ（明確な状況の変化）次の一歩は、すぐに出す
     setStoreData({ answers12: [{ id: 'ch0-q1', answer: '回答' }] });
     await flush();
-    expect(companionCardText()).toContain('経営戦略を生成しましょう');
+    expect(companionCardText()).toContain('経営戦略の原案を、私からお出ししましょうか');
     expect(companionCardText()).not.toContain(TITLE_GO_STAGE2);
   });
 });
@@ -332,7 +332,7 @@ describe('自律伴走：企業の分離', () => {
     const key = document.querySelector('[data-companion-key]')?.getAttribute('data-companion-key') ?? '';
     expect(key).toContain(COMPANY_B);
     expect(key).not.toContain(COMPANY_A);
-    expect(companionCardText()).toContain('論点を1件作りましょう');
+    expect(companionCardText()).toContain('経営課題を一緒に整理しましょう');
   });
 
   it('助言の依頼が処理中に会社を切り替えても、切替前の会社の助言は表示も保存もしない', async () => {
@@ -372,16 +372,16 @@ describe('自律伴走：企業の分離', () => {
 });
 
 describe('自律伴走：AIを使うのは利用者が選んだ時だけ', () => {
-  it('「この件をAIに相談する」を押すと、通常のチャット送信として一度だけ送る', async () => {
+  it('依頼ボタンを押すと、通常のチャット送信として一度だけ送る', async () => {
     setStoreData({ companyName: '' });
     await renderReadyPanel();
     await turnCompanionOn();
     mockFetch.mockResolvedValueOnce(okResponse('相談への回答'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'この件をAIに相談する' }));
+    fireEvent.click(screen.getByRole('button', { name: '会社の基本情報を一緒に整理する' }));
     await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
     const body = sentBody(0);
-    expect(JSON.stringify(body)).toContain(TITLE_ENTER_NAME);
+    expect(JSON.stringify(body)).toContain('会社の基本情報（事業内容');
     expect(companionCardText()).toBe('');
   });
 
@@ -390,7 +390,7 @@ describe('自律伴走：AIを使うのは利用者が選んだ時だけ', () =>
     await renderReadyPanel();
     mockFetch.mockResolvedValue(errorResponse(500));
     await turnCompanionOn();
-    expect(companionCardText()).toContain('論点を1件作りましょう');
+    expect(companionCardText()).toContain('経営課題を一緒に整理しましょう');
     expect(mockFetch).not.toHaveBeenCalled();
   });
 

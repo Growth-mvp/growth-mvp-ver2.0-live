@@ -42,7 +42,8 @@ export default function CEOChatCompanionCard({ action, onDismiss, onAsk, askDisa
   const loading = isAdvice && action.status === 'loading';
   const question = isAdvice
     ? `次の助言の内容を、根拠と合わせて詳しく説明してください。\n---\n${action.body ?? ''}`
-    : `${action.title}。${action.message} 経営の観点から、次に何を優先すべきか教えてください。`;
+    : action.consultPrompt ?? `${action.title}。${action.message} 経営の観点から、次に何を優先すべきか教えてください。`;
+  const consultLabel = isAdvice ? 'この助言について相談する' : action.consultLabel ?? 'この件をAIに相談する';
 
   return (
     <section
@@ -95,23 +96,20 @@ export default function CEOChatCompanionCard({ action, onDismiss, onAsk, askDisa
         </>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        {!isAdvice && (
-          <a
-            href={action.href}
-            className="rounded-full border border-zinc-300 bg-white px-3 py-1 text-[12px] font-semibold text-zinc-900 hover:bg-zinc-50"
-          >
-            {action.linkLabel}
-          </a>
-        )}
         {!loading && (
           <button
             type="button"
             onClick={() => onAsk(question)}
             disabled={askDisabled}
-            className="rounded-full border border-zinc-300 bg-white px-3 py-1 text-[12px] text-zinc-800 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-full border border-accent/40 bg-accent-soft px-3 py-1 text-[12px] font-semibold text-accent-ink hover:bg-accent/10 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {isAdvice ? 'この助言について相談する' : 'この件をAIに相談する'}
+            {consultLabel}
           </button>
+        )}
+        {!isAdvice && (
+          <a href={action.href} className="text-[12px] text-zinc-500 underline-offset-2 hover:text-zinc-800 hover:underline">
+            {action.linkLabel}
+          </a>
         )}
         {!loading && isAdvice && onRefresh && (
           <button

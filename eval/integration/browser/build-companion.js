@@ -97,6 +97,7 @@ function setupCode(opt) {
     '  const url = String(input);\n' +
     "  if (url.includes('/api/companion/progress-facts')) return Promise.resolve(__mockJson(" + JSON.stringify(opt.progress) + '));\n' +
     "  if (url.includes('/api/companion/risk-review')) return Promise.resolve(__mockJson(" + JSON.stringify(opt.risk) + '));\n' +
+    "  if (url.includes('/api/ask-ceo-agent')) return Promise.resolve(__mockJson({ content: '承知しました。保存済みの財務データと会社情報をもとに、経営課題の案を整理します。まず、収益の構造と主な事業の状況から、優先して検討すべき論点を3点お示しします。' }));\n" +
     "  if (url.includes('/api/')) return Promise.resolve(__mockJson({ error: 'mock_unavailable' }, 503));\n" +
     '  return __mockFetch(input, init);\n' +
     '};\n'
