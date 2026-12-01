@@ -15,7 +15,7 @@ export type CeoChatMessage = {
 };
 
 export const CEO_CHAT_GREETING: CeoChatMessage[] = [
-  { role: 'assistant', content: 'こんにちは！\n\n経営のこと、現場のこと、何でも相談してください。\n\n一緒に考えていきましょう。' },
+  { role: 'assistant', content: 'こんにちは！\n\n経営のこと、現場のこと、何でも相談してください。\n\n' },
 ];
 
 export const CEO_CHAT_MAX_MESSAGES = 100;
