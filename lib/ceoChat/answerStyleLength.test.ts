@@ -16,7 +16,8 @@ describe('通常の相談の読みやすさと、分析の依頼の扱い', () =
 
   it('通常の相談は、難しい経営用語の言い換えと、初回の短い悩みへの短い回答を指示する', () => {
     const block = buildAnswerStyleBlock('conversation');
-    expect(block).toContain('相手が普段の仕事で使う言葉に置き換える');
+    expect(block).toContain('専門家ではない人にも伝わる言葉で話す');
+    expect(block).toContain('固定の辞書や機械的な置換ではなく');
     expect(block).toContain('初回の回答は100〜250字を目安にする');
   });
 

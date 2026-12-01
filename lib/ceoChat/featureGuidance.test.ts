@@ -20,6 +20,17 @@ describe('相談経路の機能案内ブロック', () => {
     expect(block).not.toContain('匿名で安全');
   });
 
+  it('見解を先に示し、原因の特定を待たずに提案できる', () => {
+    expect(block).toContain('まず相談に対する自分の見解を示し');
+    expect(block).toContain('原因が完全に特定できるまで提案を待たない');
+    expect(block).not.toContain('問題が分かってから一つだけ提案');
+  });
+
+  it('画面を開くことと、相談内容の転記・保存・共有を、本人の同意で区別する', () => {
+    expect(block).toContain('画面を開くのは、本人が同意したときだけ');
+    expect(block).toContain('本人の同意なく転記・保存・共有しない');
+  });
+
   it('提案の頻度と断られた後の扱いを定める', () => {
     expect(block).toContain('同じ機能を繰り返し勧めない');
     expect(block).toContain('相手が断ったら');
