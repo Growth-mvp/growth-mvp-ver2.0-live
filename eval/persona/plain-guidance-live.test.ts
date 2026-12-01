@@ -282,7 +282,9 @@ const INTERNAL_TERMS = ['STAGE1登録', '登録データ', '登録値', '計算�
       const intentRouter = jest.requireActual('@/lib/intentRouter');
       const { POST } = require('@/app/api/ask-ceo-agent/route');
 
-      for (const scenario of SCENARIOS) {
+      const onlyIds = (process.env.PLAIN_SCENARIOS ?? '').split(',').filter(Boolean);
+      const runScenarios = onlyIds.length ? SCENARIOS.filter((s) => onlyIds.includes(s.id)) : SCENARIOS;
+      for (const scenario of runScenarios) {
         if (blocked) break;
         mockRequireMembership.mockImplementation(async (_a: unknown, _u: unknown, companyId: string) =>
           companyId === COMPANY_ID ? { userId: USER, companyId: COMPANY_ID, role: scenario.role, departmentId: null } : null

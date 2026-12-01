@@ -1,0 +1,582 @@
+{
+  "label": "before",
+  "aborted": false,
+  "reason": null,
+  "totals": {
+    "answerCalls": 35,
+    "intentCalls": 35,
+    "answerPromptTokens": 245374,
+    "answerCompletionTokens": 11415
+  },
+  "records": [
+    {
+      "scenario": "p01-reward",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "成果を出しても評価・給与・裁量などに反映されない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "成果を出しているのに、評価や給与、任される範囲に反映されないのは、かなり納得しにくい状況ですね。努力が報われないだけでなく、「これ以上頑張っても意味がない」と感じやすくなります。\n\nただ、反映されない理由は、成果が見えていないのか、評価基準が曖昧なのか、会社の昇給原資や権限配分に制約があるのかで、打ち手が変わります。まずは「何を達成したか」だけでなく、「会社や顧客にどんな結果をもたらしたか」「その成果を誰がどう認識しているか」を整理し、評価者と具体的にすり合わせることが重要です。\n\n御社全体の制度の問題として感じていますか。それとも、特定の上司や評価場面で起きている問題でしょうか。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 294,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 138,
+          "completion_tokens": 76,
+          "total_tokens": 214,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6600,
+          "completion_tokens": 277,
+          "total_tokens": 6877,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6473,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 51,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 2854,
+        "answerMs": 5125,
+        "wallMs": 8103
+      },
+      "systemChars": 8442,
+      "finishedAt": "2026-12-01T12:17:54.969Z"
+    },
+    {
+      "scenario": "p01-reward",
+      "role": "member",
+      "turn": 2,
+      "operationCandidate": null,
+      "question": "先月、担当の提案で売上が大きく上がったのに、評価は前年と同じでした。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "先月の提案で売上を大きく伸ばしたのに、前年と同じ評価だったのは、納得しにくいですね。特に、自分の提案と成果のつながりが明確なら、「何をすれば評価されるのか」が分からなくなります。\n\n一方で、評価の締め時期や評価期間が「先月」を含んでいなかった可能性はあります。また、売上だけでなく利益、継続性、周囲への貢献などを評価する制度かもしれません。ただし、そうした基準が事前に説明されていなかったなら、御社側の説明責任にも課題があります。\n\nまず評価者に、「今回の提案による売上増は、評価期間と評価項目のどこで扱われたのか」「前年と同じ評価になった具体的な理由は何か」「次回、どの成果を出せば評価や裁量に反映されるのか」を確認してみてください。抗議するより、評価基準と成果の扱いを具体化する場にするのがよいと思います。\n\nなお、その売上は確定した実績でしょうか。それとも受注・契約段階で、今後の売上として見込まれているものですか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談（前の会話を踏まえる）",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 411,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 148,
+          "completion_tokens": 79,
+          "total_tokens": 227,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6821,
+          "completion_tokens": 300,
+          "total_tokens": 7121,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6694,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 2363,
+        "answerMs": 4684,
+        "wallMs": 7079
+      },
+      "systemChars": 8454,
+      "finishedAt": "2026-12-01T12:18:02.048Z"
+    },
+    {
+      "scenario": "p02-boss",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "上司が自分の話を聞いてくれない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "それはつらいですね。伝えたいことがあるのに受け止めてもらえないと、自分の仕事や存在まで軽く扱われているように感じることもあります。\n\nただ、「聞いてくれない」と見えても、上司が忙しい、相談の結論が見えにくい、話すタイミングが合っていないなど、理由によって打ち手は変わります。まずは「少し相談したいことがあります。結論としては〇〇を提案したいです。5分いただけますか」と、要点と所要時間を先に伝える方法が有効です。口頭で難しければ、短い文章で「事実・困っていること・提案」を送るのもよいでしょう。\n\nそれでも毎回遮られる、意見を否定される、必要な相談自体を受けてもらえないという状態なら、単なる話し方の問題ではない可能性があります。最近、どんな場面で話を聞いてもらえなかったのでしょうか。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "generic",
+        "llmError": null,
+        "final": "generic"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 343,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 134,
+          "completion_tokens": 87,
+          "total_tokens": 221,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6174,
+          "completion_tokens": 246,
+          "total_tokens": 6420,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6047,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 2140,
+        "answerMs": 4560,
+        "wallMs": 6724
+      },
+      "systemChars": 7940,
+      "finishedAt": "2026-12-01T12:18:08.773Z"
+    },
+    {
+      "scenario": "p02-boss",
+      "role": "member",
+      "turn": 2,
+      "operationCandidate": null,
+      "question": "会議でも、報告の途中で話を遮られてしまいます。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "会議の途中で遮られると、報告内容が正しく伝わらないだけでなく、発言すること自体に身構えてしまいますよね。\n\nまずは、報告の冒頭で「今日は結論として〇〇を共有し、最後に△△を判断いただきたいです」と先に示すのが有効です。遮られたときは、無理に対抗するよりも、「その点は後ほど説明します。まず結論に至った事実を30秒だけ共有させてください」と短く戻してみてください。報告を短く区切り、結論・根拠・依頼事項の順にすると、話の途中で確認したくなる余地も減ります。\n\nただ、毎回あなたにだけ起きているのか、他の人の報告でも同じなのかで見立ては変わります。最近の会議では、遮られた後に最後まで報告できていますか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "generic",
+        "llmError": null,
+        "final": "generic"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談（前の会話を踏まえる）",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 300,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 137,
+          "completion_tokens": 94,
+          "total_tokens": 231,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 6572,
+          "completion_tokens": 226,
+          "total_tokens": 6798,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6445,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 2193,
+        "answerMs": 5117,
+        "wallMs": 7332
+      },
+      "systemChars": 8087,
+      "finishedAt": "2026-12-01T12:18:16.105Z"
+    },
+    {
+      "scenario": "p04-cooperation",
+      "role": "manager",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "他の部門が協力してくれない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "他部門に協力してほしいのに進まないのは、もどかしいですね。単に相手の意欲が低いと決めつけるより、相手から見ると「協力する目的」や「自部門のメリット・負担」が見えていない可能性があります。\n\nまずは「なぜ協力してくれないのか」と責めるのではなく、「この取り組みで会社として何を実現したいか」「自部門にはどんな負担があり、何を減らせるか」を当事者同士で確認するのがよいと思います。特に御社では、新規顧客の獲得に向けて営業活動を増やしたい一方、製造側には納期や品質への懸念がある、といった認識の違いが起きていないか確認したいところです。これは現時点では仮説です。\n\n協力を求めている具体的な仕事と、相手部門にお願いしたい内容は何でしょうか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 317,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 132,
+          "completion_tokens": 68,
+          "total_tokens": 200,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7044,
+          "completion_tokens": 245,
+          "total_tokens": 7289,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6917,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1581,
+        "answerMs": 4087,
+        "wallMs": 5688
+      },
+      "systemChars": 9184,
+      "finishedAt": "2026-12-01T12:18:27.739Z"
+    },
+    {
+      "scenario": "p04-cooperation",
+      "role": "manager",
+      "turn": 2,
+      "operationCandidate": null,
+      "question": "営業部からの依頼はいつも後回しにされてしまいます。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "営業部からの依頼が後回しになると、顧客への回答や提案の機会まで遅れてしまいますね。営業側から見ると「協力してもらえない」状態でも、相手部門には通常業務を止めてまで対応する理由や優先順位が伝わっていない可能性があります。\n\n依頼の際に「いつまでに」「何を判断・作成してほしいか」だけでなく、「遅れると顧客への見積提出が何日延びるのか」「受注機会にどう影響するのか」まで添えると、単なる営業部の都合ではなく、会社全体の成果に関わる仕事として捉えてもらいやすくなります。\n\nただし、毎回営業依頼を最優先にすると、製造や品質の本来の仕事を圧迫する恐れもあります。営業部と相手部門で、急ぎと通常の依頼の基準、対応期限、差し込み時の相談先を一度すり合わせるのが現実的です。まず、後回しにされている具体的な依頼は、見積・納期確認・技術相談のどれに近いでしょうか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談（前の会話を踏まえる）",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 374,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 138,
+          "completion_tokens": 87,
+          "total_tokens": 225,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7223,
+          "completion_tokens": 371,
+          "total_tokens": 7594,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 7096,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 76,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1752,
+        "answerMs": 5450,
+        "wallMs": 7223
+      },
+      "systemChars": 9025,
+      "finishedAt": "2026-12-01T12:18:34.963Z"
+    },
+    {
+      "scenario": "p06-dept-role",
+      "role": "member",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "自分の部門が何をすべきか分からない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "自分の部門の役割が見えない状態は、動こうとしても判断基準が持てず、もどかしいですよね。今ある情報では部門名や担当業務が分からないため、役割を決めつけることはできません。\n\nただ、御社全体では「営業部門の新規訪問件数が少なく、新規顧客の獲得が進まない」という課題が登録されています。もし御社の部門がそこに関係するなら、単に活動量を増やすのではなく、**国内で選ばれるニッチ部品メーカーになるために、自部門が顧客価値や新規顧客獲得へどう貢献するか**を考えるのが出発点です。営業以外の部門でも、品質・技術・生産などの強みを、顧客に選ばれる理由へつなげる視点が必要です。\n\nまずは「会社の目指す姿に対して、自部門が担う成果は何か」「その成果を生むために、誰のどんな判断や行動を支えるのか」を上司や関係部門とすり合わせてみてください。部門名か、普段担当している仕事を一つ教えていただければ、御社の状況に沿って役割を一緒に整理できます。",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": true,
+        "operationOffer": false,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 413,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 136,
+          "completion_tokens": 47,
+          "total_tokens": 183,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 8889,
+          "completion_tokens": 322,
+          "total_tokens": 9211,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 8762,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1092,
+        "answerMs": 5126,
+        "wallMs": 6242
+      },
+      "systemChars": 11513,
+      "finishedAt": "2026-12-01T12:18:53.840Z"
+    },
+    {
+      "scenario": "p07-plan-stalled",
+      "role": "manager",
+      "turn": 1,
+      "operationCandidate": null,
+      "question": "計画を作ったが、実際には進んでいない。",
+      "screenId": "home",
+      "httpStatus": 200,
+      "error": null,
+      "answer": "計画を作ったのに進まないのは、計画の意志が弱いというより、「誰が・いつ・何をするか」や、実行を止めている条件が曖昧なことが多いです。計画を作り直す前に、止まっている箇所を特定したいです。\n\n今の計画では、最初に実行する具体的な行動は何になっていて、どこで止まっていますか？",
+      "intent": {
+        "heuristic": "generic",
+        "heuristicConfidence": 0.4,
+        "llmTriggered": true,
+        "llm": "strategy",
+        "llmError": null,
+        "final": "strategy"
+      },
+      "flags": {
+        "persona": true,
+        "helpTone": false,
+        "answerStyle": "通常の経営相談",
+        "developerTone": true,
+        "operationGuidance": false,
+        "operationOffer": true,
+        "stage1ExtraBlock": true,
+        "guidanceBlock": false
+      },
+      "internalTermHits": {},
+      "answerChars": 136,
+      "usage": {
+        "intent": {
+          "prompt_tokens": 136,
+          "completion_tokens": 70,
+          "total_tokens": 206,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "answer": {
+          "prompt_tokens": 7041,
+          "completion_tokens": 334,
+          "total_tokens": 7375,
+          "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 6914,
+            "audio_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 214,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        }
+      },
+      "timing": {
+        "intentMs": 1455,
+        "answerMs": 4577,
+        "wallMs": 6045
+      },
+      "systemChars": 9179,
+      "finishedAt": "2026-12-01T12:18:59.886Z"
+    }
+  ],
+  "note": "PHASE A用に抽出（修正前、同じシナリオ・ターン）"
+}
