@@ -1020,7 +1020,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         }
       }
 
-      // 実行計画書（STAGE4）への指示：変更案を作る（保存はしない。承認は入力案のカードで行う）
+      // KPI実績の登録（STAGE5）：入力案を作る（保存はしない。承認は入力案のカードで行う）
       const stage5Intent = parseStage5KrIntent(trimmed);
       if (stage5Intent && requestCompanyId && latestStrategyId && user?.id) {
         if (!roleMeetsRequirement(useUserStore.getState().role ?? null, 'manager')) {
@@ -1046,6 +1046,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         }
         return true;
       }
+      // 実行計画書（STAGE4）への指示：変更案を作る（保存はしない。承認は入力案のカードで行う）
       const stage4Intent = parseStage4Intent(trimmed);
       if (stage4Intent && requestCompanyId && latestStrategyId && user?.id) {
         if (!roleMeetsRequirement(useUserStore.getState().role ?? null, 'manager')) {

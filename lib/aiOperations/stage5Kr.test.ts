@@ -12,6 +12,10 @@ describe('parseStage5KrIntent', () => {
     expect(parseStage5KrIntent('13月のKPI実績を2件で登録して')).toBeNull();
   });
 
+  it('年を含む指示は読まない（年を無視して月だけで登録しない）', () => {
+    expect(parseStage5KrIntent('2025年3月のKPI実績を12件で登録して')).toBeNull();
+    expect(parseStage5KrIntent('来年の3月のKPI実績を12件で登録して')).toBeNull();
+  });
   it('相談は登録として読まない', () => {
     expect(parseStage5KrIntent('この案件の3月のKPI実績は何件ですか？')).toBeNull();
     expect(parseStage5KrIntent('この案件の3月のKPI実績を12件で登録してよいか？')).toBeNull();

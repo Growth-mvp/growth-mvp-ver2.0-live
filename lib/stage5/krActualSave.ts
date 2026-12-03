@@ -6,7 +6,7 @@ import { useStrategyStore } from '@/store/strategyStore';
 import { useUserStore } from '@/store/userStore';
 import { strategyPartialIo } from '@/utils/supabase/strategyPartial';
 import { krSaveOutcome } from '@/lib/strategy/krSaveOutcome';
-import { applyKrActualToDepartments, patchStrategyDepartments } from './partialStrategyWrite';
+import { applyKrActualToDepartments, locateProject, patchStrategyDepartments } from './partialStrategyWrite';
 import { krLocateMessage, recordKrActual, revertKrActual } from './krActual';
 import type { KrActual, KRStructured } from '@/types/strategy';
 
@@ -17,32 +17,34 @@ type StoreShape = { departments?: DeptNode[]; companyId?: unknown; version?: num
 
 const storeNow = (): StoreShape => useStrategyStore.getState() as unknown as StoreShape;
 
+function writeOkrsV2At(departmentIndex: number, projectIndex: number, next: KRStructured[]) {
+  useStrategyStore.setState((prev) => {
+    const s = prev as unknown as StoreShape;
+    const departments = [...(s.departments ?? [])];
+    const dept = { ...departments[departmentIndex] };
+    const projects = [...(dept.projects ?? [])];
+    projects[projectIndex] = { ...projects[projectIndex], okrsV2: next };
+    dept.projects = projects;
+    departments[departmentIndex] = dept;
+    return { departments, version: (s.version ?? 0) + 1 } as never;
+  });
+}
+
 export async function saveKrActualAt(args: {
   departmentIndex: number;
   projectIndex: number;
   krId: string;
   actual: KrActual;
 }): Promise<KrSaveResult> {
-  const { departmentIndex: selectedDi, projectIndex: selectedPi, krId, actual } = args;
-  const current = storeNow().departments?.[selectedDi]?.projects?.[selectedPi]?.okrsV2;
+  const { departmentIndex, projectIndex, krId, actual } = args;
+  const current = storeNow().departments?.[departmentIndex]?.projects?.[projectIndex]?.okrsV2;
   const result = recordKrActual(current, krId, actual);
   if (!result.ok) return { ok: false, error: krLocateMessage(result.reason) };
   const beforeKr = (current as KRStructured[]).find((k) => k.id === krId);
-  const writeOkrsV2 = (next: KRStructured[]) =>
-    useStrategyStore.setState((prev) => {
-      const s = prev as unknown as StoreShape;
-      const departments = [...(s.departments ?? [])];
-      const dept = { ...departments[selectedDi] };
-      const projects = [...(dept.projects ?? [])];
-      projects[selectedPi] = { ...projects[selectedPi], okrsV2: next };
-      dept.projects = projects;
-      departments[selectedDi] = dept;
-      return { departments, version: (s.version ?? 0) + 1 } as never;
-    });
-  writeOkrsV2(result.next);
+  writeOkrsV2At(departmentIndex, projectIndex, result.next);
 
   const store = storeNow();
-  const projectId = String(store.departments?.[selectedDi]?.projects?.[selectedPi]?.id ?? '').trim();
+  const projectId = String(store.departments?.[departmentIndex]?.projects?.[projectIndex]?.id ?? '').trim();
   const saved = await patchStrategyDepartments(strategyPartialIo, {
     companyId: String(store.companyId ?? ''),
     actorId: String(useUserStore.getState().user?.id ?? ''),
@@ -53,9 +55,13 @@ export async function saveKrActualAt(args: {
     return { ok: true };
   }
   if (beforeKr) {
-    const latest = storeNow().departments?.[selectedDi]?.projects?.[selectedPi]?.okrsV2;
-    const reverted = revertKrActual(latest, krId, beforeKr);
-    if (reverted) writeOkrsV2(reverted);
+    const now = storeNow();
+    const loc = locateProject(now.departments ?? [], projectId);
+    if (loc.ok) {
+      const latest = now.departments?.[loc.di]?.projects?.[loc.pi]?.okrsV2;
+      const reverted = revertKrActual(latest, krId, beforeKr);
+      if (reverted) writeOkrsV2At(loc.di, loc.pi, reverted);
+    }
   }
   const failure = krSaveOutcome(
     saved.reason === 'revision_conflict' ? { ok: false, code: 'REVISION_CONFLICT' } : { ok: false, reason: saved.reason },

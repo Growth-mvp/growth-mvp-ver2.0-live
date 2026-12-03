@@ -10,6 +10,8 @@ const KR_ACTUAL_PATTERN = /(\d{1,2})月の?KPI実績を(\d+(?:\.\d+)?)件で登�
 
 export function parseStage5KrIntent(text: string): Stage5KrIntent | null {
   const trimmed = normalizeDigits(text.trim().replace(/[。.]$/, ''));
+  // 年の指定は読まない（年を無視して、月だけで登録しないため）
+  if (/年/.test(trimmed)) return null;
   const m = trimmed.match(KR_ACTUAL_PATTERN);
   if (!m) return null;
   const month = Number(m[1]);

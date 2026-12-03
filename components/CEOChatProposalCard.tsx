@@ -17,6 +17,7 @@ import { planOps, planStore, stage4ViewNote } from '@/lib/aiOperations/stage4Cli
 import { currentKrKey } from '@/lib/aiOperations/stage5Client';
 import { saveKrActualAt } from '@/lib/stage5/krActualSave';
 import { locateProject } from '@/lib/stage5/partialStrategyWrite';
+import { actualMonthRefusal } from '@/lib/stage5/stoppedActuals';
 import { useUserStore } from '@/store/userStore';
 
 const SAVE_FAILED_MESSAGE =
@@ -466,9 +467,21 @@ async function approveStage5Kr(
   discard: (message: string) => void,
   setError: (message: string) => void,
 ) {
-  const loc = locateProject(useStrategyStore.getState().departments ?? [], proposal.projectId);
+  const departments = useStrategyStore.getState().departments ?? [];
+  const loc = locateProject(departments, proposal.projectId);
   if (!loc.ok) {
     discard('案件を正式データで確認できなかったため、保存しませんでした。画面を再読み込みしてください。');
+    return;
+  }
+  const project: unknown = (departments as unknown as Array<{ projects?: unknown[] }>)[loc.di]?.projects?.[loc.pi];
+  const refusal = actualMonthRefusal(project, proposal.asOf);
+  if (refusal) {
+    discard(refusal);
+    return;
+  }
+  // 承認の通信の後で、保存の直前に、画面の実績が入力案の時点と同じかを確かめる（この間に await を挟まない）
+  if (currentKrKey(departments, proposal.projectId, proposal.krId) !== proposal.beforeKey) {
+    discard('入力案を作った後に、このKPIの実績が変わったため、保存しません。もう一度指示してください。');
     return;
   }
   const saved = await saveKrActualAt({
