@@ -136,3 +136,36 @@ pg_dump --data-only --table=public.org_alignment_cases --table=public.org_alignm
 - **行データの復元（確認済み）**：隔離DB（PGlite）に、表の定義を現行スキーマから作り、JSONから行を戻す。件数・ID・作成者・依頼者・公開範囲・状態の一致を6件で確認（`eval/db/org-anonymity-restore-check.mjs`）。
 - **スキーマを含む本番DBの復元（未確認）**：`pg_dump`（スキーマ＋データ）が必要。現在の環境には、本番DBの接続情報も pg_dump も無い。手順案：(1) 認可された担当者が、読み取り専用の接続を秘密情報の管理場所に用意、(2) `pg_dump --format=custom` で全体を取得、(3) 隔離環境（ローカルのPostgreSQL）へ `pg_restore`、(4) 件数と主要表の照合。Supabase の管理画面の日次バックアップ（プランによる）も候補だが、本環境では確認できない。
 - **スキーマの参照**：`supabase/schema_remote_20260708.sql`（2026-07-08時点）。本番の現状とは一致する保証がない。本番の定義との差分は、読み取り専用の接続で確認する（未実施）。担当者用の参照SQL（`supabase/manual/20261202_org_alignment_anonymous_readonly_check.sql`、隔離DBで実行確認済み）を、認可された担当者が既存の管理接続で実行し、結果の表だけを共有する。
+
+## バックアップの暗号化（担当者の手順・実施は担当者）
+- 対象：`C:\Users\ishih\org-anon-backup\2026-12-03T03-13-46-441Z\`（3表のJSONと manifest.json。平文）。
+- 方式：7-Zip 26.06（公式パッケージ、`C:\Program Files\7-Zip\7z.exe`）。7z 形式・AES-256・ファイル名（ヘッダー）も暗号化。
+- パスフレーズ：認可された担当者が、別のパスワードマネージャーに保管する。**コマンドやファイルには書かない。** 実行すると入力を求められるので、直接入力する。
+- 平文の確認（暗号化の前）：3表のSHA-256が manifest.json と一致することを確認済み（cases 71f43ff1…、requests a932560e…、insight_sources 36b6bdfb…）。
+
+### 1. 暗号化（担当者の端末で実行。パスフレーズを入力する）
+```powershell
+New-Item -ItemType Directory -Force "C:\Users\ishih\org-anon-backup\encrypted" | Out-Null
+& "C:\Program Files\7-Zip\7z.exe" a -t7z -m0=LZMA2 -mx=9 -mhe=on -p "C:\Users\ishih\org-anon-backup\encrypted\org-room-backup.7z" "C:\Users\ishih\org-anon-backup\2026-12-03T03-13-46-441Z"
+```
+`-p`（値なし）で、7-Zip がパスフレーズを2回求める。`-mhe=on` でファイル名も暗号化される。
+
+### 2. 復号と照合（正規の利用者が、パスフレーズを入力する）
+```powershell
+$tmp = "C:\Users\ishih\org-anon-backup\verify-tmp"
+& "C:\Program Files\7-Zip\7z.exe" x -p -o"$tmp" "C:\Users\ishih\org-anon-backup\encrypted\org-room-backup.7z"
+Get-ChildItem "$tmp" -Recurse -File -Filter "org_alignment_*.json" | ForEach-Object {
+  "{0} {1}" -f $_.Name, (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+}
+```
+出力の3つのハッシュが、manifest.json の `sha256`（cases・requests・insight_sources）と一致すれば合格。件数（8・3・45）も manifest.json と一致すること。
+
+### 3. 削除対象（担当者が判断して実施。自動では消さない）
+- 検証で作った一時展開：`C:\Users\ishih\org-anon-backup\verify-tmp\`（照合の後に削除）。
+- 元の平文コピー：`C:\Users\ishih\org-anon-backup\2026-12-03T03-13-46-441Z\`（暗号化版で照合できた後の削除を、担当者が石原に確認してから行う）。
+- 暗号化版：`C:\Users\ishih\org-anon-backup\encrypted\org-room-backup.7z`。移行の検証と切り戻し判断が終わるまで保管する。
+- 削除予定日：移行日が決まった時点で、この節に記録する（未確定）。
+
+### 注意
+- 2で復号できない場合は、平文を消さない。パスフレーズを確認し、暗号化をやり直す。
+- 暗号化版と平文コピーは、同じ端末の同じユーザーで読める点は変わらない（EFS は Windows 11 Home で使えないため）。アクセスは、この端末のユーザー（ishih）と管理者に限られる。
