@@ -124,6 +124,7 @@ describe('提案の印のない反映の問いかけ', () => {
   it('反映の問いかけを検出する（印の有無と関係なく、問いかけの文だけを見る）', () => {
     expect(asksProposalQuestion('この考えをSTAGE2の『経営者の思い』に追記しておきましょうか？')).toBe(true);
     expect(asksProposalQuestion('経営課題として記録しましょうか？')).toBe(true);
+    expect(asksProposalQuestion('この内容で経営課題に登録してよろしいですか？')).toBe(true);
     expect(asksProposalQuestion('売上の見通しを整理しましょう。')).toBe(false);
   });
 
