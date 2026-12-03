@@ -48,7 +48,7 @@ export function proposalBlockReason(proposal: OperationProposal, state: Proposal
 /** 入力案を作った後に、保存済みの値が変わっていないか。変わっていれば保存せず、作り直しを求める */
 export function proposalStaleReason(
   proposal: OperationProposal,
-  current: { ceoIntent?: string; revenueYen?: number | null; stage3Answer?: string; stage4Version?: number; stage1IssueTitles?: string[] },
+  current: { ceoIntent?: string; revenueYen?: number | null; stage3Answer?: string; stage4Version?: number; stage1IssueTitles?: string[]; stage5KrKey?: string },
 ): ProposalBlock | null {
   // 財務の値・削除の対象は、反映の直前に applyStageOp が照合する
   if (proposal.kind === 'stage1.op' || proposal.kind === 'stage1.remove') return null;
@@ -70,6 +70,11 @@ export function proposalStaleReason(
     return (current.stage3Answer ?? '') === proposal.before
       ? null
       : { message: `入力案を作った後に${proposal.departmentName}の${proposal.stepNumber}番目の回答が変わったため、保存しません。もう一度指示してください。`, discard: true };
+  }
+  if (proposal.kind === 'stage5.kr') {
+    return (current.stage5KrKey ?? '') === proposal.beforeKey
+      ? null
+      : { message: '入力案を作った後に、このKPIの実績が変わったため、保存しません。もう一度指示してください。', discard: true };
   }
   if (proposal.kind === 'stage4.plan' || proposal.kind === 'stage4.adopt') {
     return current.stage4Version === proposal.expectedVersion

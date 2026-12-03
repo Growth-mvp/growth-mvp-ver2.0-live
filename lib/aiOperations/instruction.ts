@@ -94,6 +94,23 @@ export type OperationProposal =
       departmentName: string;
       projectTitle: string;
       expectedVersion: number;
+    }
+  | {
+      kind: 'stage5.kr';
+      pathname: '/execution';
+      companyId: string;
+      strategyId: string;
+      projectId: string;
+      departmentName: string;
+      projectTitle: string;
+      krId: string;
+      krLabel: string;
+      unit: string;
+      asOf: string;
+      value: number;
+      beforeKey: string;
+      beforeValue: number | null;
+      beforeAsOf: string | null;
     };
 
 export type OperationContext = {

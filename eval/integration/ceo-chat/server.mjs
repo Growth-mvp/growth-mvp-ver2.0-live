@@ -22,12 +22,24 @@ export const SCRIPT = {
 };
 const DEFAULT = { content: '承知しました。' };
 
+const COMPANY_A = '00000000-0000-4000-8000-00000000c0de';
+const STRATEGY_A = '00000000-0000-4000-8000-0000000057a1';
+
 export async function startServer(port = 0, opts = {}) {
   const state = { saves: [], revision: 1, asks: [], plan: null };
   if (opts.planApi) {
     const mod = await import(pathToFileURL(path.join(BUILD, 'plan-api.mjs')).href);
-    state.plan = await mod.startPlanApi();
+    state.plan = await mod.startPlanApi({ started: opts.started === true, twoProjects: opts.twoProjects === true });
   }
+  // 画面の店舗は、隔離DBの現在の内容から作る（案件は、計画の案件の1件だけ。再読み込みで保存後の値が見える）
+  const storeDepartmentsNow = async () => {
+    if (!state.plan) return [];
+    const { departments } = await state.plan.env.strategyRow(STRATEGY_A);
+    const depts = Array.isArray(departments) ? departments : [];
+    const dept = depts.find((d) => (Array.isArray(d.projects) ? d.projects : []).some((p) => p.id === state.plan.projectId));
+    if (!dept) return [];
+    return [{ ...dept, projects: dept.projects.filter((p) => state.plan.visibleIds.includes(p.id)) }];
+  };
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const json = (code, body) => {
@@ -48,6 +60,14 @@ export async function startServer(port = 0, opts = {}) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(fs.readFileSync(path.join(BUILD, 'index.html')));
       }
+      if (req.method === 'GET' && (url.pathname === '/exec' || url.pathname === '/exec.html')) {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(fs.readFileSync(path.join(BUILD, 'exec.html')));
+      }
+      if (req.method === 'GET' && url.pathname === '/exec.js') {
+        res.writeHead(200, { 'content-type': 'application/javascript' });
+        return res.end(fs.readFileSync(path.join(BUILD, 'exec.js')));
+      }
       if (req.method === 'GET' && url.pathname === '/bundle.js') {
         res.writeHead(200, { 'content-type': 'application/javascript' });
         return res.end(fs.readFileSync(path.join(BUILD, 'bundle.js')));
@@ -63,6 +83,12 @@ export async function startServer(port = 0, opts = {}) {
         return json(200, { content: reply.content, ...(reply.operationProposal ? { operationProposal: reply.operationProposal } : {}) });
       }
       if (req.method === 'POST' && url.pathname === '/api/ai-operations/authorize') {
+        const body = await readBody();
+        const uid = String(req.headers.authorization ?? '').replace(/^Bearer test:/, '');
+        if (body.operation === 'stage5.kr' && state.plan) {
+          const check = await state.plan.authorize({ userId: uid, companyId: body.companyId, strategyId: body.strategyId, projectId: body.projectId, asOfYm: body.asOf });
+          if (!check.ok) return json(403, { error: 'forbidden', reason: check.reason });
+        }
         return json(200, { ok: true, revision: state.revision });
       }
       if (url.pathname.startsWith('/api/stage4/') && state.plan) {
@@ -80,10 +106,24 @@ export async function startServer(port = 0, opts = {}) {
       }
       if (req.method === 'GET' && url.pathname === '/__config') {
         return json(200, {
-          companyId: '00000000-0000-4000-8000-00000000c0de',
-          strategyId: '00000000-0000-4000-8000-0000000057a1',
-          departments: state.plan?.storeDepartments ?? [],
+          companyId: COMPANY_A,
+          strategyId: STRATEGY_A,
+          departments: await storeDepartmentsNow(),
         });
+      }
+      if (req.method === 'GET' && url.pathname === '/__strategy') {
+        const r = await state.plan.env.strategyRow(STRATEGY_A);
+        return json(200, { row: { id: STRATEGY_A, revision: Number(r.revision), departments: r.departments } });
+      }
+      if (req.method === 'POST' && url.pathname === '/__strategy/write') {
+        const body = await readBody();
+        const rows = await state.plan.env.sql(
+          'update strategy_data set departments = $1::jsonb, revision = revision + 1 where id = $2 and revision = $3 returning revision',
+          [JSON.stringify(body.departments), body.rowId, body.expectedRevision],
+        );
+        if (rows.length === 0) return json(409, { error: 'revision_conflict' });
+        const r = await state.plan.env.strategyRow(STRATEGY_A);
+        return json(200, { row: { id: STRATEGY_A, revision: Number(rows[0].revision), departments: r.departments } });
       }
       if (req.method === 'GET' && url.pathname === '/__plans') {
         const rows = state.plan ? await state.plan.env.planRows() : [];

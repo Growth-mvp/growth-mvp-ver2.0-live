@@ -138,7 +138,8 @@ export async function patchStrategyDepartments(
   input: {
     companyId: string;
     actorId: string;
-    apply: (departments: unknown[]) => ApplyResult;
+    /* 版番号の競合で再試行するたびに、再取得した内容で呼ばれる（判定は毎回やり直す） */
+    apply: (departments: unknown[]) => ApplyResult | Promise<ApplyResult>;
     maxAttempts?: number;
   },
 ): Promise<PatchOutcome> {
@@ -150,7 +151,7 @@ export async function patchStrategyDepartments(
     if (read.error) return { ok: false, reason: 'read_failed' };
     if (!read.row) return { ok: false, reason: 'row_not_found' };
 
-    const applied = input.apply(read.row.departments);
+    const applied = await input.apply(read.row.departments);
     if (!applied.ok) return { ok: false, reason: applied.reason };
 
     const written = await io.write({

@@ -19,6 +19,7 @@ export const useStrategyStore = create<any>((set, get) => ({
   pendingCompanyId: null,
   stage1Issues: [],
   financePL: [],
+  okrTargetScores: {},
   financeBS: [],
   segmentPL: {},
   segmentBS: {},
@@ -30,6 +31,7 @@ export const useStrategyStore = create<any>((set, get) => ({
   storyDraft: [],
   finalStory: [],
   setStage1Issues: (next: unknown[]) => set({ stage1Issues: next, dirty: true }),
+  syncPartialSave: ({ departments, revision }: { departments: unknown[]; revision: number }) => set({ departments, revision }),
   saveStrategyData: async () => {
     const snapshot = { stage1Issues: get().stage1Issues };
     const res = await fetch('/__save', {
