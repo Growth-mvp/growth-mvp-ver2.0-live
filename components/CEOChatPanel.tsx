@@ -51,7 +51,7 @@ import { useAiHighlightStore } from '@/store/aiHighlightStore';
 import { OPERATION_ROLE_DENIED, proposalRequiredRole, roleMeetsRequirement } from '@/lib/aiOperations/guard';
 import { useStage3CommandStore } from '@/lib/aiOperations/stage3Command';
 import { parseStage4Intent } from '@/lib/aiOperations/stage4';
-import { requestStage4, stage4ExcludedTitles, stage4ProjectRefs } from '@/lib/aiOperations/stage4Client';
+import { requestStage4, stage4ExcludedTitles, stage4PlanHref, stage4ProjectRefs } from '@/lib/aiOperations/stage4Client';
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
 import CEOChatProposalCard from '@/components/CEOChatProposalCard';
 import {
@@ -911,11 +911,11 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           } else if (stage1Input.kind === 'action') {
             if (stage1Input.action.kind === 'handover') {
               if (((stage1Now.stage1Issues ?? []) as unknown[]).length === 0) {
-                reply('STAGE2へ進む前に、経営課題を1件以上入力してください。');
+                reply('STAGE2で経営戦略を考える前に、経営課題を1件以上入力してください。');
               } else {
                 if (window.location.pathname !== '/stage1') router.push('/stage1');
                 useAiHighlightStore.getState().flash('stage1.handover');
-                reply('STAGE2への引き渡しは、STAGE1の「STAGE2へ進む」ボタンで行います。内容を確かめてから押してください。');
+                reply('STAGE2への引き渡しは、STAGE1の「この分析をもとに、経営戦略を考える」ボタンで行います。内容を確かめてから押してください。');
               }
             } else if (stage1Input.action.kind === 'undo') {
               const plan = planUndo();
@@ -993,7 +993,13 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         if (result.kind === 'proposal') {
           useOperationProposalStore.getState().setPending(result.proposal);
           if (window.location.pathname !== '/okr') {
-            router.push(`/okr?dept=${encodeURIComponent(result.proposal.departmentName)}&project=${encodeURIComponent(result.proposal.projectTitle)}`);
+            router.push(
+              stage4PlanHref({
+                departmentName: result.proposal.departmentName,
+                projectId: result.proposal.projectId,
+                title: result.proposal.projectTitle,
+              }),
+            );
           }
           updateCeoChatMessages(ticket, (msgs) => [
             ...msgs,

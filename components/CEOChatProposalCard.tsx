@@ -13,7 +13,7 @@ import { useAiHighlightStore } from '@/store/aiHighlightStore';
 import { ISSUE_DESCRIPTION_MAX, ISSUE_TITLE_MAX } from '@/lib/aiOperations/consultOperation';
 import { proposalBlockReason, proposalStaleReason } from '@/lib/aiOperations/guard';
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
-import { planStore } from '@/lib/aiOperations/stage4Client';
+import { planStore, stage4ViewNote } from '@/lib/aiOperations/stage4Client';
 import { useUserStore } from '@/store/userStore';
 
 const SAVE_FAILED_MESSAGE =
@@ -455,7 +455,9 @@ async function approveStage4(
   const userEdits = { ...(loaded.record.userEdits ?? {}), ...proposal.edits };
   const out = await planStore().update(actor, key, loaded.record.version, { userEdits, adopted: loaded.record.adopted });
   if (out.status === 'SAVED') {
-    discard(`「${proposal.projectTitle}」の実行計画書に保存しました。STAGE4の画面で再読込すると、内容を確認できます。`);
+    discard(
+      `「${proposal.projectTitle}」の実行計画書に保存しました。${stage4ViewNote('STAGE4の画面で再読込すると、内容を確認できます。', 'この環境では計画書の画面が有効でないため、内容は画面では確認できません。')}`,
+    );
     return;
   }
   if (out.status === 'CONFLICT') {
