@@ -153,8 +153,14 @@ pg_dump --data-only --table=public.org_alignment_cases --table=public.org_alignm
 - 方式：7-Zip 26.06（公式パッケージ、`C:\Program Files\7-Zip\7z.exe`）。7z 形式・AES-256・ファイル名（ヘッダー）も暗号化。
 - パスフレーズ：認可された担当者が、別のパスワードマネージャーに保管する。**コマンドやファイルには書かない。** 実行すると入力を求められるので、直接入力する。
 - 平文の確認（暗号化の前）：3表のSHA-256が manifest.json と一致することを確認済み（cases 71f43ff1…、requests a932560e…、insight_sources 36b6bdfb…）。
+- **実行はスクリプトで行う**：`supabase/manual/20261202_org_alignment_backup_check.ps1`（Windows PowerShell 5.1 で動く。UTF-8・BOM付き）。
+  - `-Mode CheckPlain`：平文の3表の件数・SHA-256を manifest.json と照合（パスフレーズ不要。読み取りのみ）。
+  - `-Mode Encrypt`：7z（AES-256・ファイル名も暗号化）で暗号化版を作る。7-Zip がパスフレーズを2回求めるので、入力欄に直接入力する。暗号化版の SHA-256 を表示するので、記録する。
+  - `-Mode Verify`：暗号化版を一時フォルダへ復号し、3表の件数・SHA-256 を照合する。パスフレーズを入力する。
+  - スクリプトは削除を行わない。平文・一時フォルダの削除は、照合の結果を石原が確認したあとに、担当者が手で行う。
 
 ### 1. 暗号化（担当者の端末で実行。パスフレーズを入力する）
+スクリプトを使う場合は `-Mode Encrypt`。以下は同じ処理の手作業の形。
 ```powershell
 New-Item -ItemType Directory -Force "C:\Users\ishih\org-anon-backup\encrypted" | Out-Null
 & "C:\Program Files\7-Zip\7z.exe" a -t7z -m0=LZMA2 -mx=9 -mhe=on -p "C:\Users\ishih\org-anon-backup\encrypted\org-room-backup.7z" "C:\Users\ishih\org-anon-backup\2026-12-03T03-13-46-441Z"

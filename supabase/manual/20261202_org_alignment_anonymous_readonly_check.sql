@@ -1,19 +1,20 @@
 -- 組織変革ルームの匿名性：担当者用の参照専用の確認SQL（変更は一切しない）
--- 実行：認可された担当者が、既存の管理接続で実行する。共有するのは結果の表（section・項目・期待・実際・一致）だけ。
+-- 実行：認可された担当者が、既存の管理接続（本番のSQL Editor）に貼って実行する。共有するのは結果の表（section・項目・期待・実際・一致・note）だけ。
 --       接続文字列は、このSQL・チャット・PR・ログに書かない。
--- 期待値は「migration と backfill の適用後」の計画。移行の前に実行すると、「なし」「0」の項目は想定どおり不一致になる（note 欄を参照）。
--- 含まないもの：スキーマを含む本番DBの復元可能時点。これは、バックアップの管理画面などで別途確認して報告する。
+-- 移行の前でも後でも実行できる。存在しない表・関数は、その表・関数が存在するときだけ参照する（CASE の中で評価される文字列の問い合わせ）。
+-- 期待値は「migration と backfill の適用後」の計画。移行の前に実行すると、「なし」「0」「表なし」の項目は想定どおり不一致になる（note 欄を参照）。
+-- 含まないもの：スキーマを含む本番DBの復元可能時点（Supabase の定期バックアップ 2026-12-03 02:33:50 JST、PITR 未契約。手順書の節を参照）。
 
 BEGIN READ ONLY;
 
--- 移行履歴（supabase_migrations が無い環境では、この文だけを飛ばす）
-SELECT '移行履歴' AS section, version AS item, name AS actual, 'migration 20261202000000 が適用済み' AS note
-FROM supabase_migrations.schema_migrations
-WHERE version >= '20261201'
-ORDER BY version;
-
 SELECT v.section, v.item, v.expected, v.actual, CASE WHEN v.expected = '記録のみ' THEN NULL ELSE v.expected = v.actual END AS 一致, v.note
 FROM (VALUES
+  -- 移行履歴（supabase_migrations が無い環境では「該当なし」）
+  ('移行履歴', 'migration 20261202000000 の適用（移行後の一覧）', '適用済み',
+     CASE WHEN to_regclass('supabase_migrations.schema_migrations') IS NULL THEN '該当なし（移行履歴の表が無い）'
+          ELSE COALESCE((xpath('/row/v/text()', query_to_xml($q$SELECT string_agg(version || ' ' || name, ', ' ORDER BY version) AS v FROM supabase_migrations.schema_migrations WHERE version >= '20261201'$q$, false, true, '')))[1]::text, '該当なし') END,
+     '20261202000000 が含まれれば適用済み'),
+
   -- 表と行単位の権限
   ('表', 'org_alignment_case_owners（保護領域・所有者）', 'あり',
      CASE WHEN to_regclass('public.org_alignment_case_owners') IS NOT NULL THEN 'あり' ELSE 'なし' END, '移行で作成'),
@@ -22,9 +23,11 @@ FROM (VALUES
   ('表', 'org_alignment_cases：行単位セキュリティ', 'はい',
      CASE WHEN COALESCE((SELECT c.relrowsecurity FROM pg_class c WHERE c.oid = to_regclass('public.org_alignment_cases')), false) THEN 'はい' ELSE 'いいえ' END, ''),
   ('表', 'org_alignment_request_requesters：行単位セキュリティ', 'はい',
-     CASE WHEN COALESCE((SELECT c.relrowsecurity FROM pg_class c WHERE c.oid = to_regclass('public.org_alignment_request_requesters')), false) THEN 'はい' ELSE 'いいえ' END, ''),
+     CASE WHEN to_regclass('public.org_alignment_request_requesters') IS NULL THEN 'なし（表が無い）'
+          WHEN COALESCE((SELECT c.relrowsecurity FROM pg_class c WHERE c.oid = to_regclass('public.org_alignment_request_requesters')), false) THEN 'はい' ELSE 'いいえ' END, ''),
   ('表', 'org_alignment_case_owners：行単位セキュリティ', 'はい',
-     CASE WHEN COALESCE((SELECT c.relrowsecurity FROM pg_class c WHERE c.oid = to_regclass('public.org_alignment_case_owners')), false) THEN 'はい' ELSE 'いいえ' END, ''),
+     CASE WHEN to_regclass('public.org_alignment_case_owners') IS NULL THEN 'なし（表が無い）'
+          WHEN COALESCE((SELECT c.relrowsecurity FROM pg_class c WHERE c.oid = to_regclass('public.org_alignment_case_owners')), false) THEN 'はい' ELSE 'いいえ' END, ''),
 
   -- 関数
   ('関数', 'delete_org_alignment_case(uuid)', 'あり（SECURITY DEFINER）',
@@ -55,19 +58,22 @@ FROM (VALUES
   ('ポリシー', 'member_insert_org_alignment_requests', 'あり', CASE WHEN EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND policyname = 'member_insert_org_alignment_requests') THEN 'あり' ELSE 'なし' END, ''),
   ('ポリシー', 'member_select_own_org_alignment_requests', 'あり', CASE WHEN EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND policyname = 'member_select_own_org_alignment_requests') THEN 'あり' ELSE 'なし' END, ''),
 
-  -- 権限（PostgREST の役割）
+  -- 権限（PostgREST の役割）。存在しない関数・表への権限確認は、存在するときだけ行う
   ('権限', 'authenticated：org_alignment_cases の DELETE', 'いいえ',
      CASE WHEN has_table_privilege('authenticated', 'public.org_alignment_cases', 'DELETE') THEN 'はい' ELSE 'いいえ' END, '旧アプリの削除は権限エラーで失敗する'),
   ('権限', 'anon：org_alignment_cases の DELETE', 'いいえ',
      CASE WHEN has_table_privilege('anon', 'public.org_alignment_cases', 'DELETE') THEN 'はい' ELSE 'いいえ' END, ''),
   ('権限', 'authenticated：delete_org_alignment_case の実行', 'はい',
-     CASE WHEN COALESCE(has_function_privilege('authenticated', 'public.delete_org_alignment_case(uuid)', 'EXECUTE'), false) THEN 'はい' ELSE 'いいえ' END, ''),
+     CASE WHEN to_regprocedure('public.delete_org_alignment_case(uuid)') IS NULL THEN 'なし（関数が無い）'
+          WHEN has_function_privilege('authenticated', 'public.delete_org_alignment_case(uuid)', 'EXECUTE') THEN 'はい' ELSE 'いいえ' END, ''),
   ('権限', 'anon：delete_org_alignment_case の実行', 'いいえ',
-     CASE WHEN COALESCE(has_function_privilege('anon', 'public.delete_org_alignment_case(uuid)', 'EXECUTE'), false) THEN 'はい' ELSE 'いいえ' END, ''),
+     CASE WHEN to_regprocedure('public.delete_org_alignment_case(uuid)') IS NULL THEN 'なし（関数が無い）'
+          WHEN has_function_privilege('anon', 'public.delete_org_alignment_case(uuid)', 'EXECUTE') THEN 'はい' ELSE 'いいえ' END, ''),
   ('権限', 'authenticated：保護領域（所有者）への書き込み', 'いいえ',
-     CASE WHEN COALESCE(has_table_privilege('authenticated', 'public.org_alignment_case_owners', 'INSERT'), false)
-            OR COALESCE(has_table_privilege('authenticated', 'public.org_alignment_case_owners', 'UPDATE'), false)
-            OR COALESCE(has_table_privilege('authenticated', 'public.org_alignment_case_owners', 'DELETE'), false)
+     CASE WHEN to_regclass('public.org_alignment_case_owners') IS NULL THEN 'なし（表が無い）'
+          WHEN has_table_privilege('authenticated', 'public.org_alignment_case_owners', 'INSERT')
+            OR has_table_privilege('authenticated', 'public.org_alignment_case_owners', 'UPDATE')
+            OR has_table_privilege('authenticated', 'public.org_alignment_case_owners', 'DELETE')
           THEN 'はい' ELSE 'いいえ' END, ''),
 
   -- データの状態（期待は移行とbackfillの後の値）
@@ -77,18 +83,19 @@ FROM (VALUES
      (SELECT count(*)::text FROM public.org_alignment_cases WHERE visibility_mode = 'anonymous' AND created_by IS NOT NULL), 'backfill の前は残っていてよい'),
   ('データ', '投稿のうち保護領域に所有者が無い件数（0が正）', '0',
      CASE WHEN to_regclass('public.org_alignment_case_owners') IS NULL THEN '表なし'
-          ELSE (SELECT count(*)::text FROM public.org_alignment_cases c WHERE NOT EXISTS (SELECT 1 FROM public.org_alignment_case_owners o WHERE o.case_id = c.id)) END, ''),
+          ELSE (xpath('/row/v/text()', query_to_xml($q$SELECT count(*)::text AS v FROM public.org_alignment_cases c WHERE NOT EXISTS (SELECT 1 FROM public.org_alignment_case_owners o WHERE o.case_id = c.id)$q$, false, true, '')))[1]::text END, ''),
   ('データ', '匿名の依頼で依頼者列が残っている件数（backfill後は0）', '0',
      (SELECT count(*)::text FROM public.org_alignment_requests r JOIN public.org_alignment_cases c ON c.id = r.case_id WHERE c.visibility_mode = 'anonymous' AND r.requested_by IS NOT NULL), 'backfill の前は残っていてよい'),
   ('データ', '依頼のうち依頼者の保護領域が無い件数（0が正）', '0',
      CASE WHEN to_regclass('public.org_alignment_request_requesters') IS NULL THEN '表なし'
-          ELSE (SELECT count(*)::text FROM public.org_alignment_requests r WHERE r.requested_by IS NULL AND NOT EXISTS (SELECT 1 FROM public.org_alignment_request_requesters q WHERE q.request_id = r.id)) END, ''),
+          ELSE (xpath('/row/v/text()', query_to_xml($q$SELECT count(*)::text AS v FROM public.org_alignment_requests r WHERE r.requested_by IS NULL AND NOT EXISTS (SELECT 1 FROM public.org_alignment_request_requesters q WHERE q.request_id = r.id)$q$, false, true, '')))[1]::text END, ''),
   ('データ', 'org_alignment_cases の行数（バックアップの対象）', '記録のみ',
      (SELECT count(*)::text FROM public.org_alignment_cases), '3表の行バックアップと照合する'),
   ('データ', 'org_alignment_requests の行数（バックアップの対象）', '記録のみ',
      (SELECT count(*)::text FROM public.org_alignment_requests), ''),
   ('データ', 'org_alignment_insight_sources の行数（バックアップの対象）', '記録のみ',
-     CASE WHEN to_regclass('public.org_alignment_insight_sources') IS NULL THEN '表なし' ELSE (SELECT count(*)::text FROM public.org_alignment_insight_sources) END, '')
+     CASE WHEN to_regclass('public.org_alignment_insight_sources') IS NULL THEN '表なし'
+          ELSE (xpath('/row/v/text()', query_to_xml($q$SELECT count(*)::text AS v FROM public.org_alignment_insight_sources$q$, false, true, '')))[1]::text END, '')
 ) AS v(section, item, expected, actual, note);
 
 ROLLBACK;
