@@ -820,7 +820,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           }
           return true;
         }
-        setStatus(decision.kind === 'decline' ? 'declined' : 'closed');
+        if (decision.kind !== 'hold') setStatus(decision.kind === 'decline' ? 'declined' : 'closed');
       }
 
       // STAGE2の入力・生成・確定の依頼（管理者）：入力欄へ直接反映し、生成は画面の既存の処理に任せる。確定は本人のボタンで行う

@@ -82,9 +82,24 @@ export type ProposalReplyDecision =
   | { kind: 'accept' }
   | { kind: 'decline' }
   | { kind: 'close' }
+  | { kind: 'hold' }
   | { kind: 'discard'; reason: 'expired' | 'scope' | 'changed' };
 
-/** 提案の直後の発言を、どう扱うかを決める。同意のときだけ反映の候補になり、それ以外は提案を閉じる */
+const REGISTRATION_REQUEST = /(登録|記録|追加|入れ)(して|してください|しておいて|しておいてください|してほしい|してほしいです|お願いします|お願い)$/;
+const QUESTION_CUE = /[?？]$|なぜ|どうして|理由|どういう|どんな|とは/;
+
+/** 提案の内容を、登録・記録してほしいという依頼か（「では登録して」「これを登録してください」など） */
+export function isProposalRegistration(text: string): boolean {
+  const t = text.replace(NORMALIZE_STRIP, '');
+  return !!t && t.length <= 60 && REGISTRATION_REQUEST.test(t) && !isNegatedOrDeferred(text);
+}
+
+/** 提案について確認している発言（理由・意味を聞く）。提案は閉じず、通常の相談として答える */
+export function isProposalQuestion(text: string): boolean {
+  return QUESTION_CUE.test(text.replace(NORMALIZE_STRIP, '')) && !isNegatedOrDeferred(text);
+}
+
+/** 提案の直後の発言を、どう扱うかを決める。同意・登録の依頼は、提案時の内容のまま反映の候補になる。否定・話題変更は提案を閉じ、確認の質問は提案を保持する */
 export function decideProposalReply(input: {
   proposal: ChatProposal;
   text: string;
@@ -93,7 +108,7 @@ export function decideProposalReply(input: {
   signatureNow: string;
 }): ProposalReplyDecision {
   const p = input.proposal;
-  if (isProposalConsent(input.text)) {
+  if (isProposalConsent(input.text) || isProposalRegistration(input.text)) {
     const sameScope =
       p.userId === input.identity.userId &&
       p.companyId === input.identity.companyId &&
@@ -103,7 +118,8 @@ export function decideProposalReply(input: {
     if (p.signature !== input.signatureNow) return { kind: 'discard', reason: 'changed' };
     return { kind: 'accept' };
   }
-  return isNegatedOrDeferred(input.text) ? { kind: 'decline' } : { kind: 'close' };
+  if (isNegatedOrDeferred(input.text)) return { kind: 'decline' };
+  return isProposalQuestion(input.text) ? { kind: 'hold' } : { kind: 'close' };
 }
 
 /** 同意されたが、保持されている提案がない（直前のAIが反映の問いかけをしていた）ときの、AIへの指示 */
@@ -126,9 +142,9 @@ export function threadKeyOf(m: ThreadMessage): string {
   return (m.role === 'user' ? m.execKey : m.consultKey) ?? '';
 }
 
-/** 同じ相談の中で、直前のAIの回答が示して、まだ開いている提案（ほかの発言が入った後は開いていない） */
+/** 同じ相談の中で、最後に示された提案が、まだ開いているもの（確認の質問が入っても、提案は閉じない） */
 export function openProposalMessageOf<T extends ThreadMessage>(messages: T[], execKey: string): T | null {
-  const last = [...messages].reverse().find((m) => m.role === 'assistant' && threadKeyOf(m) === execKey);
+  const last = [...messages].reverse().find((m) => m.role === 'assistant' && threadKeyOf(m) === execKey && m.operationProposal);
   return last?.operationProposal?.status === 'open' ? last : null;
 }
 

@@ -70,7 +70,7 @@ describe('AIへの指示', () => {
     expect(OPERATION_PROPOSAL_BLOCK).toContain('<<PROPOSE {"kind":"stage1.issue"');
     expect(OPERATION_PROPOSAL_BLOCK).toContain('<<OP {"kind":"stage1.issue"');
     expect(OPERATION_PROPOSAL_BLOCK).toContain('仮定・検討・質問');
-    expect(OPERATION_PROPOSAL_BLOCK).toContain('どれか曖昧');
+    expect(OPERATION_PROPOSAL_BLOCK).toContain('どちらを登録しますか');
     expect(OPERATION_PROPOSAL_BLOCK).not.toContain('<<OFFER');
   });
 });

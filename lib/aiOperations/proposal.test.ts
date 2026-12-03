@@ -83,6 +83,18 @@ describe('提案への返事の扱い', () => {
     });
   });
 
+  it('「では登録して」は、提案時の内容のまま反映する（同意と同じ扱い）', () => {
+    expect(decideProposalReply({ proposal: proposalOf(), text: 'なるほど。では登録して', now, identity: ID, signatureNow: '"既存の思い"' })).toEqual({
+      kind: 'accept',
+    });
+  });
+
+  it('提案の理由を聞く質問は、提案を閉じずに保持する', () => {
+    expect(decideProposalReply({ proposal: proposalOf(), text: 'なぜそれが課題なの？', now, identity: ID, signatureNow: '"既存の思い"' })).toEqual({
+      kind: 'hold',
+    });
+  });
+
   it('企業・戦略・利用者が違えば、同意でも反映しない', () => {
     for (const identity of [{ ...ID, companyId: 'c2' }, { ...ID, strategyId: 's2' }, { ...ID, userId: 'u2' }]) {
       expect(decideProposalReply({ proposal: proposalOf(), text: 'お願いします', now, identity, signatureNow: '"既存の思い"' })).toEqual({
@@ -116,6 +128,16 @@ describe('相談の中での提案の探し方', () => {
     const messages = [
       { role: 'user' as const, content: '思いを整理したい', execKey: 'k1' },
       { role: 'assistant' as const, content: '追記しましょうか？', consultKey: 'k1', operationProposal: open },
+    ];
+    expect(openProposalMessageOf(messages, 'k1')).toBe(messages[1]);
+  });
+
+  it('確認の質問への回答（提案のない回答）が挟まっても、最後の提案が開いていれば返す', () => {
+    const messages = [
+      { role: 'user' as const, content: 'この課題を登録しましょうか？', execKey: 'k1' },
+      { role: 'assistant' as const, content: '経営課題として記録しましょうか？', consultKey: 'k1', operationProposal: open },
+      { role: 'user' as const, content: 'なぜそれが課題なの？', execKey: 'k1' },
+      { role: 'assistant' as const, content: '売上と利益の関係が見えにくいためです。', consultKey: 'k1' },
     ];
     expect(openProposalMessageOf(messages, 'k1')).toBe(messages[1]);
   });
