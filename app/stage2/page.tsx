@@ -13,6 +13,7 @@ import type { ConsultFocus } from '@/lib/consult/consultFocus';
 import {
   buildFinalDocumentConsultFocus,
   buildQuestionsConsultFocus,
+  buildStage2TabConsultFocus,
   buildSwotConsultFocus,
   type StoryEditTarget,
 } from '@/components/stage2/stage2ConsultFocus';
@@ -2357,6 +2358,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
 
   // Active tab
   const [activeTab, setActiveTab] = useState<TabId>('input');
+  useConsultFocus('stage2-tab', buildStage2TabConsultFocus(activeTab));
   // AIが対象を反映したとき、その対象のタブに切り替える（削除の後は、残る一覧のタブ）
   const revealAt = useAiHighlightStore((s) => s.at);
   const revealTab = useAiHighlightStore((s) => s.reveal?.tab);

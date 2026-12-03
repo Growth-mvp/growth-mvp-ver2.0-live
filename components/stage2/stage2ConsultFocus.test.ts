@@ -2,10 +2,27 @@ import { ConsultFocusSchema } from '@/lib/consult/consultFocus';
 import {
   buildFinalDocumentConsultFocus,
   buildQuestionsConsultFocus,
+  buildStage2TabConsultFocus,
   buildSwotConsultFocus,
 } from './stage2ConsultFocus';
 
 const long = (n: number) => 'あ'.repeat(n);
+
+describe('buildStage2TabConsultFocus', () => {
+  it('表示中のタブの役割を、タブごとに区別して文脈にする', () => {
+    const input = buildStage2TabConsultFocus('input');
+    const draft = buildStage2TabConsultFocus('draft');
+    const final = buildStage2TabConsultFocus('final');
+    expect(input.section).toContain('入力タブ');
+    expect(draft.section).toContain('戦略議論タブ');
+    expect(final.section).toContain('最終確定タブ');
+    expect(new Set([input.section, draft.section, final.section]).size).toBe(3);
+    for (const focus of [input, draft, final]) {
+      expect(focus.stage).toBe(2);
+      expect(ConsultFocusSchema.safeParse({ pathname: '/stage2', ...focus }).success).toBe(true);
+    }
+  });
+});
 
 describe('buildSwotConsultFocus', () => {
   it('項目を4件にし、長い値は検証上限に収まるよう切り詰める', () => {

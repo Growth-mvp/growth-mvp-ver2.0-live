@@ -32,9 +32,15 @@ import { resolveVoiceNavigation, type VoiceDepartment } from '@/lib/voice/naviga
 import { contextDepartments, issueProposalOf, resolveOperationInstruction, type OperationProposal } from '@/lib/aiOperations/instruction';
 import { parseOperationCandidate } from '@/lib/aiOperations/consultOperation';
 import {
+  closeOtherOpenIssues,
   decideProposalReply,
   declinedProposalKeysOf,
+  isProposalConsent,
+  isProposalRegistration,
+  newTopicSince,
+  openIssueProposalsOf,
   openProposalMessageOf,
+  registrationTargetOf,
   type ChatProposal,
 } from '@/lib/aiOperations/proposal';
 import { newChatProposal, proposalSignatureOf } from '@/lib/aiOperations/proposalState';
@@ -51,7 +57,7 @@ import { useAiHighlightStore } from '@/store/aiHighlightStore';
 import { OPERATION_ROLE_DENIED, proposalRequiredRole, roleMeetsRequirement } from '@/lib/aiOperations/guard';
 import { useStage3CommandStore } from '@/lib/aiOperations/stage3Command';
 import { parseStage4Intent } from '@/lib/aiOperations/stage4';
-import { requestStage4, stage4ExcludedTitles, stage4ProjectRefs } from '@/lib/aiOperations/stage4Client';
+import { requestStage4, stage4ExcludedTitles, stage4PlanHref, stage4ProjectRefs } from '@/lib/aiOperations/stage4Client';
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
 import CEOChatProposalCard from '@/components/CEOChatProposalCard';
 import {
@@ -126,7 +132,7 @@ import {
   evaluateAskCompanyGate,
 } from '@/lib/ceoChat/askPolicy';
 import {
-  buildAskHistory,
+  askHistoryOfThread,
   CEO_CHAT_GREETING,
   type CeoChatMessage,
 } from '@/lib/ceoChat/chatHistory';
@@ -686,7 +692,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     const selNow = useSelectedProjectStore.getState().selection;
     const execKey = selNow && selNow.companyId === activeCompanyIdRef.current ? consultKeyOf(selNow) : '';
     const userMsg: Msg = { role: 'user', content: trimmed, ...(execKey ? { execKey } : {}) };
-    const openMessage = openProposalMessageOf(current, execKey);
+    let openMessage = openProposalMessageOf(current, execKey);
     const requestCompanyId = activeCompanyIdRef.current;
     const isStale = () =>
       activeCompanyIdRef.current !== requestCompanyId ||
@@ -753,6 +759,38 @@ export default function CEOChatPanel({ embedded = true }: Props) {
 
       const latestStrategyId = useStrategyStore.getState().strategyId;
 
+      // 開いている経営課題の提案が複数あり、「これ」が指すものが決まらないときは、候補名を示して一度確認する（選ぶまで反映しない）
+      if (isProposalRegistration(trimmed)) {
+        const issueCandidates = openIssueProposalsOf(current, execKey);
+        if (issueCandidates.length >= 1) {
+          const topic = newTopicSince(current, issueCandidates[0], execKey);
+          const target = registrationTargetOf(trimmed, issueCandidates, topic);
+          if (target.kind === 'ask') {
+            const names = target.titles.map((t) => `「${t}」`);
+            if (target.topic) names.push(`「${target.topic}」（登録するには「経営課題として〇〇を追加して」と内容を指定してください）`);
+            updateCeoChatMessages(ticket, (msgs) => [
+              ...msgs,
+              { role: 'assistant', content: `どの経営課題を登録しますか。${names.join('、')}のうち、登録するものを教えてください。` },
+            ]);
+            return true;
+          }
+          openMessage = target.message;
+        }
+      }
+
+      // 経営課題の提案の後に新しい話題が出ていて、同意（「はい」）が来たときは、古い提案を自動的に選ばず、候補を示して確認する
+      if (openMessage?.operationProposal?.op.kind === 'stage1.issue' && isProposalConsent(trimmed)) {
+        const topic = newTopicSince(current, openMessage, execKey);
+        if (topic) {
+          const title = (openMessage.operationProposal.op as { title?: string }).title ?? '';
+          updateCeoChatMessages(ticket, (msgs) => [
+            ...msgs,
+            { role: 'assistant', content: `どの経営課題を登録しますか。「${title}」、または「${topic}」（登録するには「経営課題として〇〇を追加して」と内容を指定してください）のうち、登録するものを教えてください。` },
+          ]);
+          return true;
+        }
+      }
+
       // 直前の回答が示した操作の提案への返事。同意なら、提案時の内容のまま反映する（AIは呼ばない）。
       // 否定・話題変更は提案を閉じ、通常の相談として続ける
       if (openMessage?.operationProposal && requestCompanyId && latestStrategyId && user?.id) {
@@ -776,6 +814,9 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         }
         if (decision.kind === 'accept') {
           setStatus('accepted');
+          if (proposal.op.kind === 'stage1.issue') {
+            updateCeoChatMessages(ticket, (msgs) => closeOtherOpenIssues(msgs, execKey, proposal.key));
+          }
           const op = proposal.op;
           const goTo = (path: string) => {
             if (window.location.pathname !== path) router.push(path);
@@ -820,7 +861,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           }
           return true;
         }
-        setStatus(decision.kind === 'decline' ? 'declined' : 'closed');
+        if (decision.kind !== 'hold') setStatus(decision.kind === 'decline' ? 'declined' : 'closed');
+        if (decision.kind === 'decline' && proposal.op.kind === 'stage1.issue') {
+          updateCeoChatMessages(ticket, (msgs) => closeOtherOpenIssues(msgs, execKey, proposal.key));
+        }
       }
 
       // STAGE2の入力・生成・確定の依頼（管理者）：入力欄へ直接反映し、生成は画面の既存の処理に任せる。確定は本人のボタンで行う
@@ -911,11 +955,11 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           } else if (stage1Input.kind === 'action') {
             if (stage1Input.action.kind === 'handover') {
               if (((stage1Now.stage1Issues ?? []) as unknown[]).length === 0) {
-                reply('STAGE2へ進む前に、経営課題を1件以上入力してください。');
+                reply('STAGE2で経営戦略を考える前に、経営課題を1件以上入力してください。');
               } else {
                 if (window.location.pathname !== '/stage1') router.push('/stage1');
                 useAiHighlightStore.getState().flash('stage1.handover');
-                reply('STAGE2への引き渡しは、STAGE1の「STAGE2へ進む」ボタンで行います。内容を確かめてから押してください。');
+                reply('STAGE2への引き渡しは、STAGE1の「この分析をもとに、経営戦略を考える」ボタンで行います。内容を確かめてから押してください。');
               }
             } else if (stage1Input.action.kind === 'undo') {
               const plan = planUndo();
@@ -993,7 +1037,13 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         if (result.kind === 'proposal') {
           useOperationProposalStore.getState().setPending(result.proposal);
           if (window.location.pathname !== '/okr') {
-            router.push(`/okr?dept=${encodeURIComponent(result.proposal.departmentName)}&project=${encodeURIComponent(result.proposal.projectTitle)}`);
+            router.push(
+              stage4PlanHref({
+                departmentName: result.proposal.departmentName,
+                projectId: result.proposal.projectId,
+                title: result.proposal.projectTitle,
+              }),
+            );
           }
           updateCeoChatMessages(ticket, (msgs) => [
             ...msgs,
@@ -1102,7 +1152,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           ...(execKey && selNow && selNow.strategyId === latestStrategyId
             ? { execution: { companyId: selNow.companyId, strategyId: selNow.strategyId, departmentId: selNow.departmentId, projectId: selNow.projectId } }
             : {}),
-          messages: [...buildAskHistory(current.filter((m) => (m.execKey ?? '') === execKey)), userMsg],
+          messages: [...askHistoryOfThread(current, execKey), userMsg],
         };
         if (overrideMeta) {
           payload.meta = overrideMeta;  // AI診断時のみ meta を付与

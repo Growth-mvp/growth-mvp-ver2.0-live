@@ -25,6 +25,7 @@ export default function CEOChatStage2Reflect({ question, answer, companyId, stra
   const [phase, setPhase] = useState<Phase>('idle');
   const [errorText, setErrorText] = useState(ERROR_GENERIC);
   const [draftText, setDraftText] = useState('');
+  const [hasExisting, setHasExisting] = useState(false);
 
   const send = (text: string) => {
     setPending({ companyId, strategyId }, text);
@@ -52,11 +53,7 @@ export default function CEOChatStage2Reflect({ question, answer, companyId, stra
       const json = (await res.json()) as { text?: unknown };
       if (typeof json.text !== 'string' || json.text.trim() === '') throw new Error('empty');
       const current = useStrategyStore.getState().ceoIntent ?? '';
-      const plan = planCeoIntentReflect(current, json.text);
-      if (plan.mode === 'apply') {
-        send(json.text);
-        return;
-      }
+      setHasExisting(planCeoIntentReflect(current, json.text).mode === 'needs_choice');
       setDraftText(json.text);
       setPhase('choice');
     } catch {
@@ -81,15 +78,18 @@ export default function CEOChatStage2Reflect({ question, answer, companyId, stra
       {phase === 'choice' ? (
         <div className="space-y-2">
           <p className="text-zinc-700">
-            STAGE2の「経営者の思い」欄には、すでに文章があります。末尾に追記するか、反映を中止するかを選んでください。
+            {hasExisting
+              ? 'STAGE2の「経営者の思い」欄には、すでに文章があります。次の文を末尾に追記します。'
+              : 'STAGE2の「経営者の思い」欄（空）に、次の文を入れます。'}
           </p>
+          <blockquote className="rounded-lg bg-zinc-50 px-3 py-2 text-zinc-800 whitespace-pre-wrap">{draftText}</blockquote>
           <div className="flex gap-2">
             <button
               type="button"
               onClick={() => send(draftText)}
               className="rounded-lg bg-accent-action px-3 py-1.5 text-[12px] font-medium text-white hover:bg-accent-hover"
             >
-              末尾に追記する
+              {hasExisting ? '末尾に追記する' : 'この文を入れる'}
             </button>
             <button
               type="button"

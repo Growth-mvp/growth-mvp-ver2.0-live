@@ -1066,7 +1066,7 @@ function TopicCard({
                   <div className="mt-3">
                     <NextActionsSection
                       actions={topic.nextActions}
-                      onSave={(nextActions) => updateTopic({ nextActions, status: nextActions.length > 0 ? "実行中" : topic.status })}
+                      onSave={(nextActions) => updateTopic({ nextActions })}
                       onClear={() => updateTopic({ nextActions: [] })}
                     />
                   </div>
@@ -1515,7 +1515,7 @@ export default function OrganizationSharedRoomPage() {
             </p>
             <p>
               目的は、誰かを責めることではありません。会社が目指す方向に向けて、認識のズレを整え、全社の行動につなげることです。
-              管理者は必要に応じて表現の編集や保留、非公開化を行いますが、基本的には「隠すこと」ではなく「会社として扱える論点に整えること」に注力します。
+              管理者は必要に応じて表現を編集し、対応方針を記録しますが、基本的には「隠すこと」ではなく「会社として扱える論点に整えること」に注力します。
             </p>
           </div>
           <div className="max-w-4xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">

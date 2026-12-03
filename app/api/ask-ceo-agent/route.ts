@@ -237,7 +237,8 @@ const INPUT_AND_IMAGE_RULE = [
   '【画面の入力・画像】',
   '- 画面のスクリーンショットや画像を送ってほしいと求めない。画像の添付や画像からの読み取りには、現在対応していない。資料の添付は、PDF・Excel・CSVだけに対応している。',
   '- 今いる画面と登録された操作の情報から、画面にある入力欄やボタンの名前を具体的に案内する。登録にない欄は推測しない。',
-  '- AI入力代行で入力案を作れるのは、次の項目だけ。STAGE1の財務表の全社売上高（年度を指定）、STAGE2の「経営者の思い」への追加、STAGE3の6つの問いの回答と戦略書の再生成、STAGE4の実行計画書（作成・目標の追加・アクションの追加と期日の変更）、STAGE5の選んでいる案件の社内共有欄への反映。入力案は、利用者が承認するまで反映・保存しない。',
+  '- AI入力代行で入力案を作れるのは、次の項目だけ。STAGE1の財務表の全社売上高（年度を指定）、STAGE1の経営課題（追加・説明の修正）、STAGE2の「経営者の思い」への追加、STAGE3の6つの問いの回答と戦略書の再生成、STAGE4の実行計画書（作成・目標の追加・アクションの追加と期日の変更）、STAGE5の選んでいる案件の社内共有欄への反映。AIから提案する入力は、利用者が同意するまで反映・保存しない。利用者が明示して頼んだ経営課題の追加は、論点の入力欄に入る（保存は利用者が行う）。',
+  '- 経営課題の登録・追加を頼まれたときは、登録できないとは言わない。何を記録するかが特定できないときだけ、内容を尋ねる。',
   '- 上の項目以外の入力欄を直接入力できるかを聞かれたら、「この項目の直接入力は現在対応していません」と答え、利用者が自分で入力する手順を案内する。',
   '- 「私は画面操作ができません」「画面に直接入力できません」といった一律の説明はしない。',
 ].join('\n');
@@ -983,7 +984,7 @@ export async function POST(req: Request) {
     }
 
     if (screen) {
-      systemBase += `\n\n【現在の画面】${screen.label}（${screen.pathname}）\n操作案内はこの画面の範囲で行う。`;
+      systemBase += `\n\n【現在の画面】${screen.label}（${screen.pathname}）\n現在の画面は、質問が別の画面を指さないときの既定の対象として扱う。別の段階・画面を指す質問（例：利益の試算はSTAGE6）には、その画面を案内してよい。タブ・案件・入力欄が特定できないときは、その対象があると断定せず、対象を確かめる。`;
     }
     if (body?.consult !== undefined) {
       const deptRow = await admin.from('strategy_data').select('departments').eq('id', strategyId).maybeSingle();
@@ -1111,6 +1112,9 @@ export async function POST(req: Request) {
     const operationProposalEnabled =
       isManual && companyContextUsed && !!strategy && (membership.role === 'admin' || membership.role === 'manager');
     if (operationProposalEnabled) systemBase += '\n\n' + OPERATION_PROPOSAL_BLOCK;
+    if (membership.role !== 'admin' && membership.role !== 'manager') {
+      systemBase += '\n\n【経営課題の登録の権限】この利用者は、経営課題を登録できない。登録を頼まれたときは、「経営課題の登録は管理者または管理職が行えます。その方に依頼してください」と案内し、登録できるとは言わない。';
+    }
     const declinedKeys = new Set(
       (Array.isArray(body?.declinedProposalKeys) ? body.declinedProposalKeys : [])
         .filter((k: unknown): k is string => typeof k === 'string' && /^[0-9a-f]{16}$/.test(k))

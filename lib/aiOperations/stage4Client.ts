@@ -7,6 +7,7 @@ import { actionsOf, currentValueOf, dueYmFrom, goalAfter, goalOf, matchAction, t
 import type { OperationProposal } from './instruction';
 import { stableIdOf } from '@/lib/stage4/plan/projectResolver';
 import { isProjectActive } from '@/lib/cascade/projectLifecycle';
+import { isStage4DocumentScreenEnabled } from '@/lib/stage4/plan/documentScreenFlag';
 
 const API: ApiOptions = {
   baseUrl: '',
@@ -17,6 +18,16 @@ export const planStore = () => createRemotePlanStore(API);
 export const planOps = () => createRemotePlanOps(API);
 
 export type Stage4ProjectRef = { departmentName: string; projectId: string; title: string };
+
+/** 計画書の画面（STAGE3から来た時の対象）と、旧画面の両方が読む形で、案件の位置を指す */
+export function stage4PlanHref(project: Stage4ProjectRef): string {
+  return `/okr?from=stage3&dept=${encodeURIComponent(project.departmentName)}&projectId=${encodeURIComponent(project.projectId)}&project=${encodeURIComponent(project.title)}`;
+}
+
+/** 計画書の画面が有効な環境でだけ、画面で確認できると案内する */
+export function stage4ViewNote(withScreen: string, withoutScreen: string): string {
+  return isStage4DocumentScreenEnabled() ? withScreen : withoutScreen;
+}
 
 export type Stage4Result =
   | { kind: 'message'; text: string }
@@ -117,18 +128,19 @@ export async function requestStage4(args: {
     return { kind: 'message', text: 'どの施策の実行計画書か教えてください（施策の名前を含めて指示してください）。' };
   }
   const key: PlanDocKey = { companyId: args.companyId, strategyId: args.strategyId, projectId: project.projectId };
-  const href = `/okr?dept=${encodeURIComponent(project.departmentName)}&project=${encodeURIComponent(project.title)}`;
+  const href = stage4PlanHref(project);
 
   if (intent.kind === 'generate') {
     const r = await planOps().generate(key);
     if (r.status === 'CREATED' || r.status === 'EXISTS') {
+      const view = stage4ViewNote('STAGE4の画面で内容を確認し、修正できます。', 'この環境では計画書の画面が有効でないため、内容の確認と修正はできません。');
       return {
         kind: 'navigate',
         href,
         text:
           r.status === 'CREATED'
-            ? `「${project.title}」の実行計画書の原案を作りました。まだ保存された計画ではありません。STAGE4の画面で内容を確認し、修正できます。`
-            : `「${project.title}」の実行計画書は、すでにあります。STAGE4の画面で確認できます。`,
+            ? `「${project.title}」の実行計画書の原案を作りました。まだ保存された計画ではありません。${view}`
+            : `「${project.title}」の実行計画書は、すでにあります。${view}`,
       };
     }
     if (r.status === 'INVALID') {
