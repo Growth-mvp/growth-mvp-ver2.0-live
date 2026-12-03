@@ -43,6 +43,14 @@ describe('告知の照合に使う投稿者ID', () => {
     expect(admin.calls).toEqual([]);
   });
 
+  it('移行前（保護領域の表が無い）は、作成者列に残っている投稿者で照合する', async () => {
+    const admin = fakeAdmin([], { message: 'relation does not exist', code: '42P01' } as never);
+    const ids = await restrictedPosterIds(admin, [
+      { case_id: 'c1', org_alignment_cases: { created_by: 'poster-1', visibility_mode: 'anonymous' } },
+    ]);
+    expect(ids).toEqual(['poster-1']);
+  });
+
   it('保護領域を読めなければ例外にする（照合できないまま告知を通さない）', async () => {
     const admin = fakeAdmin([], { message: 'boom' });
     await expect(

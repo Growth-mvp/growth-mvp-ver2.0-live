@@ -27,8 +27,9 @@ export async function restrictedPosterIds(admin: any, rows: SourceRow[]): Promis
       .from('org_alignment_case_owners')
       .select('case_id, user_id')
       .in('case_id', anonymousCaseIds);
-    if (error) throw new Error(`投稿者の保護領域を読めませんでした: ${error.message}`);
-    for (const owner of data ?? []) {
+    if (error && error.code !== '42P01') throw new Error(`投稿者の保護領域を読めませんでした: ${error.message}`);
+    // 移行前（保護領域の表が無い）は、作成者列に残っている投稿者で照合する
+    for (const owner of error ? [] : (data ?? [])) {
       if (owner.user_id) ids.add(owner.user_id);
     }
   }

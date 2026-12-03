@@ -103,7 +103,11 @@ async function ownedCaseIdsOf(userId: string): Promise<string[]> {
     .from('org_alignment_case_owners')
     .select('case_id')
     .eq('user_id', userId);
-  if (error) throw new Error(error.message || 'すり合わせ履歴の確認に失敗しました。');
+  if (error) {
+    // 移行前（保護領域の表が無い）は、作成者列だけで絞る
+    if (error.code === '42P01') return [];
+    throw new Error(error.message || 'すり合わせ履歴の確認に失敗しました。');
+  }
   return (data ?? []).map((row: { case_id: string }) => row.case_id);
 }
 
