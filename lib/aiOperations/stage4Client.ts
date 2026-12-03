@@ -3,7 +3,7 @@
 import { supabase } from '@/utils/supabase/client';
 import { createRemotePlanOps, createRemotePlanStore, type ApiOptions } from '@/lib/stage4/plan/planClient';
 import type { PlanDocActor, PlanDocKey, PlanDocRecord } from '@/lib/stage4/plan/planDocumentStore';
-import { actionsOf, currentValueOf, dueYmFrom, goalAfter, goalOf, matchAction, type Stage4Draft, type Stage4Intent, type Stage4Change } from './stage4';
+import { actionsOf, currentValueOf, dueYmFrom, goalAfter, goalOf, matchAction, monthOnlyClarifyOf, type Stage4Draft, type Stage4Intent, type Stage4Change } from './stage4';
 import type { OperationProposal } from './instruction';
 import { stableIdOf } from '@/lib/stage4/plan/projectResolver';
 import { isProjectActive } from '@/lib/cascade/projectLifecycle';
@@ -82,6 +82,8 @@ export function changesFor(
   }
   const dueYm = dueYmFrom(intent.dueText, now);
   if (!dueYm) return { message: '期限を読み取れませんでした。「来年3月末」のように年と月を入れてください。' };
+  const monthOnly = monthOnlyClarifyOf(intent.dueText, dueYm);
+  if (monthOnly) return { message: monthOnly };
   const itemId = `action:${hit.order}:due`;
   const before = currentValueOf(draft, edits, itemId, hit.dueYm);
   if (before === dueYm) return { message: `実施事項「${hit.title}」の期限は、すでに${dueYm}です。` };

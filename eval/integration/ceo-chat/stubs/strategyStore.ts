@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 
 export const useStrategyStore = create<any>((set, get) => ({
-  companyId: '00000000-0000-4000-8000-00000000000a',
+  companyId: '00000000-0000-4000-8000-00000000c0de',
   strategyId: '00000000-0000-4000-8000-0000000057a1',
   companyName: 'テスト株式会社（架空）',
   revision: 1,
