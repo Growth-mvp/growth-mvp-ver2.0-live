@@ -39,4 +39,15 @@ writeFileSync(
   path.join(outDir, 'index.html'),
   '<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>CEOチャット（検証）</title></head><body><div id="root"></div><script src="bundle.js"></script></body></html>',
 );
+await esbuild.build({
+  entryPoints: [path.join(here, 'plan-api.ts')],
+  outfile: path.join(outDir, 'plan-api.mjs'),
+  bundle: true,
+  tsconfig: path.join(root, 'tsconfig.json'),
+  format: 'esm',
+  platform: 'node',
+  target: 'node20',
+  packages: 'external',
+  logLevel: 'warning',
+});
 console.log('built', outDir);

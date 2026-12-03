@@ -1,4 +1,4 @@
-import { dueYmFrom, goalAfter, matchAction, parseStage4Intent } from './stage4';
+import { dueYmFrom, goalAfter, matchAction, monthOnlyClarifyOf, parseStage4Intent } from './stage4';
 
 describe('parseStage4Intent', () => {
   it.each([
@@ -8,6 +8,7 @@ describe('parseStage4Intent', () => {
     ['この実施事項の期限を来年3月末に変更して', 'due'],
     ['実施事項に、配送ルートの見直しを追加して', 'action-add'],
     ['この内容で保存して', 'save'],
+    ['どちらかの期限を変えて', 'due'],
   ])('「%s」は %s', (text, kind) => {
     expect(parseStage4Intent(text)?.kind).toBe(kind);
   });
@@ -27,6 +28,19 @@ describe('parseStage4Intent', () => {
   it('質問や関係のない文は対象にしない', () => {
     expect(parseStage4Intent('実行計画の進め方を教えてください')).toBeNull();
     expect(parseStage4Intent('宅配事業の戦略を考えたい')).toBeNull();
+  });
+});
+
+describe('parseStage4Intent：日付のない期限変更と相談', () => {
+  it('日付がない期限変更は、対象を確かめるために due として読む', () => {
+    expect(parseStage4Intent('どちらかの期限を変えて')).toEqual({ kind: 'due', actionHint: 'どちらか', dueText: '' });
+  });
+  it('計画と関係のない期限の変更は、計画の指示として読まない', () => {
+    expect(parseStage4Intent('取引先の支払い期限を変えて')).toBeNull();
+    expect(parseStage4Intent('融資の返済期限を変更して')).toBeNull();
+  });
+  it('期限の相談は、変更の指示として読まない', () => {
+    expect(parseStage4Intent('期限を延ばした方がいい？')).toBeNull();
   });
 });
 
@@ -71,5 +85,21 @@ describe('matchAction', () => {
 
   it('実施事項が無ければ null', () => {
     expect(matchAction([], '配送')).toBeNull();
+  });
+});
+
+describe('monthOnlyClarifyOf', () => {
+  it('日付（日）を含む期限は、黙って月に丸めず、月で確認する', () => {
+    const msg = 'この計画は月単位です。2027年3月に変更しますか？変更する場合は、「2027年3月に変えて」と指示してください。';
+    expect(monthOnlyClarifyOf('3月15日', '2027-03')).toBe(msg);
+    expect(monthOnlyClarifyOf('来年３月１５日', '2027-03')).toBe(msg);
+    expect(monthOnlyClarifyOf('来年3月上旬', '2027-03')).not.toBeNull();
+    expect(monthOnlyClarifyOf('来年3月中旬', '2027-03')).not.toBeNull();
+    expect(monthOnlyClarifyOf('来年3月15', '2027-03')).not.toBeNull();
+  });
+
+  it('年月だけの期限は、確認しない', () => {
+    expect(monthOnlyClarifyOf('来年3月末', '2027-03')).toBeNull();
+    expect(monthOnlyClarifyOf('来年3月', '2027-03')).toBeNull();
   });
 });

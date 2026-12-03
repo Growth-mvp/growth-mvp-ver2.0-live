@@ -16,6 +16,8 @@ export type Stage4Draft = {
 };
 
 const DUE_CUE = /期限を(.+?)に(?:変更|変えて|して|修正)/;
+const DUE_CHANGE_NO_DATE = /^(.*?)期限を(?:変えて|変更して|修正して)$/;
+const DUE_TARGET_CUE = /案件|計画|実施事項|行動|どちら|どれ|片方|いずれ/;
 const GOAL_PATTERN = /目的に(.+?)を?(?:追加|加え|入れ|足し)(?:して|て)?\s*$/;
 const GOAL_CUE = /目的に.+(?:追加|加え|入れ|足し)/;
 const GENERATE_PATTERN = /実行計画書?を(?:作って|作成して|つくって|作成|作って)/;
@@ -52,6 +54,11 @@ export function parseStage4Intent(text: string): Stage4Intent | null {
     const before = trimmed.slice(0, due.index ?? 0);
     const hint = before.replace(/^.*?(?:実施事項|行動)の?/, '').replace(/の?$/, '');
     return { kind: 'due', actionHint: hint, dueText: due[1].trim() };
+  }
+  const dueNoDate = trimmed.match(DUE_CHANGE_NO_DATE);
+  if (dueNoDate && DUE_TARGET_CUE.test(dueNoDate[1])) {
+    const hint = dueNoDate[1].replace(/^.*?(?:実施事項|行動)の?/, '').replace(/の?$/, '');
+    return { kind: 'due', actionHint: hint, dueText: '' };
   }
   if (GOAL_CUE.test(trimmed)) {
     const m = trimmed.match(GOAL_PATTERN);
@@ -106,4 +113,15 @@ export function actionsOf(draft: Stage4Draft): Array<{ order: number; title: str
 
 export function goalOf(draft: Stage4Draft): string {
   return draft.section1?.goalState?.text ?? '';
+}
+
+const DAY_OR_FINER = /\d{1,2}\s*日|月\s*\d{1,2}(?!\d)|上旬|中旬|下旬/;
+
+/** 期限は年月で保存する。日・旬（「3月15日」「3月上旬」など）が含まれるときは、黙って月に丸めず、月で確認する */
+export function monthOnlyClarifyOf(dueText: string, dueYm: string): string | null {
+  if (!DAY_OR_FINER.test(normalizeDigits(dueText))) return null;
+  const [year, month] = dueYm.split('-');
+  const y = Number(year);
+  const m = Number(month);
+  return `この計画は月単位です。${y}年${m}月に変更しますか？変更する場合は、「${y}年${m}月に変えて」と指示してください。`;
 }

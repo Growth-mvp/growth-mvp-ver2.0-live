@@ -51,6 +51,7 @@
     ".next/**",
     "archive/**",
     "eval/integration/results-browser/**",
+    "eval/**/.build/**",
     "eval/stage3-browser/out/**"
   ]
 }

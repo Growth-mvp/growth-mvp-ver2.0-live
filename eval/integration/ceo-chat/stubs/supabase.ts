@@ -1,6 +1,7 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- 検証用のスタブ・検証用の読み込みで、本番の型を持たない */
 /* 検証用：認証のスタブ。外部のSupabaseへは接続しない（問い合わせはすべて空の結果を返す） */
-const TOKEN = 'harness-token';
-const USER_ID = '00000000-0000-4000-8000-0000000000a1';
+const USER_ID = '00000000-0000-4000-8000-00000000a11c';
+const TOKEN = 'test:' + USER_ID;
 
 function thenable(): any {
   const p: any = new Proxy(function () {}, {

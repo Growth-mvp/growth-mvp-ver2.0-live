@@ -1,8 +1,9 @@
-/* 検証用のサーバー：画面を配信し、AI応答を固定の台本で返し、テスト用の保存先を持つ。外部へは出ない。 */
+/* 検証用のサーバー：画面を配信し、AI応答を固定の台本で返し、テスト用の保存先を持つ。
+ * 計画書のAPIは隔離DB（PGlite）の環境へ流す。外部へは出ない。 */
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BUILD = path.join(here, '.build');
@@ -21,18 +22,26 @@ export const SCRIPT = {
 };
 const DEFAULT = { content: '承知しました。' };
 
-export function startServer(port = 0) {
-  const state = { saves: [], revision: 1, asks: [] };
+export async function startServer(port = 0, opts = {}) {
+  const state = { saves: [], revision: 1, asks: [], plan: null };
+  if (opts.planApi) {
+    const mod = await import(pathToFileURL(path.join(BUILD, 'plan-api.mjs')).href);
+    state.plan = await mod.startPlanApi();
+  }
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const json = (code, body) => {
       res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       res.end(JSON.stringify(body));
     };
-    const readBody = async () => {
+    const rawBody = async () => {
       const chunks = [];
       for await (const c of req) chunks.push(c);
-      return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+      return Buffer.concat(chunks);
+    };
+    const readBody = async () => {
+      const buf = await rawBody();
+      return buf.length ? JSON.parse(buf.toString('utf8')) : {};
     };
     try {
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
@@ -56,13 +65,37 @@ export function startServer(port = 0) {
       if (req.method === 'POST' && url.pathname === '/api/ai-operations/authorize') {
         return json(200, { ok: true, revision: state.revision });
       }
+      if (url.pathname.startsWith('/api/stage4/') && state.plan) {
+        const buf = await rawBody();
+        const headers = new Headers();
+        for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
+        const request = new Request(url.toString(), {
+          method: req.method,
+          headers,
+          body: req.method !== 'GET' && req.method !== 'HEAD' && buf.length ? buf : undefined,
+        });
+        const out = await state.plan.env.handle(request);
+        res.writeHead(out.status, { 'content-type': out.headers.get('content-type') ?? 'application/json' });
+        return res.end(Buffer.from(await out.arrayBuffer()));
+      }
+      if (req.method === 'GET' && url.pathname === '/__config') {
+        return json(200, {
+          companyId: '00000000-0000-4000-8000-00000000c0de',
+          strategyId: '00000000-0000-4000-8000-0000000057a1',
+          departments: state.plan?.storeDepartments ?? [],
+        });
+      }
+      if (req.method === 'GET' && url.pathname === '/__plans') {
+        const rows = state.plan ? await state.plan.env.planRows() : [];
+        return json(200, rows.map((r) => ({ project_id: r.project_id, version: r.version, user_edits: r.user_edits, ai_draft: r.ai_draft })));
+      }
       if (req.method === 'POST' && url.pathname === '/__save') {
         const body = await readBody();
         state.revision += 1;
         state.saves.push({ revision: state.revision, baseRevision: body.baseRevision, stage1Issues: body.snapshot?.stage1Issues ?? [] });
         return json(200, { ok: true, revision: state.revision });
       }
-      if (req.method === 'GET' && url.pathname === '/__state') return json(200, state);
+      if (req.method === 'GET' && url.pathname === '/__state') return json(200, state.plan ? { ...state, plan: undefined } : state);
       if (req.method === 'POST' && url.pathname === '/__reset') {
         state.saves = [];
         state.asks = [];
