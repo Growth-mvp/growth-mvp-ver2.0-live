@@ -23,8 +23,7 @@ import { okrService } from '@/services/okrService';
 import type { StartedPlanView } from '@/lib/stage5/startedPlans';
 import { saveProgressLog } from '@/utils/supabase/strategy';
 import { createPendingInsert, createSingleFlight, insertProgressRowOnce, toAssistProgress, type SavedProgressRow } from '@/lib/stage5/progressSave';
-import { applyKrActualToDepartments, applyWorkProgressToDepartments, patchStrategyDepartments } from '@/lib/stage5/partialStrategyWrite';
-import { strategyPartialIo } from '@/utils/supabase/strategyPartial';
+import { applyWorkProgressToDepartments } from '@/lib/stage5/partialStrategyWrite';
 import { isUuidLike, normalizeObjectiveKey, resolveExistingDbOkrId, type OkrReadDeps } from '@/lib/stage5/resolveDbOkr';
 import { buildProgressLogMetadata, embedMetadata } from '@/utils/execution/metadata';
 import { supabase } from '@/utils/supabase/client';
@@ -40,10 +39,9 @@ import { AutoResizeTextarea } from '@/components/ui/AutoResizeTextarea';
 import { ActualRegistrationSection, type FinanceActualRecordArgs, type FinanceActualRecordResult, type KrRecordResult, type RegistrationConsultView } from '@/components/stage5/ActualRegistrationSection';
 import { useConsultFocus } from '@/hooks/useConsultFocus';
 import { CONSULT_DRAFT_MAX, consultExecItems, consultText, type ConsultActionRow } from '@/lib/stage5/consultFocusItems';
-import { krLocateMessage, recordKrActual, revertKrActual } from '@/lib/stage5/krActual';
 import { financeActualItemsOf, type FinanceActualItem } from '@/lib/stage5/financeActuals';
 import { writeFinanceActual } from '@/lib/stage5/financeActualStore';
-import { krSaveOutcome } from '@/lib/strategy/krSaveOutcome';
+import { saveKrActualAt } from '@/lib/stage5/krActualSave';
 import type { KRStructured, KrActual } from '@/types/strategy';
 import { stage5NextActionLine } from '@/lib/nextAction';
 
@@ -2365,42 +2363,7 @@ function ExecutionPageContent() {
       const selectedProject = (useStrategyStore.getState() as any).departments?.[selectedDi]?.projects?.[selectedPi];
       const monthRefusal = actualMonthRefusal(selectedProject, actual.asOf.slice(0, 7));
       if (monthRefusal) return { ok: false, error: monthRefusal };
-      const current = selectedProject?.okrsV2;
-      const result = recordKrActual(current, krId, actual);
-      if (!result.ok) return { ok: false, error: krLocateMessage(result.reason) };
-      const beforeKr = (current as KRStructured[]).find((k) => k.id === krId);
-      const writeOkrsV2 = (next: KRStructured[]) =>
-        useStrategyStore.setState((prev: any) => {
-          const departments = [...(prev.departments ?? [])];
-          const dept = { ...departments[selectedDi] };
-          const projects = [...(dept.projects ?? [])];
-          projects[selectedPi] = { ...projects[selectedPi], okrsV2: next };
-          dept.projects = projects;
-          departments[selectedDi] = dept;
-          return { departments, version: (prev.version ?? 0) + 1 };
-        });
-      writeOkrsV2(result.next);
-
-      const store = useStrategyStore.getState() as any;
-      const projectId = String(store.departments?.[selectedDi]?.projects?.[selectedPi]?.id ?? '').trim();
-      const saved = await patchStrategyDepartments(strategyPartialIo, {
-        companyId: String(store.companyId ?? ''),
-        actorId: String(useUserStore.getState().user?.id ?? ''),
-        apply: (departments) => applyKrActualToDepartments(departments, { projectId, krId, actual }),
-      });
-      if (saved.ok) {
-        useStrategyStore.getState().syncPartialSave({ departments: saved.departments, revision: saved.revision });
-        return { ok: true };
-      }
-      if (beforeKr) {
-        const latest = (useStrategyStore.getState() as any).departments?.[selectedDi]?.projects?.[selectedPi]?.okrsV2;
-        const reverted = revertKrActual(latest, krId, beforeKr);
-        if (reverted) writeOkrsV2(reverted);
-      }
-      const failure = krSaveOutcome(
-        saved.reason === 'revision_conflict' ? { ok: false, code: 'REVISION_CONFLICT' } : { ok: false, reason: saved.reason },
-      );
-      return { ok: false, error: failure.ok ? '保存に失敗しました。もう一度お試しください。' : failure.message };
+      return saveKrActualAt({ departmentIndex: selectedDi, projectIndex: selectedPi, krId, actual });
     },
     [selectedDi, selectedPi],
   );

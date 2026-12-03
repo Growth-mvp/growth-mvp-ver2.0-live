@@ -11,6 +11,11 @@ export async function startPlanApi() {
   const project = dept.projects[0];
   const headers = { 'content-type': 'application/json', authorization: `Bearer test:${IDS.alice}` };
 
+  project.okrsV2 = [
+    ...(project.okrsV2 ?? []),
+    { id: 'kr-renew-count', label: '更新案内の送付件数', target: 100, unit: '件', due: '2027-03', owner: null },
+  ];
+  await env.setStrategyA(snap.departments);
   const gen = await env.handle(
     new Request('http://local/api/stage4/plan-documents/generate', {
       method: 'POST',

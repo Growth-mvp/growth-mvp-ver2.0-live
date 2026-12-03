@@ -14,7 +14,7 @@ const ID_MAX = 100;
 const bodySchema = z.object({
   companyId: z.string().trim().min(1).max(ID_MAX),
   strategyId: z.string().trim().min(1).max(ID_MAX),
-  operation: z.enum(['stage2.ceoIntent', 'stage2.input', 'stage1.revenue', 'stage1.issue', 'stage1.input', 'stage3.question', 'stage4.plan', 'stage4.adopt']),
+  operation: z.enum(['stage2.ceoIntent', 'stage2.input', 'stage1.revenue', 'stage1.issue', 'stage1.input', 'stage3.question', 'stage4.plan', 'stage4.adopt', 'stage5.kr']),
   year: z.number().int().min(1900).max(2100).optional(),
 });
 
@@ -27,6 +27,7 @@ const REQUIRED_ROLE = {
   'stage3.question': 'manager',
   'stage4.plan': 'manager',
   'stage4.adopt': 'manager',
+  'stage5.kr': 'manager',
 } as const;
 
 /** 利用者が承認した入力案を保存する前に、認証・会社所属・権限・戦略の所属を再検証する。保存はしない */

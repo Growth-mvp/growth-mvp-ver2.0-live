@@ -22,12 +22,24 @@ export const SCRIPT = {
 };
 const DEFAULT = { content: '承知しました。' };
 
+const COMPANY_A = '00000000-0000-4000-8000-00000000c0de';
+const STRATEGY_A = '00000000-0000-4000-8000-0000000057a1';
+
 export async function startServer(port = 0, opts = {}) {
   const state = { saves: [], revision: 1, asks: [], plan: null };
   if (opts.planApi) {
     const mod = await import(pathToFileURL(path.join(BUILD, 'plan-api.mjs')).href);
     state.plan = await mod.startPlanApi();
   }
+  // 画面の店舗は、隔離DBの現在の内容から作る（案件は、計画の案件の1件だけ。再読み込みで保存後の値が見える）
+  const storeDepartmentsNow = async () => {
+    if (!state.plan) return [];
+    const { departments } = await state.plan.env.strategyRow(STRATEGY_A);
+    const depts = Array.isArray(departments) ? departments : [];
+    const dept = depts.find((d) => (Array.isArray(d.projects) ? d.projects : []).some((p) => p.id === state.plan.projectId));
+    if (!dept) return [];
+    return [{ ...dept, projects: dept.projects.filter((p) => p.id === state.plan.projectId) }];
+  };
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const json = (code, body) => {
@@ -80,10 +92,24 @@ export async function startServer(port = 0, opts = {}) {
       }
       if (req.method === 'GET' && url.pathname === '/__config') {
         return json(200, {
-          companyId: '00000000-0000-4000-8000-00000000c0de',
-          strategyId: '00000000-0000-4000-8000-0000000057a1',
-          departments: state.plan?.storeDepartments ?? [],
+          companyId: COMPANY_A,
+          strategyId: STRATEGY_A,
+          departments: await storeDepartmentsNow(),
         });
+      }
+      if (req.method === 'GET' && url.pathname === '/__strategy') {
+        const r = await state.plan.env.strategyRow(STRATEGY_A);
+        return json(200, { row: { id: STRATEGY_A, revision: Number(r.revision), departments: r.departments } });
+      }
+      if (req.method === 'POST' && url.pathname === '/__strategy/write') {
+        const body = await readBody();
+        const rows = await state.plan.env.sql(
+          'update strategy_data set departments = $1::jsonb, revision = revision + 1 where id = $2 and revision = $3 returning revision',
+          [JSON.stringify(body.departments), body.rowId, body.expectedRevision],
+        );
+        if (rows.length === 0) return json(409, { error: 'revision_conflict' });
+        const r = await state.plan.env.strategyRow(STRATEGY_A);
+        return json(200, { row: { id: STRATEGY_A, revision: Number(rows[0].revision), departments: r.departments } });
       }
       if (req.method === 'GET' && url.pathname === '/__plans') {
         const rows = state.plan ? await state.plan.env.planRows() : [];

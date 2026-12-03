@@ -87,6 +87,8 @@ describe('AI操作の承認API：操作ごとの役割', () => {
     ['manager', 'stage4.plan', 200],
     ['member', 'stage4.adopt', 403],
     ['manager', 'stage4.adopt', 200],
+    ['member', 'stage5.kr', 403],
+    ['manager', 'stage5.kr', 200],
   ])('役割 %s が %s を承認すると %d', async (role, operation, status) => {
     mockRequireMembership.mockResolvedValue({ companyId: 'c1', role });
     const res = await POST(request({ ...IDS, operation, year: 2025 }));

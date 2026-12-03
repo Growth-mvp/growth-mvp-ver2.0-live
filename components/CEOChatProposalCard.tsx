@@ -14,6 +14,9 @@ import { ISSUE_DESCRIPTION_MAX, ISSUE_TITLE_MAX } from '@/lib/aiOperations/consu
 import { proposalBlockReason, proposalStaleReason } from '@/lib/aiOperations/guard';
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
 import { planOps, planStore, stage4ViewNote } from '@/lib/aiOperations/stage4Client';
+import { currentKrKey } from '@/lib/aiOperations/stage5Client';
+import { saveKrActualAt } from '@/lib/stage5/krActualSave';
+import { locateProject } from '@/lib/stage5/partialStrategyWrite';
 import { useUserStore } from '@/store/userStore';
 
 const SAVE_FAILED_MESSAGE =
@@ -118,6 +121,8 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
             ? { stage3Answer: stage3AnswerOf(contextDepartments(st.departments as unknown as StoreDept[]), proposal.departmentName, proposal.stepNumber) }
             : proposal.kind === 'stage4.plan' || proposal.kind === 'stage4.adopt'
               ? { stage4Version: proposal.expectedVersion }
+              : proposal.kind === 'stage5.kr'
+                ? { stage5KrKey: currentKrKey(st.departments, proposal.projectId, proposal.krId) }
               : { revenueYen: revenueOf(st.financePL as Row[] | undefined, proposal.year) };
     const stale = proposalStaleReason(proposal, current);
     if (stale) {
@@ -161,6 +166,10 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
         : null;
       if (!res || !res.ok) {
         setError('承認の確認ができませんでした。所属と権限を確認して、もう一度お試しください。');
+        return;
+      }
+      if (proposal.kind === 'stage5.kr') {
+        await approveStage5Kr(proposal, discard, setError);
         return;
       }
       if (proposal.kind === 'stage4.adopt') {
@@ -352,6 +361,14 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
             現在の経営課題：{proposal.beforeTitles.length}件（上限5件）。説明文は、AIが会話から作った案です。内容を確かめてから承認してください。
           </p>
         </>
+      ) : proposal.kind === 'stage5.kr' ? (
+        <>
+          <p className="text-zinc-700">対象：STAGE5「{proposal.projectTitle}」の{proposal.krLabel}（{proposal.departmentName}）</p>
+          <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">
+            {proposal.asOf} の実績：{proposal.beforeValue === null ? '（未登録）' : `${proposal.beforeValue}${proposal.unit}`} → <span className="font-medium">{proposal.value}{proposal.unit}</span>
+          </p>
+          <p className="text-[12px] text-zinc-600">承認すると、この実績の値だけを保存します。計画の目標や他の項目は変わりません。</p>
+        </>
       ) : proposal.kind === 'stage4.adopt' ? (
         <>
           <p className="text-zinc-700">対象：STAGE4「{proposal.projectTitle}」の実行計画書（{proposal.departmentName}）</p>
@@ -442,6 +459,29 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
       ) : null}
     </section>
   );
+}
+
+async function approveStage5Kr(
+  proposal: Extract<OperationProposal, { kind: 'stage5.kr' }>,
+  discard: (message: string) => void,
+  setError: (message: string) => void,
+) {
+  const loc = locateProject(useStrategyStore.getState().departments ?? [], proposal.projectId);
+  if (!loc.ok) {
+    discard('案件を正式データで確認できなかったため、保存しませんでした。画面を再読み込みしてください。');
+    return;
+  }
+  const saved = await saveKrActualAt({
+    departmentIndex: loc.di,
+    projectIndex: loc.pi,
+    krId: proposal.krId,
+    actual: { value: proposal.value, asOf: proposal.asOf, recordedAt: new Date().toISOString() },
+  });
+  if (saved.ok) {
+    discard(`「${proposal.projectTitle}」の${proposal.krLabel}の${proposal.asOf}の実績を${proposal.value}${proposal.unit}で保存しました。`);
+    return;
+  }
+  setError(saved.error);
 }
 
 async function approveStage4Adopt(

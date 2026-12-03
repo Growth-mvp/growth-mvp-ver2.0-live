@@ -142,7 +142,6 @@ const approveButtons = (page) => page.getByRole('button', { name: '承認して�
     projects: (Array.isArray(d.projects) ? d.projects : []).filter((p) => p.id !== projectId),
   }));
   // 不足：正式データから案件を外す（画面の案件一覧は古いまま）
-  await env.setStrategyA(withoutProject);
   const serverJudgement = async () => {
     const row = await planRow();
     const res = await env.handle(
@@ -155,8 +154,10 @@ const approveButtons = (page) => page.getByRole('button', { name: '承認して�
     const body = await res.json();
     return body.status === 'BLOCKED' ? body.blockers : [];
   };
-  const blockers = await serverJudgement();
+  // 画面は案件を持ったまま開き（古い画面）、そのあと正式データから案件を外す
   const page = await freshPage();
+  await env.setStrategyA(withoutProject);
+  const blockers = await serverJudgement();
   await send(page, 'この計画を採用して');
   let text = await bodyText(page);
   check(S, '不足があるとき、採用の承認カードを出さず、不足の理由を示す', text.includes('まだ採用できません') && (await approveButtons(page).count()) === 0);
@@ -167,7 +168,7 @@ const approveButtons = (page) => page.getByRole('button', { name: '承認して�
   await sleep(1500);
   await send(page, 'この計画を採用して');
   text = await bodyText(page);
-  check(S, '再読み込み後も、不足の理由が出て、未採用のまま', text.includes('まだ採用できません') && (await planRow()).adoption == null);
+  check(S, '再読み込み後も、採用の案は出ず、未採用のまま', (await approveButtons(page).count()) === 0 && (await planRow()).adoption == null);
   // 助言の依頼：採用の承認カードは出ず、通常の相談（AI）へ流れる
   const asksBefore = state.asks.length;
   await send(page, 'この計画を採用すべきか？');

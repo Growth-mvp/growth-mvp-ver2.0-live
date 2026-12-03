@@ -16,6 +16,7 @@ const plugin = {
     b.onResolve({ filter: /^@\/store\/strategyStore$/ }, () => ({ path: stub('strategyStore.ts') }));
     b.onResolve({ filter: /^@\/store\/userStore$/ }, () => ({ path: stub('userStore.ts') }));
     b.onResolve({ filter: /^@\/utils\/supabase\/client$/ }, () => ({ path: stub('supabase.ts') }));
+    b.onResolve({ filter: /^@\/utils\/supabase\/strategyPartial$/ }, () => ({ path: stub('strategyPartial.ts') }));
     b.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: stub('navigation.ts') }));
     b.onResolve({ filter: /^server-only$/ }, () => ({ path: 'empty', namespace: 'empty' }));
     b.onLoad({ filter: /.*/, namespace: 'empty' }, () => ({ contents: '', loader: 'js' }));
