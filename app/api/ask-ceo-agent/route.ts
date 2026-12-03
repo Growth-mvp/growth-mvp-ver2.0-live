@@ -1112,6 +1112,9 @@ export async function POST(req: Request) {
     const operationProposalEnabled =
       isManual && companyContextUsed && !!strategy && (membership.role === 'admin' || membership.role === 'manager');
     if (operationProposalEnabled) systemBase += '\n\n' + OPERATION_PROPOSAL_BLOCK;
+    if (membership.role !== 'admin' && membership.role !== 'manager') {
+      systemBase += '\n\n【経営課題の登録の権限】この利用者は、経営課題を登録できない。登録を頼まれたときは、「経営課題の登録は管理者または管理職が行えます。その方に依頼してください」と案内し、登録できるとは言わない。';
+    }
     const declinedKeys = new Set(
       (Array.isArray(body?.declinedProposalKeys) ? body.declinedProposalKeys : [])
         .filter((k: unknown): k is string => typeof k === 'string' && /^[0-9a-f]{16}$/.test(k))

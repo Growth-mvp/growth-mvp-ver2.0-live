@@ -382,6 +382,8 @@ function readOpenAIKey(): string {
         run: single(B4_QUESTION, { ...STAGE2, ...consultOf(SEC_SWOT, { items: SWOT_ITEMS }) }),
       },
       { id: 'B4n-admin-swot-no-consult', role: 'admin', run: single(B4_QUESTION, { ...STAGE2 }) },
+      { id: 'B4a-admin-impact-consult', role: 'admin', run: single('この施策を続けると、利益にどんな影響があるか相談したい。', { ...STAGE2 }) },
+      { id: 'B4b-admin-scenario-whatif', role: 'admin', run: single('売上の伸びを条件に変えて、利益と資金が足りるか試算したい。', { ...STAGE2 }) },
       {
         id: 'C-admin-project-followup',
         role: 'admin',
@@ -390,6 +392,7 @@ function readOpenAIKey(): string {
       },
       { id: 'D-member-registration', role: 'member', run: scenarioD },
       { id: 'D2-member-registration-with-context', role: 'member', run: scenarioD2 },
+      { id: 'D3-admin-registration-with-context', role: 'admin', run: scenarioD2 },
       { id: 'F-member-explicit-issue', role: 'member', run: single('経営課題として「新規商談が増えない」を追加して。') },
       { id: 'E-member-decline', role: 'member', run: scenarioE },
     ];
