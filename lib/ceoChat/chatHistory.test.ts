@@ -1,6 +1,7 @@
 import {
   ASK_HISTORY_MAX_CHARS,
   ASK_HISTORY_MAX_MESSAGES,
+  askHistoryOfThread,
   buildAskHistory,
   CEO_CHAT_MAX_MESSAGE_CHARS,
   CEO_CHAT_MAX_MESSAGES,
@@ -70,6 +71,29 @@ describe('buildAskHistory', () => {
 
   it('空の履歴は空で返す', () => {
     expect(buildAskHistory([])).toEqual([]);
+  });
+});
+
+describe('askHistoryOfThread', () => {
+  const messages: CeoChatMessage[] = [
+    { role: 'user', content: '改善案を2つ出して', execKey: 'A' },
+    { role: 'assistant', content: '改善案1と改善案2です', consultKey: 'A' },
+    { role: 'user', content: 'Bの相談', execKey: 'B' },
+    { role: 'assistant', content: 'Bの回答', consultKey: 'B' },
+    { role: 'user', content: '一般の質問' },
+    { role: 'assistant', content: '一般の回答' },
+  ];
+
+  it('同じ案件の利用者の発言とAIの回答を、次の送信の履歴に入れる', () => {
+    expect(askHistoryOfThread(messages, 'A').map((m) => m.content)).toEqual([
+      '改善案を2つ出して',
+      '改善案1と改善案2です',
+    ]);
+  });
+
+  it('別の案件の履歴を混ぜず、案件を選ばない相談では案件の回答を含めない', () => {
+    expect(askHistoryOfThread(messages, 'B').map((m) => m.content)).toEqual(['Bの相談', 'Bの回答']);
+    expect(askHistoryOfThread(messages, '').map((m) => m.content)).toEqual(['一般の質問', '一般の回答']);
   });
 });
 

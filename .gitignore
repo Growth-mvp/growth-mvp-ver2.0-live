@@ -86,3 +86,6 @@ prompt.txt
 
 # DB由来のバックアップデータ（Git管理外）
 backups/
+
+# 検証用の画面のビルド結果（生成物）
+/eval/**/.build/

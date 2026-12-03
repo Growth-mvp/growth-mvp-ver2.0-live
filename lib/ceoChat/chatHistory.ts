@@ -1,5 +1,5 @@
 import type { ReviewTarget } from './reviewTargets';
-import type { ChatProposal } from '@/lib/aiOperations/proposal';
+import { threadKeyOf, type ChatProposal } from '@/lib/aiOperations/proposal';
 
 export type CeoChatMessage = {
   role: 'user' | 'assistant';
@@ -53,6 +53,10 @@ export function buildAskHistory(messages: CeoChatMessage[]): CeoChatMessage[] {
     chars += m.content.length;
   }
   return picked;
+}
+
+export function askHistoryOfThread(messages: CeoChatMessage[], threadKey: string): CeoChatMessage[] {
+  return buildAskHistory(messages.filter((m) => threadKeyOf(m) === threadKey));
 }
 
 export const CEO_CHAT_SNAPSHOT_KEY = 'growth-ceo-chat-history';
