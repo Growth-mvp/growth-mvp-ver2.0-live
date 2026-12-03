@@ -15,6 +15,7 @@ import {
   checkExistingDraft,
 } from '@/utils/supabase/org-alignment-shared-topics-server';
 import { requireAdminMfa } from '@/lib/server/mfaGuard';
+import { restrictedPosterIds } from '@/utils/supabase/org-alignment-poster-identity';
 
 const ROUTE_TAG = 'app/api/org-alignment/admin/shared-topics/announcement';
 
@@ -127,14 +128,14 @@ export async function PATCH(req: NextRequest) {
           .eq('insight_key', insightKey);
 
         if (!sourceCasesError && sourceCases) {
-          // anonymous と manager_only の cases から投稿者情報を取得
-          const restrictedCaseIds = sourceCases
-            .filter((row: any) => {
-              const visibilityMode = row.org_alignment_cases?.visibility_mode;
-              return visibilityMode === 'anonymous' || visibilityMode === 'manager_only';
-            })
-            .map((row: any) => row.org_alignment_cases?.created_by)
-            .filter(Boolean);
+          // anonymous と manager_only の投稿者（匿名は保護領域から）。照合できなければ告知を止める
+          let restrictedCaseIds: string[];
+          try {
+            restrictedCaseIds = await restrictedPosterIds(admin, sourceCases as any);
+          } catch (ownerErr: any) {
+            console.error(`[${ROUTE_TAG}] poster lookup failed:`, ownerErr.message);
+            return json({ error: 'announcement_check_failed' }, 500);
+          }
 
           // 投稿者情報を取得
           if (restrictedCaseIds.length > 0) {
