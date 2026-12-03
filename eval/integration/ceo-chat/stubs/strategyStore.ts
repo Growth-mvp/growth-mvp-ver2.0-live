@@ -19,6 +19,7 @@ export const useStrategyStore = create<any>((set, get) => ({
   pendingCompanyId: null,
   stage1Issues: [],
   financePL: [],
+  okrTargetScores: {},
   financeBS: [],
   segmentPL: {},
   segmentBS: {},

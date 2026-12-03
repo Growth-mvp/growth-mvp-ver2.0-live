@@ -1,11 +1,23 @@
 'use client';
 
-/* STAGE5：相談の「○月のKPI実績を○件で登録して」を、保存の前の入力案にする（保存はしない。承認カードで保存する）。 */
+/* STAGE5：相談の「○月のKPI実績を○件で登録して」を、保存の前の入力案にする（保存はしない。承認カードで保存する）。
+ * 担当者・開始・中止の条件は、手入力と同じ判定（krActualPolicy）を使う。承認の前にサーバーでも同じ判定をする。 */
 import { pickProject, stage4ProjectRefs } from '@/lib/aiOperations/stage4Client';
+import { krActualFactsForPlan } from '@/lib/stage5/krActualSave';
 import { locateProject } from '@/lib/stage5/partialStrategyWrite';
+import {
+  assigneeOf,
+  KR_DENIAL_MESSAGE,
+  krActualDenial,
+  periodLabelOf,
+  resolveActualYm,
+  stopYmOf,
+  type KrActor,
+  type YearResolution,
+} from '@/lib/stage5/krActualPolicy';
 import { actualMonthRefusal } from '@/lib/stage5/stoppedActuals';
 import type { OperationProposal } from './instruction';
-import { countKrsOf, yearOf, type Stage5KrIntent } from './stage5Kr';
+import { countKrsOf, type Stage5KrIntent } from './stage5Kr';
 
 /** 対象年月を、年を含めて画面に出す（例：2025年3月（2025-03））。取り違えを防ぐため、年は必ず示す */
 export function monthLabelOf(ym: string): string {
@@ -34,7 +46,19 @@ export function currentKrKey(departments: unknown, projectId: string, krId: stri
   return krActualKeyOf(kr?.actual);
 }
 
-export function requestStage5Kr(args: {
+/** 年が決まらないときに、対象年だけを聞き返す文 */
+function yearQuestionOf(title: string, month: number, res: Extract<YearResolution, { ok: false }>): string {
+  const mm = `${month}月`;
+  if (res.reason === 'no-period') {
+    return `「${title}」の${mm}は、どの年の実績か決められません。対象年を教えてください（例：2027年${month}月）。`;
+  }
+  if (res.reason === 'outside') {
+    return `「${title}」の対象期間（${periodLabelOf(res.period!)}）には${mm}がありません。対象年を教えてください（例：${res.period!.startYm.slice(0, 4)}年${month}月）。`;
+  }
+  return `「${title}」の対象期間（${periodLabelOf(res.period!)}）には${mm}が${res.years.map((y) => `${y}年`).join('と')}の2回あります。対象年を教えてください（例：${res.years[0]}年${month}月）。`;
+}
+
+export async function requestStage5Kr(args: {
   intent: Stage5KrIntent;
   text: string;
   companyId: string;
@@ -43,7 +67,8 @@ export function requestStage5Kr(args: {
   selectedProjectId: string | null;
   contextTitle: string | null;
   year: number;
-}): Stage5KrResult {
+  actor: KrActor;
+}): Promise<Stage5KrResult> {
   const message = (text: string): Stage5KrResult => ({ kind: 'message', text });
   const ref = pickProject(args.text, stage4ProjectRefs(args.departments), args.selectedProjectId, args.contextTitle);
   if (!ref) return message('どの案件の実績か教えてください（案件の名前を含めて指示してください）。');
@@ -53,7 +78,29 @@ export function requestStage5Kr(args: {
   const depts = args.departments as Array<{ projects?: unknown[] }>;
   const project = depts[loc.di]?.projects?.[loc.pi] as { okrsV2?: unknown } | undefined;
 
-  const ym = `${yearOf(args.intent.year, args.year)}-${String(args.intent.month).padStart(2, '0')}`;
+  const facts = await krActualFactsForPlan({
+    companyId: args.companyId,
+    strategyId: args.strategyId,
+    projectId: ref.projectId,
+    actor: args.actor,
+  });
+  if (!facts.ok) return message('実行計画を確認できませんでした。時間をおいて、もう一度指示してください。');
+  const base = { assigneeUserId: assigneeOf(project), started: facts.started, stopYm: stopYmOf(project) };
+
+  // 担当者・開始は、対象年月が決まる前にも確かめる（年月を聞き返す前に、登録できない理由を示す）
+  const early = krActualDenial(args.actor, base, '');
+  if (early) return message(`「${ref.title}」の実績は登録できません。${KR_DENIAL_MESSAGE[early]}`);
+
+  const resolved = resolveActualYm({ month: args.intent.month, year: args.intent.year, currentYear: args.year, period: facts.period });
+  if (!resolved.ok) return message(yearQuestionOf(ref.title, args.intent.month, resolved));
+  const ym = resolved.ym;
+
+  const denial = krActualDenial(args.actor, base, ym);
+  if (denial === 'after-stop') {
+    return message(`「${ref.title}」は${monthLabelOf(stopYmOf(project) ?? ym)}に中止されているため、${monthLabelOf(ym)}の実績は登録できません。中止した月より後の実績は登録できません。`);
+  }
+  if (denial) return message(`「${ref.title}」の実績は登録できません。${KR_DENIAL_MESSAGE[denial]}`);
+
   const refusal = actualMonthRefusal(project, ym);
   if (refusal) return message(refusal);
 

@@ -20,6 +20,11 @@ jest.mock('@/lib/server/auditLog', () => ({
   logAuditEvent: (...a: unknown[]) => mockAudit(...a),
 }));
 
+const mockAuthorizeKr = jest.fn<Promise<{ ok: true } | { ok: false; reason: string }>, unknown[]>(async () => ({ ok: true }));
+jest.mock('@/lib/stage5/krActualAuthorize', () => ({
+  authorizeKrActual: (...a: unknown[]) => mockAuthorizeKr(...a),
+}));
+
 const admin = {
   from: () => ({
     select: () => ({
@@ -87,8 +92,6 @@ describe('AI操作の承認API：操作ごとの役割', () => {
     ['manager', 'stage4.plan', 200],
     ['member', 'stage4.adopt', 403],
     ['manager', 'stage4.adopt', 200],
-    ['member', 'stage5.kr', 403],
-    ['manager', 'stage5.kr', 200],
   ])('役割 %s が %s を承認すると %d', async (role, operation, status) => {
     mockRequireMembership.mockResolvedValue({ companyId: 'c1', role });
     const res = await POST(request({ ...IDS, operation, year: 2025 }));
@@ -99,6 +102,32 @@ describe('AI操作の承認API：操作ごとの役割', () => {
     } else {
       expect(mockAudit).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe('AI操作の承認API：KPI実績の登録（STAGE5・担当者・開始・中止）', () => {
+  const KR = { ...IDS, operation: 'stage5.kr', projectId: 'p1', asOf: '2027-03' };
+
+  it.each(['member', 'manager', 'admin'])('役割 %s は、条件を満たすとき承認できる（担当者か管理職か）', async (role) => {
+    mockRequireMembership.mockResolvedValue({ companyId: 'c1', role });
+    mockAuthorizeKr.mockResolvedValue({ ok: true });
+    const res = await POST(request(KR));
+    expect(res.status).toBe(200);
+    expect(mockAuthorizeKr).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ userId: 'u1', role, projectId: 'p1', asOfYm: '2027-03' }));
+  });
+
+  it('条件で止めたときは、理由を付けて 403（保存はしない・監査に残さない）', async () => {
+    mockRequireMembership.mockResolvedValue({ companyId: 'c1', role: 'member' });
+    mockAuthorizeKr.mockResolvedValue({ ok: false, reason: 'not-assignee' });
+    const res = await POST(request(KR));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'forbidden', reason: 'not-assignee' });
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('施策と対象年月がなければ 400（条件を確かめられないため）', async () => {
+    const res = await POST(request({ ...IDS, operation: 'stage5.kr' }));
+    expect(res.status).toBe(400);
   });
 });
 

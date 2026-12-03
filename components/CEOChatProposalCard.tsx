@@ -15,7 +15,7 @@ import { proposalBlockReason, proposalStaleReason } from '@/lib/aiOperations/gua
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
 import { planOps, planStore, stage4ViewNote } from '@/lib/aiOperations/stage4Client';
 import { currentKrKey, monthLabelOf } from '@/lib/aiOperations/stage5Client';
-import { saveKrActualAt } from '@/lib/stage5/krActualSave';
+import { krSaveDenialMessage, saveKrActualAt } from '@/lib/stage5/krActualSave';
 import { locateProject } from '@/lib/stage5/partialStrategyWrite';
 import { actualMonthRefusal } from '@/lib/stage5/stoppedActuals';
 import { useUserStore } from '@/store/userStore';
@@ -162,10 +162,18 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
               strategyId: proposal.strategyId,
               operation: proposal.kind,
               ...(proposal.kind === 'stage1.revenue' ? { year: proposal.year } : {}),
+              ...(proposal.kind === 'stage5.kr' ? { projectId: proposal.projectId, asOf: proposal.asOf } : {}),
             }),
           })
         : null;
       if (!res || !res.ok) {
+        // 施策の条件（担当者・開始・中止）で止めた理由は、そのまま示す
+        const denied = res ? ((await res.json().catch(() => null)) as { reason?: string } | null) : null;
+        const reasonText = proposal.kind === 'stage5.kr' && denied?.reason ? krSaveDenialMessage(denied.reason) : null;
+        if (reasonText && proposal.kind === 'stage5.kr') {
+          discard(`「${proposal.projectTitle}」の${monthLabelOf(proposal.asOf)}の実績は保存しませんでした。${reasonText}`);
+          return;
+        }
         setError('承認の確認ができませんでした。所属と権限を確認して、もう一度お試しください。');
         return;
       }
@@ -484,17 +492,26 @@ async function approveStage5Kr(
     discard('入力案を作った後に、このKPIの実績が変わったため、保存しません。もう一度指示してください。');
     return;
   }
+  const who = useUserStore.getState();
   const saved = await saveKrActualAt({
     departmentIndex: loc.di,
     projectIndex: loc.pi,
     krId: proposal.krId,
     actual: { value: proposal.value, asOf: proposal.asOf, recordedAt: new Date().toISOString() },
+    actor: { userId: who.user?.id ?? '', role: who.role ?? null },
   });
   if (saved.ok) {
     discard(`「${proposal.projectTitle}」の${proposal.krLabel}の${monthLabelOf(proposal.asOf)}の実績を${proposal.value}${proposal.unit}で保存しました。`);
     return;
   }
-  setError(saved.error);
+  if (!saved.ok && saved.denied) {
+    discard(`「${proposal.projectTitle}」の${monthLabelOf(proposal.asOf)}の実績は保存しませんでした。${saved.error}`);
+    return;
+  }
+  if (!saved.ok) {
+    setError(saved.error);
+    return;
+  }
 }
 
 async function approveStage4Adopt(

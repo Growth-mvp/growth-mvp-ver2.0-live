@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 import { startServer } from './server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const { server, state, port } = await startServer(0, { planApi: true });
+const { server, state, port } = await startServer(0, { planApi: true, started: true });
 const BASE = `http://127.0.0.1:${port}`;
 const externalRequests = [];
 const results = [];
@@ -29,6 +29,7 @@ const STRATEGY_A = '00000000-0000-4000-8000-0000000057a1';
 const KR_COUNT = 'kr-renew-count';
 const KR_VISIT = 'kr-renew-visit';
 const YEAR = new Date().getFullYear();
+const MARCH_YM = `${YEAR + 1}-03`;
 
 async function dbDepartments() {
   return JSON.parse(JSON.stringify((await env.strategyRow(STRATEGY_A)).departments));
@@ -126,7 +127,7 @@ const ORIGINAL = await dbDepartments();
   const saved = await waitFor(async () => (await bodyText(page)).includes('で保存しました'), 8000);
   check(S, '承認後に「保存しました」と出る', saved);
   const kr = await dbKr(KR_COUNT);
-  check(S, `保存の内容：${YEAR}-03 の実績が 12件`, kr?.actual?.value === 12 && kr?.actual?.asOf === `${YEAR}-03`, JSON.stringify(kr?.actual ?? null));
+  check(S, `保存の内容：${MARCH_YM} の実績が 12件`, kr?.actual?.value === 12 && kr?.actual?.asOf === MARCH_YM, JSON.stringify(kr?.actual ?? null));
   const krsAfter = (await dbProject()).okrsV2;
   const others = (list) => list.filter((k) => k.id !== KR_COUNT);
   check(S, '他のKPIと目標・期限は変わらない', sameJson(others(krsAfter), others(krsBefore)));
@@ -138,7 +139,7 @@ const ORIGINAL = await dbDepartments();
     for (const d of depts) for (const p of d.projects ?? []) for (const k of p.okrsV2 ?? []) if (k.id === 'kr-renew-count') return k.actual ?? null;
     return null;
   });
-  check(S, '再読み込み後も、画面に保存した値が出る', shownAfterReload?.value === 12 && shownAfterReload?.asOf === `${YEAR}-03`, JSON.stringify(shownAfterReload));
+  check(S, '再読み込み後も、画面に保存した値が出る', shownAfterReload?.value === 12 && shownAfterReload?.asOf === MARCH_YM, JSON.stringify(shownAfterReload));
   await page.close();
 }
 
@@ -166,7 +167,7 @@ const ORIGINAL = await dbDepartments();
   const stale = await waitFor(async () => (await bodyText(page)).includes('実績が変わったため、保存しません'), 8000);
   check(S, '実績が変わっていたら、保存せず、もう一度指示を求める', stale);
   const kr = await dbKr(KR_COUNT);
-  check(S, '保存されていない（5月の記録は無い）', !(kr?.actual?.asOf === `${YEAR}-05`), JSON.stringify(kr?.actual ?? null));
+  check(S, '保存されていない（5月の記録は無い）', !((await dbKr(KR_COUNT))?.actual?.asOf === `${YEAR + 1}-05`), JSON.stringify(kr?.actual ?? null));
   await page.close();
 }
 
@@ -218,7 +219,7 @@ const ORIGINAL = await dbDepartments();
     st.setState({ departments: depts });
   }, { pid: projectId, life: lifecycle });
   if (shown) await btn.click();
-  const refused = await waitFor(async () => (await bodyText(page)).includes('中止されているため'), 8000);
+  const refused = await waitFor(async () => (await bodyText(page)).includes('実績は保存しませんでした'), 8000);
   const text = await bodyText(page);
   check(S, '承認時に理由が出る（中止した月より後の実績は登録できない。2027年1月（2027-01）を示す）', refused && text.includes('2027年1月（2027-01）') && text.includes('中止した月'));
   check(S, '保存されず、既存の実績は変わらない', sameJson((await dbKr(KR_COUNT))?.actual ?? null, before));
@@ -230,6 +231,31 @@ const ORIGINAL = await dbDepartments();
     return null;
   });
   check(S, '再読み込み後も既存の実績値が変わっていない', sameJson(afterReload, before), JSON.stringify(afterReload));
+  await page.close();
+}
+
+/* ===== 場面7：別の画面で施策が中止された（この画面は古いまま）。入力案の承認では、保存されず、理由を示す ===== */
+{
+  const S = '別画面中止';
+  await mutateProject((p) => {
+    delete p.lifecycle;
+  });
+  const page = await freshPage();
+  await send(page, 'この案件の2027年2月のKPI実績を4件で登録して');
+  const btn = approveButtons(page).first();
+  const shown = await waitFor(async () => (await btn.count()) > 0, 8000);
+  check(S, '中止の前に、2027年2月の入力案が出る', shown);
+  const before = (await dbKr(KR_COUNT))?.actual ?? null;
+  // 中止は、別の画面（データベース）でだけ行う。この画面の施策の状態は古いまま
+  const stoppedAt = new Date().toISOString();
+  await mutateProject((p) => {
+    p.lifecycle = { status: 'STOPPED', changedAt: stoppedAt, changedBy: '00000000-0000-4000-8000-00000000a11c', stoppedAt };
+  });
+  if (shown) await btn.click();
+  const refused = await waitFor(async () => (await bodyText(page)).includes('実績は保存しませんでした'), 8000);
+  const text = await bodyText(page);
+  check(S, '承認時に理由が出る（2027年2月（2027-02）、中止した月より後）', refused && text.includes('2027年2月（2027-02）') && text.includes('中止した月'));
+  check(S, '保存されず、既存の実績は変わらない', sameJson((await dbKr(KR_COUNT))?.actual ?? null, before));
   await page.close();
 }
 

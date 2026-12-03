@@ -1023,11 +1023,8 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       // KPI実績の登録（STAGE5）：入力案を作る（保存はしない。承認は入力案のカードで行う）
       const stage5Intent = parseStage5KrIntent(trimmed);
       if (stage5Intent && requestCompanyId && latestStrategyId && user?.id) {
-        if (!roleMeetsRequirement(useUserStore.getState().role ?? null, 'manager')) {
-          updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: OPERATION_ROLE_DENIED }]);
-          return true;
-        }
-        const result = requestStage5Kr({
+        const who = useUserStore.getState();
+        const result = await requestStage5Kr({
           intent: stage5Intent,
           text: trimmed,
           companyId: requestCompanyId,
@@ -1036,6 +1033,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           selectedProjectId: useSelectedProjectStore.getState().selection?.projectId ?? null,
           contextTitle: new URLSearchParams(window.location.search).get('project'),
           year: new Date().getFullYear(),
+          actor: { userId: who.user?.id ?? '', role: who.role ?? null },
         });
         if (result.kind === 'proposal') {
           useOperationProposalStore.getState().setPending(result.proposal);

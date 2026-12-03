@@ -29,7 +29,7 @@ export async function startServer(port = 0, opts = {}) {
   const state = { saves: [], revision: 1, asks: [], plan: null };
   if (opts.planApi) {
     const mod = await import(pathToFileURL(path.join(BUILD, 'plan-api.mjs')).href);
-    state.plan = await mod.startPlanApi();
+    state.plan = await mod.startPlanApi({ started: opts.started === true, twoProjects: opts.twoProjects === true });
   }
   // 画面の店舗は、隔離DBの現在の内容から作る（案件は、計画の案件の1件だけ。再読み込みで保存後の値が見える）
   const storeDepartmentsNow = async () => {
@@ -38,7 +38,7 @@ export async function startServer(port = 0, opts = {}) {
     const depts = Array.isArray(departments) ? departments : [];
     const dept = depts.find((d) => (Array.isArray(d.projects) ? d.projects : []).some((p) => p.id === state.plan.projectId));
     if (!dept) return [];
-    return [{ ...dept, projects: dept.projects.filter((p) => p.id === state.plan.projectId) }];
+    return [{ ...dept, projects: dept.projects.filter((p) => state.plan.visibleIds.includes(p.id)) }];
   };
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -60,6 +60,14 @@ export async function startServer(port = 0, opts = {}) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(fs.readFileSync(path.join(BUILD, 'index.html')));
       }
+      if (req.method === 'GET' && (url.pathname === '/exec' || url.pathname === '/exec.html')) {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(fs.readFileSync(path.join(BUILD, 'exec.html')));
+      }
+      if (req.method === 'GET' && url.pathname === '/exec.js') {
+        res.writeHead(200, { 'content-type': 'application/javascript' });
+        return res.end(fs.readFileSync(path.join(BUILD, 'exec.js')));
+      }
       if (req.method === 'GET' && url.pathname === '/bundle.js') {
         res.writeHead(200, { 'content-type': 'application/javascript' });
         return res.end(fs.readFileSync(path.join(BUILD, 'bundle.js')));
@@ -75,6 +83,12 @@ export async function startServer(port = 0, opts = {}) {
         return json(200, { content: reply.content, ...(reply.operationProposal ? { operationProposal: reply.operationProposal } : {}) });
       }
       if (req.method === 'POST' && url.pathname === '/api/ai-operations/authorize') {
+        const body = await readBody();
+        const uid = String(req.headers.authorization ?? '').replace(/^Bearer test:/, '');
+        if (body.operation === 'stage5.kr' && state.plan) {
+          const check = await state.plan.authorize({ userId: uid, companyId: body.companyId, strategyId: body.strategyId, projectId: body.projectId, asOfYm: body.asOf });
+          if (!check.ok) return json(403, { error: 'forbidden', reason: check.reason });
+        }
         return json(200, { ok: true, revision: state.revision });
       }
       if (url.pathname.startsWith('/api/stage4/') && state.plan) {

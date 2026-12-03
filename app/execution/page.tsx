@@ -2363,7 +2363,14 @@ function ExecutionPageContent() {
       const selectedProject = (useStrategyStore.getState() as any).departments?.[selectedDi]?.projects?.[selectedPi];
       const monthRefusal = actualMonthRefusal(selectedProject, actual.asOf.slice(0, 7));
       if (monthRefusal) return { ok: false, error: monthRefusal };
-      return saveKrActualAt({ departmentIndex: selectedDi, projectIndex: selectedPi, krId, actual });
+      const who = useUserStore.getState();
+      return saveKrActualAt({
+        departmentIndex: selectedDi,
+        projectIndex: selectedPi,
+        krId,
+        actual,
+        actor: { userId: who.user?.id ?? '', role: who.role ?? null },
+      });
     },
     [selectedDi, selectedPi],
   );

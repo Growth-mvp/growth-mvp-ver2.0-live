@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { assertCompanyScopeByStrategyId, assertMinRole, getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGuard';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { logAuditEvent } from '@/lib/server/auditLog';
+import { authorizeKrActual } from '@/lib/stage5/krActualAuthorize';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,6 +17,8 @@ const bodySchema = z.object({
   strategyId: z.string().trim().min(1).max(ID_MAX),
   operation: z.enum(['stage2.ceoIntent', 'stage2.input', 'stage1.revenue', 'stage1.issue', 'stage1.input', 'stage3.question', 'stage4.plan', 'stage4.adopt', 'stage5.kr']),
   year: z.number().int().min(1900).max(2100).optional(),
+  projectId: z.string().trim().min(1).max(ID_MAX).optional(),
+  asOf: z.string().regex(/^\d{4}-\d{2}$/).optional(),
 });
 
 const REQUIRED_ROLE = {
@@ -27,7 +30,8 @@ const REQUIRED_ROLE = {
   'stage3.question': 'manager',
   'stage4.plan': 'manager',
   'stage4.adopt': 'manager',
-  'stage5.kr': 'manager',
+  // 一般社員は、担当の施策に限って登録できる（条件は下の確認で見る）
+  'stage5.kr': 'member',
 } as const;
 
 /** 利用者が承認した入力案を保存する前に、認証・会社所属・権限・戦略の所属を再検証する。保存はしない */
@@ -54,6 +58,23 @@ export async function POST(req: Request) {
       await assertCompanyScopeByStrategyId(admin, membership, body.strategyId);
     } catch {
       return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    }
+
+    if (body.operation === 'stage5.kr') {
+      if (!body.projectId || !body.asOf) {
+        return NextResponse.json({ error: 'invalid_payload' }, { status: 400 });
+      }
+      const check = await authorizeKrActual(admin, {
+        userId,
+        role: membership.role ?? null,
+        companyId: body.companyId,
+        strategyId: body.strategyId,
+        projectId: body.projectId,
+        asOfYm: body.asOf,
+      });
+      if (!check.ok) {
+        return NextResponse.json({ error: 'forbidden', reason: check.reason }, { status: 403 });
+      }
     }
 
     const { data: row } = await admin
