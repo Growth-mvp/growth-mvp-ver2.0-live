@@ -130,27 +130,68 @@ const approveButtons = (page) => page.getByRole('button', { name: '承認して�
   await page.close();
 }
 
-/* ===== 場面5：採用（承認カード → 採用の記録）。採用の後の同じ指示は、採用済みと返る ===== */
+/* ===== 場面5：採用。正式データに不足がある間は採用の案を出さず、画面の理由を、正式データの判定と一致させる。不足を解消すると、同じ依頼で承認・保存できる ===== */
 {
   const S = '採用';
+  const IDS_ALICE = '00000000-0000-4000-8000-00000000a11c';
+  const IDS_COMPANY = '00000000-0000-4000-8000-00000000c0de';
+  const STRATEGY_A = '00000000-0000-4000-8000-0000000057a1';
+  const ORIGINAL = (await env.strategyRow(STRATEGY_A)).departments;
+  const withoutProject = JSON.parse(JSON.stringify(ORIGINAL)).map((d) => ({
+    ...d,
+    projects: (Array.isArray(d.projects) ? d.projects : []).filter((p) => p.id !== projectId),
+  }));
+  // 不足：正式データから案件を外す（画面の案件一覧は古いまま）
+  await env.setStrategyA(withoutProject);
+  const serverJudgement = async () => {
+    const row = await planRow();
+    const res = await env.handle(
+      new Request('http://local/api/stage4/plan-documents/transition', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer test:${IDS_ALICE}` },
+        body: JSON.stringify({ companyId: IDS_COMPANY, strategyId: STRATEGY_A, projectId, expectedVersion: row.version, action: 'ADOPT' }),
+      }),
+    );
+    const body = await res.json();
+    return body.status === 'BLOCKED' ? body.blockers : [];
+  };
+  const blockers = await serverJudgement();
   const page = await freshPage();
-  await send(page, '計画の採用は見送りたい');
-  check(S, '「見送り」の相談では、承認カードが出ない', (await approveButtons(page).count()) === 0);
-  const before = await editsOf();
+  await send(page, 'この計画を採用して');
+  let text = await bodyText(page);
+  check(S, '不足があるとき、採用の承認カードを出さず、不足の理由を示す', text.includes('まだ採用できません') && (await approveButtons(page).count()) === 0);
+  check(S, '画面の不足の理由が、正式データの採用の判定と一致する', blockers.length > 0 && blockers.every((b) => text.includes(b)), blockers.join(' / '));
+  check(S, '不足の間は採用されていない', (await planRow()).adoption == null);
+  await page.reload();
+  await page.waitForSelector('textarea:not([disabled])', { timeout: 20000 });
+  await sleep(1500);
+  await send(page, 'この計画を採用して');
+  text = await bodyText(page);
+  check(S, '再読み込み後も、不足の理由が出て、未採用のまま', text.includes('まだ採用できません') && (await planRow()).adoption == null);
+  // 助言の依頼：採用の承認カードは出ず、通常の相談（AI）へ流れる
+  const asksBefore = state.asks.length;
+  await send(page, 'この計画を採用すべきか？');
+  check(S, '「採用すべきか？」には、採用の承認カードが出ない', (await approveButtons(page).count()) === 0);
+  check(S, '「採用すべきか？」は通常の相談として応答を求める', state.asks.length > asksBefore);
+  check(S, '「採用すべきか？」で計画は変わらない', (await planRow()).adoption == null);
+  // 解消：正式データを元に戻し、同じ依頼で承認・保存できる
+  await env.setStrategyA(ORIGINAL);
+  fs.mkdirSync(path.join(here, 'results-browser'), { recursive: true });
+  fs.writeFileSync(path.join(here, 'results-browser', 'plan-fixture-adoptable.json'), JSON.stringify({ row: await planRow(), departments: ORIGINAL }, null, 2));
+  await page.reload();
+  await page.waitForSelector('textarea:not([disabled])', { timeout: 20000 });
+  await sleep(1500);
+  const editsBeforeAdopt = await editsOf();
   await send(page, 'この計画を採用して');
   const btn = approveButtons(page).first();
   const shown = await waitFor(async () => (await btn.count()) > 0, 8000);
-  check(S, '採用の承認カードが出る（まだ採用しない）', shown);
-  check(S, '承認前は採用されていない', (await planRow()).adoption == null);
+  check(S, '不足を解消した後は、同じ依頼で採用の承認カードが出る', shown);
   if (shown) await btn.click();
   const done = await waitFor(async () => (await bodyText(page)).includes('採用しました'), 8000);
-  check(S, '承認後に「採用しました」と出る', done);
-  const row = await planRow();
-  check(S, '採用の記録が保存される', row.adoption != null);
-  check(S, '計画の修正の内容は変わらない', sameJson(await editsOf(), before));
+  check(S, '承認後に「採用しました」と出て、採用の記録が保存される', done && (await planRow()).adoption != null);
+  check(S, '採用の操作で、計画の修正の内容は変わらない', sameJson(await editsOf(), editsBeforeAdopt));
   await send(page, 'この計画を採用して');
-  const text = await bodyText(page);
-  check(S, '採用済みの計画は、もう一度の承認カードを出さず「すでに採用されています」と返す', text.includes('すでに採用されています') && (await approveButtons(page).count()) === 0);
+  check(S, '採用済みの計画は、承認カードを出さず「すでに採用されています」と返す', (await bodyText(page)).includes('すでに採用されています') && (await approveButtons(page).count()) === 0);
   await page.close();
 }
 

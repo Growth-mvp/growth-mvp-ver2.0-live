@@ -8,8 +8,6 @@ import type { OperationProposal } from './instruction';
 import { stableIdOf } from '@/lib/stage4/plan/projectResolver';
 import { isProjectActive } from '@/lib/cascade/projectLifecycle';
 import { isStage4DocumentScreenEnabled } from '@/lib/stage4/plan/documentScreenFlag';
-import { EMPTY_REGULATORY } from '@/lib/stage4/planView/model';
-import { computePlanView, INITIAL_PLAN_STATE } from '@/lib/stage4/planView/planState';
 
 const API: ApiOptions = {
   baseUrl: '',
@@ -95,19 +93,6 @@ export function changesFor(
   };
 }
 
-/** 採用の前に、画面の判定で採用できない理由を確かめる（採用の可否は、承認の時にサーバーが改めて確かめる） */
-export function adoptBlockersOf(record: PlanDocRecord): string[] {
-  const state = {
-    ...INITIAL_PLAN_STATE,
-    committed: record.userEdits as typeof INITIAL_PLAN_STATE.committed,
-    adopted: false,
-    started: record.startInfo != null,
-    regulatory: record.regulatory ?? EMPTY_REGULATORY,
-  };
-  const view = computePlanView(record.aiDraft, state);
-  return view.d.adoption.adoptable ? [] : view.d.adoption.blockers;
-}
-
 /** 指示を、計画書の変更案・採用・保存などの結果にする。保存はしない（承認はカードで行う） */
 export async function requestStage4(args: {
   intent: Stage4Intent;
@@ -179,9 +164,12 @@ export async function requestStage4(args: {
     if (loaded.record.adoption) {
       return { kind: 'message', text: `「${project.title}」の実行計画書は、すでに採用されています。` };
     }
-    const blockers = adoptBlockersOf(loaded.record);
-    if (blockers.length > 0) {
-      return { kind: 'message', text: `「${project.title}」の実行計画書は、まだ採用できません：${blockers.join('、')}` };
+    const check = await planOps().transition(key, loaded.record.version, 'CHECK_ADOPT');
+    if (check.status === 'BLOCKED') {
+      return { kind: 'message', text: `「${project.title}」の実行計画書は、まだ採用できません：${check.blockers.join('、')}` };
+    }
+    if (check.status !== 'OK') {
+      return { kind: 'message', text: '採用の可否を確かめられませんでした。画面を読み直して、もう一度お試しください。' };
     }
     return {
       kind: 'proposal',
