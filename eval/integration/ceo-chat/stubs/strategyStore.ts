@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- 検証用のスタブ・検証用の読み込みで、本番の型を持たない */
 /* 検証用：戦略データの店舗。経営課題は画面の入力欄の状態として持つ。
  * 保存（saveStrategyData）は、テスト用の保存先（検証サーバーの記録）へ送る。実DBには接続しない。 */
 import { create } from 'zustand';

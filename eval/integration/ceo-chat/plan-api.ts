@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- 検証用のスタブ・検証用の読み込みで、本番の型を持たない */
 /* 検証用：計画書のAPIを、隔離DB（PGlite）の環境で動かす。本番には接続しない。
  * 実施事項が2件の計画書を用意する（「試作品評価」「顧客ヒアリング」）。 */
 import { createTestEnv, IDS } from '../../db/testEnv';

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- 検証用のスタブ・検証用の読み込みで、本番の型を持たない */
 /* 検証用：ログイン中の架空の利用者（管理者・テスト会社）。実際の認証には接続しない */
 import { create } from 'zustand';
 
