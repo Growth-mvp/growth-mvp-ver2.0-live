@@ -23,6 +23,22 @@ const clip = (s: string, max: number) => (s.length > max ? s.slice(0, max) : s);
 const labelOf = (s: string | undefined, fallback: string) => clip(s?.trim() || fallback, LIMIT.label);
 
 /* ===================================================
+ * 表示中のタブ（owner: stage2-tab）
+ * 同じ画面でもタブごとに役割が違うため、タブの役割を文脈に入れる
+ * =================================================== */
+export type Stage2TabId = 'input' | 'draft' | 'final';
+
+const TAB_SECTION: Record<Stage2TabId, string> = {
+  input: '入力タブ（経営者の思い・MVV・業績目標・SWOTを入力する）',
+  draft: '戦略議論タブ（たたき台を見ながら、12の問いを掘り下げる）',
+  final: '最終確定タブ（経営戦略書を確かめ、確定する）',
+};
+
+export function buildStage2TabConsultFocus(tab: Stage2TabId): Focus {
+  return { stage: 2, section: TAB_SECTION[tab] };
+}
+
+/* ===================================================
  * SWOT分析（owner: stage2-swot）
  * =================================================== */
 export function buildSwotConsultFocus(input: {

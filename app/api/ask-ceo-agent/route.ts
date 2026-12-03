@@ -983,7 +983,7 @@ export async function POST(req: Request) {
     }
 
     if (screen) {
-      systemBase += `\n\n【現在の画面】${screen.label}（${screen.pathname}）\n操作案内はこの画面の範囲で行う。`;
+      systemBase += `\n\n【現在の画面】${screen.label}（${screen.pathname}）\n現在の画面は、質問が別の画面を指さないときの既定の対象として扱う。別の段階・画面を指す質問（例：利益の試算はSTAGE6）には、その画面を案内してよい。タブ・案件・入力欄が特定できないときは、その対象があると断定せず、対象を確かめる。`;
     }
     if (body?.consult !== undefined) {
       const deptRow = await admin.from('strategy_data').select('departments').eq('id', strategyId).maybeSingle();
