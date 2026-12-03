@@ -23,11 +23,13 @@ export async function startPlanApi() {
   const rows = await env.sql('select ai_draft from stage4_plan_documents where project_id = $1', [project.id]);
   const draft: any = rows[0].ai_draft;
   const plan = draft.plan ?? draft;
+  const generated: any[] = plan.section2?.actions ?? [];
+  if (generated.length < 2) throw new Error('実施事項が2件未満の計画は、検証の案件にできません');
   plan.section2 = {
     ...(plan.section2 ?? {}),
     actions: [
-      { order: 1, title: '試作品評価', dueYm: '2026-09' },
-      { order: 2, title: '顧客ヒアリング', dueYm: '2026-10' },
+      { ...generated[0], order: 1, title: '試作品評価', dueYm: '2026-09' },
+      { ...generated[1], order: 2, title: '顧客ヒアリング', dueYm: '2026-10' },
     ],
   };
   await env.sql('update stage4_plan_documents set ai_draft = $1::jsonb, version = version + 1 where project_id = $2', [JSON.stringify(draft), project.id]);

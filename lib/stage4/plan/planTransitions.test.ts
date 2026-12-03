@@ -218,6 +218,27 @@ describe('規制・安全の記録と実行開始', () => {
     expect(f.get()?.adoption).toBeNull();
   });
 
+  it('採用の確認（CHECK_ADOPT）は、不足を同じ理由で返し、記録を書かない', async () => {
+    const row = JSON.parse(JSON.stringify(STAGE3_SNAPSHOT_STRATEGIES[0]));
+    for (const d of row.departments as Array<{ projects: Array<Record<string, unknown>> }>) {
+      d.projects = d.projects.filter((p) => p.id !== RENEWAL);
+    }
+    const f = fake(record({ userEdits: { responsible: '鈴木一郎（仮）' } }), { strategy: row });
+    const checked = await act(f.gateway, 5, 'CHECK_ADOPT');
+    const adopted = await act(f.gateway, 5, 'ADOPT');
+    expect(checked.status === 'BLOCKED' && checked.blockers).toEqual(adopted.status === 'BLOCKED' ? adopted.blockers : null);
+    expect(f.get()?.adoption).toBeNull();
+    expect(f.patches.length).toBe(0);
+  });
+
+  it('採用の確認は、条件が揃えば OK を返すが、採用の記録は書かない', async () => {
+    const f = fake(record({ userEdits: { responsible: '鈴木一郎（仮）' } }));
+    const checked = await act(f.gateway, 5, 'CHECK_ADOPT');
+    expect(checked.status).toBe('OK');
+    expect(f.get()?.adoption).toBeNull();
+    expect(f.patches.length).toBe(0);
+  });
+
   it('草案の差し替え：「この案を使う」で原案が替わり、新しい案にない項目の修正は外れる（履歴には残る）', async () => {
     const f = fake(record({ userEdits: { responsible: '鈴木一郎（仮）', 'action:999:title': '原案に無い修正' } }));
     const newDraft = JSON.parse(JSON.stringify(draft)) as Record<string, unknown> & { plan: { section1: { goalState: { text: string } } } };

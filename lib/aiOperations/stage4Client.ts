@@ -31,7 +31,7 @@ export function stage4ViewNote(withScreen: string, withoutScreen: string): strin
 
 export type Stage4Result =
   | { kind: 'message'; text: string }
-  | { kind: 'proposal'; proposal: Extract<OperationProposal, { kind: 'stage4.plan' }> }
+  | { kind: 'proposal'; proposal: Extract<OperationProposal, { kind: 'stage4.plan' | 'stage4.adopt' }> }
   | { kind: 'navigate'; href: string; text: string };
 
 const GENERATE_MESSAGE: Record<string, string> = {
@@ -159,6 +159,31 @@ export async function requestStage4(args: {
   }
   if (loaded.status !== 'FOUND') {
     return { kind: 'message', text: '実行計画書を読み込めませんでした。時間をおいて再度お試しください。' };
+  }
+  if (intent.kind === 'adopt') {
+    if (loaded.record.adoption) {
+      return { kind: 'message', text: `「${project.title}」の実行計画書は、すでに採用されています。` };
+    }
+    const check = await planOps().transition(key, loaded.record.version, 'CHECK_ADOPT');
+    if (check.status === 'BLOCKED') {
+      return { kind: 'message', text: `「${project.title}」の実行計画書は、まだ採用できません：${check.blockers.join('、')}` };
+    }
+    if (check.status !== 'OK') {
+      return { kind: 'message', text: '採用の可否を確かめられませんでした。画面を読み直して、もう一度お試しください。' };
+    }
+    return {
+      kind: 'proposal',
+      proposal: {
+        kind: 'stage4.adopt',
+        pathname: '/okr',
+        companyId: args.companyId,
+        strategyId: args.strategyId,
+        projectId: project.projectId,
+        departmentName: project.departmentName,
+        projectTitle: project.title,
+        expectedVersion: loaded.record.version,
+      },
+    };
   }
   const built = changesFor(intent, loaded.record, args.now);
   if ('message' in built) return { kind: 'message', text: built.message };

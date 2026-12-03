@@ -216,7 +216,7 @@ export type TransitionResult =
   | { status: 'INVALID'; message: string }
   | { status: 'NOT_FOUND' | 'NOT_READY' | 'DENIED' | 'FAILED' };
 
-export type TransitionAction = 'ADOPT' | 'UNADOPT' | 'RECORD_REGULATORY' | 'START' | 'UNSTART';
+export type TransitionAction = 'ADOPT' | 'CHECK_ADOPT' | 'UNADOPT' | 'RECORD_REGULATORY' | 'START' | 'UNSTART';
 
 export type UseDraftResult = TransitionResult | { status: 'EXPIRED' };
 

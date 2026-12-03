@@ -13,7 +13,7 @@ import { useAiHighlightStore } from '@/store/aiHighlightStore';
 import { ISSUE_DESCRIPTION_MAX, ISSUE_TITLE_MAX } from '@/lib/aiOperations/consultOperation';
 import { proposalBlockReason, proposalStaleReason } from '@/lib/aiOperations/guard';
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
-import { planStore, stage4ViewNote } from '@/lib/aiOperations/stage4Client';
+import { planOps, planStore, stage4ViewNote } from '@/lib/aiOperations/stage4Client';
 import { useUserStore } from '@/store/userStore';
 
 const SAVE_FAILED_MESSAGE =
@@ -116,7 +116,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
           ? { stage1IssueTitles: ((st.stage1Issues ?? []) as Array<{ title?: string }>).map((i) => i.title ?? '') }
           : proposal.kind === 'stage3.question'
             ? { stage3Answer: stage3AnswerOf(contextDepartments(st.departments as unknown as StoreDept[]), proposal.departmentName, proposal.stepNumber) }
-            : proposal.kind === 'stage4.plan'
+            : proposal.kind === 'stage4.plan' || proposal.kind === 'stage4.adopt'
               ? { stage4Version: proposal.expectedVersion }
               : { revenueYen: revenueOf(st.financePL as Row[] | undefined, proposal.year) };
     const stale = proposalStaleReason(proposal, current);
@@ -161,6 +161,10 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
         : null;
       if (!res || !res.ok) {
         setError('承認の確認ができませんでした。所属と権限を確認して、もう一度お試しください。');
+        return;
+      }
+      if (proposal.kind === 'stage4.adopt') {
+        await approveStage4Adopt(proposal, discard, setError);
         return;
       }
       if (proposal.kind === 'stage4.plan') {
@@ -348,6 +352,12 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
             現在の経営課題：{proposal.beforeTitles.length}件（上限5件）。説明文は、AIが会話から作った案です。内容を確かめてから承認してください。
           </p>
         </>
+      ) : proposal.kind === 'stage4.adopt' ? (
+        <>
+          <p className="text-zinc-700">対象：STAGE4「{proposal.projectTitle}」の実行計画書（{proposal.departmentName}）</p>
+          <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">この計画を採用します。採用の後に計画の内容を変えると、採用は解除されます。</p>
+          <p className="text-[12px] text-zinc-600">承認すると、採用の記録だけを保存します。AIの草案は変わりません。</p>
+        </>
       ) : proposal.kind === 'stage4.plan' ? (
         <>
           <p className="text-zinc-700">対象：STAGE4「{proposal.projectTitle}」の実行計画書（{proposal.departmentName}）</p>
@@ -432,6 +442,44 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
       ) : null}
     </section>
   );
+}
+
+async function approveStage4Adopt(
+  proposal: Extract<OperationProposal, { kind: 'stage4.adopt' }>,
+  discard: (message: string) => void,
+  setError: (message: string) => void,
+) {
+  const key = { companyId: proposal.companyId, strategyId: proposal.strategyId, projectId: proposal.projectId };
+  const out = await planOps().transition(key, proposal.expectedVersion, 'ADOPT');
+  if (out.status === 'OK') {
+    discard(`「${proposal.projectTitle}」の実行計画を採用しました。${stage4ViewNote('STAGE4の画面で採用の状態を確認できます。', 'この環境では計画書の画面が有効でないため、採用の状態は画面では確認できません。')}`);
+    return;
+  }
+  if (out.status === 'BLOCKED') {
+    discard(`採用できませんでした：${out.blockers.join('、')}。計画書の内容を直してから、もう一度指示してください。`);
+    return;
+  }
+  if (out.status === 'CONFLICT') {
+    discard('ほかで更新されたため、採用しませんでした。計画書を開き直してから、もう一度指示してください。');
+    return;
+  }
+  if (out.status === 'NOT_READY') {
+    discard('計画の作成が完了していないため、採用しませんでした。作成が終わってから、もう一度指示してください。');
+    return;
+  }
+  if (out.status === 'NOT_FOUND') {
+    discard('対象の計画が見つからなかったため、採用しませんでした。画面を再読み込みしてください。');
+    return;
+  }
+  if (out.status === 'DENIED') {
+    discard('この会社の実行計画を採用する権限がありません。');
+    return;
+  }
+  if (out.status === 'INVALID') {
+    discard(out.message);
+    return;
+  }
+  setError(SAVE_FAILED_MESSAGE);
 }
 
 async function approveStage4(

@@ -8,7 +8,7 @@ import type { PlanDocKey, PlanDocRecord } from './planDocumentStore';
 import { allowed, displayedRecord, type ServiceContext } from './planService';
 import { refreshKpiReference } from './kpiReference';
 
-export const TRANSITION_ACTIONS = ['ADOPT', 'UNADOPT', 'RECORD_REGULATORY', 'START', 'UNSTART'] as const;
+export const TRANSITION_ACTIONS = ['ADOPT', 'CHECK_ADOPT', 'UNADOPT', 'RECORD_REGULATORY', 'START', 'UNSTART'] as const;
 export type TransitionAction = (typeof TRANSITION_ACTIONS)[number] | 'USE_DRAFT';
 
 const DECISIONS = ['NOT_APPLICABLE', 'APPLICABLE_PROCEDURE_CONFIRMED', 'UNCONFIRMED'] as const;
@@ -71,6 +71,19 @@ async function structureBlockers(
   return { failed: false, blockers: refreshed.ok ? [] : [refreshed.message] };
 }
 
+/* 採用の可否。画面の案内（CHECK_ADOPT）と承認（ADOPT）が、同じ判定を通す */
+async function adoptionBlockersOf(
+  ctx: ServiceContext,
+  key: PlanDocKey,
+  record: PlanDocRecord,
+  state: Parameters<typeof computePlanView>[1]
+): Promise<{ failed: true } | { failed: false; blockers: string[] }> {
+  const structure = await structureBlockers(ctx, key, record);
+  if (structure.failed || structure.blockers.length > 0) return structure;
+  const view = computePlanView(record.aiDraft, state);
+  return { failed: false, blockers: view.d.adoption.adoptable ? [] : view.d.adoption.blockers };
+}
+
 export type TransitionOutcome =
   | { status: 'OK'; record: PlanDocRecord }
   | { status: 'CONFLICT'; current: PlanDocRecord }
@@ -114,13 +127,18 @@ async function transitionStored(
   type Patch = Parameters<ServiceContext['gateway']['updatePlan']>[2];
   let patch: Patch;
   switch (action) {
+    case 'CHECK_ADOPT': {
+      if (record.adoption) return { status: 'OK', record };
+      const check = await adoptionBlockersOf(ctx, key, record, state);
+      if (check.failed) return { status: 'FAILED', message: FAILED };
+      if (check.blockers.length > 0) return { status: 'BLOCKED', blockers: check.blockers };
+      return { status: 'OK', record };
+    }
     case 'ADOPT': {
       if (record.adoption) return { status: 'OK', record };
-      const structure = await structureBlockers(ctx, key, record);
-      if (structure.failed) return { status: 'FAILED', message: FAILED };
-      if (structure.blockers.length > 0) return { status: 'BLOCKED', blockers: structure.blockers };
-      const view = computePlanView(record.aiDraft, state);
-      if (!view.d.adoption.adoptable) return { status: 'BLOCKED', blockers: view.d.adoption.blockers };
+      const check = await adoptionBlockersOf(ctx, key, record, state);
+      if (check.failed) return { status: 'FAILED', message: FAILED };
+      if (check.blockers.length > 0) return { status: 'BLOCKED', blockers: check.blockers };
       patch = {
         adoption: { version: expectedVersion, byUserId: ctx.userId, at: args.now, edits: record.userEdits },
       };
