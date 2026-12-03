@@ -97,12 +97,29 @@ export type OrgAlignmentCaseListItem = {
   updated_at: string | null;
 };
 
+/** 本人の投稿の ID。匿名の投稿は作成者列が空のため、保護領域（所有者）からも読む */
+async function ownedCaseIdsOf(userId: string): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('org_alignment_case_owners')
+    .select('case_id')
+    .eq('user_id', userId);
+  if (error) throw new Error(error.message || 'すり合わせ履歴の確認に失敗しました。');
+  return (data ?? []).map((row: { case_id: string }) => row.case_id);
+}
+
+/** 本人の投稿だけに絞る（作成者列が一致する投稿、または保護領域で本人の投稿） */
+function restrictToOwner<Q extends { eq: Function; or: Function }>(query: Q, userId: string, caseIds: string[]): Q {
+  if (caseIds.length === 0) return query.eq('created_by', userId);
+  return query.or(`created_by.eq.${userId},id.in.(${caseIds.join(',')})`);
+}
+
 /**
  * ユーザーが作成した組織変革ケース一覧を取得する
  * 新しい順でソートされます
  */
 export async function getOrgAlignmentCasesByUser(userId: string) {
-  const { data, error } = await supabase
+  const caseIds = await ownedCaseIdsOf(userId);
+  const base = supabase
     .from('org_alignment_cases')
     .select(
       `
@@ -120,9 +137,8 @@ export async function getOrgAlignmentCasesByUser(userId: string) {
       created_at,
       updated_at
       `,
-    )
-    .eq('created_by', userId)
-    .order('created_at', { ascending: false });
+    );
+  const { data, error } = await restrictToOwner(base, userId, caseIds).order('created_at', { ascending: false });
 
   if (error) {
     console.error('getOrgAlignmentCasesByUser error:', {
@@ -152,11 +168,12 @@ export async function deleteOrgAlignmentCase(
     throw new Error('削除対象またはユーザー情報が不足しています。');
   }
 
-  const { error } = await supabase
-    .from('org_alignment_cases')
-    .delete()
-    .eq('id', caseId)
-    .eq('created_by', userId);
+  const caseIds = await ownedCaseIdsOf(userId);
+  const { error } = await restrictToOwner(
+    supabase.from('org_alignment_cases').delete().eq('id', caseId),
+    userId,
+    caseIds,
+  );
 
   if (error) {
     console.error('[deleteOrgAlignmentCase] failed:', error);

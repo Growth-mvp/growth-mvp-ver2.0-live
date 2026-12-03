@@ -14,6 +14,7 @@ const schema = fs.readFileSync(path.join(ROOT, 'supabase/schema_remote_20260708.
 const standin = fs.readFileSync(path.join(ROOT, 'eval/db/standin.sql'), 'utf8');
 const MIGRATION = process.env.ORG_ANON_MIGRATION ? fs.readFileSync(process.env.ORG_ANON_MIGRATION, 'utf8') : null;
 const BACKFILL = process.env.ORG_ANON_BACKFILL ? fs.readFileSync(process.env.ORG_ANON_BACKFILL, 'utf8') : null;
+const ROLLBACK = process.env.ORG_ANON_ROLLBACK ? fs.readFileSync(process.env.ORG_ANON_ROLLBACK, 'utf8') : null;
 
 function grab(re, label) {
   const m = schema.match(re);
@@ -222,6 +223,52 @@ async function announcementGuardCheck(label) {
   check(`${label}：告知の照合は、保護領域（所有者）から見つけられる`, fromOwners === UID.poster, `owners=${fromOwners ?? 'なし'}`);
 }
 
+/* 本人の履歴と削除の問い合わせ。旧アプリ（作成者列だけで絞る）と新アプリ（保護領域も含める）の両方を、同じDBで確かめる */
+const OLD_LIST = (uid) => `select id from org_alignment_cases where created_by = '${uid}'`;
+const NEW_LIST = (uid) =>
+  `select id from org_alignment_cases where created_by = '${uid}' or id in (select case_id from org_alignment_case_owners where user_id = '${uid}')`;
+async function scenarioHistory(label) {
+  const oldPoster = await asUser(UID.poster, (tx) => tx.query(OLD_LIST(UID.poster)));
+  const newPoster = await asUser(UID.poster, (tx) => tx.query(NEW_LIST(UID.poster)));
+  const newAdmin = await asUser(UID.admin, (tx) => tx.query(NEW_LIST(UID.admin)));
+  const oldHas = oldPoster.rows.some((r) => r.id === NEW_ANON_CASE);
+  const newHas = newPoster.rows.some((r) => r.id === NEW_ANON_CASE);
+  check(`${label}：本人の履歴（新アプリの問い合わせ）に、匿名投稿が出る`, newHas, `行に含む=${newHas}`);
+  check(`${label}：旧アプリの問い合わせ（作成者列だけ）では、新規の匿名投稿は出ない（移行の途中の窓を記録）`, !oldHas, `旧アプリで見える=${oldHas}`);
+  check(`${label}：管理者の新しい問い合わせでは、他人の匿名投稿が出ない`, !newAdmin.rows.some((r) => r.id === NEW_ANON_CASE), `管理者の行数=${newAdmin.rows.length}`);
+  // 削除：本人は、保護領域で本人と確かめられた匿名投稿を、RLSのもとで削除できる
+  const DEL_CASE = '10000000-0000-4000-8000-000000000009';
+  await tryAs(UID.poster, (tx) => tx.exec(newCaseSql(DEL_CASE, 'anonymous', null)));
+  // 旧アプリの削除は作成者列で絞るため、移行後の匿名投稿は削除されずに成功扱いになる（窓の確認）
+  const OLD_DEL_CASE = '10000000-0000-4000-8000-00000000000a';
+  await tryAs(UID.poster, (tx) => tx.exec(newCaseSql(OLD_DEL_CASE, 'anonymous', null)));
+  const oldDel = await tryAs(UID.poster, (tx) => tx.exec(`delete from org_alignment_cases where id = '${OLD_DEL_CASE}' and created_by = '${UID.poster}';`));
+  const stillThere = await asServiceRole((tx) => tx.query(`select id from org_alignment_cases where id = '${OLD_DEL_CASE}'`));
+  check(`${label}：旧アプリの削除（作成者列で絞る）は、移行後の匿名投稿を消せない（旧アプリの窓を記録）`, oldDel.ok && stillThere.rows.length === 1, `旧アプリの削除=${oldDel.ok ? '成功扱い' : 'エラー'} 残り=${stillThere.rows.length}`);
+  const del = await tryAs(UID.poster, (tx) => tx.exec(`delete from org_alignment_cases where id = '${DEL_CASE}';`));
+  const gone = await asServiceRole((tx) => tx.query(`select id from org_alignment_cases where id = '${DEL_CASE}'`));
+  check(`${label}：本人は自分の匿名投稿を削除できる（保護領域で確認）`, del.ok && gone.rows.length === 0, del.ok ? '' : `${del.code} ${del.message}`);
+}
+
+/* 切り戻し：保護領域の所有者が作成者列へ戻り、元の権限と表に戻ること（切り戻しは、管理者に作成者が再び見える点を含めて判断する） */
+async function scenarioRollback(rollbackSql) {
+  try {
+    await exec(rollbackSql);
+  } catch (e) {
+    check('切り戻しSQLを適用できる', false, `${e.code} ${String(e.message).split('\n')[0]}`);
+    return;
+  }
+  check('切り戻しSQLを適用できる', true, '');
+  const legacy = await asServiceRole((tx) => tx.query(`select created_by from org_alignment_cases where id = '${LEGACY_ANON_CASE}'`));
+  const fresh = await asServiceRole((tx) => tx.query(`select created_by from org_alignment_cases where id = '${NEW_ANON_CASE}'`));
+  check('切り戻し後：既存の匿名投稿の作成者が戻る', legacy.rows[0]?.created_by === UID.poster, `値=${legacy.rows[0]?.created_by ?? 'null'}`);
+  check('切り戻し後：新規の匿名投稿の作成者が戻る（保護領域から）', fresh.rows[0]?.created_by === UID.poster, `値=${fresh.rows[0]?.created_by ?? 'null'}`);
+  const gone = await asServiceRole((tx) => tx.query(`select to_regclass('public.org_alignment_case_owners') as t`));
+  check('切り戻し後：保護領域の表が外れている', gone.rows[0]?.t === null, `表=${gone.rows[0]?.t ?? 'なし'}`);
+  const poster = await asUser(UID.poster, (tx) => tx.query(OLD_LIST(UID.poster)));
+  check('切り戻し後：本人は自分の投稿を、旧アプリの問い合わせで読める', poster.rows.some((r) => r.id === NEW_ANON_CASE) && poster.rows.some((r) => r.id === LEGACY_ANON_CASE), `行数=${poster.rows.length}`);
+}
+
 /* 告知の照合の実装（utils/supabase/org-alignment-poster-identity.ts）を、同じ隔離DBに対して動かす */
 async function loadHelper() {
   const outDir = path.join(ROOT, 'eval/db/results-org-anonymity');
@@ -288,9 +335,11 @@ async function main() {
     }
     await scenarioAfterMigration();
     await announcementGuardCheck('migration後');
+    await scenarioHistory('migration後');
     await helperCheck('migration後・新規の匿名投稿', restrictedPosterIds, [NEW_ANON_CASE], 'found');
     await helperCheck('migration後・既存の匿名投稿（作成者列が残る）', restrictedPosterIds, [LEGACY_ANON_CASE], 'found');
     await helperCheck('migration後・管理者にだけ共有', restrictedPosterIds, [MANAGER_CASE], 'found');
+    if (ROLLBACK && !BACKFILL) await scenarioRollback(ROLLBACK);
     if (BACKFILL) {
       try {
         await exec(BACKFILL);
@@ -301,6 +350,8 @@ async function main() {
       await scenarioAfterBackfill();
       await announcementGuardCheck('backfill後');
       await helperCheck('backfill後・既存の匿名投稿（作成者列は空）', restrictedPosterIds, [LEGACY_ANON_CASE], 'found');
+      await scenarioHistory('backfill後');
+      if (ROLLBACK) await scenarioRollback(ROLLBACK);
     }
   }
   const pass = results.filter((r) => r.pass).length;
