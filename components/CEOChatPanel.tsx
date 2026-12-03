@@ -126,7 +126,7 @@ import {
   evaluateAskCompanyGate,
 } from '@/lib/ceoChat/askPolicy';
 import {
-  buildAskHistory,
+  askHistoryOfThread,
   CEO_CHAT_GREETING,
   type CeoChatMessage,
 } from '@/lib/ceoChat/chatHistory';
@@ -1102,7 +1102,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           ...(execKey && selNow && selNow.strategyId === latestStrategyId
             ? { execution: { companyId: selNow.companyId, strategyId: selNow.strategyId, departmentId: selNow.departmentId, projectId: selNow.projectId } }
             : {}),
-          messages: [...buildAskHistory(current.filter((m) => (m.execKey ?? '') === execKey)), userMsg],
+          messages: [...askHistoryOfThread(current, execKey), userMsg],
         };
         if (overrideMeta) {
           payload.meta = overrideMeta;  // AI診断時のみ meta を付与

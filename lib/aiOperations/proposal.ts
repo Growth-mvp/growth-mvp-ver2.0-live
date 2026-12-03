@@ -122,7 +122,7 @@ export function consentWithoutProposal(input: { lastUser: string; previousAssist
 type ThreadMessage = { role: string; execKey?: string; consultKey?: string; operationProposal?: ChatProposal };
 
 /** 利用者の発言は execKey、AIの回答は consultKey で、どの相談の中かを表す */
-function threadKeyOf(m: ThreadMessage): string {
+export function threadKeyOf(m: ThreadMessage): string {
   return (m.role === 'user' ? m.execKey : m.consultKey) ?? '';
 }
 
