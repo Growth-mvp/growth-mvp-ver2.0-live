@@ -49,6 +49,13 @@ async function mutateProjectKrs(mutate) {
   await env.setStrategyA(depts);
 }
 
+/* 案件そのもの（中止の記録など）を、テスト用に差し替える */
+async function mutateProject(mutate) {
+  const depts = await dbDepartments();
+  for (const d of depts) for (const p of d.projects ?? []) if (p.id === projectId) mutate(p);
+  await env.setStrategyA(depts);
+}
+
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 await context.route('**/*', (route) => {
@@ -58,10 +65,10 @@ await context.route('**/*', (route) => {
   return route.abort();
 });
 
-async function freshPage() {
+async function freshPage(role = 'admin') {
   const page = await context.newPage();
   page.on('pageerror', (e) => externalRequests.push(`pageerror: ${String(e.message).slice(0, 160)}`));
-  await page.goto(`${BASE}/?path=/execution`);
+  await page.goto(`${BASE}/?path=/execution&role=${role}`);
   await page.waitForSelector('textarea:not([disabled])', { timeout: 20000 });
   await sleep(1500);
   return page;
@@ -160,6 +167,69 @@ const ORIGINAL = await dbDepartments();
   check(S, '実績が変わっていたら、保存せず、もう一度指示を求める', stale);
   const kr = await dbKr(KR_COUNT);
   check(S, '保存されていない（5月の記録は無い）', !(kr?.actual?.asOf === `${YEAR}-05`), JSON.stringify(kr?.actual ?? null));
+  await page.close();
+}
+
+/* ===== 場面5：年の指定。返答と承認カードに、年を含めた対象月を示し、指定した年にだけ保存する ===== */
+{
+  const S = '年';
+  await mutateProjectKrs((krs) => krs.map((k) => (k.id === KR_COUNT ? { ...k, actual: undefined } : k)));
+  const page = await freshPage();
+  await send(page, 'この案件の2025年3月のKPI実績を12件で登録して');
+  let text = await bodyText(page);
+  check(S, '返答に、年を含めた対象月（2025年3月（2025-03））が出て、まだ保存していないと分かる', text.includes('2025年3月（2025-03）') && text.includes('まだ保存していません'));
+  check(S, '入力案の段階では、保存されていない', (await dbKr(KR_COUNT))?.actual == null);
+  const btn = approveButtons(page).first();
+  const shown = await waitFor(async () => (await btn.count()) > 0, 8000);
+  check(S, '指定した年の入力案に承認カードが出る', shown);
+  if (shown) await btn.click();
+  const saved = await waitFor(async () => (await bodyText(page)).includes('で保存しました'), 8000);
+  check(S, '承認後、指定した年（2025-03）の実績として保存される', saved && (await dbKr(KR_COUNT))?.actual?.asOf === '2025-03' && (await dbKr(KR_COUNT))?.actual?.value === 12, JSON.stringify((await dbKr(KR_COUNT))?.actual ?? null));
+  await page.close();
+
+  const page2 = await freshPage();
+  await send(page2, 'この案件の来年の3月のKPI実績を5件で登録して');
+  text = await bodyText(page2);
+  check(S, '「来年の3月」は今年の翌年（' + (YEAR + 1) + '年3月（' + (YEAR + 1) + '-03））で返る', text.includes(`${YEAR + 1}年3月（${YEAR + 1}-03）`));
+  check(S, '来年の入力案は、承認するまで保存されない', (await dbKr(KR_COUNT))?.actual?.asOf === '2025-03');
+  await page2.close();
+}
+
+/* ===== 場面6：承認の前に施策を中止した。中止月より後の月は保存せず、理由を示し、既存の実績は変えない ===== */
+{
+  const S = '中止';
+  const page = await freshPage();
+  await send(page, 'この案件の2027年1月のKPI実績を9件で登録して');
+  const btn = approveButtons(page).first();
+  const shown = await waitFor(async () => (await btn.count()) > 0, 8000);
+  check(S, '中止の前に、2027年1月の入力案が出る', shown);
+  const before = (await dbKr(KR_COUNT))?.actual ?? null;
+  const stoppedAt = new Date().toISOString();
+  const lifecycle = { status: 'STOPPED', changedAt: stoppedAt, changedBy: '00000000-0000-4000-8000-00000000a11c', stoppedAt };
+  await mutateProject((p) => {
+    p.lifecycle = lifecycle;
+  });
+  await page.evaluate(({ pid, life }) => {
+    const st = window.__harnessStore;
+    const depts = st.getState().departments.map((d) => ({
+      ...d,
+      projects: (d.projects ?? []).map((p) => (p.id === pid ? { ...p, lifecycle: life } : p)),
+    }));
+    st.setState({ departments: depts });
+  }, { pid: projectId, life: lifecycle });
+  if (shown) await btn.click();
+  const refused = await waitFor(async () => (await bodyText(page)).includes('中止されているため'), 8000);
+  const text = await bodyText(page);
+  check(S, '承認時に理由が出る（中止した月より後の実績は登録できない。2027年1月（2027-01）を示す）', refused && text.includes('2027年1月（2027-01）') && text.includes('中止した月'));
+  check(S, '保存されず、既存の実績は変わらない', sameJson((await dbKr(KR_COUNT))?.actual ?? null, before));
+  await page.reload();
+  await page.waitForSelector('textarea:not([disabled])', { timeout: 20000 });
+  await sleep(1500);
+  const afterReload = await page.evaluate(() => {
+    for (const d of window.__harnessStore.getState().departments) for (const p of d.projects ?? []) for (const k of p.okrsV2 ?? []) if (k.id === 'kr-renew-count') return k.actual ?? null;
+    return null;
+  });
+  check(S, '再読み込み後も既存の実績値が変わっていない', sameJson(afterReload, before), JSON.stringify(afterReload));
   await page.close();
 }
 

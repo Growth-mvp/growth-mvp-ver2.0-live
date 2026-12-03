@@ -14,7 +14,7 @@ import { ISSUE_DESCRIPTION_MAX, ISSUE_TITLE_MAX } from '@/lib/aiOperations/consu
 import { proposalBlockReason, proposalStaleReason } from '@/lib/aiOperations/guard';
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
 import { planOps, planStore, stage4ViewNote } from '@/lib/aiOperations/stage4Client';
-import { currentKrKey } from '@/lib/aiOperations/stage5Client';
+import { currentKrKey, monthLabelOf } from '@/lib/aiOperations/stage5Client';
 import { saveKrActualAt } from '@/lib/stage5/krActualSave';
 import { locateProject } from '@/lib/stage5/partialStrategyWrite';
 import { actualMonthRefusal } from '@/lib/stage5/stoppedActuals';
@@ -366,7 +366,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
         <>
           <p className="text-zinc-700">対象：STAGE5「{proposal.projectTitle}」の{proposal.krLabel}（{proposal.departmentName}）</p>
           <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">
-            {proposal.asOf} の実績：{proposal.beforeValue === null ? '（未登録）' : `${proposal.beforeValue}${proposal.unit}`} → <span className="font-medium">{proposal.value}{proposal.unit}</span>
+            {monthLabelOf(proposal.asOf)} の実績：{proposal.beforeValue === null ? '（未登録）' : `${proposal.beforeValue}${proposal.unit}`} → <span className="font-medium">{proposal.value}{proposal.unit}</span>
           </p>
           <p className="text-[12px] text-zinc-600">承認すると、この実績の値だけを保存します。計画の目標や他の項目は変わりません。</p>
         </>
@@ -476,7 +476,7 @@ async function approveStage5Kr(
   const project: unknown = (departments as unknown as Array<{ projects?: unknown[] }>)[loc.di]?.projects?.[loc.pi];
   const refusal = actualMonthRefusal(project, proposal.asOf);
   if (refusal) {
-    discard(refusal);
+    discard(`「${proposal.projectTitle}」は中止されているため、${monthLabelOf(proposal.asOf)}の実績は保存しませんでした。${refusal}`);
     return;
   }
   // 承認の通信の後で、保存の直前に、画面の実績が入力案の時点と同じかを確かめる（この間に await を挟まない）
@@ -491,7 +491,7 @@ async function approveStage5Kr(
     actual: { value: proposal.value, asOf: proposal.asOf, recordedAt: new Date().toISOString() },
   });
   if (saved.ok) {
-    discard(`「${proposal.projectTitle}」の${proposal.krLabel}の${proposal.asOf}の実績を${proposal.value}${proposal.unit}で保存しました。`);
+    discard(`「${proposal.projectTitle}」の${proposal.krLabel}の${monthLabelOf(proposal.asOf)}の実績を${proposal.value}${proposal.unit}で保存しました。`);
     return;
   }
   setError(saved.error);

@@ -5,7 +5,13 @@ import { pickProject, stage4ProjectRefs } from '@/lib/aiOperations/stage4Client'
 import { locateProject } from '@/lib/stage5/partialStrategyWrite';
 import { actualMonthRefusal } from '@/lib/stage5/stoppedActuals';
 import type { OperationProposal } from './instruction';
-import { countKrsOf, type Stage5KrIntent } from './stage5Kr';
+import { countKrsOf, yearOf, type Stage5KrIntent } from './stage5Kr';
+
+/** 対象年月を、年を含めて画面に出す（例：2025年3月（2025-03））。取り違えを防ぐため、年は必ず示す */
+export function monthLabelOf(ym: string): string {
+  const [y, m] = ym.split('-');
+  return `${Number(y)}年${Number(m)}月（${ym}）`;
+}
 
 export type Stage5KrResult =
   | { kind: 'message'; text: string }
@@ -47,7 +53,7 @@ export function requestStage5Kr(args: {
   const depts = args.departments as Array<{ projects?: unknown[] }>;
   const project = depts[loc.di]?.projects?.[loc.pi] as { okrsV2?: unknown } | undefined;
 
-  const ym = `${args.year}-${String(args.intent.month).padStart(2, '0')}`;
+  const ym = `${yearOf(args.intent.year, args.year)}-${String(args.intent.month).padStart(2, '0')}`;
   const refusal = actualMonthRefusal(project, ym);
   if (refusal) return message(refusal);
 

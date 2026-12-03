@@ -58,7 +58,7 @@ import { OPERATION_ROLE_DENIED, proposalRequiredRole, roleMeetsRequirement } fro
 import { useStage3CommandStore } from '@/lib/aiOperations/stage3Command';
 import { parseStage4Intent } from '@/lib/aiOperations/stage4';
 import { parseStage5KrIntent } from '@/lib/aiOperations/stage5Kr';
-import { requestStage5Kr } from '@/lib/aiOperations/stage5Client';
+import { monthLabelOf, requestStage5Kr } from '@/lib/aiOperations/stage5Client';
 import { requestStage4, stage4ExcludedTitles, stage4PlanHref, stage4ProjectRefs } from '@/lib/aiOperations/stage4Client';
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
 import CEOChatProposalCard from '@/components/CEOChatProposalCard';
@@ -349,7 +349,7 @@ function proposalIntroText(p: OperationProposal): string {
     return `経営課題「${p.title}」の入力案を作りました（まだ保存していません）。内容を確かめ、「承認して保存」を押すと追加して保存されます。`;
   }
   if (p.kind === 'stage5.kr') {
-    return `「${p.projectTitle}」の${p.krLabel}の${p.asOf}の実績（${p.value}${p.unit}）の入力案を作りました（まだ保存していません）。内容を確かめ、「承認して保存」を押すと保存されます。`;
+    return `「${p.projectTitle}」の${p.krLabel}の${monthLabelOf(p.asOf)}の実績（${p.value}${p.unit}）の入力案を作りました（まだ保存していません）。内容を確かめ、「承認して保存」を押すと保存されます。`;
   }
   if (p.kind === 'stage4.adopt') {
     return `「${p.projectTitle}」の実行計画を採用する入力案を作りました（まだ採用していません）。内容を確かめ、「承認して保存」を押すと採用されます。`;
