@@ -173,8 +173,8 @@ export async function deleteOrgAlignmentCase(
   }
 
   const caseIds = await ownedCaseIdsOf(userId);
-  const { error } = await restrictToOwner(
-    supabase.from('org_alignment_cases').delete().eq('id', caseId),
+  const { data, error } = await restrictToOwner(
+    supabase.from('org_alignment_cases').delete().eq('id', caseId).select('id'),
     userId,
     caseIds,
   );
@@ -182,6 +182,10 @@ export async function deleteOrgAlignmentCase(
   if (error) {
     console.error('[deleteOrgAlignmentCase] failed:', error);
     throw new Error('すり合わせ履歴の削除に失敗しました。');
+  }
+  // 0件は「消えていない」こと（対象がない・本人の投稿でない）。成功と表示しない
+  if (!data || data.length === 0) {
+    throw new Error('すり合わせ履歴を削除できませんでした。画面を再読み込みして、もう一度お試しください。');
   }
 
   return true;

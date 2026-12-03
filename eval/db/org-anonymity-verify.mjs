@@ -248,6 +248,10 @@ async function scenarioHistory(label) {
   const del = await tryAs(UID.poster, (tx) => tx.exec(`delete from org_alignment_cases where id = '${DEL_CASE}';`));
   const gone = await asServiceRole((tx) => tx.query(`select id from org_alignment_cases where id = '${DEL_CASE}'`));
   check(`${label}：本人は自分の匿名投稿を削除できる（保護領域で確認）`, del.ok && gone.rows.length === 0, del.ok ? '' : `${del.code} ${del.message}`);
+  // 持っていない投稿への削除は、0件で「成功」と返る（アプリは0件を失敗として扱う必要がある）
+  const other = await tryAs(UID.other, (tx) => tx.exec(`delete from org_alignment_cases where id = '${NEW_ANON_CASE}' and (created_by = '${UID.other}' or id in (select case_id from org_alignment_case_owners where user_id = '${UID.other}'));`));
+  const remaining = await asServiceRole((tx) => tx.query(`select id from org_alignment_cases where id = '${NEW_ANON_CASE}'`));
+  check(`${label}：持っていない匿名投稿への削除は0件で成功扱いになる（アプリは0件を失敗として扱う）`, other.ok && remaining.rows.length === 1, other.ok ? `残り=${remaining.rows.length}` : `${other.code}`);
 }
 
 /* 切り戻し：保護領域の所有者が作成者列へ戻り、元の権限と表に戻ること（切り戻しは、管理者に作成者が再び見える点を含めて判断する） */
@@ -295,7 +299,7 @@ function adminAdapter() {
             const r = await db.query(`select ${cols} from ${table} where ${col} = any($1::uuid[])`, [values]);
             return { data: r.rows, error: null };
           } catch (e) {
-            return { data: null, error: { message: String(e.message).split('\n')[0] } };
+            return { data: null, error: { message: String(e.message).split('\n')[0], code: e.code ?? '' } };
           }
         },
       }),
@@ -321,11 +325,30 @@ async function helperCheck(label, restrictedPosterIds, caseIds, expectation) {
   }
 }
 
+/* 移行前（保護領域の表が無い）の新アプリ：表が無いことを 42P01 で受け、作成者列で一覧・削除・告知の照合が動く */
+async function scenarioPreMigrationNewApp(restrictedPosterIds) {
+  const PRE_ANON = '10000000-0000-4000-8000-00000000000c';
+  let ownersErr = null;
+  try {
+    await asUser(UID.poster, (tx) => tx.query(`select case_id from org_alignment_case_owners`));
+  } catch (e) {
+    ownersErr = e;
+  }
+  check('移行前：保護領域の表を読むと「表が無い」（42P01）になる（新アプリはこれを受けて作成者列で動く）', ownersErr?.code === '42P01', `code=${ownersErr?.code ?? 'なし'}`);
+  const list = await asUser(UID.poster, (tx) => tx.query(OLD_LIST(UID.poster)));
+  check('移行前：本人の一覧（作成者列で絞る）に、既存の匿名投稿が出る', list.rows.some((r) => r.id === LEGACY_ANON_CASE), `行数=${list.rows.length}`);
+  await tryAs(UID.poster, (tx) => tx.exec(newCaseSql(PRE_ANON, 'anonymous', UID.poster)));
+  const del = await tryAs(UID.poster, (tx) => tx.exec(`delete from org_alignment_cases where id = '${PRE_ANON}' and created_by = '${UID.poster}';`));
+  const gone = await asServiceRole((tx) => tx.query(`select id from org_alignment_cases where id = '${PRE_ANON}'`));
+  check('移行前：本人の削除（作成者列で絞る）は、実際に消える', del.ok && gone.rows.length === 0, del.ok ? `残り=${gone.rows.length}` : `${del.code} ${del.message}`);
+  await helperCheck('移行前（新アプリの告知の照合）', restrictedPosterIds, [LEGACY_ANON_CASE], 'found');
+}
+
 async function main() {
   await setup();
   await scenarioMain();
   const restrictedPosterIds = await loadHelper();
-  await helperCheck('移行前（現行）', restrictedPosterIds, [LEGACY_ANON_CASE], 'throws');
+  await scenarioPreMigrationNewApp(restrictedPosterIds);
   if (MIGRATION) {
     try {
       await exec(MIGRATION);
