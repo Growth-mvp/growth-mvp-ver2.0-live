@@ -6,6 +6,9 @@ import {
   decideProposalReply,
   isProposalConsent,
   closeOtherOpenIssues,
+  isExplicitIssueInstruction,
+  isProposalRegistration,
+  newTopicSince,
   openIssueProposalsOf,
   openProposalMessageOf,
   parseProposedOp,
@@ -65,9 +68,9 @@ describe('提案への返事の扱い', () => {
     });
   });
 
-  it('話題を変えた発言は、反映せず提案を閉じる', () => {
+  it('話題が変わった発言は、反映せず提案は残す（指示語・同意の対象は確認してから決める）', () => {
     expect(decideProposalReply({ proposal: proposalOf(), text: '売上の見通しを教えて', now, identity: ID, signatureNow: '"既存の思い"' })).toEqual({
-      kind: 'close',
+      kind: 'hold',
     });
   });
 
@@ -197,19 +200,49 @@ describe('開いている経営課題の提案が複数あるとき', () => {
 
   it('候補が一つなら、その提案に決まる', () => {
     const a = msg('課題A');
-    expect(registrationTargetOf('これを登録して', [a])).toEqual({ kind: 'chosen', message: a });
+    expect(registrationTargetOf('これを登録して', [a], null)).toEqual({ kind: 'chosen', message: a });
   });
 
   it('候補が複数で、指示語だけなら、候補名を示して確認する', () => {
     const a = msg('課題A');
     const b = msg('課題B');
-    expect(registrationTargetOf('これを登録して', [b, a])).toEqual({ kind: 'ask', titles: ['課題B', '課題A'] });
+    expect(registrationTargetOf('これを登録して', [b, a], null)).toEqual({ kind: 'ask', titles: ['課題B', '課題A'], topic: null });
   });
 
   it('候補が複数でも、題名で指定すれば、その提案に決まる', () => {
     const a = msg('課題A');
     const b = msg('課題B');
-    expect(registrationTargetOf('課題Bを登録して', [b, a])).toEqual({ kind: 'chosen', message: b });
+    expect(registrationTargetOf('課題Bを登録して', [b, a], null)).toEqual({ kind: 'chosen', message: b });
+  });
+
+  it('候補が一つでも、提案の後に新しい話題が出ていれば、指示語の対象は曖昧なので一度確認する', () => {
+    const a = msg('課題A');
+    expect(registrationTargetOf('これを登録して', [a], '営業の教育も話題になっています')).toEqual({
+      kind: 'ask',
+      titles: ['課題A'],
+      topic: '営業の教育も話題になっています',
+    });
+  });
+
+  it('「経営課題として〇〇を追加して」は、指示語の登録ではなく明示の依頼', () => {
+    expect(isExplicitIssueInstruction('経営課題として営業担当の育成が遅れていることを追加して')).toBe(true);
+    expect(isExplicitIssueInstruction('これを経営課題として登録してください')).toBe(false);
+    expect(isProposalRegistration('経営課題として営業担当の育成が遅れていることを追加して')).toBe(false);
+    expect(isProposalRegistration('では登録して')).toBe(true);
+  });
+
+  it('提案の後の新しい話題を見つける（問い・依頼・同意は話題にしない）', () => {
+    const a = msg('課題A');
+    const later = { role: 'user' as const, content: '営業の教育も話題になっています', execKey: 'k1' };
+    expect(newTopicSince([a, { role: 'user' as const, content: 'なぜそれが課題なの？', execKey: 'k1' }, later], a, 'k1')).toBe(
+      '営業の教育も話題になっています',
+    );
+    expect(newTopicSince([a, { role: 'user' as const, content: 'では登録して', execKey: 'k1' }], a, 'k1')).toBeNull();
+  });
+
+  it('新しい話題がなければ、候補一つは決まる（既存の振る舞い）', () => {
+    const a = msg('課題A');
+    expect(registrationTargetOf('では登録して', [a], null)).toEqual({ kind: 'chosen', message: a });
   });
 });
 

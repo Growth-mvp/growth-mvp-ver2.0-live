@@ -35,7 +35,9 @@ import {
   closeOtherOpenIssues,
   decideProposalReply,
   declinedProposalKeysOf,
+  isProposalConsent,
   isProposalRegistration,
+  newTopicSince,
   openIssueProposalsOf,
   openProposalMessageOf,
   registrationTargetOf,
@@ -760,16 +762,32 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       // 開いている経営課題の提案が複数あり、「これ」が指すものが決まらないときは、候補名を示して一度確認する（選ぶまで反映しない）
       if (isProposalRegistration(trimmed)) {
         const issueCandidates = openIssueProposalsOf(current, execKey);
-        if (issueCandidates.length > 1) {
-          const target = registrationTargetOf(trimmed, issueCandidates);
+        if (issueCandidates.length >= 1) {
+          const topic = newTopicSince(current, issueCandidates[0], execKey);
+          const target = registrationTargetOf(trimmed, issueCandidates, topic);
           if (target.kind === 'ask') {
+            const names = target.titles.map((t) => `「${t}」`);
+            if (target.topic) names.push(`「${target.topic}」（登録するには「経営課題として〇〇を追加して」と内容を指定してください）`);
             updateCeoChatMessages(ticket, (msgs) => [
               ...msgs,
-              { role: 'assistant', content: `どの経営課題を登録しますか。${target.titles.map((t) => `「${t}」`).join('、')}のうち、登録するものの名前を教えてください。` },
+              { role: 'assistant', content: `どの経営課題を登録しますか。${names.join('、')}のうち、登録するものを教えてください。` },
             ]);
             return true;
           }
           openMessage = target.message;
+        }
+      }
+
+      // 経営課題の提案の後に新しい話題が出ていて、同意（「はい」）が来たときは、古い提案を自動的に選ばず、候補を示して確認する
+      if (openMessage?.operationProposal?.op.kind === 'stage1.issue' && isProposalConsent(trimmed)) {
+        const topic = newTopicSince(current, openMessage, execKey);
+        if (topic) {
+          const title = (openMessage.operationProposal.op as { title?: string }).title ?? '';
+          updateCeoChatMessages(ticket, (msgs) => [
+            ...msgs,
+            { role: 'assistant', content: `どの経営課題を登録しますか。「${title}」、または「${topic}」（登録するには「経営課題として〇〇を追加して」と内容を指定してください）のうち、登録するものを教えてください。` },
+          ]);
+          return true;
         }
       }
 

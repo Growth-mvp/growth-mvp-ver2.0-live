@@ -89,9 +89,30 @@ const REGISTRATION_REQUEST = /(登録|記録|追加|入れ)(して|してくだ�
 const QUESTION_CUE = /[?？]$|なぜ|どうして|理由|どういう|どんな|とは/;
 
 /** 提案の内容を、登録・記録してほしいという依頼か（「では登録して」「これを登録してください」など） */
+const EXPLICIT_ISSUE_INSTRUCTION = /経営課題(として|に)[^。]*?を(追加|登録|記録|入れ)/;
+
+/** 課題の内容を明示した依頼（「経営課題として〇〇を追加して」）。開いている提案の登録ではなく、明示の操作として扱う */
+export function isExplicitIssueInstruction(text: string): boolean {
+  return EXPLICIT_ISSUE_INSTRUCTION.test(text.replace(NORMALIZE_STRIP, ''));
+}
+
+/** 提案の内容を、登録・記録してほしいという依頼か（「では登録して」「これを登録してください」など） */
 export function isProposalRegistration(text: string): boolean {
   const t = text.replace(NORMALIZE_STRIP, '');
-  return !!t && t.length <= 60 && REGISTRATION_REQUEST.test(t) && !isNegatedOrDeferred(text);
+  return !!t && t.length <= 60 && REGISTRATION_REQUEST.test(t) && !isNegatedOrDeferred(text) && !isExplicitIssueInstruction(text);
+}
+
+/** 提案の後に、利用者が新しい話題を出していれば、その発言（問い・同意・依頼・否定ではないもの）。指示語の対象が曖昧になる */
+export function newTopicSince<T extends ThreadMessage>(messages: T[], since: T, execKey: string): string | null {
+  const start = messages.indexOf(since) + 1;
+  if (start <= 0) return null;
+  for (const m of messages.slice(start)) {
+    const text = (m as { content?: string }).content ?? '';
+    if (m.role !== 'user' || threadKeyOf(m) !== execKey || !text.trim()) continue;
+    if (isProposalConsent(text) || isProposalRegistration(text) || isProposalQuestion(text) || isNegatedOrDeferred(text)) continue;
+    return text.trim();
+  }
+  return null;
 }
 
 /** 提案について確認している発言（理由・意味を聞く）。提案は閉じず、通常の相談として答える */
@@ -119,7 +140,8 @@ export function decideProposalReply(input: {
     return { kind: 'accept' };
   }
   if (isNegatedOrDeferred(input.text)) return { kind: 'decline' };
-  return isProposalQuestion(input.text) ? { kind: 'hold' } : { kind: 'close' };
+  // 話題が変わっても、提案は残す（指示語・同意の対象が曖昧になるときは、確認してから決める）
+  return { kind: 'hold' };
 }
 
 /** 同意されたが、保持されている提案がない（直前のAIが反映の問いかけをしていた）ときの、AIへの指示 */
@@ -175,16 +197,16 @@ export function closeOtherOpenIssues<T extends ThreadMessage>(messages: T[], exe
   );
 }
 
-export type RegistrationTarget<T> = { kind: 'chosen'; message: T } | { kind: 'ask'; titles: string[] };
+export type RegistrationTarget<T> = { kind: 'chosen'; message: T } | { kind: 'ask'; titles: string[]; topic: string | null };
 
 /** 「これを登録して」が、開いている経営課題のどれを指すか。候補が一つ、または題名で指定されていれば決まる。決まらないときは候補名を示して確認する */
-export function registrationTargetOf<T extends ThreadMessage>(text: string, candidates: T[]): RegistrationTarget<T> {
+export function registrationTargetOf<T extends ThreadMessage>(text: string, candidates: T[], topic: string | null): RegistrationTarget<T> {
   const titleOf = (m: T) => (m.operationProposal?.op as { title?: string } | undefined)?.title ?? '';
-  if (candidates.length === 1) return { kind: 'chosen', message: candidates[0] };
   const squash = (s: string) => s.replace(NORMALIZE_STRIP, '');
   const named = candidates.filter((m) => titleOf(m) && squash(text).includes(squash(titleOf(m))));
   if (named.length === 1) return { kind: 'chosen', message: named[0] };
-  return { kind: 'ask', titles: candidates.map(titleOf).filter(Boolean) };
+  if (candidates.length === 1 && topic === null) return { kind: 'chosen', message: candidates[0] };
+  return { kind: 'ask', titles: candidates.map(titleOf).filter(Boolean), topic };
 }
 
 /** 同じ相談の中で否定された提案の鍵（同じ内容を繰り返し提案しないために、AIへ渡す） */
