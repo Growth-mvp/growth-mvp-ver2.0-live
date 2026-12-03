@@ -1,4 +1,19 @@
-import { externalCreatorId, isOrgAlignmentVisibilityMode } from './org-alignment-visibility';
+import { externalCreatorId, externalRequesterId, isOrgAlignmentVisibilityMode } from './org-alignment-visibility';
+
+describe('管理者に出す依頼者ID', () => {
+  it('匿名の依頼では、依頼者（＝投稿者）のIDを出さない', () => {
+    expect(externalRequesterId('anonymous', 'user-1')).toBeNull();
+  });
+
+  it('実名・管理者のみの依頼では、依頼者IDを返す', () => {
+    expect(externalRequesterId('named', 'user-1')).toBe('user-1');
+    expect(externalRequesterId('manager_only', 'user-1')).toBe('user-1');
+  });
+
+  it('公開範囲が不明な依頼は、安全側に倒して出さない', () => {
+    expect(externalRequesterId(null, 'user-1')).toBeNull();
+  });
+});
 
 describe('外部レスポンスに出す作成者ID', () => {
   it('匿名投稿の作成者IDは外部に出さない', () => {

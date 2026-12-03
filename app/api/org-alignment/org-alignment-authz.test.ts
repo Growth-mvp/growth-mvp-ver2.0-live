@@ -27,6 +27,7 @@ import { PATCH as resetReflection } from './shared/topics/reset-reflection/route
 import { POST as createTopicCandidates } from './shared/topics/[id]/reflection-candidates/route';
 import { PATCH as patchTopic } from './shared/topics/[id]/route';
 import { PATCH as patchAdminRequest } from './admin/requests/[id]/route';
+import { GET as listAdminRequestsRoute } from './admin/requests/route';
 import { POST as createAdminSharedTopic } from './admin/shared-topics/route';
 
 type Row = Record<string, any>;
@@ -44,6 +45,8 @@ const CASE_1 = 'case-1';
 const CASE_B = 'case-b';
 const TOPIC_1 = 'topic-1';
 const REQUEST_1 = 'request-1';
+const REQUEST_NAMED = 'request-named';
+const CASE_NAMED = 'case-named';
 const CANDIDATE_1 = 'candidate-1';
 
 const TOKENS: Record<string, string> = {
@@ -75,6 +78,13 @@ function seedDb(): Record<string, Row[]> {
         status: 'generated',
       },
       {
+        id: CASE_NAMED,
+        company_id: COMPANY_A,
+        created_by: MEMBER,
+        visibility_mode: 'named',
+        status: 'generated',
+      },
+      {
         id: CASE_B,
         company_id: COMPANY_B,
         created_by: 'user-b-member',
@@ -82,7 +92,11 @@ function seedDb(): Record<string, Row[]> {
         status: 'generated',
       },
     ],
-    org_alignment_requests: [{ id: REQUEST_1, company_id: COMPANY_A, case_id: CASE_1, status: 'pending' }],
+    profiles: [{ id: MEMBER, full_name: '依頼した社員', email: 'member@example.test' }],
+    org_alignment_requests: [
+      { id: REQUEST_1, company_id: COMPANY_A, case_id: CASE_1, status: 'pending', requested_by: MEMBER },
+      { id: REQUEST_NAMED, company_id: COMPANY_A, case_id: CASE_NAMED, status: 'pending', requested_by: MEMBER },
+    ],
     org_alignment_shared_topics: [{ id: TOPIC_1, company_id: COMPANY_A, status: 'published' }],
     org_alignment_stage_reflection_candidates: [
       { id: CANDIDATE_1, company_id: COMPANY_A, status: 'pending', shared_topic_id: TOPIC_1 },
@@ -111,7 +125,11 @@ function createFakeAdmin(db: Record<string, Row[]>) {
 
     const exec = async (): Promise<{ data: any; error: any }> => {
       if (op === 'select') {
-        const found = matched().map((r) => ({ ...r }));
+        const found = matched().map((r) =>
+          table === 'org_alignment_requests'
+            ? { ...r, org_alignment_cases: rows('org_alignment_cases').find((c) => c.id === r.case_id) ?? null }
+            : { ...r }
+        );
         return { data: mode === 'one' ? found[0] ?? null : found, error: null };
       }
       writes.push({ table, op, payload });
@@ -123,7 +141,11 @@ function createFakeAdmin(db: Record<string, Row[]>) {
       if (op === 'update') {
         const targets = matched();
         targets.forEach((r) => Object.assign(r, payload));
-        return { data: targets.map((r) => ({ ...r })), error: null };
+        const embedCase = (r: Row) =>
+          table === 'org_alignment_requests'
+            ? { ...r, org_alignment_cases: rows('org_alignment_cases').find((c) => c.id === r.case_id) ?? null }
+            : { ...r };
+        return { data: mode === 'one' ? embedCase(targets[0] ?? {}) : targets.map(embedCase), error: null };
       }
       const targets = matched();
       db[table] = rows(table).filter((r) => !targets.includes(r));
@@ -200,6 +222,9 @@ function request(url: string, token: string | null, method: string, body?: unkno
 }
 
 const URL_BASE = 'http://localhost/api/org-alignment';
+
+const listAdminRequests = (token: string) =>
+  listAdminRequestsRoute(request(`${URL_BASE}/admin/requests?companyId=${COMPANY_A}&status=all`, tokenOf[token], 'GET'));
 const tokenOf: Record<string, string> = {
   [ADMIN]: 'tok-admin',
   [MANAGER]: 'tok-manager',
@@ -422,6 +447,49 @@ describe('組織変革ルーム：論点の編集（PATCH /shared/topics/[id]・
   it('管理者は、権限チェックを通過する（403 にならない）', async () => {
     const res = await call(ADMIN);
     expect(res.status).not.toBe(403);
+  });
+});
+
+describe('組織変革ルーム：管理画面の依頼一覧（匿名の依頼者を返さない）', () => {
+  it('匿名の依頼は、依頼者のID・名前・メールを一覧に含めない', async () => {
+    const res = await listAdminRequests(ADMIN);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const anonymous = body.requests.find((r: any) => r.id === REQUEST_1);
+    expect(anonymous.requestedBy).toBeNull();
+    expect(anonymous.requesterName).toBeNull();
+    expect(anonymous.requesterEmail).toBeNull();
+    expect(JSON.stringify(anonymous)).not.toContain('member@example.test');
+    expect(JSON.stringify(anonymous)).not.toContain('依頼した社員');
+  });
+
+  it('実名の依頼は、依頼者の情報を一覧に含める', async () => {
+    const res = await listAdminRequests(ADMIN);
+    const body = await res.json();
+    const named = body.requests.find((r: any) => r.id === REQUEST_NAMED);
+    expect(named.requesterName).toBe('依頼した社員');
+  });
+});
+
+describe('組織変革ルーム：管理画面の応答（匿名の依頼者を返さない）', () => {
+  const patch = (id: string) =>
+    patchAdminRequest(
+      request(`${URL_BASE}/admin/requests/${id}`, tokenOf[ADMIN], 'PATCH', { status: 'resolved' }),
+      { params: Promise.resolve({ id }) } as any
+    );
+
+  it('匿名の依頼では、依頼者のIDを応答に含めない', async () => {
+    const res = await patch(REQUEST_1);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.request.requested_by).toBeNull();
+    expect(body.request.org_alignment_cases).toBeUndefined();
+  });
+
+  it('実名の依頼では、依頼者のIDを返す（管理者は既存の範囲で確認できる）', async () => {
+    const res = await patch(REQUEST_NAMED);
+    const body = await res.json();
+    expect(body.request.requested_by).toBe(MEMBER);
   });
 });
 

@@ -17,3 +17,14 @@ export function externalCreatorId(
   if (visibilityMode !== 'manager_only' && visibilityMode !== 'named') return null;
   return createdBy ?? null;
 }
+
+/**
+ * 管理者に出してよい依頼者 ID。匿名の依頼は、依頼した本人が投稿者でもあるため null。
+ * 名前・メールの取得も、この値が無いときは行わない。
+ */
+export function externalRequesterId(
+  visibilityMode: string | null | undefined,
+  requestedBy: string | null | undefined
+): string | null {
+  return externalCreatorId(visibilityMode, requestedBy);
+}

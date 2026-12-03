@@ -8,6 +8,7 @@ import { NextResponse, NextRequest } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer } from '@/lib/server/rbacGuard';
 import { requireAdminMfa } from '@/lib/server/mfaGuard';
+import { externalRequesterId } from '@/utils/supabase/org-alignment-visibility';
 
 type RouteContext = {
   params: Promise<{ id: string }>;
@@ -96,7 +97,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
         updated_at: new Date().toISOString(),
       })
       .eq('id', requestId)
-      .select()
+      .select('*, org_alignment_cases(visibility_mode)')
       .single();
 
     if (updateError) {
@@ -119,10 +120,13 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       handledBy: userId,
     });
 
+    const { org_alignment_cases: caseRef, ...row } = updated as typeof updated & {
+      org_alignment_cases?: { visibility_mode?: string | null } | null;
+    };
     return NextResponse.json(
       {
         ok: true,
-        request: updated,
+        request: { ...row, requested_by: externalRequesterId(caseRef?.visibility_mode, row.requested_by) },
       },
       { status: 200 }
     );
