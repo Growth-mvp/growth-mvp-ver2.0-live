@@ -57,8 +57,8 @@ const visibilityOptions = [
   },
   {
     value: "manager_only" as const,
-    label: "管理者にのみ共有",
-    description: "すり合わせの場を設定する管理者にだけ入力者を共有します。",
+    label: "この会社の管理者全員に共有",
+    description: "この会社の管理者全員に、入力者の名前が表示されます。担当の管理者だけに限ることはできません。",
   },
   {
     value: "named" as const,
