@@ -43,9 +43,9 @@ UPDATE public.org_alignment_requests r
 -- 4. 元の行単位の権限へ戻す（現行スキーマの定義）
 ${dropAndRestore}
 
--- 4b. 削除の関数を外し、表の DELETE を移行前の権限へ戻す
+-- 4b. 削除の関数を外し、表の DELETE を移行前の権限へ戻す（本番の現状：anon と authenticated の両方に DELETE がある。2026-12-03 の読み取りで確認）
 DROP FUNCTION IF EXISTS public.delete_org_alignment_case(uuid);
-GRANT DELETE ON public.org_alignment_cases TO authenticated;
+GRANT DELETE ON public.org_alignment_cases TO anon, authenticated;
 
 -- 5. 保護領域を外す（1・2で値は作成者列・依頼者列へ戻してある）
 DROP TABLE IF EXISTS public.org_alignment_request_requesters;

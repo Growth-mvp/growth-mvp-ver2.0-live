@@ -94,6 +94,8 @@ async function setup() {
   for (const stmt of RLS) await exec(stmt);
   for (const stmt of POLICIES) await exec(stmt);
   await exec(`grant select, insert, update, delete on public.org_alignment_cases, public.org_alignment_requests to authenticated;`);
+  await exec("do $$ begin create role anon nologin; exception when duplicate_object then null; end $$;");
+  await exec(`grant delete on public.org_alignment_cases to anon;`);
   await exec(`insert into companies (id, name, created_by) values ('${UID.companyA}', 'A社（架空）', '${UID.admin}'), ('${UID.companyB}', 'B社（架空）', '${UID.adminB}');`);
   await exec(`insert into company_members (company_id, user_id, role) values
     ('${UID.companyA}', '${UID.admin}', 'admin'),
@@ -144,6 +146,8 @@ async function scenarioMain() {
 }
 
 async function scenarioAfterMigration() {
+  const delAfter = await asServiceRole((tx) => tx.query(`select has_table_privilege('anon', 'public.org_alignment_cases', 'DELETE') as a, has_table_privilege('authenticated', 'public.org_alignment_cases', 'DELETE') as u`));
+  check('移行後：表の DELETE は anon・authenticated とも外れている', delAfter.rows[0]?.a === false && delAfter.rows[0]?.u === false, `anon=${delAfter.rows[0]?.a} authenticated=${delAfter.rows[0]?.u}`);
   // 既存の行は migration では書き換えない（backfill で別途移行する）
   const legacy = await asUser(UID.admin, (tx) => tx.query(`select created_by from org_alignment_cases where id = '${LEGACY_ANON_CASE}'`));
   check('migration後（backfill前）：既存の匿名行は created_by が残る（移行対象）', legacy.rows[0]?.created_by === UID.poster, `値=${legacy.rows[0]?.created_by ?? 'null'}`);
@@ -270,8 +274,8 @@ async function scenarioRollback(rollbackSql) {
   const gone = await asServiceRole((tx) => tx.query(`select to_regclass('public.org_alignment_case_owners') as t`));
   check('切り戻し後：保護領域の表が外れている', gone.rows[0]?.t === null, `表=${gone.rows[0]?.t ?? 'なし'}`);
   const poster = await asUser(UID.poster, (tx) => tx.query(OLD_LIST(UID.poster)));
-  const priv = await asServiceRole((tx) => tx.query(`select has_table_privilege('authenticated', 'public.org_alignment_cases', 'DELETE') as d, to_regprocedure('public.delete_org_alignment_case(uuid)') as f`));
-  check('切り戻し後：表の DELETE が戻り、削除の関数は外れている', priv.rows[0]?.d === true && priv.rows[0]?.f === null, `DELETE=${priv.rows[0]?.d} 関数=${priv.rows[0]?.f ?? 'なし'}`);
+  const priv = await asServiceRole((tx) => tx.query(`select has_table_privilege('anon', 'public.org_alignment_cases', 'DELETE') as a, has_table_privilege('authenticated', 'public.org_alignment_cases', 'DELETE') as d, to_regprocedure('public.delete_org_alignment_case(uuid)') as f`));
+  check('切り戻し後：表の DELETE が anon・authenticated とも本番の現状（あり）に戻り、削除の関数は外れている', priv.rows[0]?.a === true && priv.rows[0]?.d === true && priv.rows[0]?.f === null, `anon=${priv.rows[0]?.a} authenticated=${priv.rows[0]?.d} 関数=${priv.rows[0]?.f ?? 'なし'}`);
   check('切り戻し後：本人は自分の投稿を、旧アプリの問い合わせで読める', poster.rows.some((r) => r.id === NEW_ANON_CASE) && poster.rows.some((r) => r.id === LEGACY_ANON_CASE), `行数=${poster.rows.length}`);
 }
 

@@ -45,6 +45,36 @@ pg_dump --data-only --table=public.org_alignment_cases --table=public.org_alignm
   - 注意：切り戻すと、匿名の投稿者が管理者から再び見える。切り戻しの前に、利用者への影響を石原が確認する。
 - 本番DBへの書き込み（切り戻しを含む）は、石原の明示承認後に行う。
 
+## 本番の参照SQLの結果（2026-12-03・担当者が実行）と、DELETE 権限の差
+本番の参照SQL（`supabase/manual/20261202_org_alignment_anonymous_readonly_check.sql`）の結果の要点。移行は未適用（移行履歴に 20261202000000 が無い）。
+
+| 区分 | 項目 | 本番の現状 | 期待（移行・バックフィル後） | 一致 |
+|---|---|---|---|---|
+| 移行履歴 | 20261202000000 | 無し（20261201000000 user_company_profiles、20261201000100 user_company_profiles_privileges のみ） | 適用済み | いいえ（未適用） |
+| 表 | org_alignment_case_owners / request_requesters | 無し | あり | いいえ |
+| 表 | org_alignment_cases の行単位セキュリティ | はい | はい | はい |
+| 関数 | delete_org_alignment_case / 2つの guard 関数 | 無し | あり | いいえ |
+| 関数 | fn_is_company_admin | あり | あり | はい |
+| トリガー・制約 | anonymity_guard・requester_guard・has_no_creator | 無し | あり（制約は backfill 後のみ） | いいえ |
+| ポリシー | 既存の6件（cases 4・member 2） | あり | あり | はい |
+| ポリシー | owners_select_own / requesters_select_own | 無し | あり | いいえ |
+| データ | 匿名の投稿 / 作成者列が残る件数 | 2 / 2 | 記録 / 0（backfill後） | — |
+| データ | 依頼者列が残る件数（匿名） | 1 | 0（backfill後） | — |
+| データ | 所有者・依頼者の保護領域 | 表なし | 0件 | — |
+| データ | 行数（cases・requests・insight_sources） | 8・3・45 | 記録 | — |
+
+### DELETE 権限（anon と authenticated）：本番の現状・移行後・切り戻し後
+| 状態 | authenticated の DELETE | anon の DELETE | 根拠 |
+|---|---|---|---|
+| 本番の現状（2026-12-03） | はい | **はい** | 参照SQLの権限の項目 |
+| 移行後 | いいえ | いいえ | 移行の `REVOKE DELETE … FROM anon, authenticated`。隔離DBで確認（57件の中の移行後の項目） |
+| 切り戻し後（修正前） | はい | **いいえ（本番の現状と差がある）** | 旧版の切り戻しSQLは authenticated にしか戻さなかった。隔離DBで不一致を確認（FAIL）。 |
+| 切り戻し後（修正後） | はい | はい（本番の現状と一致） | 切り戻しSQLを `GRANT DELETE … TO anon, authenticated` に修正し、再生成（`eval/db/gen-org-anonymity-rollback.mjs`）。 |
+
+- 修正の内容：切り戻しSQL（`supabase/manual/20261202_org_alignment_anonymous_rollback.sql`）の 4b。移行が外した両方の権限を、本番の現状のとおり戻す。削除の関数は外す。
+- 検証：移行 → バックフィル → 切り戻し（57件すべて期待どおり）、移行 → 切り戻し（42件すべて期待どおり）。
+- 注意：DELETE のポリシーは authenticated だけに付いている（`org_alignment_cases_delete_company_scoped`）。anon に DELETE の権限があっても、行単位のセキュリティのもとで行は消えないと見込まれる。ただし隔離DBでは、この見込みは確認していない（本番での確認は未実施）。
+
 ## 既知の制約（報告事項）
 
 - サービスロール（運営者）と、DBに直接アクセスできる権限者は、保護領域を読める。これは会社の管理者の通常の閲覧権限とは別の、運営者の特権的なアクセスである。
