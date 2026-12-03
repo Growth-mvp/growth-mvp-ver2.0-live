@@ -161,8 +161,8 @@ export async function getOrgAlignmentCasesByUser(userId: string) {
 }
 
 /**
- * 組織変革ケースを削除する
- * created_by で本人確認を行い、自分の履歴のみ削除可能
+ * 組織変革ケースを削除する（本人の投稿だけ）。
+ * 移行後は削除の関数を使う。関数がまだ無い移行前だけ、従来の直接削除（作成者列・保護領域で絞る）に戻る。
  */
 export async function deleteOrgAlignmentCase(
   caseId: string,
@@ -172,6 +172,29 @@ export async function deleteOrgAlignmentCase(
     throw new Error('削除対象またはユーザー情報が不足しています。');
   }
 
+  const { data, error } = await supabase.rpc('delete_org_alignment_case', { p_case_id: caseId });
+
+  if (error && isMissingDeleteFunction(error)) {
+    return deleteOrgAlignmentCaseDirectly(caseId, userId);
+  }
+  if (error) {
+    console.error('[deleteOrgAlignmentCase] failed:', error);
+    throw new Error('すり合わせ履歴の削除に失敗しました。');
+  }
+  // 0件は「消えていない」こと（対象がない・本人の投稿でない）。成功と表示しない
+  if (!data || Number(data) === 0) {
+    throw new Error('すり合わせ履歴を削除できませんでした。画面を再読み込みして、もう一度お試しください。');
+  }
+
+  return true;
+}
+
+/** 削除の関数が無い（移行の前）ことを表すエラーか */
+function isMissingDeleteFunction(error: { code?: string }): boolean {
+  return error.code === 'PGRST202' || error.code === '42883';
+}
+
+async function deleteOrgAlignmentCaseDirectly(caseId: string, userId: string) {
   const caseIds = await ownedCaseIdsOf(userId);
   const { data, error } = await restrictToOwner(
     supabase.from('org_alignment_cases').delete().eq('id', caseId).select('id'),
@@ -183,7 +206,6 @@ export async function deleteOrgAlignmentCase(
     console.error('[deleteOrgAlignmentCase] failed:', error);
     throw new Error('すり合わせ履歴の削除に失敗しました。');
   }
-  // 0件は「消えていない」こと（対象がない・本人の投稿でない）。成功と表示しない
   if (!data || data.length === 0) {
     throw new Error('すり合わせ履歴を削除できませんでした。画面を再読み込みして、もう一度お試しください。');
   }

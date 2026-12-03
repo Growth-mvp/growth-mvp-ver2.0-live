@@ -192,3 +192,32 @@ CREATE POLICY member_select_own_org_alignment_requests ON public.org_alignment_r
       AND EXISTS (SELECT 1 FROM public.org_alignment_case_owners o WHERE o.case_id = org_alignment_requests.case_id AND o.user_id = auth.uid())
     )
   );
+
+-- 削除：旧アプリは表へ直接 DELETE し、移行後は作成者列で絞るため、匿名の投稿が消えないのに成功と表示される（残留タブ）。
+-- 表の DELETE を外し、旧アプリの削除は権限エラーで失敗として返す。削除は本人確認つきの関数で行う（移行前の新アプリは従来の直接削除を使う）。
+CREATE OR REPLACE FUNCTION public.delete_org_alignment_case(p_case_id uuid)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_count integer;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'not authenticated' USING ERRCODE = '42501';
+  END IF;
+  DELETE FROM public.org_alignment_cases c
+   WHERE c.id = p_case_id
+     AND (
+       c.created_by = auth.uid()
+       OR EXISTS (SELECT 1 FROM public.org_alignment_case_owners o WHERE o.case_id = c.id AND o.user_id = auth.uid())
+     );
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  RETURN v_count;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.delete_org_alignment_case(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.delete_org_alignment_case(uuid) TO authenticated;
+REVOKE DELETE ON public.org_alignment_cases FROM anon, authenticated;

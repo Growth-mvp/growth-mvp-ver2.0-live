@@ -239,19 +239,19 @@ async function scenarioHistory(label) {
   // 削除：本人は、保護領域で本人と確かめられた匿名投稿を、RLSのもとで削除できる
   const DEL_CASE = '10000000-0000-4000-8000-000000000009';
   await tryAs(UID.poster, (tx) => tx.exec(newCaseSql(DEL_CASE, 'anonymous', null)));
-  // 旧アプリの削除は作成者列で絞るため、移行後の匿名投稿は削除されずに成功扱いになる（窓の確認）
+  // 旧アプリの削除（表への直接の DELETE）は、移行後は権限で拒否される（残留タブでも成功と表示しない）
   const OLD_DEL_CASE = '10000000-0000-4000-8000-00000000000a';
   await tryAs(UID.poster, (tx) => tx.exec(newCaseSql(OLD_DEL_CASE, 'anonymous', null)));
   const oldDel = await tryAs(UID.poster, (tx) => tx.exec(`delete from org_alignment_cases where id = '${OLD_DEL_CASE}' and created_by = '${UID.poster}';`));
   const stillThere = await asServiceRole((tx) => tx.query(`select id from org_alignment_cases where id = '${OLD_DEL_CASE}'`));
-  check(`${label}：旧アプリの削除（作成者列で絞る）は、移行後の匿名投稿を消せない（旧アプリの窓を記録）`, oldDel.ok && stillThere.rows.length === 1, `旧アプリの削除=${oldDel.ok ? '成功扱い' : 'エラー'} 残り=${stillThere.rows.length}`);
-  const del = await tryAs(UID.poster, (tx) => tx.exec(`delete from org_alignment_cases where id = '${DEL_CASE}';`));
+  check(`${label}：旧アプリの削除は権限で拒否され、エラーとして返る（残る。成功と表示されない）`, !oldDel.ok && oldDel.code === '42501' && stillThere.rows.length === 1, `旧アプリの削除=${oldDel.ok ? '成功扱い' : oldDel.code} 残り=${stillThere.rows.length}`);
+  const del = await tryAs(UID.poster, (tx) => tx.query(`select public.delete_org_alignment_case('${DEL_CASE}') as n`));
   const gone = await asServiceRole((tx) => tx.query(`select id from org_alignment_cases where id = '${DEL_CASE}'`));
-  check(`${label}：本人は自分の匿名投稿を削除できる（保護領域で確認）`, del.ok && gone.rows.length === 0, del.ok ? '' : `${del.code} ${del.message}`);
-  // 持っていない投稿への削除は、0件で「成功」と返る（アプリは0件を失敗として扱う必要がある）
-  const other = await tryAs(UID.other, (tx) => tx.exec(`delete from org_alignment_cases where id = '${NEW_ANON_CASE}' and (created_by = '${UID.other}' or id in (select case_id from org_alignment_case_owners where user_id = '${UID.other}'));`));
+  check(`${label}：本人は自分の匿名投稿を削除の関数で消せる（件数1）`, del.ok && del.value.rows[0]?.n === 1 && gone.rows.length === 0, del.ok ? `件数=${del.value.rows[0]?.n}` : `${del.code} ${del.message}`);
+  // 持っていない投稿への削除は、関数が0件を返す（アプリは0件を失敗として扱う）
+  const other = await tryAs(UID.other, (tx) => tx.query(`select public.delete_org_alignment_case('${NEW_ANON_CASE}') as n`));
   const remaining = await asServiceRole((tx) => tx.query(`select id from org_alignment_cases where id = '${NEW_ANON_CASE}'`));
-  check(`${label}：持っていない匿名投稿への削除は0件で成功扱いになる（アプリは0件を失敗として扱う）`, other.ok && remaining.rows.length === 1, other.ok ? `残り=${remaining.rows.length}` : `${other.code}`);
+  check(`${label}：持っていない匿名投稿は、削除の関数で0件になり残る`, other.ok && other.value.rows[0]?.n === 0 && remaining.rows.length === 1, other.ok ? `件数=${other.value.rows[0]?.n} 残り=${remaining.rows.length}` : `${other.code}`);
 }
 
 /* 切り戻し：保護領域の所有者が作成者列へ戻り、元の権限と表に戻ること（切り戻しは、管理者に作成者が再び見える点を含めて判断する） */
@@ -270,6 +270,8 @@ async function scenarioRollback(rollbackSql) {
   const gone = await asServiceRole((tx) => tx.query(`select to_regclass('public.org_alignment_case_owners') as t`));
   check('切り戻し後：保護領域の表が外れている', gone.rows[0]?.t === null, `表=${gone.rows[0]?.t ?? 'なし'}`);
   const poster = await asUser(UID.poster, (tx) => tx.query(OLD_LIST(UID.poster)));
+  const priv = await asServiceRole((tx) => tx.query(`select has_table_privilege('authenticated', 'public.org_alignment_cases', 'DELETE') as d, to_regprocedure('public.delete_org_alignment_case(uuid)') as f`));
+  check('切り戻し後：表の DELETE が戻り、削除の関数は外れている', priv.rows[0]?.d === true && priv.rows[0]?.f === null, `DELETE=${priv.rows[0]?.d} 関数=${priv.rows[0]?.f ?? 'なし'}`);
   check('切り戻し後：本人は自分の投稿を、旧アプリの問い合わせで読める', poster.rows.some((r) => r.id === NEW_ANON_CASE) && poster.rows.some((r) => r.id === LEGACY_ANON_CASE), `行数=${poster.rows.length}`);
 }
 
@@ -338,6 +340,8 @@ async function scenarioPreMigrationNewApp(restrictedPosterIds) {
   const list = await asUser(UID.poster, (tx) => tx.query(OLD_LIST(UID.poster)));
   check('移行前：本人の一覧（作成者列で絞る）に、既存の匿名投稿が出る', list.rows.some((r) => r.id === LEGACY_ANON_CASE), `行数=${list.rows.length}`);
   await tryAs(UID.poster, (tx) => tx.exec(newCaseSql(PRE_ANON, 'anonymous', UID.poster)));
+  const rpcBefore = await tryAs(UID.poster, (tx) => tx.query(`select public.delete_org_alignment_case('${PRE_ANON}') as n`));
+  check('移行前：削除の関数はまだ無い（42883。新アプリは従来の直接削除へ戻る）', !rpcBefore.ok && rpcBefore.code === '42883', `code=${rpcBefore.code ?? 'なし'}`);
   const del = await tryAs(UID.poster, (tx) => tx.exec(`delete from org_alignment_cases where id = '${PRE_ANON}' and created_by = '${UID.poster}';`));
   const gone = await asServiceRole((tx) => tx.query(`select id from org_alignment_cases where id = '${PRE_ANON}'`));
   check('移行前：本人の削除（作成者列で絞る）は、実際に消える', del.ok && gone.rows.length === 0, del.ok ? `残り=${gone.rows.length}` : `${del.code} ${del.message}`);
