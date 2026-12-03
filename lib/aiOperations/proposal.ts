@@ -148,6 +148,45 @@ export function openProposalMessageOf<T extends ThreadMessage>(messages: T[], ex
   return last?.operationProposal?.status === 'open' ? last : null;
 }
 
+/** 同じ相談の中で、まだ開いている経営課題の提案（新しい順・内容の重複を除く） */
+export function openIssueProposalsOf<T extends ThreadMessage>(messages: T[], execKey: string): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const m of [...messages].reverse()) {
+    const p = m.operationProposal;
+    if (m.role !== 'assistant' || threadKeyOf(m) !== execKey || !p || p.status !== 'open' || p.op.kind !== 'stage1.issue') continue;
+    if (seen.has(p.key)) continue;
+    seen.add(p.key);
+    out.push(m);
+  }
+  return out;
+}
+
+/** 同じ相談の中で、選ばれた経営課題以外の開いている課題の提案を閉じる（古い提案を、後で自動的に選ばないため） */
+export function closeOtherOpenIssues<T extends ThreadMessage>(messages: T[], execKey: string, keepKey: string): T[] {
+  return messages.map((m) =>
+    m.role === 'assistant' &&
+    threadKeyOf(m) === execKey &&
+    m.operationProposal?.status === 'open' &&
+    m.operationProposal.op.kind === 'stage1.issue' &&
+    m.operationProposal.key !== keepKey
+      ? { ...m, operationProposal: { ...m.operationProposal, status: 'closed' as const } }
+      : m,
+  );
+}
+
+export type RegistrationTarget<T> = { kind: 'chosen'; message: T } | { kind: 'ask'; titles: string[] };
+
+/** 「これを登録して」が、開いている経営課題のどれを指すか。候補が一つ、または題名で指定されていれば決まる。決まらないときは候補名を示して確認する */
+export function registrationTargetOf<T extends ThreadMessage>(text: string, candidates: T[]): RegistrationTarget<T> {
+  const titleOf = (m: T) => (m.operationProposal?.op as { title?: string } | undefined)?.title ?? '';
+  if (candidates.length === 1) return { kind: 'chosen', message: candidates[0] };
+  const squash = (s: string) => s.replace(NORMALIZE_STRIP, '');
+  const named = candidates.filter((m) => titleOf(m) && squash(text).includes(squash(titleOf(m))));
+  if (named.length === 1) return { kind: 'chosen', message: named[0] };
+  return { kind: 'ask', titles: candidates.map(titleOf).filter(Boolean) };
+}
+
 /** 同じ相談の中で否定された提案の鍵（同じ内容を繰り返し提案しないために、AIへ渡す） */
 export function declinedProposalKeysOf(messages: ThreadMessage[], execKey: string): string[] {
   const keys = messages

@@ -32,9 +32,13 @@ import { resolveVoiceNavigation, type VoiceDepartment } from '@/lib/voice/naviga
 import { contextDepartments, issueProposalOf, resolveOperationInstruction, type OperationProposal } from '@/lib/aiOperations/instruction';
 import { parseOperationCandidate } from '@/lib/aiOperations/consultOperation';
 import {
+  closeOtherOpenIssues,
   decideProposalReply,
   declinedProposalKeysOf,
+  isProposalRegistration,
+  openIssueProposalsOf,
   openProposalMessageOf,
+  registrationTargetOf,
   type ChatProposal,
 } from '@/lib/aiOperations/proposal';
 import { newChatProposal, proposalSignatureOf } from '@/lib/aiOperations/proposalState';
@@ -686,7 +690,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     const selNow = useSelectedProjectStore.getState().selection;
     const execKey = selNow && selNow.companyId === activeCompanyIdRef.current ? consultKeyOf(selNow) : '';
     const userMsg: Msg = { role: 'user', content: trimmed, ...(execKey ? { execKey } : {}) };
-    const openMessage = openProposalMessageOf(current, execKey);
+    let openMessage = openProposalMessageOf(current, execKey);
     const requestCompanyId = activeCompanyIdRef.current;
     const isStale = () =>
       activeCompanyIdRef.current !== requestCompanyId ||
@@ -753,6 +757,22 @@ export default function CEOChatPanel({ embedded = true }: Props) {
 
       const latestStrategyId = useStrategyStore.getState().strategyId;
 
+      // 開いている経営課題の提案が複数あり、「これ」が指すものが決まらないときは、候補名を示して一度確認する（選ぶまで反映しない）
+      if (isProposalRegistration(trimmed)) {
+        const issueCandidates = openIssueProposalsOf(current, execKey);
+        if (issueCandidates.length > 1) {
+          const target = registrationTargetOf(trimmed, issueCandidates);
+          if (target.kind === 'ask') {
+            updateCeoChatMessages(ticket, (msgs) => [
+              ...msgs,
+              { role: 'assistant', content: `どの経営課題を登録しますか。${target.titles.map((t) => `「${t}」`).join('、')}のうち、登録するものの名前を教えてください。` },
+            ]);
+            return true;
+          }
+          openMessage = target.message;
+        }
+      }
+
       // 直前の回答が示した操作の提案への返事。同意なら、提案時の内容のまま反映する（AIは呼ばない）。
       // 否定・話題変更は提案を閉じ、通常の相談として続ける
       if (openMessage?.operationProposal && requestCompanyId && latestStrategyId && user?.id) {
@@ -776,6 +796,9 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         }
         if (decision.kind === 'accept') {
           setStatus('accepted');
+          if (proposal.op.kind === 'stage1.issue') {
+            updateCeoChatMessages(ticket, (msgs) => closeOtherOpenIssues(msgs, execKey, proposal.key));
+          }
           const op = proposal.op;
           const goTo = (path: string) => {
             if (window.location.pathname !== path) router.push(path);
@@ -821,6 +844,9 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           return true;
         }
         if (decision.kind !== 'hold') setStatus(decision.kind === 'decline' ? 'declined' : 'closed');
+        if (decision.kind === 'decline' && proposal.op.kind === 'stage1.issue') {
+          updateCeoChatMessages(ticket, (msgs) => closeOtherOpenIssues(msgs, execKey, proposal.key));
+        }
       }
 
       // STAGE2の入力・生成・確定の依頼（管理者）：入力欄へ直接反映し、生成は画面の既存の処理に任せる。確定は本人のボタンで行う

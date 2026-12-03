@@ -5,9 +5,12 @@ import {
   declinedProposalKeysOf,
   decideProposalReply,
   isProposalConsent,
+  closeOtherOpenIssues,
+  openIssueProposalsOf,
   openProposalMessageOf,
   parseProposedOp,
   proposalKeyOf,
+  registrationTargetOf,
   type ChatProposal,
 } from './proposal';
 
@@ -160,6 +163,53 @@ describe('相談の中での提案の探し方', () => {
       { role: 'assistant' as const, content: 'd', consultKey: 'k1', operationProposal: open },
     ];
     expect(declinedProposalKeysOf(messages, 'k1')).toEqual([open.key]);
+  });
+});
+
+describe('開いている経営課題の提案が複数あるとき', () => {
+  const issue = (title: string) => {
+    const op = { kind: 'stage1.issue' as const, title, description: `${title}の説明` };
+    return proposalOf({ op, key: proposalKeyOf(op) });
+  };
+  const msg = (title: string, over: Partial<ChatProposal> = {}) => ({
+    role: 'assistant' as const,
+    content: `「${title}」を記録しましょうか？`,
+    consultKey: 'k1',
+    operationProposal: { ...issue(title), ...over },
+  });
+
+  it('開いている経営課題の提案を、新しい順に、内容の重複を除いて返す', () => {
+    const a = msg('課題A');
+    const b = msg('課題B');
+    const closed = msg('課題C', { status: 'closed' });
+    const messages = [a, b, closed, msg('課題B')];
+    expect(openIssueProposalsOf(messages, 'k1').map((m) => m.operationProposal.op.kind === 'stage1.issue' && m.operationProposal.op.title)).toEqual(['課題B', '課題A']);
+  });
+
+  it('選ばれた課題以外の開いている課題の提案は閉じる（古い提案を後で自動的に選ばない）', () => {
+    const a = msg('課題A');
+    const b = msg('課題B');
+    const closedA = closeOtherOpenIssues([a, b], 'k1', b.operationProposal.key);
+    expect(closedA[0].operationProposal.status).toBe('closed');
+    expect(closedA[1].operationProposal.status).toBe('open');
+    expect(openIssueProposalsOf(closedA, 'k1')).toHaveLength(1);
+  });
+
+  it('候補が一つなら、その提案に決まる', () => {
+    const a = msg('課題A');
+    expect(registrationTargetOf('これを登録して', [a])).toEqual({ kind: 'chosen', message: a });
+  });
+
+  it('候補が複数で、指示語だけなら、候補名を示して確認する', () => {
+    const a = msg('課題A');
+    const b = msg('課題B');
+    expect(registrationTargetOf('これを登録して', [b, a])).toEqual({ kind: 'ask', titles: ['課題B', '課題A'] });
+  });
+
+  it('候補が複数でも、題名で指定すれば、その提案に決まる', () => {
+    const a = msg('課題A');
+    const b = msg('課題B');
+    expect(registrationTargetOf('課題Bを登録して', [b, a])).toEqual({ kind: 'chosen', message: b });
   });
 });
 
