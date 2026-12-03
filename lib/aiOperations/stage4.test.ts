@@ -44,6 +44,12 @@ describe('parseStage4Intent：日付のない期限変更と相談', () => {
   });
 });
 
+describe('parseStage4Intent：採用', () => {
+  it.each([['この計画を採用して', 'adopt'], ['実行計画書を採用してください', 'adopt'], ['計画の採用は見送りたい', null], ['採用して', null]])('「%s」は %s', (text, kind) => {
+    expect(parseStage4Intent(text)?.kind ?? null).toBe(kind);
+  });
+});
+
 describe('dueYmFrom', () => {
   const now = new Date(2026, 10, 25);
   it('来年・今年・年を明示した期限を YYYY-MM にする', () => {

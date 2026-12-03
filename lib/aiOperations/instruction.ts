@@ -84,6 +84,16 @@ export type OperationProposal =
       expectedVersion: number;
       changes: Array<{ itemId: string; label: string; before: string; after: string }>;
       edits: Record<string, string>;
+    }
+  | {
+      kind: 'stage4.adopt';
+      pathname: '/okr';
+      companyId: string;
+      strategyId: string;
+      projectId: string;
+      departmentName: string;
+      projectTitle: string;
+      expectedVersion: number;
     };
 
 export type OperationContext = {

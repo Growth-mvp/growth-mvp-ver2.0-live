@@ -346,6 +346,9 @@ function proposalIntroText(p: OperationProposal): string {
   if (p.kind === 'stage1.issue') {
     return `経営課題「${p.title}」の入力案を作りました（まだ保存していません）。内容を確かめ、「承認して保存」を押すと追加して保存されます。`;
   }
+  if (p.kind === 'stage4.adopt') {
+    return `「${p.projectTitle}」の実行計画を採用する入力案を作りました（まだ採用していません）。内容を確かめ、「承認して保存」を押すと採用されます。`;
+  }
   if (p.kind === 'stage4.plan') {
     return `「${p.projectTitle}」の実行計画書への変更の入力案を作りました（まだ保存していません）。内容を確かめ、「承認して保存」を押すと保存されます。`;
   }
@@ -1032,7 +1035,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           contextTitle: new URLSearchParams(window.location.search).get('project'),
           now: new Date(),
           pathnameNow: window.location.pathname,
-          hasPendingStage4: pendingNow?.kind === 'stage4.plan',
+          hasPendingStage4: pendingNow?.kind === 'stage4.plan' || pendingNow?.kind === 'stage4.adopt',
         });
         if (result.kind === 'proposal') {
           useOperationProposalStore.getState().setPending(result.proposal);
@@ -1047,7 +1050,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           }
           updateCeoChatMessages(ticket, (msgs) => [
             ...msgs,
-            { role: 'assistant', content: `「${result.proposal.projectTitle}」の実行計画書への変更の入力案を作りました（まだ保存していません）。内容を確かめ、「承認して保存」を押すと保存されます。` },
+            { role: 'assistant', content: proposalIntroText(result.proposal) },
           ]);
         } else if (result.kind === 'navigate') {
           if (window.location.pathname !== '/okr') router.push(result.href);

@@ -8,6 +8,8 @@ import type { OperationProposal } from './instruction';
 import { stableIdOf } from '@/lib/stage4/plan/projectResolver';
 import { isProjectActive } from '@/lib/cascade/projectLifecycle';
 import { isStage4DocumentScreenEnabled } from '@/lib/stage4/plan/documentScreenFlag';
+import { EMPTY_REGULATORY } from '@/lib/stage4/planView/model';
+import { computePlanView, INITIAL_PLAN_STATE } from '@/lib/stage4/planView/planState';
 
 const API: ApiOptions = {
   baseUrl: '',
@@ -31,7 +33,7 @@ export function stage4ViewNote(withScreen: string, withoutScreen: string): strin
 
 export type Stage4Result =
   | { kind: 'message'; text: string }
-  | { kind: 'proposal'; proposal: Extract<OperationProposal, { kind: 'stage4.plan' }> }
+  | { kind: 'proposal'; proposal: Extract<OperationProposal, { kind: 'stage4.plan' | 'stage4.adopt' }> }
   | { kind: 'navigate'; href: string; text: string };
 
 const GENERATE_MESSAGE: Record<string, string> = {
@@ -91,6 +93,19 @@ export function changesFor(
     changes: [{ itemId, label: `実施事項「${hit.title}」の期限`, before, after: dueYm }],
     edits: { [itemId]: dueYm },
   };
+}
+
+/** 採用の前に、画面の判定で採用できない理由を確かめる（採用の可否は、承認の時にサーバーが改めて確かめる） */
+export function adoptBlockersOf(record: PlanDocRecord): string[] {
+  const state = {
+    ...INITIAL_PLAN_STATE,
+    committed: record.userEdits as typeof INITIAL_PLAN_STATE.committed,
+    adopted: false,
+    started: record.startInfo != null,
+    regulatory: record.regulatory ?? EMPTY_REGULATORY,
+  };
+  const view = computePlanView(record.aiDraft, state);
+  return view.d.adoption.adoptable ? [] : view.d.adoption.blockers;
 }
 
 /** 指示を、計画書の変更案・採用・保存などの結果にする。保存はしない（承認はカードで行う） */
@@ -159,6 +174,28 @@ export async function requestStage4(args: {
   }
   if (loaded.status !== 'FOUND') {
     return { kind: 'message', text: '実行計画書を読み込めませんでした。時間をおいて再度お試しください。' };
+  }
+  if (intent.kind === 'adopt') {
+    if (loaded.record.adoption) {
+      return { kind: 'message', text: `「${project.title}」の実行計画書は、すでに採用されています。` };
+    }
+    const blockers = adoptBlockersOf(loaded.record);
+    if (blockers.length > 0) {
+      return { kind: 'message', text: `「${project.title}」の実行計画書は、まだ採用できません：${blockers.join('、')}` };
+    }
+    return {
+      kind: 'proposal',
+      proposal: {
+        kind: 'stage4.adopt',
+        pathname: '/okr',
+        companyId: args.companyId,
+        strategyId: args.strategyId,
+        projectId: project.projectId,
+        departmentName: project.departmentName,
+        projectTitle: project.title,
+        expectedVersion: loaded.record.version,
+      },
+    };
   }
   const built = changesFor(intent, loaded.record, args.now);
   if ('message' in built) return { kind: 'message', text: built.message };

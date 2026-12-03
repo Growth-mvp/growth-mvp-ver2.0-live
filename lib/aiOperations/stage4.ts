@@ -6,7 +6,8 @@ export type Stage4Intent =
   | { kind: 'goal'; addition: string }
   | { kind: 'due'; actionHint: string; dueText: string }
   | { kind: 'action-add' }
-  | { kind: 'save' };
+  | { kind: 'save' }
+  | { kind: 'adopt' };
 
 export type Stage4Change = { itemId: string; label: string; before: string; after: string };
 
@@ -23,6 +24,7 @@ const GOAL_CUE = /目的に.+(?:追加|加え|入れ|足し)/;
 const GENERATE_PATTERN = /実行計画書?を(?:作って|作成して|つくって|作成|作って)/;
 const ACTION_ADD_PATTERN = /実施事項に.+(?:追加|加え)/;
 const SAVE_PATTERN = /^(?:この内容で|この計画で|この内容を)?保存して$/;
+const ADOPT_PATTERN = /(?:計画|実行計画書?)を?採用(?:して|してください|する|します)?$/;
 
 export function normalizeDigits(text: string): string {
   return text
@@ -48,6 +50,7 @@ export function parseStage4Intent(text: string): Stage4Intent | null {
   if (!trimmed) return null;
   if (ACTION_ADD_PATTERN.test(trimmed)) return { kind: 'action-add' };
   if (SAVE_PATTERN.test(trimmed)) return { kind: 'save' };
+  if (ADOPT_PATTERN.test(trimmed)) return { kind: 'adopt' };
   if (GENERATE_PATTERN.test(trimmed)) return { kind: 'generate' };
   const due = trimmed.match(DUE_CUE);
   if (due) {

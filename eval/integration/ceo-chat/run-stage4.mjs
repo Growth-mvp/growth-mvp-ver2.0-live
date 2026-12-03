@@ -130,6 +130,30 @@ const approveButtons = (page) => page.getByRole('button', { name: '承認して�
   await page.close();
 }
 
+/* ===== 場面5：採用（承認カード → 採用の記録）。採用の後の同じ指示は、採用済みと返る ===== */
+{
+  const S = '採用';
+  const page = await freshPage();
+  await send(page, '計画の採用は見送りたい');
+  check(S, '「見送り」の相談では、承認カードが出ない', (await approveButtons(page).count()) === 0);
+  const before = await editsOf();
+  await send(page, 'この計画を採用して');
+  const btn = approveButtons(page).first();
+  const shown = await waitFor(async () => (await btn.count()) > 0, 8000);
+  check(S, '採用の承認カードが出る（まだ採用しない）', shown);
+  check(S, '承認前は採用されていない', (await planRow()).adoption == null);
+  if (shown) await btn.click();
+  const done = await waitFor(async () => (await bodyText(page)).includes('採用しました'), 8000);
+  check(S, '承認後に「採用しました」と出る', done);
+  const row = await planRow();
+  check(S, '採用の記録が保存される', row.adoption != null);
+  check(S, '計画の修正の内容は変わらない', sameJson(await editsOf(), before));
+  await send(page, 'この計画を採用して');
+  const text = await bodyText(page);
+  check(S, '採用済みの計画は、もう一度の承認カードを出さず「すでに採用されています」と返す', text.includes('すでに採用されています') && (await approveButtons(page).count()) === 0);
+  await page.close();
+}
+
 const externalCount = externalRequests.length;
 check('全体', '外部への通信がない（あれば失敗）', externalCount === 0, externalRequests.slice(0, 5).join(' / '));
 const pass = results.filter((r) => r.pass).length;

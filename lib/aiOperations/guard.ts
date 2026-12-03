@@ -71,7 +71,7 @@ export function proposalStaleReason(
       ? null
       : { message: `入力案を作った後に${proposal.departmentName}の${proposal.stepNumber}番目の回答が変わったため、保存しません。もう一度指示してください。`, discard: true };
   }
-  if (proposal.kind === 'stage4.plan') {
+  if (proposal.kind === 'stage4.plan' || proposal.kind === 'stage4.adopt') {
     return current.stage4Version === proposal.expectedVersion
       ? null
       : { message: '実行計画書がほかで更新されたため、保存しません。計画書を開き直して、もう一度指示してください。', discard: true };
