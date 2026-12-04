@@ -272,6 +272,8 @@ export default function OrgTransformationPage() {
       setVisibilityMode(formData.visibilityMode); // visibility_mode も更新
       setSummaryDraft(buildAlignmentSummary(aiResult));
       setSendNameMode("anonymous");
+      setRequesterDepartment("");
+      setRequesterName(displayedName ?? "");
 
       // 履歴一覧を再取得
       if (currentUserId) {
