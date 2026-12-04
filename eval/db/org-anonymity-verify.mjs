@@ -498,6 +498,45 @@ async function scenarioRequestHandling() {
   const allowedCols = await asUser(UID.poster, (tx) => tx.query(`select id, status from org_alignment_requests where id = '${REQ_NAMED}'`));
   check('管理者メモ：利用者は依頼の表の他の列（状態など）は読める', allowedCols.rows.length === 1, `行数=${allowedCols.rows.length}`);
 
+  const DRAFT_CASE = '10000000-0000-4000-8000-0000000000d1';
+  await exec(`insert into org_alignment_cases (id, company_id, created_by, visibility_mode, status, situation_text, counterparty_type, counterparty_detail) values ('${DRAFT_CASE}', '${UID.companyA}', '${UID.other}', 'named', 'generated', '送信前の下書き本文', 'manager', '');`);
+  const draftOwner = await asUser(UID.other, (tx) => tx.query(`select id from org_alignment_cases where id = '${DRAFT_CASE}'`));
+  check('送信前の下書き：本人は自分の下書きを読める', draftOwner.rows.length === 1, `行数=${draftOwner.rows.length}`);
+  const draftAdmin = await asUser(UID.admin, (tx) => tx.query(`select id from org_alignment_cases where id = '${DRAFT_CASE}'`));
+  check('送信前の下書き：会社の管理者は、依頼が届くまで下書きを読めない', draftAdmin.rows.length === 0, `行数=${draftAdmin.rows.length}`);
+  const draftPoster = await asUser(UID.poster, (tx) => tx.query(`select id from org_alignment_cases where id = '${DRAFT_CASE}'`));
+  check('送信前の下書き：他の社員は下書きを読めない', draftPoster.rows.length === 0, `行数=${draftPoster.rows.length}`);
+  const draftKept = await asServiceRole((tx) => tx.query(`select count(*)::int as n from org_alignment_cases where id = '${DRAFT_CASE}'`));
+  check('送信前の下書き：既存の未送信データは削除されていない', draftKept.rows[0].n === 1, `件数=${draftKept.rows[0].n}`);
+
+  const countCases = () => asServiceRole((tx) => tx.query(`select count(*)::int as n from org_alignment_cases`));
+  const countReqs = () => asServiceRole((tx) => tx.query(`select count(*)::int as n from org_alignment_requests`));
+  const before = { cases: (await countCases()).rows[0].n, reqs: (await countReqs()).rows[0].n };
+  const caseJson = sqlQuote(JSON.stringify({ situationText: '届ける本文', myRecognitionText: '', idealText: '', expectationText: '', counterpartyType: 'manager', counterpartyDetail: '', aiResult: { title: 'x' } })) + '::jsonb';
+  const KEY1 = 'client-key-0001-aaaa';
+  const created = await tryServiceFn(`select public.org_alignment_create_request(${sqlQuote(UID.poster)}, ${sqlQuote(UID.companyA)}, ${caseJson}, 'named', ${sqlQuote('届ける要約')}, ${sqlQuote(KEY1)}) as r`);
+  check('送信：投稿と依頼が一緒に作られる', created.ok && created.rows[0].r?.duplicate === false, created.ok ? '' : created.message);
+  const afterCreate = { cases: (await countCases()).rows[0].n, reqs: (await countReqs()).rows[0].n };
+  check('送信：投稿と依頼がそれぞれ1件増える', afterCreate.cases === before.cases + 1 && afterCreate.reqs === before.reqs + 1, `投稿 ${before.cases}→${afterCreate.cases}、依頼 ${before.reqs}→${afterCreate.reqs}`);
+  const retry = await tryServiceFn(`select public.org_alignment_create_request(${sqlQuote(UID.poster)}, ${sqlQuote(UID.companyA)}, ${caseJson}, 'named', ${sqlQuote('届ける要約')}, ${sqlQuote(KEY1)}) as r`);
+  check('再送：同じ送信の再送は、依頼を増やさず既存の依頼を返す', retry.ok && retry.rows[0].r?.duplicate === true && retry.rows[0].r?.requestId === created.rows[0].r?.requestId, retry.ok ? '' : retry.message);
+  const afterRetry = { cases: (await countCases()).rows[0].n, reqs: (await countReqs()).rows[0].n };
+  check('再送：投稿も依頼も増えていない', afterRetry.cases === afterCreate.cases && afterRetry.reqs === afterCreate.reqs, `投稿=${afterRetry.cases} 依頼=${afterRetry.reqs}`);
+  const retryOther = await tryServiceFn(`select public.org_alignment_create_request(${sqlQuote(UID.other)}, ${sqlQuote(UID.companyA)}, ${caseJson}, 'named', ${sqlQuote('届ける要約')}, ${sqlQuote(KEY1)}) as r`);
+  check('再送：他の社員は、別の人の送信キーで既存の依頼を読めない', !retryOther.ok && retryOther.code === '42501', retryOther.message);
+  const beforeFail = { cases: (await countCases()).rows[0].n, reqs: (await countReqs()).rows[0].n };
+  const emptySummary = await tryServiceFn(`select public.org_alignment_create_request(${sqlQuote(UID.poster)}, ${sqlQuote(UID.companyA)}, ${caseJson}, 'named', '   ', ${sqlQuote('client-key-0002-bbbb')}) as r`);
+  const afterFail = { cases: (await countCases()).rows[0].n, reqs: (await countReqs()).rows[0].n };
+  check('失敗：要約が空だと投稿も依頼も残らない（途中の失敗で部分保存しない）', !emptySummary.ok && emptySummary.code === '22023' && afterFail.cases === beforeFail.cases && afterFail.reqs === beforeFail.reqs, emptySummary.message);
+  const notMember = await tryServiceFn(`select public.org_alignment_create_request(${sqlQuote(UID.adminB)}, ${sqlQuote(UID.companyA)}, ${caseJson}, 'named', ${sqlQuote('届ける要約')}, ${sqlQuote('client-key-0003-cccc')}) as r`);
+  check('送信：別の会社の利用者は、投稿も依頼も作れない', !notMember.ok && notMember.code === '42501', notMember.message);
+  const anonCreated = await tryServiceFn(`select public.org_alignment_create_request(${sqlQuote(UID.poster)}, ${sqlQuote(UID.companyA)}, ${caseJson}, 'anonymous', ${sqlQuote('匿名の要約')}, ${sqlQuote('client-key-0004-dddd')}) as r`);
+  check('送信（匿名）：投稿者の名前は作成者列に残らず、保護領域に記録される', anonCreated.ok, anonCreated.ok ? '' : anonCreated.message);
+  const anonRow = await asServiceRole((tx) => tx.query(`select c.created_by, o.user_id from org_alignment_requests r join org_alignment_cases c on c.id = r.case_id left join org_alignment_case_owners o on o.case_id = c.id where r.id = '${anonCreated.rows[0].r.requestId}'`));
+  check('送信（匿名）：投稿の作成者列は空で、所有者は本人', anonRow.rows[0]?.created_by === null && anonRow.rows[0]?.user_id === UID.poster, JSON.stringify(anonRow.rows[0] ?? {}));
+  const adminReads = await asUser(UID.admin, (tx) => tx.query(`select id from org_alignment_cases where id = '${created.rows[0].r.caseId}'`));
+  check('送信後：管理者は届いた依頼の投稿を読める', adminReads.rows.length === 1, `行数=${adminReads.rows.length}`);
+
   if (REQ_HANDLING_ROLLBACK) {
     const refused = await tryExec(REQ_HANDLING_ROLLBACK);
     check('依頼の対応：返答データがある間は、切り戻しSQLは実行されない（データを守る）', !refused.ok && refused.message.includes('has rows'), refused.ok ? '実行された' : refused.message);

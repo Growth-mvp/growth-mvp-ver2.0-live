@@ -11,6 +11,7 @@ BEGIN
   END IF;
 END $$;
 
+DROP FUNCTION IF EXISTS public.org_alignment_create_request(uuid, uuid, jsonb, text, text, text);
 DROP FUNCTION IF EXISTS public.org_alignment_request_assign(uuid, uuid, uuid);
 DROP FUNCTION IF EXISTS public.org_alignment_request_mark_read(uuid, uuid);
 DROP FUNCTION IF EXISTS public.org_alignment_request_post_message(uuid, uuid, text);
@@ -18,4 +19,15 @@ DROP FUNCTION IF EXISTS public.org_alignment_request_reply(uuid, uuid, text, boo
 DROP TABLE IF EXISTS public.org_alignment_request_messages;
 ALTER TABLE public.org_alignment_requests DROP COLUMN IF EXISTS requester_read_at;
 ALTER TABLE public.org_alignment_requests DROP COLUMN IF EXISTS submitted_summary;
+ALTER TABLE public.org_alignment_requests DROP COLUMN IF EXISTS client_request_key;
+
+-- 投稿の閲覧ポリシーを、20261202 の版（管理者は全投稿を読める）に戻す
+DROP POLICY IF EXISTS org_alignment_cases_select_company_scoped ON public.org_alignment_cases;
+CREATE POLICY org_alignment_cases_select_company_scoped ON public.org_alignment_cases
+  FOR SELECT TO authenticated
+  USING (
+    created_by = auth.uid()
+    OR fn_is_company_admin(company_id)
+    OR EXISTS (SELECT 1 FROM public.org_alignment_case_owners o WHERE o.case_id = org_alignment_cases.id AND o.user_id = auth.uid())
+  );
 GRANT SELECT ON public.org_alignment_requests TO anon, authenticated;

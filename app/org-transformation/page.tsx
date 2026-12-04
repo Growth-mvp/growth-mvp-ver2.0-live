@@ -2,7 +2,6 @@
 
 import { useMemo, useState, useEffect } from "react";
 import {
-  saveOrgAlignmentCase,
   requestOrgAlignmentCase,
   getOrgAlignmentCasesByUser,
   deleteOrgAlignmentCase,
@@ -106,6 +105,41 @@ export default function OrgTransformationPage() {
   const [summaryDraft, setSummaryDraft] = useState<string>("");
   const [sendNameMode, setSendNameMode] = useState<"anonymous" | "named">("anonymous");
   const [requestsRefreshKey, setRequestsRefreshKey] = useState(0);
+  const [intakeInput, setIntakeInput] = useState<{
+    situationText: string;
+    myRecognitionText: string;
+    idealText: string;
+    expectationText: string;
+    counterpartyType: CounterpartyType;
+    counterpartyDetail: string;
+  } | null>(null);
+  const [sendClientKey, setSendClientKey] = useState<string>("");
+  const [displayedName, setDisplayedName] = useState<string | null>(null);
+  const [displayedNameLoaded, setDisplayedNameLoaded] = useState(false);
+
+  useEffect(() => {
+    if (!currentCompanyId || sendNameMode !== "named" || displayedNameLoaded) return;
+    let cancelled = false;
+    (async () => {
+      const { ok, data } = await safeGetSession();
+      const token = ok ? data?.session?.access_token : null;
+      if (!token) return;
+      const res = await fetch(
+        `/api/org-alignment/requests/identity?companyId=${encodeURIComponent(currentCompanyId)}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      const body = res.ok ? await res.json() : { name: null };
+      if (!cancelled) {
+        setDisplayedName(body.name ?? null);
+        setDisplayedNameLoaded(true);
+      }
+    })().catch(() => {
+      if (!cancelled) setDisplayedNameLoaded(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentCompanyId, sendNameMode, displayedNameLoaded]);
 
   // ===== 履歴一覧state =====
   const [myCases, setMyCases] = useState<OrgAlignmentCaseListItem[]>([]);
@@ -226,21 +260,10 @@ export default function OrgTransformationPage() {
         throw new Error("AI整理結果が返されません。");
       }
 
-      // Supabaseに保存
-      const saved = await saveOrgAlignmentCase({
-        companyId: currentCompanyId,
-        userId: currentUserId,
-        situationText: formData.situationText,
-        myRecognitionText: formData.myRecognitionText,
-        idealText: formData.idealText,
-        expectationText: formData.expectationText,
-        counterpartyType: formData.counterpartyType,
-        counterpartyDetail: formData.counterpartyDetail,
-        visibilityMode: formData.visibilityMode,
-        aiResult,
-      });
-
-      setSavedCaseId(saved.id);
+      // 送信前の下書きは保存しない。届けるまで、入力と整理結果はこの画面の中だけに持つ
+      setIntakeInput({ ...formData });
+      setSendClientKey(crypto.randomUUID());
+      setSavedCaseId(null);
       setAlignmentResult(aiResult);
       setRequestDone(false);
       setVisibilityMode(formData.visibilityMode); // visibility_mode も更新
@@ -266,11 +289,9 @@ export default function OrgTransformationPage() {
 
   // ===== すり合わせ依頼処理 =====
   const handleRequestAlignment = async () => {
-    if (!alignmentResult) return;
-
-    if (!savedCaseId) {
+    if (!alignmentResult || !intakeInput || !sendClientKey) {
       setErrorMessage(
-        "保存済みの整理結果が見つかりません。もう一度AI整理を実行してください。",
+        "整理結果が見つかりません。もう一度AI整理を実行してください。",
       );
       return;
     }
@@ -298,27 +319,27 @@ export default function OrgTransformationPage() {
         return;
       }
 
-      const response = await fetch(
-        `/api/org-alignment/cases/${savedCaseId}/request-alignment`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${sessionData.session.access_token}`,
-          },
-          body: JSON.stringify({
-            visibilityMode: sendNameMode,
-            summary: summaryDraft.trim(),
-          }),
-        }
-      );
+      const response = await fetch("/api/org-alignment/requests", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${sessionData.session.access_token}`,
+        },
+        body: JSON.stringify({
+          companyId: currentCompanyId,
+          clientKey: sendClientKey,
+          visibilityMode: sendNameMode,
+          summary: summaryDraft.trim(),
+          intake: intakeInput,
+          aiResult: alignmentResult,
+        }),
+      });
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        console.error('[request-alignment] API error:', {
+        console.error('[requests/create] API error:', {
           status: response.status,
-          errorData,
-          caseId: savedCaseId,
+          error: errorData?.error,
         });
         const errorMessage =
           errorData.detail ||
@@ -327,6 +348,8 @@ export default function OrgTransformationPage() {
         throw new Error(errorMessage);
       }
 
+      const created = (await response.json()) as { caseId?: string };
+      setSavedCaseId(created.caseId ?? null);
       setRequestDone(true);
       setRequestsRefreshKey((key) => key + 1);
 
@@ -607,6 +630,18 @@ export default function OrgTransformationPage() {
                     ))}
                   </fieldset>
 
+                  {sendNameMode === "named" && (
+                    <p className="rounded-lg bg-slate-50 p-3 text-xs leading-6 text-slate-700">
+                      管理者の画面に表示される氏名：
+                      <span className="font-semibold text-slate-950">
+                        {!displayedNameLoaded
+                          ? "確認しています…"
+                          : displayedName ??
+                            "（未登録のため、管理者の画面には「氏名を取得できません」と表示されます）"}
+                      </span>
+                    </p>
+                  )}
+
                   <button
                     type="button"
                     onClick={handleRequestAlignment}
@@ -632,6 +667,10 @@ export default function OrgTransformationPage() {
                 setAlignmentResult(null);
                 setSavedCaseId(null);
                 setRequestDone(false);
+                setIntakeInput(null);
+                setSendClientKey("");
+                setSummaryDraft("");
+                setDisplayedNameLoaded(false);
               }}
               className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-100"
             >

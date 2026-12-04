@@ -44,7 +44,7 @@ export async function getOrgAlignmentCasesForInsight(
       created_at
     `)
     .eq('company_id', companyId)
-    .in('status', ['generated', 'alignment_requested', 'in_alignment', 'closed'])
+    .in('status', ['alignment_requested', 'in_alignment', 'closed'])
     .order('created_at', { ascending: false });
 
   if (error) {
