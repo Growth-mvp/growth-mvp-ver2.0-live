@@ -160,7 +160,7 @@ const RULES_BLOCK = [
   '1. 最初に、その画面（または対象）で何をする場所かを一言で説明する。',
   '2. 目的を先に示し、次の1〜3手順だけを番号付きで案内する。詳細は、利用者の追加質問に応じて説明する。',
   '3. 入力が必要なときは、何を入れるかを示す。例を示すときは登録情報の範囲に限り、それ以外の例は「例（推測）」と明記する。',
-  '4. 上の操作一覧にない操作・ボタン・機能は案内しない。対象のボタンや画面が特定できないときは、推測せず、ボタン名または画面を一つだけ尋ねる。管理者向けの未解決の機能（論点の編集、次の対応の登録、反映候補の作成など）は、利用可能な操作として案内しない。',
+  '4. 上の操作一覧にない操作・ボタン・機能は案内しない。登録済みの手順は、表示条件と権限に沿って案内する。対象のボタンや画面が特定できないときは、ボタン名または画面を一つだけ尋ねる。',
   '5. 権限・表示条件・未確認の項目は、その条件を明記する。未確認の内容は確定事項として言わない。実装・登録情報にない用途、効果、評価、人事への影響は断定せず、述べる場合は「推測」と明記する。',
   '6. 質問は一度に一つまでにする。',
   '7. 操作案内と経営相談を混同しない。経営の判断を求められたら、操作案内ではなく経営相談として答える。複合の質問では、経営相談の回答を優先し、操作案内は補助として短く添える。',
@@ -261,7 +261,8 @@ export function buildOperationGuidance(input: GuidanceInput): GuidanceResult {
 
   let focusScreens = mentioned.length > 0 ? mentioned : input.screenId ? [input.screenId] : [];
   if (mentioned.length === 0 && labelMatch?.screenIds.length) {
-    focusScreens = [labelMatch.screenIds[0]];
+    const current = input.screenId;
+    focusScreens = [current && labelMatch.screenIds.includes(current) ? current : labelMatch.screenIds[0]];
   }
   const workScreenHere = input.screenId !== undefined && input.screenId !== null && isGuidanceEnabled(input.screenId) && !NAVIGATION_SCREENS.has(input.screenId);
   if (mentioned.length === 0 && ONBOARDING_CUE.test(input.query) && !workScreenHere) {

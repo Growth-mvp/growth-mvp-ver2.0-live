@@ -50,6 +50,9 @@ export async function POST(
     if (!existingTopic) {
       return json({ error: 'Topic not found' }, 404);
     }
+    if (existingTopic.publication_state != null && existingTopic.source_alignment_insight_id == null) {
+      return json({ error: '全社論点の「戦略・実行計画への反映」から候補を送ってください。' }, 409);
+    }
 
     const body = await req.json();
     const { target_stage } = body;

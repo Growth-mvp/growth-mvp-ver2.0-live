@@ -252,9 +252,9 @@ describe('操作登録簿：権限情報の整合性', () => {
     }
   });
 
-  it('管理者向けの操作（組織変革の共有ルーム）は、現状の表示条件が機能しないため登録していない', () => {
+  it('全社すり合わせルームでは、公開済みの論点を送る操作だけが管理者向けに登録される', () => {
     const adminOrg = OPERATIONS.filter((o) => o.screenIds.includes('org-shared') && o.permission.minRole === 'admin');
-    expect(adminOrg).toEqual([]);
+    expect(adminOrg.map((op) => op.operationId)).toEqual(['org.send-stage-handoff']);
   });
 });
 

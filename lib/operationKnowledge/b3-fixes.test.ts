@@ -71,9 +71,9 @@ describe('経営計画書の操作案内（B3 残課題）', () => {
 });
 
 describe('組織変革ルームの説明（B3 残課題）', () => {
-  it('回答原則は、未解決の管理者向け機能を案内しないことと、推測の明記を求める', () => {
+  it('回答原則は、登録済みの操作の条件・権限と、推測の明記を求める', () => {
     const r = buildOperationGuidance({ screenId: 'org-shared', query: '組織変革ルームの使い方は？', role: 'admin' });
-    expect(r.text).toContain('管理者向けの未解決の機能（論点の編集、次の対応の登録、反映候補の作成など）は、利用可能な操作として案内しない');
+    expect(r.text).toContain('登録済みの手順は、表示条件と権限に沿って案内する');
     expect(r.text).toContain('人事への影響は断定せず、述べる場合は「推測」と明記する');
   });
 
@@ -87,10 +87,19 @@ describe('組織変革ルームの説明（B3 残課題）', () => {
     }
   });
 
-  it('組織変革ルームの案内は、管理者向けの操作（論点の編集など）を含まない', () => {
-    const shared = getOperationsForScreen('org-shared');
-    for (const op of shared) {
-      expect({ id: op.operationId, minRole: op.permission.minRole }).not.toEqual({ id: op.operationId, minRole: 'admin' });
+  it('公開論点からの送信は、管理者に案内し、一般社員と管理職の操作案内から外す', () => {
+    const query = '「反映候補を送る」の操作方法を教えて';
+    expect(buildOperationGuidance({ screenId: 'org-shared', query, role: 'admin' }).text).toContain('管理者が個別依頼から作って公開した論点が対象');
+    for (const role of ['member', 'manager'] as const) {
+      const result = buildOperationGuidance({ screenId: 'org-shared', query, role });
+      expect(result.excludedByRole).toBeGreaterThan(0);
+      expect(result.text).not.toContain('送信済みの候補を開く');
     }
+  });
+
+  it('採用先を記録する操作は、表示中のSTAGE4で案内する', () => {
+    const r = buildOperationGuidance({ screenId: 'stage4', query: '「採用先を記録する」の操作方法を教えて', role: 'manager' });
+    expect(r.screenIds).toEqual(['stage4']);
+    expect(r.text).toContain('全社論点からの反映候補');
   });
 });

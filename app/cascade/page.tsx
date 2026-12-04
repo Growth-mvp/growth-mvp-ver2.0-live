@@ -59,6 +59,7 @@ import { CascadeControlBar } from '@/components/stage3/CascadeControlBar';
 import { DepartmentAddForm } from '@/components/stage3/DepartmentAddForm';
 import { NoticeDisplay } from '@/components/stage3/NoticeDisplay';
 import { ReflectionCandidatesSection, type ReflectionCandidate } from '@/components/stage3/ReflectionCandidatesSection';
+import { StageHandoffInbox } from '@/components/org-alignment/StageHandoffs';
 import { StrategyBookDesk, type StrategyBookGate } from '@/components/stage3/StrategyBookDesk';
 import { departmentDeleteBlockers } from '@/lib/cascade/departmentManagement';
 
@@ -2076,6 +2077,7 @@ function CascadePageContent() {
   const access = useAccess();
 
   const searchParams = useSearchParams();
+  const [handoffInput, setHandoffInput] = useState<{ companyId: string; strategyId: string; title: string; purpose: string } | null>(null);
 
   /**
    * 重要：useAccess の実装差分に耐えるため
@@ -4085,6 +4087,15 @@ useEffect(() => {
 
       <NoticeDisplay notice={notice} />
 
+      {!isHydrating && hydrated && scopeCompanyId && scopeCompanyId === accessCompanyId && strategyId && (
+        <StageHandoffInbox key={`${scopeCompanyId}:${strategyId}`} companyId={scopeCompanyId} strategyId={strategyId} stage="stage3"
+          selectedCandidateId={searchParams?.get('topicCandidate') ?? null}
+          onPrepareProject={(item) => {
+            setHandoffInput({ companyId: scopeCompanyId, strategyId, title: item.title, purpose: item.summary });
+            document.getElementById('stage3-strategy-book')?.scrollIntoView({ block: 'start' });
+          }} />
+      )}
+
       <StrategyBookDesk
         departments={(departments as Department[] | undefined) ?? []}
         canEdit={canEditDept() && !isHydrating}
@@ -4093,6 +4104,8 @@ useEffect(() => {
         // 読み取りはstoreの復元が完了してから開始する。書き込みゲートは別途維持。
         readCompanyId={!isHydrating && hydrated && (!accessCompanyId || scopeCompanyId === accessCompanyId) ? (scopeCompanyId as string | null) : null}
         readStrategyId={!isHydrating && hydrated ? (strategyId as string | null) : null}
+        handoffInput={handoffInput?.companyId === scopeCompanyId && handoffInput?.strategyId === strategyId ? handoffInput : null}
+        handoffDepartment={searchParams?.get('topicCandidate') ? searchParams.get('dept') : null}
         generateDepartment={(index, mode) => handleDeptCascadeDraft(index, mode)}
         prepareRegeneration={prepareRegenerationForDept}
         renderSixQuestions={renderDeptSixQuestions}

@@ -5,6 +5,7 @@ import OrgTransformationPage from '@/app/org-transformation/page';
 import SharedPage from '@/app/org-transformation/shared/page';
 import UnhandledAlignmentRequestsSection from '@/components/org-alignment/UnhandledAlignmentRequestsSection';
 import TopicPublicationPanel from '@/components/org-alignment/TopicPublicationPanel';
+import { StageHandoffInbox } from '@/components/org-alignment/StageHandoffs';
 import { COMPANY_ID } from './org-room-stubs/supabaseClient';
 
 function AdminRoom() {
@@ -14,7 +15,11 @@ function AdminRoom() {
   );
 }
 
-const view = new URLSearchParams(window.location.search).get('view');
+const params = new URLSearchParams(window.location.search);
+const pathname = window.location.pathname;
+const view = params.get('view');
+const stage = pathname === '/cascade' ? 'stage3' : pathname === '/okr' ? 'stage4' : null;
 createRoot(document.getElementById('root')!).render(
-  view === 'admin' ? <AdminRoom /> : view === 'shared' ? <SharedPage /> : <OrgTransformationPage />,
+  stage ? <StageHandoffInbox companyId={COMPANY_ID} strategyId="saved-strategy" stage={stage} selectedCandidateId={params.get('topicCandidate')} />
+    : view === 'admin' ? <AdminRoom /> : view === 'shared' || pathname === '/org-transformation/shared' ? <SharedPage /> : <OrgTransformationPage />,
 );

@@ -31,8 +31,8 @@ function stubPlugin(map) {
 function html(title, bundleName) {
   return (
     '<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>' + title + '</title>' +
-    '<link rel="stylesheet" href="org-room.css">' +
-    '</head><body><div id="root"></div><script src="' + bundleName + '"></script></body></html>'
+    '<link rel="stylesheet" href="/org-room.css">' +
+    '</head><body><div id="root"></div><script src="/' + bundleName + '"></script></body></html>'
   );
 }
 

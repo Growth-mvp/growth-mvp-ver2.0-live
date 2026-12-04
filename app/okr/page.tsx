@@ -46,6 +46,7 @@ import { ProjectSelectionPrompt } from '@/components/stage4/ProjectSelectionProm
 import { DepartmentListItem } from '@/components/stage4/DepartmentListItem';
 import { AutoResizeTextarea } from '@/components/ui/AutoResizeTextarea';
 import { ReflectionCandidatesSection, type OKRCandidate } from '@/components/stage4/ReflectionCandidatesSection';
+import { StageHandoffInbox } from '@/components/org-alignment/StageHandoffs';
 
 import type { Department as DepartmentStrategy, SpendSchedule } from '@/types/strategy';
 import { SpendConditionsPanel } from '@/components/stage4/SpendConditionsPanel';
@@ -5403,6 +5404,10 @@ const aggregateMilestones = (okrsV2: any[] | undefined) => {
   const handleDeleteOKRCandidate = (candidateId: string) => {
     setNotice('✅ 反映候補を削除しました');
   };
+  const stageHandoffs = !isHydrating && hydrated && scopeCompanyId && scopeCompanyId === accessCompanyId && typeof s.strategyId === 'string' ? (
+    <StageHandoffInbox key={`${scopeCompanyId}:${s.strategyId}`} companyId={scopeCompanyId} strategyId={s.strategyId} stage="stage4"
+      selectedCandidateId={searchParams?.get('topicCandidate') ?? null} />
+  ) : null;
 
   /* ============================================================
    * renderLegacy: 旧UI（タブシステム・詳細フォーム）
@@ -5416,6 +5421,7 @@ const aggregateMilestones = (okrsV2: any[] | undefined) => {
       <ReflectionCandidatesSection
         onDelete={handleDeleteOKRCandidate}
       />
+      {stageHandoffs}
 
       {notice && (
         <div className="mb-4 rounded-lg border border-accent/20 bg-accent-soft p-3 text-sm text-accent-ink">
@@ -5605,6 +5611,7 @@ const aggregateMilestones = (okrsV2: any[] | undefined) => {
               top={
                 <>
                   <ReflectionCandidatesSection onDelete={handleDeleteOKRCandidate} />
+                  {stageHandoffs}
                   <OKRHeader isHydrating={isHydrating} />
                 </>
               }
