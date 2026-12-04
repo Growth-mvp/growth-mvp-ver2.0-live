@@ -1152,7 +1152,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     purpose: 'すり合わせの依頼時に、入力者の名前をどの範囲に出すかを選ぶ。',
     steps: [
       '4問の入力画面で、AIに整理させる前に共有範囲を1つ選ぶ（整理の後は変えられない）',
-      '「匿名で共有」：一般社員には入力者名を出さない。管理者の依頼一覧には依頼者の名前・メールを出さない。ただし、データベースを直接参照する経路の権限は別途確認中。「この会社の管理者全員に共有」：この会社の管理者（admin）全員に入力者名が見える。担当の管理者だけに限ることはできない（管理者はMFA認証が必要）。「名前を出して共有」：管理者の画面に入力者名が表示される（一般社員には出ない）',
+      '「匿名で共有」：一般社員には入力者名を出さない。管理者の依頼一覧にも依頼者の名前・メールは出さない（運営者などシステム側の権限者は、この限りではない）。「この会社の管理者全員に共有」：この会社の管理者（admin）全員に入力者名が見える。担当の管理者だけに限ることはできない（管理者はMFA認証が必要）。「名前を出して共有」：管理者の画面に入力者名が表示される（一般社員には出ない）',
     ],
     conditions: '初期値は「この会社の管理者全員に共有」。送信中は無効。ここで選んだ範囲が、すり合わせの依頼に使われる',
     permission: NONE_PERMISSION,
@@ -1749,7 +1749,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     source: { file: 'components/org-alignment/UnhandledAlignmentRequestsSection.tsx', line: 189 },
     purpose: '一般社員からのすり合わせの依頼を、管理者が一覧で確認する。',
     steps: ['管理者でログインし、「組織論点ダッシュボード」（/admin/org-insights）を開く', '「未対応のすり合わせ依頼」で依頼を確認する'],
-    conditions: '管理者のみ（MFA認証が必要）。依頼者の名前が表示される場合がある（匿名で共有された依頼も含めて、この点は確認中）',
+    conditions: '管理者のみ（MFA認証が必要）。「匿名で共有」された依頼は、依頼者の名前・メールを表示せず「不明」と出る。「名前を出して共有」された依頼は、依頼者の名前が表示される',
     permission: { minRole: 'admin', enforcement: 'ui-and-api', apiRoute: 'app/api/org-alignment/admin/requests/route.ts', mfaRequired: true, note: '管理APIは管理者判定とMFAを検査する' },
     save: { kind: 'none', target: '閲覧のみ' },
   },
