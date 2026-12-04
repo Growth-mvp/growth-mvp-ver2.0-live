@@ -39,6 +39,39 @@ export async function requestPublicationIds(admin: SupabaseClient, companyId: st
   return [ownerId, requesterId];
 }
 
+/** 手動で作る論点では、会社内の組織変革投稿に関係した人を公開前照合の対象にする。 */
+export async function companyPublicationIds(admin: SupabaseClient, companyId: string): Promise<string[]> {
+  const [casesResult, requestsResult] = await Promise.all([
+    admin.from('org_alignment_cases').select('id, created_by').eq('company_id', companyId),
+    admin.from('org_alignment_requests').select('id, case_id, requested_by').eq('company_id', companyId),
+  ]);
+  if (casesResult.error || requestsResult.error) throw new Error('company_source_lookup_failed');
+
+  const caseIds = (casesResult.data ?? []).map((row) => row.id);
+  const requestIds = (requestsResult.data ?? []).map((row) => row.id);
+  let ownerIds: string[] = [];
+  let requesterIds: string[] = [];
+  if (caseIds.length) {
+    const { data, error } = await admin.from('org_alignment_case_owners')
+      .select('user_id').in('case_id', caseIds);
+    if (error) throw new Error('company_source_identity_lookup_failed');
+    ownerIds = (data ?? []).map((row) => row.user_id);
+  }
+  if (requestIds.length) {
+    const { data, error } = await admin.from('org_alignment_request_requesters')
+      .select('user_id').in('request_id', requestIds);
+    if (error) throw new Error('company_source_identity_lookup_failed');
+    requesterIds = (data ?? []).map((row) => row.user_id);
+  }
+
+  return [...new Set([
+    ...(casesResult.data ?? []).map((row) => row.created_by),
+    ...ownerIds,
+    ...(requestsResult.data ?? []).map((row) => row.requested_by),
+    ...requesterIds,
+  ].filter((id): id is string => typeof id === 'string' && !!id))];
+}
+
 export async function insightPublicationIds(admin: SupabaseClient, insightId: string, insightKey?: string): Promise<string[]> {
   let query = admin.from('org_alignment_insight_sources')
     .select('case_id, org_alignment_cases!inner(created_by)')

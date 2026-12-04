@@ -93,14 +93,36 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
     }
   };
 
+  const createManualDraft = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const { topicId } = await fetchTopic({ action: 'create_manual' }) as { topicId: string };
+      const { drafts: loaded } = await fetchTopic() as { drafts: TopicDraft[] };
+      setDrafts(loaded);
+      select(loaded.find((item) => item.topic_id === topicId) ?? null);
+      setNotice('手動の全社論点の下書きを作成しました。内容を入力して公開前に確認してください。');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '手動の下書きを作成できませんでした。');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const state = active?.org_alignment_shared_topics.publication_state;
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5">
       <h2 className="text-xl font-bold text-slate-950">全社論点の公開</h2>
-      <p className="mt-1 text-sm text-slate-600">完了した個別依頼から、全社で扱う論点の下書きを作れます。</p>
+      <p className="mt-1 text-sm text-slate-600">AI再集計を使わず、管理者が論点を直接入力して公開できます。完了した個別依頼から下書きを作ることもできます。</p>
       {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
       {notice && <p role="status" className="mt-3 text-sm text-emerald-700">{notice}</p>}
       {busy && <p className="mt-3 text-sm text-slate-600">処理中…</p>}
+      <button type="button" disabled={busy} onClick={() => void createManualDraft()}
+        className="mt-4 rounded-lg bg-accent-action px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+        手動で新しい全社論点を作成
+      </button>
       {drafts.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-2">
           {drafts.map((item) => (
@@ -121,6 +143,11 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
               <summary className="cursor-pointer font-semibold">元の依頼を確認する（管理者向け）</summary>
               <p className="mt-2 whitespace-pre-wrap text-slate-700">{active.org_alignment_requests.submitted_summary}</p>
             </details>
+          )}
+          {!active.request_id && (
+            <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+              管理者が手動で作成した論点です。個人の投稿を外部AIへ送ることなく、入力内容を確認して公開できます。
+            </p>
           )}
           {preview ? (
             <div className="rounded-lg border border-sky-200 bg-sky-50 p-4">

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useEffect, type ReactNode } from "react";
+import Link from "next/link";
 import { safeGetSession } from "@/utils/supabase/client";
 import { useUserStore } from "@/store/userStore";
 import { TopicHandoffs } from "@/components/org-alignment/StageHandoffs";
@@ -1573,13 +1574,13 @@ export default function OrganizationSharedRoomPage() {
         <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
           <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
             <div className="max-w-3xl">
-              <p className="text-xs font-semibold tracking-[0.22em] text-slate-500">AI AGGREGATION SUMMARY</p>
-              <h2 className="mt-2 text-2xl font-bold text-slate-950">AI集計サマリー</h2>
+              <p className="text-xs font-semibold tracking-[0.22em] text-slate-500">COMPANY TOPICS</p>
+              <h2 className="mt-2 text-2xl font-bold text-slate-950">全社論点サマリー</h2>
               <p className="mt-4 text-sm leading-8 text-slate-700">
-                社員から寄せられた違和感やもやもやは、個別の不満としてそのまま公開するのではなく、AIが類似する声を分類・集約し、会社として向き合うべき共通論点に整理します。
+                個人の投稿をそのまま公開するのではなく、管理者が会社として向き合う論点に整理し、内容を確認してから全社に公開します。
               </p>
               <p className="mt-3 text-sm leading-8 text-slate-700">
-                個人名や個別投稿本文は公開せず、認識のズレ・影響範囲・重要度・緊急度・推奨されるすり合わせの場を可視化します。
+                公開するのは認識のズレや会社の判断基準、決まった対応です。個人名や個別投稿本文は公開しません。
               </p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 lg:w-72">
@@ -1591,8 +1592,16 @@ export default function OrganizationSharedRoomPage() {
                 </>
               ) : topics.length === 0 ? (
                 <>
-                  <p className="mt-2 font-bold text-slate-950">公開中の論点なし</p>
-                  <p className="mt-2 text-xs leading-5 text-slate-600">現在、公開されている全社論点はありません。</p>
+                  <p className="mt-2 font-bold text-slate-950">まだ全社論点は公開されていません</p>
+                  <p className="mt-2 text-xs leading-5 text-slate-600">
+                    AI再集計は停止中です。管理者が論点を手入力し、内容を確認して公開するとここに表示されます。
+                  </p>
+                  {isAdmin && (
+                    <Link href="/admin/org-insights?section=topics"
+                      className="mt-3 inline-flex rounded-lg bg-accent-action px-3 py-2 text-xs font-semibold text-white hover:bg-accent-hover">
+                      管理画面で全社論点を作成
+                    </Link>
+                  )}
                 </>
               ) : (
                 <>
@@ -1604,7 +1613,7 @@ export default function OrganizationSharedRoomPage() {
           </div>
 
           <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-            <MetricCard label="集計対象の声" value={`${summaryData.aiTargetVoices}件`} description="個人が特定されない形で集計された声" />
+            <MetricCard label="関連する声" value={`${summaryData.aiTargetVoices}件`} description="論点に関連づけられた声（投稿本文は非公開）" />
             <MetricCard label="共通論点" value={`${summaryData.topics}件`} description="全社で扱う認識のズレ" />
             <MetricCard label="すり合わせ対象" value={`${summaryData.alignmentTargets}件`} description="関係者ですり合わせるべき論点" />
             <MetricCard label="説明対応が必要な論点" value={`${summaryData.explanationNeeded}件`} description="会社方針や判断理由の説明が必要な論点" />
@@ -1670,7 +1679,7 @@ export default function OrganizationSharedRoomPage() {
           <div className="space-y-6">
             {filteredTopics.length === 0 ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-slate-600">
-                該当する論点はありません。
+                {topics.length === 0 ? 'まだ全社論点は公開されていません。管理者が内容を作成・確認して公開すると、ここに表示されます。' : 'この条件に該当する論点はありません。'}
               </div>
             ) : (
               filteredTopics.map((topic) => (
