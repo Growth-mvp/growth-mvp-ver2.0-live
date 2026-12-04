@@ -1794,7 +1794,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     source: { file: 'components/org-alignment/TopicPublicationPanel.tsx', line: 117 },
     purpose: 'AI再集計を使わず、管理者が全社論点を直接作成・確認して公開する。完了した個別依頼に基づく下書きも作成できる。',
     steps: ['「全社論点」で「手動で新しい全社論点を作成」を押すか、「個別依頼」で完了した依頼を開いて「全社論点の下書きを作る」を押す', '論点、認識のズレ、判断基準、決まった対応を入力する', '「公開前に確認」で個人を特定できる情報がないか確認し、「全社に公開」を押す'],
-    conditions: 'AIによる全社再集計は停止中。手動作成では個人の投稿をAIに送らない。個別依頼を送る前のAI整理は別機能で、入力内容を外部AIサービスへ送信する。下書きは社員には表示されず、編集中も公開版は維持される。「非公開にする」で社員の一覧から外す',
+    conditions: '全社再集計は「最新の投稿をもとに再集計」ボタンが有効なときに利用できる。無効時は手動作成を使う。手動作成では投稿をAI再集計に送らない。個別依頼を送る前のAI整理は別機能で、入力文と会社の戦略情報をサーバー設定の外部AI接続先へ送信する。下書きは社員には表示されず、編集中も公開版は維持される。「非公開にする」で社員の一覧から外す',
     permission: { minRole: 'admin', enforcement: 'ui-and-api', apiRoute: 'app/api/org-alignment/admin/topic-publications/route.ts', mfaRequired: true, note: '管理APIは対象会社への所属と管理者のMFAを検査する' },
     save: { kind: 'api', target: '管理者の下書きと社員に表示する公開版を保存' },
   },
