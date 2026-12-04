@@ -15,7 +15,7 @@ function json(res: any, status = 200) {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'max-age=60',
+      'Cache-Control': 'no-store',
       'X-GROWTH-Route': ROUTE_TAG,
     },
   });

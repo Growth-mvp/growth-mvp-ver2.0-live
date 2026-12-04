@@ -52,6 +52,7 @@ type StrategyReflection = {
 
 type SharedAlignmentTopic = {
   id: string;
+  managedPublication?: boolean;
   title: string;
   status: TopicStatus;
   importance: Level;
@@ -895,14 +896,14 @@ function TopicCard({
         {/* ヘッダー：タイトル + 分類・重要度 */}
         <div className="space-y-4">
           <h3 className="text-xl font-bold text-slate-950">{topic.title}</h3>
-          <div className="flex flex-wrap gap-2">
+          {!topic.managedPublication && <div className="flex flex-wrap gap-2">
             <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">{topic.category}</span>
             {topic.importance && (
               <span className={`rounded-full px-3 py-1 text-xs font-medium ${topic.importance === '高' ? 'bg-caution-soft text-caution' : topic.importance === '中' ? 'bg-bluegray-mist text-bluegray-deep' : 'bg-slate-100 text-slate-700'}`}>
                 重要度：{topic.importance}
               </span>
             )}
-          </div>
+          </div>}
 
           {/* 現在地 */}
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -911,12 +912,12 @@ function TopicCard({
               <span className={`rounded-full px-3 py-1 text-xs font-semibold ${getStatusColor(topic.status)}`}>
                 {topic.status}
               </span>
-              <span className="text-xs text-slate-600">関連する声：<strong>{topic.relatedCaseCount}件</strong></span>
+              {!topic.managedPublication && <span className="text-xs text-slate-600">関連する声：<strong>{topic.relatedCaseCount}件</strong></span>}
             </div>
           </div>
 
           {/* 下流への反映状況 */}
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+          {!topic.managedPublication && <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
             <p className="text-xs font-semibold text-slate-500 uppercase">下流への反映状況</p>
             <div className="mt-2 grid gap-2 md:grid-cols-2">
               <div className="flex items-center gap-2">
@@ -932,15 +933,15 @@ function TopicCard({
                 </span>
               </div>
             </div>
-          </div>
+          </div>}
 
           <p className="text-sm leading-7 text-slate-700">{topic.summary}</p>
 
           {/* ズレの本質：1行程度 */}
-          <div className="mt-2 rounded-xl bg-accent-soft border border-accent/20 p-2">
+          {!topic.managedPublication && <div className="mt-2 rounded-xl bg-accent-soft border border-accent/20 p-2">
             <p className="text-xs font-semibold text-zinc-900">ズレの本質</p>
             <p className="mt-1 text-sm leading-6 text-zinc-800 line-clamp-2">{topic.recognitionGap.gapEssence}</p>
-          </div>
+          </div>}
         </div>
 
         <button
@@ -953,7 +954,32 @@ function TopicCard({
       </div>
 
       {isExpanded && (
-        <div className="border-t border-slate-200 bg-white p-6">
+        topic.managedPublication ? (
+          <div className="space-y-5 border-t border-slate-200 bg-white p-6 text-sm text-slate-800">
+            <section>
+              <h5 className="font-bold">会社としてそろえる判断基準</h5>
+              <p className="mt-2 whitespace-pre-wrap">{topic.companyAxis}</p>
+            </section>
+            <section>
+              <h5 className="font-bold">決まった対応</h5>
+              <p className="mt-2 whitespace-pre-wrap">{topic.alignmentResult}</p>
+            </section>
+            {topic.nextActions.length > 0 && (
+              <section>
+                <h5 className="font-bold">次に行うこと</h5>
+                <ul className="mt-2 space-y-2">
+                  {topic.nextActions.map((action, index) => (
+                    <li key={`${action.title}-${index}`}>
+                      <p className="whitespace-pre-wrap">{action.title}</p>
+                      <p className="mt-1 text-slate-600">担当 {action.owner} ／ 期限 {action.dueDate}</p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {topic.announcement_text && <p className="whitespace-pre-wrap">{topic.announcement_text}</p>}
+          </div>
+        ) : <div className="border-t border-slate-200 bg-white p-6">
           <div className="space-y-6">
             {/* ① 論点の概要 */}
             <section>
@@ -1197,6 +1223,7 @@ export default function OrganizationSharedRoomPage() {
         // APIから取得したデータを変換して使用
         const convertedTopics: SharedAlignmentTopic[] = resData.topics.map((topic: any) => ({
           id: topic.id,
+          managedPublication: topic.managed_publication === true,
           title: topic.title,
           status: mapDbStatusToUiStatus(topic.status),
           importance: topic.importance || "中",
@@ -1510,8 +1537,8 @@ export default function OrganizationSharedRoomPage() {
           </div>
           <div className="max-w-4xl space-y-4 text-sm leading-8 text-slate-700">
             <p>
-              社員から寄せられた違和感やモヤモヤは、会社として向き合うべき認識のズレとして整理され、原則として全社で共有されます。
-              個人が特定されない形で、判断基準・役割・優先順位のズレを可視化し、組織全体ですり合わせと実行に取り組みます。
+              会社として向き合う認識のズレを全社論点として共有します。
+              管理者は個人が特定されないよう内容を確認し、会社としての判断基準や決まった対応を公開します。
             </p>
             <p>
               目的は、誰かを責めることではありません。会社が目指す方向に向けて、認識のズレを整え、全社の行動につなげることです。
@@ -1551,8 +1578,8 @@ export default function OrganizationSharedRoomPage() {
                 </>
               ) : (
                 <>
-                  <p className="mt-2 font-bold text-slate-950">実運用データ</p>
-                  <p className="mt-2 text-xs leading-5 text-slate-600">投稿データから自動集計した{topics.length}件の論点を表示しています。</p>
+                  <p className="mt-2 font-bold text-slate-950">公開中の論点</p>
+                  <p className="mt-2 text-xs leading-5 text-slate-600">全社に公開されている{topics.length}件の論点を表示しています。</p>
                 </>
               )}
             </div>
@@ -1560,7 +1587,7 @@ export default function OrganizationSharedRoomPage() {
 
           <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
             <MetricCard label="集計対象の声" value={`${summaryData.aiTargetVoices}件`} description="個人が特定されない形で集計された声" />
-            <MetricCard label="抽出された共通論点" value={`${summaryData.topics}件`} description="AIが類似する声を束ねた論点" />
+            <MetricCard label="共通論点" value={`${summaryData.topics}件`} description="全社で扱う認識のズレ" />
             <MetricCard label="すり合わせ対象" value={`${summaryData.alignmentTargets}件`} description="関係者ですり合わせるべき論点" />
             <MetricCard label="説明対応が必要な論点" value={`${summaryData.explanationNeeded}件`} description="会社方針や判断理由の説明が必要な論点" />
           </div>
@@ -1583,7 +1610,7 @@ export default function OrganizationSharedRoomPage() {
             <div>
               <h2 className="text-2xl font-bold text-slate-950">全社論点一覧</h2>
               <p className="mt-2 text-slate-600">
-                社員から寄せられた違和感のAI集計結果と、会社としてのすり合わせ状況を確認できます。
+                公開された論点と、会社としての対応を確認できます。
               </p>
             </div>
             <button

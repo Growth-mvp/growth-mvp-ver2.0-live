@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
     }
 
     // ===== 下書きを作成 =====
-    const sharedTopic = await createSharedTopicDraft(admin, companyId, targetInsight, sourceInsightId);
+    const sharedTopic = await createSharedTopicDraft(admin, companyId, targetInsight, sourceInsightId, insight.id);
 
     console.log(`[${ROUTE_TAG}] Successfully created shared topic draft for company ${companyId}`);
 

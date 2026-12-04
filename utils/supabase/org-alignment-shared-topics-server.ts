@@ -13,6 +13,9 @@ export type OrgAlignmentSharedTopic = {
   title: string;
   summary?: string;
   status: SharedTopicStatus;
+  publication_state?: 'draft' | 'published' | 'hidden' | null;
+  managed_publication?: boolean;
+  source_alignment_insight_id?: string | null;
   priority_score?: number;
   importance?: '高' | '中' | '低';
   urgency?: '高' | '中' | '低';
@@ -64,15 +67,14 @@ export type OrgAlignmentSharedTopic = {
 
 /**
  * Create a shared topic from an admin insight
- * Maps OrgAlignmentInsight to OrgAlignmentSharedTopic with published status
- * Called automatically when insights are AI-generated
+ * 集計結果から下書きだけを作る。公開は管理者が確認してから行う。
  */
 export async function createSharedTopicFromInsight(
   admin: SupabaseClient,
   companyId: string,
   insight: OrgAlignmentInsight,
   sourceInsightId?: string,
-  publishedBy?: string,
+  _publishedBy?: string,
   dashboardSourceCaseCount?: number,
   totalInsights?: number,
   insightIndex?: number,
@@ -104,7 +106,9 @@ export async function createSharedTopicFromInsight(
       source_alignment_insight_id: sourceAlignmentInsightId || null,
       title: insight.title,
       summary: insight.description,
-      status: 'published',
+      status: 'in_alignment',
+      publication_state: 'draft',
+      visibility: 'draft',
       priority_score: insight.priorityScore ?? null,
       importance: insight.importance ?? null,
       urgency: insight.urgency ?? null,
@@ -116,8 +120,6 @@ export async function createSharedTopicFromInsight(
       next_actions: insight.nextActions ?? [],
       strategy_reflection: insight.strategyReflection ?? null,
       related_case_count: relatedCaseCount,
-      published_by: publishedBy || null,
-      published_at: new Date().toISOString(),
     })
     .select()
     .single();
@@ -137,15 +139,17 @@ export async function createSharedTopicDraft(
   admin: SupabaseClient,
   companyId: string,
   insight: OrgAlignmentInsight,
-  sourceInsightId?: string
+  sourceInsightId?: string,
+  sourceAlignmentInsightId?: string
 ): Promise<OrgAlignmentSharedTopic> {
-  return createSharedTopicFromInsight(admin, companyId, insight, sourceInsightId);
+  return createSharedTopicFromInsight(admin, companyId, insight, sourceInsightId, undefined,
+    undefined, undefined, undefined, sourceAlignmentInsightId);
 }
 
 /**
  * Get all shared topics for a company visible to members
  * Returns public statuses: published, in_alignment, action_planned, reflected, closed
- * Only returns topics from the latest org_alignment_insights batch to prevent duplicate display
+ * 既存論点は従来どおり最新バッチに限定し、明示的に公開した論点は別に取得する。
  */
 export async function getPublishedSharedTopics(
   client: SupabaseClient,
@@ -167,26 +171,29 @@ export async function getPublishedSharedTopics(
     return [];
   }
 
-  // If no insights exist yet, return empty array
-  if (!latestInsight) {
-    return [];
-  }
-
-  // Get shared topics only from the latest insight batch
-  const { data, error } = await client
+  const readableTopics = () => client
     .from('org_alignment_shared_topics')
-    .select('*')
+    .select('id, company_id, title, summary, status, publication_state, source_alignment_insight_id, priority_score, importance, urgency, impact_scope, affected_departments, related_issue_types, recognition_gap, company_axis, session_type, next_actions, strategy_reflection, related_case_count, published_by, published_at, created_at, updated_at, announcement_text, announcement_updated_at, alignment_result, changed_things, unchanged_things')
     .eq('company_id', companyId)
-    .eq('source_alignment_insight_id', latestInsight.id)
     .in('status', publicStatuses)
     .order('published_at', { ascending: false });
 
-  if (error) {
-    console.error('Failed to fetch published shared topics:', error);
+  const [legacy, published] = await Promise.all([
+    latestInsight ? readableTopics().is('publication_state', null)
+      .eq('source_alignment_insight_id', latestInsight.id) : { data: [], error: null },
+    readableTopics().eq('publication_state', 'published'),
+  ]);
+  if (legacy.error || published.error) {
+    console.error('Failed to fetch published shared topics:', legacy.error || published.error);
     return [];
   }
 
-  return (data || []) as OrgAlignmentSharedTopic[];
+  return [...(legacy.data ?? []), ...(published.data ?? [])]
+    .sort((a, b) => (b.published_at ?? '').localeCompare(a.published_at ?? ''))
+    .map(({ source_alignment_insight_id, ...topic }) => ({
+      ...topic,
+      managed_publication: topic.publication_state === 'published' && source_alignment_insight_id === null,
+    })) as OrgAlignmentSharedTopic[];
 }
 
 /**
@@ -425,7 +432,8 @@ export async function findOrCreateSharedTopic(
     .select('*')
     .eq('company_id', companyId)
     .eq('title', insight.title)
-    .in('status', ['published', 'draft'])
+    .is('publication_state', null)
+    .eq('status', 'published')
     .order('created_at', { ascending: false })
     .limit(1)
     .single();
@@ -457,7 +465,10 @@ export async function findOrCreateSharedTopic(
       source_insight_key: insightKey,
       title: insight.title,
       summary: insight.description,
-      status: 'draft',
+      status: 'in_alignment',
+      publication_state: 'draft',
+      visibility: 'draft',
+      source_alignment_insight_id: insightId,
       priority_score: insight.priorityScore ?? null,
       importance: insight.importance ?? null,
       urgency: insight.urgency ?? null,

@@ -60,7 +60,7 @@ export const SCREENS: readonly ScreenEntry[] = [
   },
 
   { id: 'org-personal', helpEnabled: true, pathname: '/org-transformation', label: '組織変革・違和感を伝えるルーム', area: 'org', navVisible: true, status: 'active' },
-  { id: 'org-shared', helpEnabled: true, pathname: '/org-transformation/shared', label: '組織変革・全社すり合わせルーム', area: 'org', navVisible: true, status: 'active' },
+  { id: 'org-shared', helpEnabled: true, pathname: '/org-transformation/shared', label: '組織変革・全社すり合わせルーム', area: 'org', navVisible: true, status: 'active', note: '公開済みの論点と会社の対応を閲覧する' },
 
   { id: 'plan-hub', helpEnabled: true, pathname: '/report', label: '経営計画書', area: 'plan', navVisible: true, status: 'active' },
   { id: 'plan-bank', helpEnabled: true, pathname: '/report/bank-plan', label: '銀行向け経営計画書', area: 'plan', navVisible: false, status: 'active' },
@@ -111,7 +111,7 @@ export const SCREENS: readonly ScreenEntry[] = [
   { id: 'admin-members', helpEnabled: true, pathname: '/admin/members', label: '管理者専用：メンバー管理', area: 'admin', requiredRole: 'admin', navVisible:true, status: 'active' },
   { id: 'admin-invites', helpEnabled: true, pathname: '/admin/invites', label: '招待', area: 'admin', requiredRole: 'admin', navVisible:false, status: 'active' },
   { id: 'admin-data', pathname: '/admin/data-management', label: 'データ管理', area: 'admin', requiredRole: 'admin', navVisible:false, status: 'active' },
-  { id: 'admin-org-insights', pathname: '/admin/org-insights', label: '組織論点ダッシュボード', area: 'admin', requiredRole: 'admin', navVisible:false, status: 'active' },
+  { id: 'admin-org-insights', pathname: '/admin/org-insights', label: '組織論点ダッシュボード', area: 'admin', requiredRole: 'admin', navVisible:false, status: 'active', note: '個別依頼への対応と全社論点の下書き・公開を管理する' },
 
   { id: 'login', pathname: '/login', label: 'ログイン', area: 'auth', navVisible: true, status: 'active' },
   { id: 'signup', lifecycle: 'legacy', pathname: '/signup', label: '新規登録（ログインへ）', area: 'auth', navVisible: true, status: 'redirect', redirectTo: '/login' },

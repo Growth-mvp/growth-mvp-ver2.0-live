@@ -7,6 +7,7 @@ import { safeGetSession } from '@/utils/supabase/client';
 import { useUserStore } from '@/store/userStore';
 import { useStrategyStore } from '@/store/strategyStore';
 import UnhandledAlignmentRequestsSection from '@/components/org-alignment/UnhandledAlignmentRequestsSection';
+import TopicPublicationPanel from '@/components/org-alignment/TopicPublicationPanel';
 import type { OrgAlignmentInsightRow, OrgInsightNextAction } from '@/types/org-alignment';
 import {
   BarChart,
@@ -36,6 +37,8 @@ export default function OrgAlignmentAdminInsightsPage() {
   const strategyId = strategyStore.strategyId ?? null;
 
   const [loading, setLoading] = useState(true);
+  const [section, setSection] = useState<'requests' | 'topics'>('requests');
+  const [requestForTopic, setRequestForTopic] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
   const [insight, setInsight] = useState<OrgAlignmentInsightRow | null>(null);
   const [aiGenerationEnabled, setAiGenerationEnabled] = useState(false);
@@ -405,9 +408,25 @@ export default function OrgAlignmentAdminInsightsPage() {
             </div>
           )}
 
-          {/* ===== 未対応のすり合わせ依頼セクション ===== */}
           {companyId && (
-            <UnhandledAlignmentRequestsSection companyId={companyId} />
+            <>
+              <nav aria-label="組織論点ダッシュボードの表示切り替え" className="flex gap-2">
+                {([['requests', '個別依頼'], ['topics', '全社論点']] as const).map(([value, label]) => (
+                  <button key={value} type="button" aria-pressed={section === value} onClick={() => {
+                    setRequestForTopic(null);
+                    setSection(value);
+                  }} className={`rounded-lg px-4 py-2 text-sm font-semibold ${section === value ? 'bg-accent-action text-white' : 'border border-slate-200 bg-white text-slate-700'}`}>
+                    {label}
+                  </button>
+                ))}
+              </nav>
+              {section === 'requests' ? (
+                <UnhandledAlignmentRequestsSection companyId={companyId} onCreateTopicDraft={(id) => {
+                  setRequestForTopic(id);
+                  setSection('topics');
+                }} />
+              ) : <TopicPublicationPanel key={companyId} companyId={companyId} requestId={requestForTopic} />}
+            </>
           )}
 
           {/* ===== 再集計ボタン ===== */}
@@ -446,7 +465,7 @@ export default function OrgAlignmentAdminInsightsPage() {
           {!loading && !insight && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center">
               <p className="text-sm text-slate-600">
-                まだ集計結果がありません。「最新の投稿をもとに再集計」ボタンを押して集計を開始してください。
+                {aiGenerationEnabled ? 'まだ集計結果がありません。「最新の投稿をもとに再集計」から集計できます。' : 'まだ集計結果がありません。完了した個別依頼から全社論点の下書きを作れます。'}
               </p>
             </div>
           )}
