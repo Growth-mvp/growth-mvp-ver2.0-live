@@ -70,6 +70,11 @@ export async function PATCH(
       stage4_reflected_at,
     } = body;
 
+    if (existingTopic.publication_state != null && [alignment_result, changed_things, unchanged_things, next_actions]
+      .some((value) => value !== undefined)) {
+      return json({ error: '公開内容は組織論点ダッシュボードで編集してください。' }, 409);
+    }
+
     // ===== バリデーション =====
     // changed_things / unchanged_things は配列であることを確認
     if (changed_things !== undefined && !Array.isArray(changed_things)) {

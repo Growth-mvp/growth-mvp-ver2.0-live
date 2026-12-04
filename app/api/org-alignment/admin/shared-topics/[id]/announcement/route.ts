@@ -8,7 +8,7 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGuard';
 import { isValidUUID } from '@/lib/utils/isValidUUID';
 import { requireAdminMfa } from '@/lib/server/mfaGuard';
-import { restrictedPosterIds } from '@/utils/supabase/org-alignment-poster-identity';
+import { checkPublicationText, insightPublicationIds, PublicationPrivacyError } from '@/utils/supabase/org-alignment-publication-privacy';
 
 const ROUTE_TAG = 'app/api/org-alignment/admin/shared-topics/[id]/announcement';
 
@@ -47,7 +47,7 @@ export async function PATCH(
 
     const { data: topic, error: fetchError } = await admin
       .from('org_alignment_shared_topics')
-      .select('id, company_id, source_alignment_insight_id')
+      .select('id, company_id, source_alignment_insight_id, source_insight_key, publication_state, title, summary, recognition_gap, company_axis, alignment_result, next_actions')
       .eq('id', topicId)
       .maybeSingle();
 
@@ -71,63 +71,22 @@ export async function PATCH(
     const { announcementText } = body;
 
     // announcementText のバリデーション
-    if (typeof announcementText !== 'string') {
+    if (typeof announcementText !== 'string' || !announcementText.trim()) {
       return json({ error: 'announcementText must be a string' }, 400);
     }
 
-    // ===== anonymous / manager_only の投稿者情報が含まれていないかチェック =====
-    if (topic.source_alignment_insight_id && announcementText.trim()) {
-      try {
-        const { data: sourceCases, error: sourceCasesError } = await admin
-          .from('org_alignment_insight_sources')
-          .select('case_id, org_alignment_cases!inner(created_by, visibility_mode)')
-          .eq('insight_id', topic.source_alignment_insight_id);
-
-        if (!sourceCasesError && sourceCases) {
-          // anonymous と manager_only の投稿者（匿名は保護領域から）。照合できなければ告知を止める
-          let restrictedCaseIds: string[];
-          try {
-            restrictedCaseIds = await restrictedPosterIds(admin, sourceCases as any);
-          } catch (ownerErr: any) {
-            console.error(`[${ROUTE_TAG}] poster lookup failed:`, ownerErr.message);
-            return json({ error: 'announcement_check_failed' }, 500);
-          }
-
-          // 投稿者情報を取得
-          if (restrictedCaseIds.length > 0) {
-            const { data: userProfiles, error: userError } = await admin
-              .from('profiles')
-              .select('id, full_name, email')
-              .in('id', restrictedCaseIds);
-
-            if (!userError && userProfiles) {
-              const restrictedInfo: string[] = [];
-
-              for (const profile of userProfiles) {
-                if (profile.full_name) restrictedInfo.push(profile.full_name);
-                if (profile.email) restrictedInfo.push(profile.email);
-              }
-
-              // announcementText に含まれているかチェック
-              const textLower = announcementText.toLowerCase();
-              for (const info of restrictedInfo) {
-                if (textLower.includes(info.toLowerCase())) {
-                  return json(
-                    {
-                      error:
-                        'anonymous / manager_only の投稿者名またはメールアドレスが告知文に含まれています。削除してから公開してください。',
-                    },
-                    400
-                  );
-                }
-              }
-            }
-          }
-        }
-      } catch (checkErr: any) {
-        console.warn(`[${ROUTE_TAG}] Failed to validate user info in announcement:`, checkErr.message);
-        // チェック失敗時は続行
-      }
+    if (!topic.source_alignment_insight_id) {
+      return json({ error: '元の論点を照合できません。全社論点の公開画面を確認してください。' }, 409);
+    }
+    try {
+      const ids = await insightPublicationIds(admin, topic.source_alignment_insight_id, topic.source_insight_key ?? undefined);
+      await checkPublicationText(admin, JSON.stringify([
+        announcementText, topic.title, topic.summary, topic.recognition_gap,
+        topic.company_axis, topic.alignment_result, topic.next_actions,
+      ]), ids);
+    } catch (failure) {
+      if (failure instanceof PublicationPrivacyError) return json({ error: failure.message }, 400);
+      return json({ error: 'announcement_check_failed' }, 503);
     }
 
     // 告知を更新し、shared topic を published にする
@@ -138,7 +97,9 @@ export async function PATCH(
         announcement_text: announcementText,
         announcement_updated_at: new Date().toISOString(),
         announcement_updated_by: userId,
-        status: 'published',  // 告知文が設定されたら published に昇格
+        status: 'published',
+        publication_state: 'published',
+        visibility: 'company',
         published_at: new Date().toISOString(),
         published_by: userId,
         updated_at: new Date().toISOString(),

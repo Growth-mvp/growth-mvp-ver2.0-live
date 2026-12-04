@@ -15,7 +15,7 @@ import {
   checkExistingDraft,
 } from '@/utils/supabase/org-alignment-shared-topics-server';
 import { requireAdminMfa } from '@/lib/server/mfaGuard';
-import { restrictedPosterIds } from '@/utils/supabase/org-alignment-poster-identity';
+import { checkPublicationText, insightPublicationIds, PublicationPrivacyError } from '@/utils/supabase/org-alignment-publication-privacy';
 
 const ROUTE_TAG = 'app/api/org-alignment/admin/shared-topics/announcement';
 
@@ -75,7 +75,7 @@ export async function PATCH(req: NextRequest) {
       return json({ error: 'insightIndex must be a non-negative number' }, 400);
     }
 
-    if (typeof announcementText !== 'string') {
+    if (typeof announcementText !== 'string' || !announcementText.trim()) {
       return json({ error: 'announcementText must be a string' }, 400);
     }
 
@@ -109,69 +109,22 @@ export async function PATCH(req: NextRequest) {
         admin,
         companyId,
         targetInsight,
-        sourceInsightId
+        sourceInsightId,
+        insightId
       );
       topicId = existingTopic.id;
     }
 
-    // ===== anonymous / manager_only の投稿者情報が含まれていないかチェック =====
-    if (announcementText.trim()) {
-      try {
-        // insightKey を生成
-        const insightKey = generateInsightKey(targetInsight, insightIndex);
-
-        // org_alignment_insight_sources から related cases を取得
-        const { data: sourceCases, error: sourceCasesError } = await admin
-          .from('org_alignment_insight_sources')
-          .select('case_id, org_alignment_cases!inner(created_by, visibility_mode)')
-          .eq('insight_id', insightId)
-          .eq('insight_key', insightKey);
-
-        if (!sourceCasesError && sourceCases) {
-          // anonymous と manager_only の投稿者（匿名は保護領域から）。照合できなければ告知を止める
-          let restrictedCaseIds: string[];
-          try {
-            restrictedCaseIds = await restrictedPosterIds(admin, sourceCases as any);
-          } catch (ownerErr: any) {
-            console.error(`[${ROUTE_TAG}] poster lookup failed:`, ownerErr.message);
-            return json({ error: 'announcement_check_failed' }, 500);
-          }
-
-          // 投稿者情報を取得
-          if (restrictedCaseIds.length > 0) {
-            const { data: userProfiles, error: userError } = await admin
-              .from('profiles')
-              .select('id, full_name, email')
-              .in('id', restrictedCaseIds);
-
-            if (!userError && userProfiles) {
-              const restrictedInfo: string[] = [];
-
-              for (const profile of userProfiles) {
-                if (profile.full_name) restrictedInfo.push(profile.full_name);
-                if (profile.email) restrictedInfo.push(profile.email);
-              }
-
-              // announcementText に含まれているかチェック
-              const textLower = announcementText.toLowerCase();
-              for (const info of restrictedInfo) {
-                if (textLower.includes(info.toLowerCase())) {
-                  return json(
-                    {
-                      error:
-                        'anonymous / manager_only の投稿者名またはメールアドレスが告知文に含まれています。削除してから公開してください。',
-                    },
-                    400
-                  );
-                }
-              }
-            }
-          }
-        }
-      } catch (checkErr: any) {
-        console.warn(`[${ROUTE_TAG}] Failed to validate user info in announcement:`, checkErr.message);
-        // チェック失敗時は続行
-      }
+    try {
+      const ids = await insightPublicationIds(admin, insightId, generateInsightKey(targetInsight, insightIndex));
+      await checkPublicationText(admin, JSON.stringify([
+        announcementText, existingTopic.title, existingTopic.summary,
+        existingTopic.recognition_gap, existingTopic.company_axis,
+        existingTopic.alignment_result, existingTopic.next_actions,
+      ]), ids);
+    } catch (failure) {
+      if (failure instanceof PublicationPrivacyError) return json({ error: failure.message }, 400);
+      return json({ error: 'announcement_check_failed' }, 503);
     }
 
     // 告知を更新
@@ -179,11 +132,17 @@ export async function PATCH(req: NextRequest) {
       .from('org_alignment_shared_topics')
       .update({
         announcement_text: announcementText,
+        publication_state: 'published',
+        visibility: 'company',
+        status: 'published',
+        published_at: new Date().toISOString(),
+        published_by: userId,
         announcement_updated_at: new Date().toISOString(),
         announcement_updated_by: userId,
         updated_at: new Date().toISOString(),
       })
-      .eq('id', topicId);
+      .eq('id', topicId)
+      .eq('company_id', companyId);
 
     if (updateError) {
       throw updateError;

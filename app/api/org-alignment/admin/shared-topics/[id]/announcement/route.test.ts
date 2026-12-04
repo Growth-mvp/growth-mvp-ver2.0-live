@@ -92,6 +92,12 @@ function createFakeAdmin(opts: {
       tokens[token]
         ? { data: { user: { id: tokens[token] } }, error: null }
         : { data: { user: null }, error: { message: 'invalid token' } },
+    admin: {
+      getUserById: async (id: string) => ({
+        data: { user: db.auth_users.find((user) => user.id === id) ?? null },
+        error: null,
+      }),
+    },
   };
 
   return { client: { from, auth }, db, updates };
@@ -103,6 +109,7 @@ const TOPIC_A = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const TOPIC_B = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const MISSING_TOPIC = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const SOURCE_INSIGHT = '12121212-1212-4121-8121-121212121212';
+const SOURCE_INSIGHT_B = '12121212-1212-4121-8121-121212121213';
 
 const ADMIN_A = '99999999-9999-4999-8999-999999999999';
 const MEMBER_A = '88888888-8888-4888-8888-888888888888';
@@ -138,7 +145,7 @@ function seed() {
       {
         id: TOPIC_B,
         company_id: COMPANY_B,
-        source_alignment_insight_id: null,
+        source_alignment_insight_id: SOURCE_INSIGHT_B,
         status: 'in_alignment',
         announcement_text: null,
       },
@@ -149,11 +156,17 @@ function seed() {
         case_id: 'case-1',
         org_alignment_cases: { id: 'case-1', created_by: null, visibility_mode: 'anonymous' },
       },
+      {
+        insight_id: SOURCE_INSIGHT_B,
+        case_id: 'case-2',
+        org_alignment_cases: { id: 'case-2', created_by: MULTI_MEMBER_A_ADMIN_B },
+      },
     ] as Row[],
     // 匿名の投稿者は保護領域（所有者）に記録される（作成者列は空）
     org_alignment_case_owners: [{ case_id: 'case-1', user_id: RESTRICTED_AUTHOR }] as Row[],
-    profiles: [
-      { id: RESTRICTED_AUTHOR, full_name: '匿名 太郎', email: 'restricted@example.com' },
+    auth_users: [
+      { id: RESTRICTED_AUTHOR, user_metadata: { full_name: '匿名 太郎' }, email: 'restricted@example.com' },
+      { id: MULTI_MEMBER_A_ADMIN_B, email: 'admin-b@example.com' },
     ] as Row[],
   };
 }

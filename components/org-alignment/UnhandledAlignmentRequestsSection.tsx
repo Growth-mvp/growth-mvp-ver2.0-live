@@ -31,6 +31,7 @@ export interface AlignmentRequest {
 
 interface UnhandledAlignmentRequestsSectionProps {
   companyId: string;
+  onCreateTopicDraft?: (requestId: string) => void;
 }
 
 const statusLabels: Record<string, { label: string; color: string }> = {
@@ -60,6 +61,7 @@ const statusOptions = [
 
 export default function UnhandledAlignmentRequestsSection({
   companyId,
+  onCreateTopicDraft,
 }: UnhandledAlignmentRequestsSectionProps) {
   const [requests, setRequests] = useState<AlignmentRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -393,6 +395,12 @@ export default function UnhandledAlignmentRequestsSection({
                       <p className="mt-2 text-sm leading-6 text-slate-700">
                         {request.summary}
                       </p>
+                      {request.status === 'resolved' && onCreateTopicDraft && (
+                        <button type="button" onClick={() => onCreateTopicDraft(request.id)}
+                          className="mt-3 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">
+                          全社論点の下書きを作る
+                        </button>
+                      )}
                     </div>
 
                     {/* 担当 */}

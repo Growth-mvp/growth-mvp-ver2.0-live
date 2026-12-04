@@ -46,6 +46,8 @@ const backend = {
   createAttempts: [],
   requests: [],
   messages: [],
+  topic: null,
+  publishedTopic: null,
 };
 const now = () => new Date(Date.now() + backend.seq++ * 1000).toISOString();
 const bucketStatuses = {
@@ -91,6 +93,32 @@ function requestForAdmin(r) {
 }
 
 function handleApi(method, pathname, search, userId, body) {
+  if (pathname === '/api/org-alignment/shared/topics' && method === 'GET') {
+    return [200, { topics: backend.publishedTopic ? [backend.publishedTopic] : [] }];
+  }
+  if (pathname === '/api/org-alignment/admin/topic-publications') {
+    if (!ADMINS.includes(userId)) return [403, { error: 'not_admin' }];
+    if (method === 'GET') return [200, { drafts: backend.topic ? [backend.topic] : [] }];
+    if (body.action === 'create' && findRequest(body.requestId)?.status === 'resolved') {
+      backend.topic ??= { topic_id: 'topic-1', content: {}, revision: 0,
+        org_alignment_shared_topics: { title: '全社論点の下書き', publication_state: 'draft' },
+        org_alignment_requests: { submitted_summary: findRequest(body.requestId).summary } };
+      return [200, { topicId: backend.topic.topic_id }];
+    }
+    if (!backend.topic || body.revision !== backend.topic.revision) return [409, { error: 'draft_changed' }];
+    if (body.action !== 'hide') backend.topic.content = body.content;
+    if (body.action === 'publish' && body.reviewed) {
+      const { title, summary, companyAxis, decision, actionTitle, actionOwner, actionDueDate } = body.content;
+      backend.topic.org_alignment_shared_topics = { title, publication_state: 'published' };
+      backend.publishedTopic = { id: backend.topic.topic_id, title, summary, company_axis: companyAxis,
+        alignment_result: decision, status: 'action_planned', managed_publication: true,
+        next_actions: [{ title: actionTitle, owner: actionOwner, dueDate: actionDueDate }] };
+    } else if (body.action === 'hide') {
+      backend.topic.org_alignment_shared_topics.publication_state = 'hidden';
+      backend.publishedTopic = null;
+    }
+    return [200, { revision: ++backend.topic.revision }];
+  }
   if (pathname === '/api/org-alignment/generate' && method === 'POST') {
     backend.aiCalls += 1;
     return [200, { result: AI_RESULT }];
@@ -242,6 +270,7 @@ async function openAs(browser, base, query, label) {
     const [status, data] = handleApi(request.method(), url.pathname, url.search, userId, body);
     await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
   });
+  await context.route('**/api/auth/me', (route) => route.fulfill({ json: { role: 'member' } }));
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (msg) => {
@@ -258,7 +287,7 @@ async function openAs(browser, base, query, label) {
 
   const server = await serve(outDir);
   const base = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.ORG_ROOM_CHROMIUM_PATH });
   const shot = (page, name) => page.screenshot({ path: path.join(shotsDir, `${name}.png`), fullPage: true });
 
   try {
@@ -380,12 +409,53 @@ async function openAs(browser, base, query, label) {
     check('追加の確認：匿名の依頼に、追加の確認を送れる', backend.messages.some((m) => m.requestId === 'req-2' && m.senderRole === 'requester' && m.body === '日程の候補を教えてください。'));
     await shot(p, '10-employee-followup');
 
+    // ===== 管理者が全社論点を公開し、社員の画面に出る内容を確認 =====
+    await b.getByRole('button', { name: '全社論点の下書きを作る' }).click();
+    await b.getByLabel('論点名').fill('面談の判断基準をそろえる');
+    await b.getByLabel('繰り返し起きる認識のズレ').fill('部署により売上と顧客満足の優先順位が異なる。');
+    await b.getByLabel('会社としてそろえる判断基準').fill('両方の指標で判断する。');
+    await b.getByLabel('決まった対応').fill('月1回、面談の基準を確認する。');
+    await b.getByLabel('次に行うこと（任意）').fill('確認会を設定する');
+    await b.getByLabel('担当', { exact: true }).fill('業務チーム');
+    await b.getByLabel('期限', { exact: true }).fill('2027-01-20');
+    await b.getByRole('button', { name: '下書きを保存' }).click();
+    await b.getByText('下書きを保存しました。').waitFor();
+    const shared = await openAs(browser, base, 'view=shared&as=poster', 'employee-shared');
+    const s = shared.page;
+    await s.getByText('現在、公開されている全社論点はありません。').waitFor();
+    check('全社論点：保存した下書きは社員に表示されない', !backend.publishedTopic);
+    await b.getByRole('button', { name: '公開前に確認' }).click();
+    check('全社論点：公開前の確認にチェックするまで公開ボタンは押せない',
+      await b.getByRole('button', { name: '全社に公開', exact: true }).isDisabled());
+    await b.getByRole('checkbox', { name: '個人を推測できる記述がないことを確認しました。' }).check();
+    await b.getByRole('button', { name: '全社に公開', exact: true }).click();
+    await b.getByText('全社に公開しました。').waitFor();
+    await s.reload();
+    await s.getByRole('heading', { name: '面談の判断基準をそろえる' }).waitFor();
+    await s.getByRole('button', { name: /詳細を見る/ }).click();
+    await s.getByText('月1回、面談の基準を確認する。').waitFor();
+    check('全社論点：判断基準・対応・担当と期限を社員が読める',
+      await s.getByText('両方の指標で判断する。').isVisible() && await s.getByText('担当 業務チーム ／ 期限 2027-01-20').isVisible());
+    await b.getByLabel('決まった対応').fill('毎週、面談の基準を確認する。');
+    await b.getByRole('button', { name: '下書きを保存' }).click();
+    await b.getByText('下書きを保存しました。').waitFor();
+    await s.reload();
+    await s.getByRole('button', { name: /詳細を見る/ }).click();
+    check('全社論点：編集した下書きを保存しても社員には公開版が表示される',
+      await s.getByText('月1回、面談の基準を確認する。').isVisible());
+    b.once('dialog', (dialog) => dialog.accept());
+    await b.getByRole('button', { name: '非公開にする' }).click();
+    await b.getByText('非公開にしました。').waitFor();
+    await s.reload();
+    await s.getByText('現在、公開されている全社論点はありません。').waitFor();
+    check('全社論点：非公開後は社員の一覧に表示されない', !backend.publishedTopic);
+
     // ===== 横断の確認 =====
     const injected = /requests\/create\] API error|failed_to_save/;
     const injectedCount = [...emp.errors].filter((e) => injected.test(e)).length;
     check('送信の失敗は、意図的に起こした1回だけ（想定どおりのログ）', injectedCount >= 1, `件数=${injectedCount}`);
-    const allErrors = [...emp.errors, ...adminA.errors, ...adminB.errors].filter((e) => !injected.test(e));
-    const allExternal = [...emp.external, ...adminA.external, ...adminB.external];
+    const allErrors = [...emp.errors, ...adminA.errors, ...adminB.errors, ...shared.errors].filter((e) => !injected.test(e));
+    const allExternal = [...emp.external, ...adminA.external, ...adminB.external, ...shared.external];
     check('実行中に、予期しない例外・コンソールエラーがない', allErrors.length === 0, allErrors.slice(0, 3).join(' | '));
     check('外部への通信は発生していない（遮断して記録）', allExternal.length === 0, allExternal.slice(0, 3).join(' | '));
     check('下書きの段階では、社員の画面から投稿を直接書き込んでいない（Supabaseに触れていない）', !allErrors.some((e) => e.includes('harness: 画面が Supabase')));

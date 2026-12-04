@@ -57,6 +57,9 @@ export async function PATCH(
     if (!existingTopic) {
       return json({ error: 'Topic not found' }, 404);
     }
+    if (existingTopic.publication_state != null) {
+      return json({ error: '全社論点の公開画面から操作してください。' }, 409);
+    }
 
     const body = await req.json();
     const { status, visibility } = body;
@@ -84,12 +87,8 @@ export async function PATCH(
       updates.visibility = visibility;
     }
 
-    // When publishing, set published_by and published_at
     if (status === 'published' || visibility === 'company') {
-      if (!existingTopic.published_by) {
-        updates.published_by = userId;
-        updates.published_at = new Date().toISOString();
-      }
+      return json({ error: '内容を確認した告知から公開してください。' }, 409);
     }
 
     const updatedTopic = await updateSharedTopic(admin, companyId, topicId, updates);

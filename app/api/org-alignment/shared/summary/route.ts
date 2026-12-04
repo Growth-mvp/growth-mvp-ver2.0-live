@@ -5,6 +5,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse, NextRequest } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { getPublishedSharedTopics } from '@/utils/supabase/org-alignment-shared-topics-server';
 import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGuard';
 
 const ROUTE_TAG = 'app/api/org-alignment/shared/summary';
@@ -14,7 +15,7 @@ function json(res: any, status = 200) {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'max-age=60',
+      'Cache-Control': 'no-store',
       'X-GROWTH-Route': ROUTE_TAG,
     },
   });
@@ -68,39 +69,7 @@ export async function GET(req: NextRequest) {
       throw new Error(`Failed to fetch latest insight: ${insightError.message}`);
     }
 
-    // インサイトが存在しない場合は0件を返す
-    if (!latestInsight) {
-      console.log(`[${ROUTE_TAG}] No insights found for company ${companyId}`);
-      return json({
-        sourceCaseCount: 0,
-        topicCount: 0,
-        counts: {
-          published: 0,
-          inAlignment: 0,
-          actionPlanned: 0,
-          reflected: 0,
-          closed: 0,
-          strategyReflectionCandidates: 0,
-        },
-        topTopics: [],
-        latestGeneratedAt: null,
-      });
-    }
-
-    // ===== 2. 最新のインサイトに紐づく shared_topics を全件取得 =====
-    const { data: sharedTopics, error: topicsError } = await admin
-      .from('org_alignment_shared_topics')
-      .select('id, title, status, priority_score, strategy_reflection, announcement_text, announcement_updated_at, related_case_count')
-      .eq('company_id', companyId)
-      .eq('source_alignment_insight_id', latestInsight.id)
-      .in('status', ['published', 'in_alignment', 'action_planned', 'reflected', 'closed']);
-
-    if (topicsError) {
-      console.error(`[${ROUTE_TAG}] Failed to fetch shared topics:`, topicsError);
-      throw new Error(`Failed to fetch shared topics: ${topicsError.message}`);
-    }
-
-    const topics = sharedTopics || [];
+    const topics = await getPublishedSharedTopics(admin, companyId);
 
     // ===== 3. Status ごとに件数を集計 =====
     const counts = {
@@ -171,18 +140,18 @@ export async function GET(req: NextRequest) {
       : [];
 
     console.log(`[${ROUTE_TAG}] Summary for company ${companyId}:`, {
-      sourceCaseCount: latestInsight.source_case_count,
+      sourceCaseCount: latestInsight?.source_case_count ?? 0,
       topicCount: topics.length,
       counts,
       topTopicsCount: topTopics.length,
     });
 
     return json({
-      sourceCaseCount: latestInsight.source_case_count,
+      sourceCaseCount: latestInsight?.source_case_count ?? 0,
       topicCount: topics.length,
       counts,
       topTopics,
-      latestGeneratedAt: latestInsight.generated_at,
+      latestGeneratedAt: latestInsight?.generated_at ?? null,
     });
   } catch (err: any) {
     console.error(`[ERROR] ${ROUTE_TAG}:`, err);
