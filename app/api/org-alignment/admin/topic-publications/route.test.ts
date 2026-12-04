@@ -71,3 +71,44 @@ test('確認した版を保存し、競合した場合は再読み込みを案�
   rpc.mockResolvedValueOnce({ error: { code: '40001' } });
   expect((await publish()).status).toBe(409);
 });
+
+test('元の依頼が残っていない下書きは、DBが拒否したら公開せず案内する', async () => {
+  rpc.mockResolvedValueOnce({ error: { code: 'P0002' } });
+  const response = await publish();
+  expect(response.status).toBe(409);
+  expect((await response.json()).error).toBe('元の依頼が残っていないため、この下書きは公開できません。');
+});
+
+test('依頼のない手動の論点は、会社内の投稿者・依頼者の情報と照合する', async () => {
+  const tables: Record<string, { data: unknown; error?: unknown }> = {
+    org_alignment_topic_drafts: { data: { request_id: null } },
+    org_alignment_cases: { data: [{ id: 'case-1', created_by: 'poster' }] },
+    org_alignment_requests: { data: [{ id: 'request-1', case_id: 'case-1', requested_by: 'requester' }] },
+    org_alignment_case_owners: { data: [] },
+    org_alignment_request_requesters: { data: [] },
+  };
+  const identities: Record<string, { email: string; user_metadata: { name: string } }> = {
+    poster: { email: 'poster@example.com', user_metadata: { name: '投稿者 太郎' } },
+    requester: { email: 'requester@example.com', user_metadata: { name: '依頼者 花子' } },
+  };
+  getUserById.mockImplementation(async (id: string) => ({ data: { user: identities[id] ?? null } }));
+  const chain = (result: { data: unknown; error?: unknown }) => {
+    const link: Record<string, unknown> = {
+      select: () => link, eq: () => link, in: () => link,
+      maybeSingle: async () => result,
+      then: (resolve: (value: unknown) => unknown) => resolve(result),
+    };
+    return link;
+  };
+  (getSupabaseAdmin as jest.Mock).mockReturnValueOnce({
+    rpc, auth: { admin: { getUserById } }, from: (table: string) => chain(tables[table] ?? { data: [] }),
+  });
+  expect((await publish({ content: { ...original, summary: '投稿者 太郎さんの件' } })).status).toBe(400);
+  expect(rpc).not.toHaveBeenCalled();
+
+  (getSupabaseAdmin as jest.Mock).mockReturnValueOnce({
+    rpc, auth: { admin: { getUserById } }, from: (table: string) => chain(tables[table] ?? { data: [] }),
+  });
+  expect((await publish()).status).toBe(200);
+  expect(rpc).toHaveBeenCalledWith('org_alignment_save_topic_draft', expect.objectContaining({ p_action: 'publish' }));
+});

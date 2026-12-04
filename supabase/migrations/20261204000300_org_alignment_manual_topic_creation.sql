@@ -56,6 +56,16 @@ BEGIN
     RAISE EXCEPTION 'invalid_action' USING ERRCODE = '22023';
   END IF;
 
+  -- 依頼由来の下書きは、依頼が削除されて request_id が NULL になっても公開できない。手動作成は関連件数0で区別する。
+  IF p_action = 'publish' AND NOT EXISTS (
+    SELECT 1 FROM public.org_alignment_topic_drafts d
+    JOIN public.org_alignment_shared_topics t ON t.id = d.topic_id
+    WHERE d.topic_id = p_topic AND d.company_id = p_company
+      AND (d.request_id IS NOT NULL OR t.related_case_count = 0)
+  ) THEN
+    RAISE EXCEPTION 'publication_source_missing' USING ERRCODE = 'P0002';
+  END IF;
+
   UPDATE public.org_alignment_topic_drafts
   SET content = CASE WHEN p_action = 'hide' THEN content ELSE p_content END,
       revision = revision + 1,

@@ -100,6 +100,7 @@ export async function POST(req: NextRequest) {
     p_revision: revision, p_action: action, p_content: content,
   });
   if (error?.code === '40001') return json({ error: '別の操作で論点が更新されました。再読み込みしてください。' }, 409);
+  if (error?.code === 'P0002') return json({ error: '元の依頼が残っていないため、この下書きは公開できません。' }, 409);
   if (error?.code === '42501') return json({ error: '操作する権限がありません。' }, 403);
   if (error) return json({ error: '全社論点を更新できませんでした。' }, 500);
   return json({ revision: data });

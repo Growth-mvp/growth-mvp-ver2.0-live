@@ -126,6 +126,11 @@ function handleApi(method, pathname, search, userId, body) {
   if (pathname === '/api/org-alignment/admin/topic-publications') {
     if (!ADMINS.includes(userId)) return [403, { error: 'not_admin' }];
     if (method === 'GET') return [200, { drafts: backend.topic ? [backend.topic] : [] }];
+    if (body.action === 'create_manual') {
+      backend.topic = { topic_id: 'topic-manual', content: {}, revision: 0, request_id: null,
+        org_alignment_shared_topics: { title: '全社論点の下書き', publication_state: 'draft' }, org_alignment_requests: null };
+      return [200, { topicId: 'topic-manual' }];
+    }
     if (body.action === 'create' && findRequest(body.requestId)?.status === 'resolved') {
       backend.topic ??= { topic_id: 'topic-1', content: {}, revision: 0,
         org_alignment_shared_topics: { title: '全社論点の下書き', publication_state: 'draft' },
@@ -299,9 +304,11 @@ async function openAs(browser, base, query, label) {
     const [status, data] = handleApi(request.method(), url.pathname, url.search, userId, body);
     await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
   });
-  await context.route('**/api/auth/me', (route) => route.fulfill({ json: { role: 'member' } }));
-  const page = await context.newPage();
   const testActor = new URLSearchParams(query).get('as');
+  await context.route('**/api/auth/me', (route) => route.fulfill({
+    json: { role: 'member', user: { role: ADMINS.includes(`user-${testActor}`) ? 'admin' : 'member' } },
+  }));
+  const page = await context.newPage();
   await context.addInitScript((actor) => sessionStorage.setItem('org-room-test-actor', actor), testActor || 'poster');
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (msg) => {
@@ -453,7 +460,7 @@ async function openAs(browser, base, query, label) {
     await b.getByText('下書きを保存しました。').waitFor();
     const shared = await openAs(browser, base, 'view=shared&as=poster', 'employee-shared');
     const s = shared.page;
-    await s.getByText('現在、公開されている全社論点はありません。').waitFor();
+    await s.getByText('まだ全社論点は公開されていません', { exact: true }).waitFor();
     check('全社論点：保存した下書きは社員に表示されない', !backend.publishedTopic);
     await b.getByRole('button', { name: '公開前に確認' }).click();
     check('全社論点：公開前の確認にチェックするまで公開ボタンは押せない',
@@ -509,8 +516,35 @@ async function openAs(browser, base, query, label) {
     await b.getByRole('button', { name: '非公開にする' }).click();
     await b.getByText('非公開にしました。').waitFor();
     await s.reload();
-    await s.getByText('現在、公開されている全社論点はありません。').waitFor();
+    await s.getByText('まだ全社論点は公開されていません', { exact: true }).waitFor();
     check('全社論点：非公開後は社員の一覧に表示されない', !backend.publishedTopic);
+
+    // ===== 個別依頼なしで、管理者が全社論点を手動で作成・公開 =====
+    const emptyShared = await openAs(browser, base, 'view=shared&as=admin-b', 'empty-shared-admin');
+    const es = emptyShared.page;
+    await es.getByText('まだ全社論点は公開されていません', { exact: true }).waitFor();
+    check('全社すり合わせルーム：空の場合、AI再集計の停止と作成画面へのリンクが出る',
+      await es.getByText('AI再集計は停止中です').isVisible() &&
+      (await es.getByRole('link', { name: '管理画面で全社論点を作成' }).getAttribute('href')) === '/admin/org-insights?section=topics');
+    await b.getByRole('button', { name: '手動で新しい全社論点を作成' }).click();
+    await b.getByText('手動の全社論点の下書きを作成しました。').waitFor();
+    check('手動作成：個別依頼なしで下書きが作られ、外部AIを使わない旨が出る',
+      await b.getByText('管理者が手動で作成した論点です。').isVisible());
+    await b.getByLabel('論点名').fill('手動で作る全社論点');
+    await b.getByLabel('繰り返し起きる認識のズレ').fill('部署ごとに目標の考え方が異なる。');
+    await b.getByLabel('会社としてそろえる判断基準').fill('両方の指標を確認する。');
+    await b.getByLabel('決まった対応').fill('四半期ごとに判断基準を見直す。');
+    await b.getByRole('button', { name: '下書きを保存' }).click();
+    await b.getByText('下書きを保存しました。').waitFor();
+    await b.getByRole('button', { name: '公開前に確認' }).click();
+    await b.getByRole('checkbox', { name: '個人を推測できる記述がないことを確認しました。' }).check();
+    await b.getByRole('button', { name: '全社に公開', exact: true }).click();
+    await b.getByText('全社に公開しました。').waitFor();
+    await s.reload();
+    await s.getByRole('heading', { name: '手動で作る全社論点' }).waitFor();
+    await s.getByRole('button', { name: /詳細を見る/ }).click();
+    check('手動作成：公開した論点を社員が読める', await s.getByText('両方の指標を確認する。').isVisible());
+    await shot(s, '11-employee-manual-topic');
 
     // ===== 横断の確認 =====
     const injected = /requests\/create\] API error|failed_to_save/;
