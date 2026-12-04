@@ -14,6 +14,7 @@ import {
 } from '@/utils/supabase/org-alignment-server';
 import { findOrCreateSharedTopic } from '@/utils/supabase/org-alignment-shared-topics-server';
 import { requireAdminMfa } from '@/lib/server/mfaGuard';
+import { isOrgInsightAiEnabled } from '@/lib/orgAlignment/insightAiGate';
 
 const ROUTE_TAG = 'app/api/org-alignment/admin/insights';
 
@@ -56,7 +57,7 @@ export async function GET(req: NextRequest) {
     const latestInsight = await getLatestOrgAlignmentInsight(admin, companyId);
 
     if (!latestInsight) {
-      return json({ insight: null, message: 'No insights found yet.' }, 200);
+      return json({ insight: null, message: 'No insights found yet.', generationEnabled: isOrgInsightAiEnabled(process.env.ORG_INSIGHT_AI_GENERATION_ENABLED) }, 200);
     }
 
     // ===== 各論点にvisibilityCounts、sourceCases、sharedTopicId を追加 =====
@@ -112,7 +113,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    return json({ insight: insightWithDetails }, 200);
+    return json({ insight: insightWithDetails, generationEnabled: isOrgInsightAiEnabled(process.env.ORG_INSIGHT_AI_GENERATION_ENABLED) }, 200);
   } catch (err: any) {
     console.error(`[ERROR] ${ROUTE_TAG} GET:`, err);
     const message = err?.message || String(err);

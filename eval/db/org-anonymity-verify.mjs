@@ -374,6 +374,112 @@ async function scenarioPreMigrationNewApp(restrictedPosterIds) {
   await helperCheck('移行前（新アプリの告知の照合）', restrictedPosterIds, [LEGACY_ANON_CASE], 'found');
 }
 
+/* 個別依頼の返答・追加確認・既読・担当（20261204000000 の関数とRLS）。関数はサービスロールだけが呼ぶ */
+const REQ_HANDLING_MIGRATION = process.env.ORG_REQ_HANDLING_MIGRATION ? fs.readFileSync(process.env.ORG_REQ_HANDLING_MIGRATION, 'utf8') : null;
+const REQ_HANDLING_ROLLBACK = process.env.ORG_REQ_HANDLING_ROLLBACK ? fs.readFileSync(process.env.ORG_REQ_HANDLING_ROLLBACK, 'utf8') : null;
+const REQ_NAMED = '10000000-0000-4000-8000-0000000000a4';
+
+async function asServiceRoleFn(fn) {
+  return db.transaction(async (tx) => {
+    await tx.exec('SET LOCAL ROLE service_role');
+    return fn(tx);
+  });
+}
+async function tryServiceFn(sql) {
+  try {
+    const r = await asServiceRoleFn((tx) => tx.query(sql));
+    return { ok: true, rows: r.rows };
+  } catch (e) {
+    return { ok: false, code: e.code ?? '', message: String(e.message ?? e).split('\n')[0] };
+  }
+}
+async function tryExec(sql) {
+  try {
+    await exec(sql);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, code: e.code ?? '', message: String(e.message ?? e).split('\n')[0] };
+  }
+}
+const sqlQuote = (s) => `'${s.replace(/'/g, "''")}'`;
+
+async function scenarioRequestHandling() {
+  if (!REQ_HANDLING_MIGRATION) return;
+  await exec("do $$ begin create role service_role nologin; exception when duplicate_object then null; end $$;");
+  const applied = await tryExec(REQ_HANDLING_MIGRATION);
+  check('依頼の対応：migration（返答・追加確認・既読・担当）が適用できる', applied.ok, applied.ok ? '' : applied.message);
+  if (!applied.ok) return;
+
+  await exec(`insert into org_alignment_requests (id, company_id, case_id, requested_by) values ('${REQ_NAMED}', '${UID.companyA}', '${MANAGER_CASE}', '${UID.poster}');`);
+
+  const direct = await tryAs(UID.poster, (tx) => tx.query(`select public.org_alignment_request_reply('${UID.poster}', '${NEW_ANON_REQUEST}', 'x', false) as r`));
+  check('依頼の対応：一般の利用者は返答の関数を直接呼べない', !direct.ok && direct.code === '42501', direct.ok ? '実行できた' : `拒否 ${direct.code}`);
+
+  const reply1 = await tryServiceFn(`select public.org_alignment_request_reply(${sqlQuote(UID.admin)}, ${sqlQuote(NEW_ANON_REQUEST)}, ${sqlQuote('確認しました。来週すり合わせます。')}, false) as r`);
+  check('依頼の対応：管理者の返答で状態が対応中になる（未対応→対応中）', reply1.ok && reply1.rows[0].r?.status === 'reviewing', reply1.ok ? `状態=${reply1.rows[0].r?.status}` : reply1.message);
+  const msgCount = await asServiceRole((tx) => tx.query(`select count(*)::int as n from org_alignment_request_messages where request_id = '${NEW_ANON_REQUEST}' and sender_role = 'admin'`));
+  check('依頼の対応：返答は1件だけ保存される', msgCount.rows[0].n === 1, `件数=${msgCount.rows[0].n}`);
+
+  const replyByMember = await tryServiceFn(`select public.org_alignment_request_reply(${sqlQuote(UID.other)}, ${sqlQuote(NEW_ANON_REQUEST)}, 'x', false) as r`);
+  check('依頼の対応：同じ会社の一般社員は返答できない', !replyByMember.ok && replyByMember.code === '42501', replyByMember.message);
+  const replyByOtherCompany = await tryServiceFn(`select public.org_alignment_request_reply(${sqlQuote(UID.adminB)}, ${sqlQuote(NEW_ANON_REQUEST)}, 'x', false) as r`);
+  check('依頼の対応：別会社の管理者は返答できない', !replyByOtherCompany.ok && replyByOtherCompany.code === '42501', replyByOtherCompany.message);
+  const emptyReply = await tryServiceFn(`select public.org_alignment_request_reply(${sqlQuote(UID.admin)}, ${sqlQuote(NEW_ANON_REQUEST)}, '   ', false) as r`);
+  check('依頼の対応：空の返答は保存されない', !emptyReply.ok && emptyReply.code === '22023', emptyReply.message);
+
+  const post = await tryServiceFn(`select public.org_alignment_request_post_message(${sqlQuote(UID.poster)}, ${sqlQuote(NEW_ANON_REQUEST)}, ${sqlQuote('ありがとうございます。補足します。')}) as r`);
+  check('依頼の対応：匿名の依頼者は追加確認を返信できる', post.ok, post.ok ? '' : post.message);
+  const postByOther = await tryServiceFn(`select public.org_alignment_request_post_message(${sqlQuote(UID.other)}, ${sqlQuote(NEW_ANON_REQUEST)}, 'x') as r`);
+  check('依頼の対応：依頼者でない社員は追加確認を返信できない', !postByOther.ok && postByOther.code === '42501', postByOther.message);
+
+  const posterView = await asUser(UID.poster, (tx) => tx.query(`select sender_role from org_alignment_request_messages where request_id = '${NEW_ANON_REQUEST}' order by created_at`));
+  check('依頼の対応：投稿者本人は自分の依頼の返答と追加確認を読める', posterView.rows.length >= 2, `行数=${posterView.rows.length}`);
+  const otherView = await asUser(UID.other, (tx) => tx.query(`select id from org_alignment_request_messages where request_id = '${NEW_ANON_REQUEST}'`));
+  check('依頼の対応：同じ会社の一般社員は他人の依頼の返答を読めない', otherView.rows.length === 0, `行数=${otherView.rows.length}`);
+  const adminBView = await asUser(UID.adminB, (tx) => tx.query(`select id from org_alignment_request_messages where request_id = '${NEW_ANON_REQUEST}'`));
+  check('依頼の対応：別会社の管理者は返答を読めない', adminBView.rows.length === 0, `行数=${adminBView.rows.length}`);
+  const adminView = await asUser(UID.admin, (tx) => tx.query(`select sender_role from org_alignment_request_messages where request_id = '${NEW_ANON_REQUEST}'`));
+  check('依頼の対応：管理者は依頼者の追加確認を読める', adminView.rows.some((r) => r.sender_role === 'requester'), `行数=${adminView.rows.length}`);
+
+  const cols = await asServiceRole((tx) => tx.query(`select column_name from information_schema.columns where table_schema = 'public' and table_name = 'org_alignment_request_messages'`));
+  const identityCols = cols.rows.map((r) => r.column_name).filter((c) => /user|by|email|name/i.test(c));
+  check('依頼の対応：返答の表に、依頼者・投稿者の識別子の列が無い', identityCols.length === 0, `列=${cols.rows.map((r) => r.column_name).join(',')}`);
+
+  const readBy = await tryServiceFn(`select public.org_alignment_request_mark_read(${sqlQuote(UID.other)}, ${sqlQuote(NEW_ANON_REQUEST)}) as r`);
+  check('依頼の対応：依頼者でない社員は既読にできない', !readBy.ok && readBy.code === '42501', readBy.message);
+  const read1 = await tryServiceFn(`select public.org_alignment_request_mark_read(${sqlQuote(UID.poster)}, ${sqlQuote(NEW_ANON_REQUEST)}) as r`);
+  check('依頼の対応：依頼者が読むと既読になり、返答は未読でなくなる', read1.ok, read1.ok ? '' : read1.message);
+  const unread1 = await asServiceRole((tx) => tx.query(`select (select max(created_at) from org_alignment_request_messages where request_id = '${NEW_ANON_REQUEST}' and sender_role = 'admin') > (select requester_read_at from org_alignment_requests where id = '${NEW_ANON_REQUEST}') as unread`));
+  check('依頼の対応：既読のあとの返答がなければ未読でない', unread1.rows[0].unread === false, `未読=${unread1.rows[0].unread}`);
+
+  const complete = await tryServiceFn(`select public.org_alignment_request_reply(${sqlQuote(UID.admin)}, ${sqlQuote(NEW_ANON_REQUEST)}, ${sqlQuote('対応を完了しました。')}, true) as r`);
+  check('依頼の対応：返答して完了すると、状態は完了になる', complete.ok && complete.rows[0].r?.status === 'resolved', complete.ok ? `状態=${complete.rows[0].r?.status}` : complete.message);
+  const unread2 = await asServiceRole((tx) => tx.query(`select (select max(created_at) from org_alignment_request_messages where request_id = '${NEW_ANON_REQUEST}' and sender_role = 'admin') > (select requester_read_at from org_alignment_requests where id = '${NEW_ANON_REQUEST}') as unread`));
+  check('依頼の対応：既読のあとに新しい返答があれば未読になる', unread2.rows[0].unread === true, `未読=${unread2.rows[0].unread}`);
+
+  const assignSelf = await tryServiceFn(`select public.org_alignment_request_assign(${sqlQuote(UID.admin)}, ${sqlQuote(REQ_NAMED)}, ${sqlQuote(UID.admin)}) as r`);
+  check('依頼の対応：管理者は依頼を引き受け、担当に記録される', assignSelf.ok, assignSelf.ok ? '' : assignSelf.message);
+  const assignMember = await tryServiceFn(`select public.org_alignment_request_assign(${sqlQuote(UID.admin)}, ${sqlQuote(REQ_NAMED)}, ${sqlQuote(UID.other)}) as r`);
+  check('依頼の対応：一般社員は担当に指定できない', !assignMember.ok && assignMember.code === '22023', assignMember.message);
+  const assignByPoster = await tryServiceFn(`select public.org_alignment_request_assign(${sqlQuote(UID.poster)}, ${sqlQuote(REQ_NAMED)}, ${sqlQuote(UID.admin)}) as r`);
+  check('依頼の対応：依頼者は担当を変えられない', !assignByPoster.ok && assignByPoster.code === '42501', assignByPoster.message);
+
+  const namedReply = await tryServiceFn(`select public.org_alignment_request_reply(${sqlQuote(UID.admin)}, ${sqlQuote(REQ_NAMED)}, ${sqlQuote('ご相談ありがとうございます。')}, false) as r`);
+  check('依頼の対応：氏名付きの依頼にも返答できる', namedReply.ok && namedReply.rows[0].r?.status === 'reviewing', namedReply.ok ? '' : namedReply.message);
+
+  const dupNamed = await tryExec(`insert into org_alignment_requests (company_id, case_id, requested_by) values ('${UID.companyA}', '${MANAGER_CASE}', '${UID.poster}');`);
+  check('依頼の対応：同じ依頼の二重登録は、一意制約で1件に保たれる', !dupNamed.ok && dupNamed.code === '23505', dupNamed.message);
+  const dupAnon = await tryExec(`insert into org_alignment_requests (company_id, case_id, requested_by) values ('${UID.companyA}', '${NEW_ANON_CASE}', '${UID.poster}');`);
+  check('依頼の対応：匿名の依頼の二重登録も、保護領域の一意制約で1件に保たれる', !dupAnon.ok && dupAnon.code === '23505', dupAnon.message);
+
+  if (REQ_HANDLING_ROLLBACK) {
+    const rb = await tryExec(REQ_HANDLING_ROLLBACK);
+    check('依頼の対応：依頼の対応の切り戻しが実行できる', rb.ok, rb.ok ? '' : rb.message);
+    const left = await asServiceRole((tx) => tx.query(`select to_regclass('public.org_alignment_request_messages') is null as gone`));
+    check('依頼の対応：切り戻し後は返答の表が無い', left.rows[0].gone === true, '');
+  }
+}
+
 async function main() {
   await setup();
   await scenarioMain();
@@ -405,6 +511,7 @@ async function main() {
       await announcementGuardCheck('backfill後');
       await helperCheck('backfill後・既存の匿名投稿（作成者列は空）', restrictedPosterIds, [LEGACY_ANON_CASE], 'found');
       await scenarioHistory('backfill後');
+      await scenarioRequestHandling();
       if (ROLLBACK) await scenarioRollback(ROLLBACK);
     }
   }

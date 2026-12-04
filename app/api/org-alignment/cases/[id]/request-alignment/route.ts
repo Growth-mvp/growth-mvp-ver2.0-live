@@ -13,6 +13,30 @@ type RouteContext = {
   params: Promise<{ id: string }>;
 };
 
+async function findExistingRequestId(
+  admin: ReturnType<typeof getSupabaseAdmin>,
+  companyId: string,
+  caseId: string,
+  userId: string,
+): Promise<string | null> {
+  const { data: named } = await admin
+    .from('org_alignment_requests')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('case_id', caseId)
+    .eq('requested_by', userId)
+    .maybeSingle();
+  if (named) return (named as any).id as string;
+
+  const { data: protectedRow } = await admin
+    .from('org_alignment_request_requesters')
+    .select('request_id')
+    .eq('case_id', caseId)
+    .eq('user_id', userId)
+    .maybeSingle();
+  return protectedRow ? ((protectedRow as any).request_id as string) : null;
+}
+
 export async function POST(req: NextRequest, context: RouteContext) {
   try {
     const { id: caseId } = await context.params;
@@ -110,6 +134,12 @@ export async function POST(req: NextRequest, context: RouteContext) {
       .single();
 
     if (insertError) {
+      if (insertError.code === '23505') {
+        const existingId = await findExistingRequestId(admin, companyId, caseId, userId);
+        if (existingId) {
+          return NextResponse.json({ ok: true, requestId: existingId, duplicate: true }, { status: 200 });
+        }
+      }
       console.error('[request-alignment] Failed to insert request:', insertError.code ?? 'unknown');
       return NextResponse.json({ error: 'failed_to_create_request' }, { status: 500 });
     }

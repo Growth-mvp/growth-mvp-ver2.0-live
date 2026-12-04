@@ -1,5 +1,5 @@
 // PATCH /api/org-alignment/admin/requests/[id]
-// 管理者がすり合わせ依頼のステータスを更新
+// 管理者が依頼の担当・管理者メモ・状態を更新する（本人へ返す文章は /reply で保存する）
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -9,6 +9,10 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer } from '@/lib/server/rbacGuard';
 import { requireAdminMfa } from '@/lib/server/mfaGuard';
 import { externalRequesterId } from '@/utils/supabase/org-alignment-visibility';
+import { isRequestStatus } from '@/utils/supabase/org-alignment-request-handling';
+import { mapRequestRpcError } from '@/utils/supabase/org-alignment-requests-server';
+
+const MAX_MEMO_LENGTH = 4000;
 
 type RouteContext = {
   params: Promise<{ id: string }>;
@@ -19,7 +23,6 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const { id: requestId } = await context.params;
     const admin = getSupabaseAdmin();
 
-    // 認証確認
     const mfa = await requireAdminMfa(admin, req);
     if (!mfa.ok) return NextResponse.json({ error: mfa.error }, { status: mfa.status });
     const userId = await getAuthUserIdFromBearer(admin, req);
@@ -27,71 +30,67 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
     }
 
-    // リクエストボディ
-    const body = await req.json();
-    const { status, adminNote } = body;
+    const body = (await req.json().catch(() => null)) as
+      | { action?: unknown; status?: unknown; adminNote?: unknown }
+      | null;
 
-    if (!status) {
-      return NextResponse.json(
-        { error: 'status is required' },
-        { status: 400 }
-      );
-    }
-
-    // ステータスの検証
-    const validStatuses = ['pending', 'reviewing', 'scheduled', 'resolved', 'on_hold'];
-    if (!validStatuses.includes(status)) {
-      return NextResponse.json(
-        { error: 'invalid_status' },
-        { status: 400 }
-      );
-    }
-
-    console.log('[admin/requests/[id]] Updating request:', {
-      userId,
-      requestId,
-      status,
-    });
-
-    // 依頼を取得（自社のもののみ）
     const { data: request, error: fetchError } = await admin
       .from('org_alignment_requests')
       .select('id, company_id')
       .eq('id', requestId)
       .single();
-
     if (fetchError || !request) {
-      console.error('[admin/requests/[id]] Request not found:', {
-        requestId,
-        fetchError,
-      });
       return NextResponse.json({ error: 'request_not_found' }, { status: 404 });
     }
 
-    const companyId = (request as any).company_id;
-
-    // ユーザーがこの会社の admin か確認
-    const { data: membership, error: memberError } = await admin
+    const companyId = (request as any).company_id as string;
+    const { data: membership } = await admin
       .from('company_members')
       .select('role')
       .eq('company_id', companyId)
       .eq('user_id', userId)
-      .single();
-
-    if (memberError || !membership || (membership as any).role !== 'admin') {
-      console.warn('[admin/requests/[id]] Not admin:', {
-        userId,
-        companyId,
-      });
+      .maybeSingle();
+    if (!membership || (membership as any).role !== 'admin') {
       return NextResponse.json({ error: 'not_admin' }, { status: 403 });
     }
 
-    // 依頼を更新
+    if (body?.action === 'assign') {
+      const { data, error } = await admin.rpc('org_alignment_request_assign', {
+        p_actor: userId,
+        p_request_id: requestId,
+        p_assignee: userId,
+      });
+      if (error) {
+        const mapped = mapRequestRpcError(error);
+        return NextResponse.json({ error: mapped.error }, { status: mapped.status });
+      }
+      return NextResponse.json({ ok: true, ...(data as Record<string, unknown>) }, { status: 200 });
+    }
+
+    if (typeof body?.adminNote === 'string' && body.status === undefined) {
+      const note = body.adminNote;
+      if (note.length > MAX_MEMO_LENGTH) {
+        return NextResponse.json({ error: 'invalid_memo' }, { status: 400 });
+      }
+      const { error: memoError } = await admin
+        .from('org_alignment_requests')
+        .update({ admin_note: note.trim() || null, updated_at: new Date().toISOString() })
+        .eq('id', requestId);
+      if (memoError) {
+        console.error('[admin/requests/[id]] Failed to save memo:', memoError.code ?? 'unknown');
+        return NextResponse.json({ error: 'failed_to_update_request' }, { status: 500 });
+      }
+      return NextResponse.json({ ok: true }, { status: 200 });
+    }
+
+    if (typeof body?.status !== 'string' || !isRequestStatus(body.status)) {
+      return NextResponse.json({ error: 'invalid_status' }, { status: 400 });
+    }
+
     const { data: updated, error: updateError } = await admin
       .from('org_alignment_requests')
       .update({
-        status,
-        admin_note: adminNote || null,
+        status: body.status,
         handled_by: userId,
         handled_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
@@ -101,24 +100,9 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       .single();
 
     if (updateError) {
-      console.error('[admin/requests/[id]] Failed to update request:', {
-        updateError: updateError?.message,
-        updateErrorCode: updateError?.code,
-        updateErrorDetails: updateError?.details,
-        requestId,
-        status,
-      });
-      return NextResponse.json(
-        { error: 'failed_to_update_request', detail: updateError?.message },
-        { status: 500 }
-      );
+      console.error('[admin/requests/[id]] Failed to update request:', updateError.code ?? 'unknown');
+      return NextResponse.json({ error: 'failed_to_update_request' }, { status: 500 });
     }
-
-    console.log('[admin/requests/[id]] Request updated:', {
-      requestId,
-      status,
-      handledBy: userId,
-    });
 
     const { org_alignment_cases: caseRef, ...row } = updated as typeof updated & {
       org_alignment_cases?: { visibility_mode?: string | null } | null;
@@ -131,15 +115,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       { status: 200 }
     );
   } catch (err: any) {
-    console.error('[admin/requests/[id]] Exception:', {
-      message: err?.message,
-      code: err?.code,
-      details: err?.details,
-      stack: err?.stack,
-    });
-    return NextResponse.json(
-      { error: 'internal_server_error', detail: err?.message },
-      { status: 500 }
-    );
+    console.error('[admin/requests/[id]] Exception:', err?.name ?? 'unknown');
+    return NextResponse.json({ error: 'internal_server_error' }, { status: 500 });
   }
 }

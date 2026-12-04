@@ -9,6 +9,11 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer } from '@/lib/server/rbacGuard';
 import { requireAdminMfa } from '@/lib/server/mfaGuard';
 import { externalCreatorId, externalRequesterId } from '@/utils/supabase/org-alignment-visibility';
+import {
+  isRequestBucket,
+  isRequestStatus,
+  statusesForBucket,
+} from '@/utils/supabase/org-alignment-request-handling';
 
 export async function GET(req: NextRequest) {
   try {
@@ -25,7 +30,8 @@ export async function GET(req: NextRequest) {
     // クエリパラメータ
     const searchParams = req.nextUrl.searchParams;
     const companyId = searchParams.get('companyId');
-    const status = searchParams.get('status') || 'pending';
+    const bucketParam = searchParams.get('bucket') || 'unhandled';
+    const legacyStatus = searchParams.get('status');
 
     if (!companyId) {
       return NextResponse.json(
@@ -52,9 +58,12 @@ export async function GET(req: NextRequest) {
     }
 
     // 未対応のすり合わせ依頼を取得
-    const statuses = status === 'all'
-      ? ['pending', 'reviewing', 'scheduled', 'resolved', 'on_hold']
-      : [status];
+    if (!isRequestBucket(bucketParam)) {
+      return NextResponse.json({ error: 'invalid_bucket' }, { status: 400 });
+    }
+    const statuses: readonly string[] = legacyStatus && isRequestStatus(legacyStatus)
+      ? [legacyStatus]
+      : statusesForBucket(bucketParam);
 
     const { data: requests, error: fetchError } = await admin
       .from('org_alignment_requests')
@@ -89,6 +98,25 @@ export async function GET(req: NextRequest) {
         { error: 'failed_to_fetch_requests' },
         { status: 500 }
       );
+    }
+
+    const requestIds = (requests || []).map((row: any) => row.id as string);
+    const messagesByRequest = new Map<string, Array<{ id: string; senderRole: string; body: string; createdAt: string }>>();
+    if (requestIds.length > 0) {
+      const { data: messages, error: messageError } = await admin
+        .from('org_alignment_request_messages')
+        .select('id, request_id, sender_role, body, created_at')
+        .in('request_id', requestIds)
+        .order('created_at', { ascending: true });
+      if (messageError) {
+        console.error('[admin/requests] Failed to fetch messages:', messageError.code ?? 'unknown');
+        return NextResponse.json({ error: 'failed_to_fetch_requests' }, { status: 500 });
+      }
+      for (const m of messages ?? []) {
+        const list = messagesByRequest.get(m.request_id) ?? [];
+        list.push({ id: m.id, senderRole: m.sender_role, body: m.body, createdAt: m.created_at });
+        messagesByRequest.set(m.request_id, list);
+      }
     }
 
     // ユーザー情報を取得（visibility_mode に応じて投稿者情報を出し分け）
@@ -144,6 +172,7 @@ export async function GET(req: NextRequest) {
           adminNote: req.admin_note,
           createdAt: req.created_at,
           updatedAt: req.updated_at,
+          messages: messagesByRequest.get(req.id) ?? [],
           // ケース情報
           case: {
             id: caseData.id,

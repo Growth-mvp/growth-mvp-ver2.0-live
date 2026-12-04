@@ -14,6 +14,7 @@ import { useUserStore } from "@/store/userStore";
 import { useStrategyStore } from "@/store/strategyStore";
 import OrgAlignmentFixedIntakeForm from "@/components/org-transformation/OrgAlignmentFixedIntakeForm";
 import OrgAlignmentIntakeReviewCard from "@/components/org-transformation/OrgAlignmentIntakeReviewCard";
+import OrgAlignmentMyRequestsSection from "@/components/org-transformation/OrgAlignmentMyRequestsSection";
 import {
   type VisibilityMode,
   type CounterpartyType,
@@ -562,6 +563,8 @@ export default function OrgTransformationPage() {
             </button>
           </section>
         )}
+
+        <OrgAlignmentMyRequestsSection companyId={currentCompanyId} />
 
         {/* ===== 4. 自分のすり合わせ履歴 ===== */}
         <section className="space-y-5">
