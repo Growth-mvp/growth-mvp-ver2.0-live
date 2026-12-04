@@ -7,6 +7,7 @@ export type TopicContent = typeof emptyTopicContent;
 
 export type TopicDraft = {
   topic_id: string;
+  request_id?: string | null;
   content: Partial<TopicContent>;
   revision: number;
   org_alignment_shared_topics: { publication_state: 'draft' | 'published' | 'hidden'; title: string };

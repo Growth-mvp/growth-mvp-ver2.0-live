@@ -61,6 +61,12 @@ export default function OrgAlignmentAdminInsightsPage() {
     fetchLatestInsight();
   }, []);
 
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('section') === 'topics') {
+      setSection('topics');
+    }
+  }, []);
+
   const fetchLatestInsight = async () => {
     setLoading(true);
     setError('');
@@ -431,9 +437,15 @@ export default function OrgAlignmentAdminInsightsPage() {
 
           {/* ===== 再集計ボタン ===== */}
           {!aiGenerationEnabled && (
-            <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-              全社の再集計は現在停止しています。個人の投稿を外部AIへ送る前の保護策が整うまで、全社論点は管理者が手動で作成します。
-            </p>
+            <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between">
+              <p>
+                AIによる全社再集計は停止中です。個人の投稿を外部AIへ送らず、管理者が論点を直接作成・確認して公開できます。
+              </p>
+              <button type="button" onClick={() => { setRequestForTopic(null); setSection('topics'); }}
+                className="shrink-0 rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:bg-amber-100">
+                全社論点を手動で作成
+              </button>
+            </div>
           )}
           <div className="flex items-center justify-between">
             <div>
@@ -465,7 +477,7 @@ export default function OrgAlignmentAdminInsightsPage() {
           {!loading && !insight && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center">
               <p className="text-sm text-slate-600">
-                {aiGenerationEnabled ? 'まだ集計結果がありません。「最新の投稿をもとに再集計」から集計できます。' : 'まだ集計結果がありません。完了した個別依頼から全社論点の下書きを作れます。'}
+                {aiGenerationEnabled ? 'まだ集計結果がありません。「最新の投稿をもとに再集計」から集計できます。' : 'AI集計結果はありません。全社論点タブから、管理者が内容を直接入力して公開できます。'}
               </p>
             </div>
           )}

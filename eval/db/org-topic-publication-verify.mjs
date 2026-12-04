@@ -4,6 +4,7 @@ import { PGlite } from '@electric-sql/pglite';
 
 const schema = readFileSync(new URL('../../supabase/schema_remote_20260708.sql', import.meta.url), 'utf8');
 const migration = readFileSync(new URL('../../supabase/migrations/20261204000100_org_alignment_topic_publication.sql', import.meta.url), 'utf8');
+const manualMigration = readFileSync(new URL('../../supabase/migrations/20261204000300_org_alignment_manual_topic_creation.sql', import.meta.url), 'utf8');
 const sharedTopicTable = schema.match(/CREATE TABLE IF NOT EXISTS "public"\."org_alignment_shared_topics" \([\s\S]*?\n\);/u)[0];
 const candidateTable = schema.match(/CREATE TABLE IF NOT EXISTS "public"\."org_alignment_stage_reflection_candidates" \([\s\S]*?\n\);/u)[0];
 const handoffMigration = readFileSync(new URL('../../supabase/migrations/20261204000200_org_alignment_stage_handoff.sql', import.meta.url), 'utf8');
@@ -100,6 +101,24 @@ try {
   verify(await save(3, 'publish', revision), [{ revision: 4 }]);
   verify((await published(member))[0].alignment_result, revision.decision);
 
+  await db.exec(manualMigration);
+  await rejects(asRole('service_role', member, create, [company, member, null]), '42501');
+  const [{ id: manualId }] = await asRole('service_role', admin, create, [company, admin, null]);
+  verify(await asRole('service_role', admin, 'SELECT request_id FROM public.org_alignment_topic_drafts WHERE topic_id = $1', [manualId]), [{ request_id: null }]);
+  verify((await db.query('SELECT related_case_count FROM public.org_alignment_shared_topics WHERE id = $1', [manualId])).rows, [{ related_case_count: 0 }]);
+  verify(await asRole('service_role', admin, 'SELECT public.org_alignment_save_topic_draft($1, $2, $3, $4, $5, $6) AS revision',
+    [company, admin, manualId, 0, 'save', firstVersion]), [{ revision: 1 }]);
+  verify(await asRole('authenticated', member, 'SELECT title FROM public.org_alignment_shared_topics WHERE id = $1', [manualId]), []);
+  await rejects(asRole('service_role', admin, 'SELECT public.org_alignment_save_topic_draft($1, $2, $3, $4, $5, $6) AS revision',
+    [company, admin, manualId, 0, 'publish', firstVersion]), '40001');
+  verify(await asRole('service_role', admin, 'SELECT public.org_alignment_save_topic_draft($1, $2, $3, $4, $5, $6) AS revision',
+    [company, admin, manualId, 1, 'publish', firstVersion]), [{ revision: 2 }]);
+  verify(await asRole('authenticated', member, 'SELECT title, alignment_result FROM public.org_alignment_shared_topics WHERE id = $1', [manualId]),
+    [{ title: firstVersion.title, alignment_result: firstVersion.decision }]);
+  verify(await asRole('service_role', admin, 'SELECT public.org_alignment_save_topic_draft($1, $2, $3, $4, $5, $6) AS revision',
+    [company, admin, manualId, 2, 'hide', null]), [{ revision: 3 }]);
+  verify(await asRole('authenticated', member, 'SELECT title FROM public.org_alignment_shared_topics WHERE id = $1', [manualId]), []);
+
   await db.exec(`
     ${candidateTable}
     ALTER TABLE public.org_alignment_stage_reflection_candidates ADD PRIMARY KEY (id);
@@ -185,7 +204,12 @@ try {
   await rejects(send('stage3', newTime), 'P0002');
   await rejects(adopt(stage3Id, 'stage3', newTime), 'P0002');
   await db.query('DELETE FROM public.org_alignment_requests WHERE id = $1', [resolved]);
-  await rejects(save(6, 'publish', revision), '40001');
+  verify((await db.query('SELECT request_id FROM public.org_alignment_topic_drafts WHERE topic_id = $1', [topicId])).rows, [{ request_id: null }]);
+  verify((await db.query('SELECT related_case_count FROM public.org_alignment_shared_topics WHERE id = $1', [topicId])).rows, [{ related_case_count: 1 }]);
+  verify(await save(6, 'save', revision), [{ revision: 7 }]);
+  await rejects(save(7, 'publish', revision), 'P0002');
+  verify(await published(member), []);
+  verify(await save(7, 'hide'), [{ revision: 8 }]);
   verify(await published(member), []);
   console.log(`全社論点の公開・権限・STAGE3/4への反映 ${checks}/${checks} 件が合格`);
 } finally {
