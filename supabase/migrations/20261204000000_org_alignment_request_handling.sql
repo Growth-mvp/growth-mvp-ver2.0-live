@@ -219,7 +219,8 @@ GRANT EXECUTE ON FUNCTION public.org_alignment_request_post_message(uuid, uuid, 
 GRANT EXECUTE ON FUNCTION public.org_alignment_request_mark_read(uuid, uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.org_alignment_request_assign(uuid, uuid, uuid) TO service_role;
 
--- 送信前の下書きは、本人だけが読める。管理者は、依頼が届いた投稿だけを読める（既存の未送信の投稿は削除せず、閲覧だけ外す）。
+-- 元の入力は送信前後を問わず本人だけが読める。
+-- 管理者向けAPIは、依頼から本人が確認した submitted_summary を返す。
 DROP POLICY IF EXISTS org_alignment_cases_select_company_scoped ON public.org_alignment_cases;
 CREATE POLICY org_alignment_cases_select_company_scoped ON public.org_alignment_cases
   FOR SELECT TO authenticated
@@ -228,10 +229,6 @@ CREATE POLICY org_alignment_cases_select_company_scoped ON public.org_alignment_
     OR EXISTS (
       SELECT 1 FROM public.org_alignment_case_owners o
       WHERE o.case_id = org_alignment_cases.id AND o.user_id = auth.uid()
-    )
-    OR (
-      fn_is_company_admin(org_alignment_cases.company_id)
-      AND EXISTS (SELECT 1 FROM public.org_alignment_requests r WHERE r.case_id = org_alignment_cases.id)
     )
   );
 

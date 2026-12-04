@@ -410,6 +410,13 @@ async function scenarioRequestHandling() {
   check('依頼の対応：migration（返答・追加確認・既読・担当）が適用できる', applied.ok, applied.ok ? '' : applied.message);
   if (!applied.ok) return;
 
+  if (REQ_HANDLING_ROLLBACK) {
+    const unusedRollback = await tryExec(REQ_HANDLING_ROLLBACK);
+    check('利用開始前：第1段階に保存データがない間は切り戻せる', unusedRollback.ok, unusedRollback.ok ? '' : unusedRollback.message);
+    if (!unusedRollback.ok) await exec('ROLLBACK;');
+    if (unusedRollback.ok) await exec(REQ_HANDLING_MIGRATION);
+  }
+
   await exec(`insert into org_alignment_requests (id, company_id, case_id, requested_by) values ('${REQ_NAMED}', '${UID.companyA}', '${MANAGER_CASE}', '${UID.poster}');`);
 
   const direct = await tryAs(UID.poster, (tx) => tx.query(`select public.org_alignment_request_reply('${UID.poster}', '${NEW_ANON_REQUEST}', 'x', false) as r`));
@@ -534,19 +541,62 @@ async function scenarioRequestHandling() {
   check('送信（匿名）：投稿者の名前は作成者列に残らず、保護領域に記録される', anonCreated.ok, anonCreated.ok ? '' : anonCreated.message);
   const anonRow = await asServiceRole((tx) => tx.query(`select c.created_by, o.user_id from org_alignment_requests r join org_alignment_cases c on c.id = r.case_id left join org_alignment_case_owners o on o.case_id = c.id where r.id = '${anonCreated.rows[0].r.requestId}'`));
   check('送信（匿名）：投稿の作成者列は空で、所有者は本人', anonRow.rows[0]?.created_by === null && anonRow.rows[0]?.user_id === UID.poster, JSON.stringify(anonRow.rows[0] ?? {}));
-  const adminReads = await asUser(UID.admin, (tx) => tx.query(`select id from org_alignment_cases where id = '${created.rows[0].r.caseId}'`));
-  check('送信後：管理者は届いた依頼の投稿を読める', adminReads.rows.length === 1, `行数=${adminReads.rows.length}`);
+  for (const delivery of [created, anonCreated]) {
+    const caseId = delivery.rows[0].r.caseId;
+    const adminReads = await asUser(UID.admin, (tx) => tx.query(`select situation_text from org_alignment_cases where id = '${caseId}'`));
+    const authorReads = await asUser(UID.poster, (tx) => tx.query(`select situation_text from org_alignment_cases where id = '${caseId}'`));
+    check('送信後：管理者は元の投稿本文を直接読めない', adminReads.rows.length === 0, `行数=${adminReads.rows.length}`);
+    check('送信後：本人は元の投稿本文を保持する', authorReads.rows[0]?.situation_text === '届ける本文', `行数=${authorReads.rows.length}`);
+  }
+
+  const submissionCounts = async () => (await db.query(`
+    select
+      (select count(*)::int from org_alignment_cases) as cases,
+      (select count(*)::int from org_alignment_requests) as requests,
+      (select count(*)::int from org_alignment_case_owners) as owners,
+      (select count(*)::int from org_alignment_request_requesters) as requesters
+  `)).rows[0];
+  await exec(`
+    create function test_reject_request_insert() returns trigger language plpgsql as $$
+    begin
+      if not exists (select 1 from org_alignment_case_owners where case_id = NEW.case_id) then
+        raise exception 'test did not reach the request insert after the owner insert';
+      end if;
+      raise exception 'test request insert failure after owner insert';
+    end $$;
+    create trigger test_reject_request_insert before insert on org_alignment_requests
+      for each row execute function test_reject_request_insert();
+  `);
+  const beforeInsertFailure = await submissionCounts();
+  const insertFailure = await tryServiceFn(`select public.org_alignment_create_request(${sqlQuote(UID.poster)}, ${sqlQuote(UID.companyA)}, ${caseJson}, 'anonymous', '要約', 'client-key-test-fail') as r`);
+  const afterInsertFailure = await submissionCounts();
+  await exec('drop trigger test_reject_request_insert on org_alignment_requests; drop function test_reject_request_insert();');
+  check('途中の失敗：所有者作成後に依頼の保存が失敗すると、投稿・依頼・保護領域の行が残らない',
+    !insertFailure.ok &&
+    insertFailure.message.includes('test request insert failure after owner insert') &&
+    Object.keys(beforeInsertFailure).every((key) => beforeInsertFailure[key] === afterInsertFailure[key]),
+    insertFailure.message);
 
   if (REQ_HANDLING_ROLLBACK) {
     const refused = await tryExec(REQ_HANDLING_ROLLBACK);
-    check('依頼の対応：返答データがある間は、切り戻しSQLは実行されない（データを守る）', !refused.ok && refused.message.includes('has rows'), refused.ok ? '実行された' : refused.message);
+    if (!refused.ok) await exec('ROLLBACK;');
+    check('依頼の対応：返答データがある間は、切り戻しSQLは実行されない（データを守る）', !refused.ok && refused.message.includes('has saved data'), refused.ok ? '実行された' : refused.message);
     const stillThere = await asServiceRole((tx) => tx.query(`select count(*)::int as n from org_alignment_request_messages`));
     check('依頼の対応：拒否された切り戻しで、返答データは残る', stillThere.rows[0].n > 0, `件数=${stillThere.rows[0].n}`);
-    await exec('delete from org_alignment_request_messages;');
+    await exec('delete from org_alignment_request_messages; update org_alignment_requests set requester_read_at = null, client_request_key = null;');
+    const summaryRefused = await tryExec(REQ_HANDLING_ROLLBACK);
+    if (!summaryRefused.ok) await exec('ROLLBACK;');
+    const preserved = await db.query("select submitted_summary from org_alignment_requests where id = $1", [created.rows[0].r.requestId]);
+    check('返答がなくても、送信済み要約があれば切り戻しを拒否して要約を保全する',
+      !summaryRefused.ok && summaryRefused.message.includes('has saved data') && preserved.rows[0]?.submitted_summary === '届ける要約',
+      summaryRefused.ok ? '実行された' : summaryRefused.message);
+    await exec('update org_alignment_requests set submitted_summary = null;');
     const rb = await tryExec(REQ_HANDLING_ROLLBACK);
-    check('依頼の対応：返答データを空にしたあとは、切り戻しSQLが実行できる', rb.ok, rb.ok ? '' : rb.message);
+    check('依頼の対応：第1段階のデータを空にしたあとは、切り戻しSQLが実行できる', rb.ok, rb.ok ? '' : rb.message);
     const left = await asServiceRole((tx) => tx.query(`select to_regclass('public.org_alignment_request_messages') is null as gone`));
     check('依頼の対応：切り戻し後は返答の表が無い', left.rows[0].gone === true, '');
+    const afterRollback = await asUser(UID.admin, (tx) => tx.query(`select situation_text from org_alignment_cases where id = '${created.rows[0].r.caseId}'`));
+    check('切り戻し：管理者に投稿原文の閲覧権限を戻さない', afterRollback.rows.length === 0, `行数=${afterRollback.rows.length}`);
   }
 }
 
