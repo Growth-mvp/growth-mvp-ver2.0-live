@@ -426,6 +426,27 @@ export default function OrgAlignmentAdminInsightsPage() {
                   </button>
                 ))}
               </nav>
+              <details open className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                <summary className="cursor-pointer font-semibold text-slate-900">この画面の使い方</summary>
+                {section === 'requests' ? (
+                  <ol className="mt-3 list-inside list-decimal space-y-2 text-sm leading-6 text-slate-700">
+                    <li>「未対応・対応中・完了・すべて」で依頼を絞り、カードを押して内容を開きます。0件なら、その条件に該当する依頼はありません。</li>
+                    <li>担当者を決めます。「この依頼を引き受ける」は自分が担当、「担当を変更」は一覧から選んだ管理者への変更です。</li>
+                    <li>「本人へ返す文章」に入力し、「返答を送る」または「返答して完了する」を押します。管理者メモ欄は本人には表示されません。</li>
+                    <li>個別依頼を全社で扱う場合は、依頼を完了してから「全社論点の下書きを作る」を選びます。下書きは公開するまで社員には表示されません。</li>
+                  </ol>
+                ) : (
+                  <ol className="mt-3 list-inside list-decimal space-y-2 text-sm leading-6 text-slate-700">
+                    <li>「手動で新しい全社論点を作成」を押すか、完了した個別依頼から下書きを作ります。</li>
+                    <li>論点名、繰り返し起きる認識のズレ、会社としてそろえる判断基準、決まった対応を記入します。次に行うことを記載する場合は、担当と期限も入力します。</li>
+                    <li>「下書きを保存」で保存し、「公開前に確認」で社員に見える内容を確認します。個人を推測できる情報がないことを確認してから「全社に公開」を押します。</li>
+                    <li>公開後は全社すり合わせルームに表示されます。STAGE3・STAGE4へつなぐ場合は、ルームの論点詳細から候補を送り、各STAGEで内容を確認して採用先を記録します。候補を送っただけでは計画に反映されません。</li>
+                  </ol>
+                )}
+                <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
+                  AIによる全社再集計は停止中です。この画面での手動作成では個人の投稿をAIに送りません。個別依頼を送る前のAI整理は別機能で、入力内容を外部AIサービスへ送信して処理します。
+                </p>
+              </details>
               {section === 'requests' ? (
                 <UnhandledAlignmentRequestsSection companyId={companyId} onCreateTopicDraft={(id) => {
                   setRequestForTopic(id);
@@ -439,7 +460,7 @@ export default function OrgAlignmentAdminInsightsPage() {
           {!aiGenerationEnabled && (
             <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between">
               <p>
-                AIによる全社再集計は停止中です。個人の投稿を外部AIへ送らず、管理者が論点を直接作成・確認して公開できます。
+                AIによる全社再集計は停止中です。管理者は投稿本文を使わず、全社論点を直接作成・確認して公開できます。
               </p>
               <button type="button" onClick={() => { setRequestForTopic(null); setSection('topics'); }}
                 className="shrink-0 rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:bg-amber-100">
