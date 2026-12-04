@@ -357,7 +357,7 @@ export default function UnhandledAlignmentRequestsSection({
                           投稿者:{' '}
                           {request.case.visibilityMode === 'anonymous'
                             ? '匿名'
-                            : request.case.posterName ?? '氏名を取得できません'}
+                            : request.case.posterName ?? '氏名未入力'}
                         </span>
                         <span>
                           依頼日: {formatDateTime(request.requestedAt)}
@@ -566,7 +566,7 @@ export default function UnhandledAlignmentRequestsSection({
                         <span className="font-semibold">依頼者:</span>{' '}
                         {request.case.visibilityMode === 'anonymous'
                           ? '匿名の依頼（依頼者は表示しません）'
-                          : request.requesterName ?? '氏名を取得できません'}
+                          : request.requesterName ?? '氏名未入力'}
                       </p>
                       {request.case.visibilityMode !== 'anonymous' && (
                         <p>

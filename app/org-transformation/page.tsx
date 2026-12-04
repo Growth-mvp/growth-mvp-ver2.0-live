@@ -133,7 +133,7 @@ export default function OrgTransformationPage() {
       const body = res.ok ? await res.json() : { name: null };
       if (!cancelled) {
         setDisplayedName(body.name ?? null);
-        setRequesterName(body.name ?? "");
+        setRequesterName((current) => (current.trim() ? current : (body.name ?? "")));
         setDisplayedNameLoaded(true);
       }
     })().catch(() => {

@@ -59,7 +59,7 @@ export const SCREENS: readonly ScreenEntry[] = [
     note: 'ナビ未掲載。見出しは「OKRレビュー画面」',
   },
 
-  { id: 'org-personal', helpEnabled: true, pathname: '/org-transformation', label: '組織変革・違和感を伝えるルーム', area: 'org', navVisible: true, status: 'active' },
+  { id: 'org-personal', helpEnabled: true, pathname: '/org-transformation', label: '組織変革・違和感を伝えるルーム', area: 'org', navVisible: true, status: 'active', note: '違和感を整理し、氏名を伏せるか添えるかを選んで管理者に届ける。依頼の状況と返答を確認する' },
   { id: 'org-shared', helpEnabled: true, pathname: '/org-transformation/shared', label: '組織変革・全社すり合わせルーム', area: 'org', navVisible: true, status: 'active', note: '公開済みの論点と会社の対応、STAGE3・4での採用先を閲覧する' },
 
   { id: 'plan-hub', helpEnabled: true, pathname: '/report', label: '経営計画書', area: 'plan', navVisible: true, status: 'active' },

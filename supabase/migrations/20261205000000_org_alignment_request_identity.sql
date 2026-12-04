@@ -1,6 +1,6 @@
 -- 氏名付き個別依頼の申告情報を依頼単位で保存し、匿名依頼には保存しない。
 ALTER TABLE public.org_alignment_requests
-  ADD COLUMN IF NOT EXISTS requester_display_name text CHECK (requester_display_name IS NULL OR char_length(requester_display_name) <= 120),
+  ADD COLUMN IF NOT EXISTS requester_display_name text CHECK (requester_display_name IS NULL OR char_length(btrim(requester_display_name)) BETWEEN 1 AND 120),
   ADD COLUMN IF NOT EXISTS requester_department text CHECK (requester_department IS NULL OR char_length(requester_department) <= 120);
 
 CREATE OR REPLACE FUNCTION public.org_alignment_create_request(
@@ -33,6 +33,9 @@ BEGIN
   END IF;
   IF p_visibility NOT IN ('anonymous', 'named') THEN
     RAISE EXCEPTION 'invalid_visibility' USING ERRCODE = '22023';
+  END IF;
+  IF p_visibility = 'named' AND char_length(btrim(coalesce(p_requester_name, ''))) = 0 THEN
+    RAISE EXCEPTION 'requester_name_required' USING ERRCODE = '22023';
   END IF;
   IF char_length(v_summary) = 0 OR char_length(v_summary) > 2000 THEN
     RAISE EXCEPTION 'invalid_summary' USING ERRCODE = '22023';

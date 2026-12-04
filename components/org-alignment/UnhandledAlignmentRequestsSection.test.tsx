@@ -56,10 +56,10 @@ function setupFetch(requests: unknown[]) {
 }
 
 describe('管理者の依頼一覧：担当・返答・完了・氏名の表示', () => {
-  it('氏名付きの依頼で氏名が取れないときは「匿名」ではなく「氏名を取得できません」と表示する', async () => {
+  it('氏名付きの依頼で氏名が入っていないときは「匿名」ではなく「氏名未入力」と表示する', async () => {
     setupFetch([requestRow({ requesterName: null })]);
     render(<UnhandledAlignmentRequestsSection companyId="company-a" />);
-    expect((await screen.findAllByText(/氏名を取得できません/)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/氏名未入力/)).length).toBeGreaterThan(0);
     expect(screen.queryByText('匿名')).toBeNull();
   });
 

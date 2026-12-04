@@ -132,13 +132,14 @@ export async function GET(req: NextRequest) {
       const creatorId = caseData.created_by as string | null;
       const requester = requesterId ? identities.get(requesterId) : undefined;
       const poster = visibilityMode !== 'anonymous' && creatorId ? identities.get(creatorId) : undefined;
+      const requesterName = visibilityMode === "named" ? row.requester_display_name ?? requester?.name ?? null : null;
 
       return {
         id: row.id,
         caseId: row.case_id,
         summary: row.submitted_summary ?? null,
         requestedBy: requesterId,
-        requesterName: visibilityMode === "named" ? (row.requester_display_name !== null ? row.requester_display_name : requester?.name ?? null) : null,
+        requesterName,
         requesterDepartment: visibilityMode === "named" ? (row.requester_department ?? null) : null,
         requestedAt: row.requested_at,
         status: row.status,
@@ -154,7 +155,7 @@ export async function GET(req: NextRequest) {
           visibilityMode,
           createdAt: caseData.created_at,
           createdBy: externalCreatorId(visibilityMode, creatorId),
-          posterName: poster?.name ?? null,
+          posterName: requesterName ?? poster?.name ?? null,
         },
       };
     });
