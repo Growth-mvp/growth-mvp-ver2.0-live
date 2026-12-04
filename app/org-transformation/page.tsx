@@ -304,6 +304,11 @@ export default function OrgTransformationPage() {
       return;
     }
 
+    if (sendNameMode === "named" && !requesterName.trim()) {
+      setErrorMessage("氏名を入力してください。");
+      return;
+    }
+
     setIsRequesting(true);
     setErrorMessage("");
 
@@ -660,7 +665,7 @@ export default function OrgTransformationPage() {
                   <button
                     type="button"
                     onClick={handleRequestAlignment}
-                    disabled={isRequesting || !summaryDraft.trim()}
+                    disabled={isRequesting || !summaryDraft.trim() || (sendNameMode === 'named' && !requesterName.trim())}
                     className="w-full rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
                   >
                     {isRequesting ? "届けています..." : "管理者に届ける"}
