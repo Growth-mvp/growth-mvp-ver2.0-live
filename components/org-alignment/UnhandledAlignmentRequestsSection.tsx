@@ -10,7 +10,7 @@ export interface AlignmentRequest {
   caseId: string;
   requestedBy: string;
   requesterName: string | null;
-  requesterEmail: string | null;
+  summary: string | null;
   requestedAt: string;
   status: string;
   handledBy: string | null;
@@ -21,14 +21,11 @@ export interface AlignmentRequest {
   messages: Array<{ id: string; senderRole: string; body: string; createdAt: string }>;
   case: {
     id: string;
-    situationText: string | null;
     counterpartyType: string | null;
-    counterpartyDetail: string | null;
     visibilityMode: string | null;
     createdAt: string;
     createdBy: string | null;
     posterName: string | null;
-    posterEmail: string | null;
   };
 }
 
@@ -74,6 +71,8 @@ export default function UnhandledAlignmentRequestsSection({
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [bucket, setBucket] = useState<BucketValue>('unhandled');
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [admins, setAdmins] = useState<Array<{ id: string; name: string | null }>>([]);
+  const [assigneeDrafts, setAssigneeDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     fetchRequests();
@@ -109,6 +108,7 @@ export default function UnhandledAlignmentRequestsSection({
 
       const resData = await res.json();
       setRequests(resData.requests || []);
+      setAdmins(resData.admins || []);
 
       // 初期化
       const initialStatuses: Record<string, string> = {};
@@ -200,8 +200,13 @@ export default function UnhandledAlignmentRequestsSection({
     }
   };
 
-  const handleAssign = async (requestId: string) => {
-    if (await callAdmin(requestId, '', 'PATCH', { action: 'assign' })) {
+  const handleAssign = async (requestId: string, assigneeId: string) => {
+    if (await callAdmin(requestId, '', 'PATCH', { action: 'assign', assigneeId })) {
+      setAssigneeDrafts((prev) => {
+        const next = { ...prev };
+        delete next[requestId];
+        return next;
+      });
       await fetchRequests();
     }
   };
@@ -333,8 +338,8 @@ export default function UnhandledAlignmentRequestsSection({
                       </div>
 
                       <h3 className="text-sm font-semibold text-slate-950">
-                        {request.case.situationText?.substring(0, 80) || '（テキストなし）'}
-                        {request.case.situationText && request.case.situationText.length > 80
+                        {request.summary?.substring(0, 80) || '（送信内容なし）'}
+                        {request.summary && request.summary.length > 80
                           ? '...'
                           : ''}
                       </h3>
@@ -347,7 +352,9 @@ export default function UnhandledAlignmentRequestsSection({
                         </span>
                         <span>
                           投稿者:{' '}
-                          {request.case.posterName || '（匿名）'}
+                          {request.case.visibilityMode === 'anonymous'
+                            ? '匿名'
+                            : request.case.posterName ?? '氏名を取得できません'}
                         </span>
                         <span>
                           依頼日: {formatDateTime(request.requestedAt)}
@@ -384,7 +391,7 @@ export default function UnhandledAlignmentRequestsSection({
                         状況・違和感
                       </p>
                       <p className="mt-2 text-sm leading-6 text-slate-700">
-                        {request.case.situationText}
+                        {request.summary}
                       </p>
                     </div>
 
@@ -395,17 +402,44 @@ export default function UnhandledAlignmentRequestsSection({
                         {request.handledBy
                           ? request.handledBy === currentUserId
                             ? '自分'
-                            : '他の管理者'
+                            : admins.find((a) => a.id === request.handledBy)?.name ?? '氏名を取得できません'
                           : '未設定'}
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => handleAssign(request.id)}
-                        disabled={isUpdating || request.handledBy === currentUserId}
-                        className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        この依頼を引き受ける（担当を自分に変更）
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleAssign(request.id, currentUserId ?? '')}
+                          disabled={isUpdating || !currentUserId || request.handledBy === currentUserId}
+                          className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          この依頼を引き受ける
+                        </button>
+                        <select
+                          value={assigneeDrafts[request.id] ?? request.handledBy ?? ''}
+                          onChange={(e) => setAssigneeDrafts({ ...assigneeDrafts, [request.id]: e.target.value })}
+                          disabled={isUpdating}
+                          className="rounded-lg border border-slate-300 px-2 py-2 text-xs"
+                        >
+                          <option value="">担当を選ぶ</option>
+                          {admins.map((admin) => (
+                            <option key={admin.id} value={admin.id}>
+                              {admin.id === currentUserId ? '自分' : admin.name ?? '氏名を取得できません'}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => handleAssign(request.id, assigneeDrafts[request.id] ?? '')}
+                          disabled={
+                            isUpdating ||
+                            !(assigneeDrafts[request.id] ?? '') ||
+                            assigneeDrafts[request.id] === request.handledBy
+                          }
+                          className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          担当を変更
+                        </button>
+                      </div>
                     </div>
 
                     {/* やり取り（本人へ返した文章と、本人の追加確認） */}
@@ -523,7 +557,7 @@ export default function UnhandledAlignmentRequestsSection({
                         <span className="font-semibold">依頼者:</span>{' '}
                         {request.case.visibilityMode === 'anonymous'
                           ? '匿名の依頼（依頼者は表示しません）'
-                          : request.requesterName || request.requesterEmail || '不明'}
+                          : request.requesterName ?? '氏名を取得できません'}
                       </p>
                       <p>
                         <span className="font-semibold">対象部門:</span>{' '}

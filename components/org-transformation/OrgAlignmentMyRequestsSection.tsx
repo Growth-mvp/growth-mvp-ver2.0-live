@@ -7,7 +7,7 @@ type Message = { id: string; senderRole: string; body: string; createdAt: string
 
 type MyRequest = {
   id: string;
-  situationText: string | null;
+  summary: string | null;
   visibilityMode: string | null;
   requestedAt: string;
   status: string;
@@ -18,6 +18,7 @@ type MyRequest = {
 
 interface OrgAlignmentMyRequestsSectionProps {
   companyId: string | null;
+  refreshKey?: number;
 }
 
 const visibilityLabel: Record<string, string> = {
@@ -26,7 +27,7 @@ const visibilityLabel: Record<string, string> = {
   manager_only: '管理者全員に共有',
 };
 
-export default function OrgAlignmentMyRequestsSection({ companyId }: OrgAlignmentMyRequestsSectionProps) {
+export default function OrgAlignmentMyRequestsSection({ companyId, refreshKey = 0 }: OrgAlignmentMyRequestsSectionProps) {
   const [requests, setRequests] = useState<MyRequest[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -67,7 +68,7 @@ export default function OrgAlignmentMyRequestsSection({ companyId }: OrgAlignmen
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, refreshKey]);
 
   const markRead = async (requestId: string) => {
     const token = await getToken();
@@ -180,8 +181,8 @@ export default function OrgAlignmentMyRequestsSection({ companyId }: OrgAlignmen
                     </span>
                   </div>
                   <p className="mt-2 text-sm font-semibold text-slate-950">
-                    {item.situationText?.substring(0, 80) || '（テキストなし）'}
-                    {item.situationText && item.situationText.length > 80 ? '...' : ''}
+                    {item.summary?.substring(0, 80) || '（送信内容なし）'}
+                    {item.summary && item.summary.length > 80 ? '...' : ''}
                   </p>
                 </button>
 

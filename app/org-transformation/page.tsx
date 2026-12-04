@@ -63,6 +63,15 @@ const processSteps = [
   ["STEP5", "すり合わせの場を依頼"],
 ] as const;
 
+function buildAlignmentSummary(result: OrgAlignmentResult): string {
+  const points = result.alignmentPoints.map((point) => `・${point}`).join("\n");
+  return [
+    `起きたこと：${result.inputSummary}`,
+    `認識のズレの仮説：${result.participantRecognitionHypothesis}`,
+    `すり合わせで確認したいこと：\n${points}`,
+  ].join("\n\n");
+}
+
 export default function OrgTransformationPage() {
   // ===== ユーザー情報 =====
   const userStore = useUserStore();
@@ -94,6 +103,9 @@ export default function OrgTransformationPage() {
   const [isRequesting, setIsRequesting] = useState(false);
   const [requestDone, setRequestDone] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>("");
+  const [summaryDraft, setSummaryDraft] = useState<string>("");
+  const [sendNameMode, setSendNameMode] = useState<"anonymous" | "named">("anonymous");
+  const [requestsRefreshKey, setRequestsRefreshKey] = useState(0);
 
   // ===== 履歴一覧state =====
   const [myCases, setMyCases] = useState<OrgAlignmentCaseListItem[]>([]);
@@ -232,6 +244,8 @@ export default function OrgTransformationPage() {
       setAlignmentResult(aiResult);
       setRequestDone(false);
       setVisibilityMode(formData.visibilityMode); // visibility_mode も更新
+      setSummaryDraft(buildAlignmentSummary(aiResult));
+      setSendNameMode("anonymous");
 
       // 履歴一覧を再取得
       if (currentUserId) {
@@ -258,6 +272,11 @@ export default function OrgTransformationPage() {
       setErrorMessage(
         "保存済みの整理結果が見つかりません。もう一度AI整理を実行してください。",
       );
+      return;
+    }
+
+    if (!summaryDraft.trim()) {
+      setErrorMessage("管理者に届ける内容を入力してください。");
       return;
     }
 
@@ -288,7 +307,8 @@ export default function OrgTransformationPage() {
             Authorization: `Bearer ${sessionData.session.access_token}`,
           },
           body: JSON.stringify({
-            visibilityMode,
+            visibilityMode: sendNameMode,
+            summary: summaryDraft.trim(),
           }),
         }
       );
@@ -308,6 +328,7 @@ export default function OrgTransformationPage() {
       }
 
       setRequestDone(true);
+      setRequestsRefreshKey((key) => key + 1);
 
       // 履歴一覧を再取得
       if (currentUserId) {
@@ -318,8 +339,8 @@ export default function OrgTransformationPage() {
       console.error(error);
       setErrorMessage(
         error instanceof Error
-          ? `すり合わせ依頼に失敗しました: ${error.message}`
-          : "すり合わせ依頼に失敗しました。時間をおいて再度お試しください。",
+          ? `管理者に届けられませんでした（入力は残しています）: ${error.message}`
+          : "管理者に届けられませんでした。入力は残しています。時間をおいて再度お試しください。",
       );
     } finally {
       setIsRequesting(false);
@@ -529,18 +550,73 @@ export default function OrgTransformationPage() {
                 {alignmentResult.recommendedNextAction.detail}
               </p>
 
-              <button
-                type="button"
-                onClick={handleRequestAlignment}
-                disabled={isRequesting || requestDone}
-                className="mt-5 w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
-              >
-                {requestDone
-                  ? "すり合わせ依頼済み"
-                  : isRequesting
-                    ? "依頼しています..."
-                    : "すり合わせの場を依頼"}
-              </button>
+              {requestDone ? (
+                <div className="mt-5 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">
+                  管理者に届けました。「依頼の状況と返答」で、状態と返答を確認できます。
+                </div>
+              ) : (
+                <div className="mt-5 space-y-4">
+                  <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
+                    <p className="font-semibold text-slate-900">届け先</p>
+                    <p className="mt-1">この会社の管理者（管理者の依頼一覧に表示されます。担当はまだ決まっていません）</p>
+                    <p className="mt-2 text-xs text-slate-500">送信するまで、管理者には届きません。</p>
+                  </div>
+
+                  <div>
+                    <label htmlFor="summaryDraft" className="block text-sm font-semibold text-slate-900">
+                      管理者に届ける内容（編集できます）
+                    </label>
+                    <textarea
+                      id="summaryDraft"
+                      value={summaryDraft}
+                      onChange={(e) => setSummaryDraft(e.target.value)}
+                      disabled={isRequesting}
+                      rows={8}
+                      className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 text-sm leading-6 text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-400 disabled:bg-slate-100"
+                    />
+                  </div>
+
+                  <fieldset className="space-y-2">
+                    <legend className="text-sm font-semibold text-slate-900">氏名の扱い</legend>
+                    {(
+                      [
+                        { value: "anonymous", label: "氏名を伏せる（初期値）", description: "管理者の画面に、入力者の氏名は表示されません。" },
+                        { value: "named", label: "氏名を添える", description: "管理者の画面に、あなたの氏名が表示されます。" },
+                      ] as const
+                    ).map((option) => (
+                      <label
+                        key={option.value}
+                        className={`block cursor-pointer rounded-xl border p-3 text-sm ${
+                          sendNameMode === option.value
+                            ? "border-slate-900 ring-1 ring-slate-900"
+                            : "border-slate-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="sendNameMode"
+                          value={option.value}
+                          checked={sendNameMode === option.value}
+                          onChange={() => setSendNameMode(option.value)}
+                          disabled={isRequesting}
+                          className="mr-2 accent-slate-950"
+                        />
+                        <span className="font-semibold text-slate-950">{option.label}</span>
+                        <span className="mt-1 block pl-6 text-xs text-slate-500">{option.description}</span>
+                      </label>
+                    ))}
+                  </fieldset>
+
+                  <button
+                    type="button"
+                    onClick={handleRequestAlignment}
+                    disabled={isRequesting || !summaryDraft.trim()}
+                    className="w-full rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+                  >
+                    {isRequesting ? "届けています..." : "管理者に届ける"}
+                  </button>
+                </div>
+              )}
             </div>
 
             {errorMessage && (
@@ -564,7 +640,7 @@ export default function OrgTransformationPage() {
           </section>
         )}
 
-        <OrgAlignmentMyRequestsSection companyId={currentCompanyId} />
+        <OrgAlignmentMyRequestsSection companyId={currentCompanyId} refreshKey={requestsRefreshKey} />
 
         {/* ===== 4. 自分のすり合わせ履歴 ===== */}
         <section className="space-y-5">

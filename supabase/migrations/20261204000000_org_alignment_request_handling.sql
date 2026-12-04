@@ -4,7 +4,9 @@
 -- 管理者の返答は本人へ届く文章。管理者メモ（requests.admin_note）は本人へ返さない（API の項目から外す）。
 
 ALTER TABLE public.org_alignment_requests
-  ADD COLUMN IF NOT EXISTS requester_read_at timestamptz;
+  ADD COLUMN IF NOT EXISTS requester_read_at timestamptz,
+  ADD COLUMN IF NOT EXISTS submitted_summary text
+    CHECK (submitted_summary IS NULL OR char_length(submitted_summary) BETWEEN 1 AND 2000);
 
 CREATE TABLE IF NOT EXISTS public.org_alignment_request_messages (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -23,14 +25,29 @@ ALTER TABLE public.org_alignment_request_messages ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.org_alignment_request_messages FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.org_alignment_request_messages TO authenticated;
 
+-- 閲覧：同じ会社の管理者、または、この依頼の本人（氏名付きは requested_by、匿名は保護領域）。
+-- 列の参照は表の名前で修飾する（修飾しないと、副問い合わせ内の列と比べてしまい、他人の依頼も見えてしまう）。
 DROP POLICY IF EXISTS org_alignment_request_messages_select_scoped ON public.org_alignment_request_messages;
 CREATE POLICY org_alignment_request_messages_select_scoped ON public.org_alignment_request_messages
   FOR SELECT TO authenticated
   USING (
-    fn_is_company_admin(company_id)
-    OR EXISTS (SELECT 1 FROM public.org_alignment_requests r WHERE r.id = request_id AND r.requested_by = auth.uid())
-    OR EXISTS (SELECT 1 FROM public.org_alignment_request_requesters q WHERE q.request_id = request_id AND q.user_id = auth.uid())
+    fn_is_company_admin(org_alignment_request_messages.company_id)
+    OR EXISTS (
+      SELECT 1 FROM public.org_alignment_requests r
+      WHERE r.id = org_alignment_request_messages.request_id
+        AND r.requested_by = auth.uid()
+    )
+    OR EXISTS (
+      SELECT 1 FROM public.org_alignment_request_requesters q
+      WHERE q.request_id = org_alignment_request_messages.request_id
+        AND q.user_id = auth.uid()
+    )
   );
+
+-- 管理者メモ（admin_note）は、利用者（authenticated）の列の参照から外す。依頼の表は API（サービスロール）からだけ読む。
+REVOKE SELECT ON public.org_alignment_requests FROM anon, authenticated;
+GRANT SELECT (id, company_id, case_id, requested_by, requested_at, status, handled_by, handled_at, created_at, updated_at, requester_read_at)
+  ON public.org_alignment_requests TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.org_alignment_request_reply(
   p_actor uuid,

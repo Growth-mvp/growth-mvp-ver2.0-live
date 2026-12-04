@@ -472,9 +472,40 @@ async function scenarioRequestHandling() {
   const dupAnon = await tryExec(`insert into org_alignment_requests (company_id, case_id, requested_by) values ('${UID.companyA}', '${NEW_ANON_CASE}', '${UID.poster}');`);
   check('依頼の対応：匿名の依頼の二重登録も、保護領域の一意制約で1件に保たれる', !dupAnon.ok && dupAnon.code === '23505', dupAnon.message);
 
+  const OTHER_ANON_CASE = '10000000-0000-4000-8000-0000000000a5';
+  const OTHER_ANON_REQUEST = '10000000-0000-4000-8000-0000000000a6';
+  const otherCase = await tryAs(UID.other, (tx) => tx.exec(newCaseSql(OTHER_ANON_CASE, 'anonymous', null)));
+  check('依頼の対応：別の社員も、自分の匿名投稿を作れる', otherCase.ok, otherCase.ok ? '' : otherCase.message);
+  await exec(`insert into org_alignment_requests (id, company_id, case_id, requested_by) values ('${OTHER_ANON_REQUEST}', '${UID.companyA}', '${OTHER_ANON_CASE}', '${UID.other}');`);
+  const otherReply = await tryServiceFn(`select public.org_alignment_request_reply(${sqlQuote(UID.admin)}, ${sqlQuote(OTHER_ANON_REQUEST)}, ${sqlQuote('社員Oさんへの返答です。')}, false) as r`);
+  check('依頼の対応：別の社員の匿名依頼に管理者が返答できる', otherReply.ok, otherReply.ok ? '' : otherReply.message);
+  const posterSeesOther = await asUser(UID.poster, (tx) => tx.query(`select id from org_alignment_request_messages where request_id = '${OTHER_ANON_REQUEST}'`));
+  check('依頼の対応：異なる匿名依頼の社員同士で、他人の返答は見えない（投稿者Pは自分の匿名依頼を持っていても）', posterSeesOther.rows.length === 0, `行数=${posterSeesOther.rows.length}`);
+  const otherSeesOwn = await asUser(UID.other, (tx) => tx.query(`select id from org_alignment_request_messages where request_id = '${OTHER_ANON_REQUEST}'`));
+  check('依頼の対応：匿名依頼の本人は、自分の依頼の返答を読める', otherSeesOwn.rows.length >= 1, `行数=${otherSeesOwn.rows.length}`);
+  const adminBSeesOther = await asUser(UID.adminB, (tx) => tx.query(`select id from org_alignment_request_messages where request_id = '${OTHER_ANON_REQUEST}'`));
+  check('依頼の対応：別会社の管理者は、この会社の匿名依頼の返答を読めない', adminBSeesOther.rows.length === 0, `行数=${adminBSeesOther.rows.length}`);
+  const posterSeesNamed = await asUser(UID.poster, (tx) => tx.query(`select id from org_alignment_request_messages where request_id = '${REQ_NAMED}'`));
+  check('依頼の対応：投稿者Pは、自分の氏名付き依頼の返答を読める', posterSeesNamed.rows.length >= 1, `行数=${posterSeesNamed.rows.length}`);
+
+  await exec(`update org_alignment_requests set admin_note = '社内メモ（本人に見せない）' where id = '${REQ_NAMED}';`);
+  for (const [label, uid] of [['一般社員', UID.poster], ['別の一般社員', UID.other], ['会社の管理者', UID.admin], ['別会社の管理者', UID.adminB]]) {
+    const direct = await tryAs(uid, (tx) => tx.query(`select admin_note from org_alignment_requests where id = '${REQ_NAMED}'`));
+    check(`管理者メモ：${label}は、DBの直接参照で読めない`, !direct.ok && direct.code === '42501', direct.ok ? '読めた' : `拒否 ${direct.code}`);
+  }
+  const apiNote = await asServiceRole((tx) => tx.query(`select admin_note from org_alignment_requests where id = '${REQ_NAMED}'`));
+  check('管理者メモ：API（サービスロール）からは読める（管理画面用）', apiNote.rows[0]?.admin_note === '社内メモ（本人に見せない）', '');
+  const allowedCols = await asUser(UID.poster, (tx) => tx.query(`select id, status from org_alignment_requests where id = '${REQ_NAMED}'`));
+  check('管理者メモ：利用者は依頼の表の他の列（状態など）は読める', allowedCols.rows.length === 1, `行数=${allowedCols.rows.length}`);
+
   if (REQ_HANDLING_ROLLBACK) {
+    const refused = await tryExec(REQ_HANDLING_ROLLBACK);
+    check('依頼の対応：返答データがある間は、切り戻しSQLは実行されない（データを守る）', !refused.ok && refused.message.includes('has rows'), refused.ok ? '実行された' : refused.message);
+    const stillThere = await asServiceRole((tx) => tx.query(`select count(*)::int as n from org_alignment_request_messages`));
+    check('依頼の対応：拒否された切り戻しで、返答データは残る', stillThere.rows[0].n > 0, `件数=${stillThere.rows[0].n}`);
+    await exec('delete from org_alignment_request_messages;');
     const rb = await tryExec(REQ_HANDLING_ROLLBACK);
-    check('依頼の対応：依頼の対応の切り戻しが実行できる', rb.ok, rb.ok ? '' : rb.message);
+    check('依頼の対応：返答データを空にしたあとは、切り戻しSQLが実行できる', rb.ok, rb.ok ? '' : rb.message);
     const left = await asServiceRole((tx) => tx.query(`select to_regclass('public.org_alignment_request_messages') is null as gone`));
     check('依頼の対応：切り戻し後は返答の表が無い', left.rows[0].gone === true, '');
   }

@@ -1,5 +1,5 @@
 // GET /api/org-alignment/admin/requests
-// 管理者が未対応のすり合わせ依頼を取得
+// 管理者が会社のすり合わせ依頼を絞り込んで取得する。本人の識別子・相談本文の原文・管理者メモ以外の項目を返す
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,12 +14,12 @@ import {
   isRequestStatus,
   statusesForBucket,
 } from '@/utils/supabase/org-alignment-request-handling';
+import { loadMemberIdentities } from '@/utils/supabase/org-alignment-requests-server';
 
 export async function GET(req: NextRequest) {
   try {
     const admin = getSupabaseAdmin();
 
-    // 認証確認
     const mfa = await requireAdminMfa(admin, req);
     if (!mfa.ok) return NextResponse.json({ error: mfa.error }, { status: mfa.status });
     const userId = await getAuthUserIdFromBearer(admin, req);
@@ -27,37 +27,26 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
     }
 
-    // クエリパラメータ
     const searchParams = req.nextUrl.searchParams;
     const companyId = searchParams.get('companyId');
     const bucketParam = searchParams.get('bucket') || 'unhandled';
     const legacyStatus = searchParams.get('status');
 
     if (!companyId) {
-      return NextResponse.json(
-        { error: 'companyId is required' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'companyId is required' }, { status: 400 });
     }
 
-    // ユーザーがこの会社の admin か確認
-    const { data: membership, error: memberError } = await admin
+    const { data: membership } = await admin
       .from('company_members')
       .select('role')
       .eq('company_id', companyId)
       .eq('user_id', userId)
-      .single();
+      .maybeSingle();
 
-    if (memberError || !membership || (membership as any).role !== 'admin') {
-      console.warn('[admin/requests] Not admin:', {
-        userId,
-        companyId,
-        role: (membership as any)?.role,
-      });
+    if (!membership || (membership as any).role !== 'admin') {
       return NextResponse.json({ error: 'not_admin' }, { status: 403 });
     }
 
-    // 未対応のすり合わせ依頼を取得
     if (!isRequestBucket(bucketParam)) {
       return NextResponse.json({ error: 'invalid_bucket' }, { status: 400 });
     }
@@ -75,14 +64,13 @@ export async function GET(req: NextRequest) {
         status,
         handled_by,
         handled_at,
+        submitted_summary,
         admin_note,
         created_at,
         updated_at,
         org_alignment_cases!inner(
           id,
-          situation_text,
           counterparty_type,
-          counterparty_detail,
           visibility_mode,
           created_at,
           created_by
@@ -93,14 +81,12 @@ export async function GET(req: NextRequest) {
       .order('requested_at', { ascending: false });
 
     if (fetchError) {
-      console.error('[admin/requests] Failed to fetch requests:', fetchError);
-      return NextResponse.json(
-        { error: 'failed_to_fetch_requests' },
-        { status: 500 }
-      );
+      console.error('[admin/requests] Failed to fetch requests:', fetchError.code ?? 'unknown');
+      return NextResponse.json({ error: 'failed_to_fetch_requests' }, { status: 500 });
     }
 
-    const requestIds = (requests || []).map((row: any) => row.id as string);
+    const rows = (requests || []) as any[];
+    const requestIds = rows.map((row) => row.id as string);
     const messagesByRequest = new Map<string, Array<{ id: string; senderRole: string; body: string; createdAt: string }>>();
     if (requestIds.length > 0) {
       const { data: messages, error: messageError } = await admin
@@ -119,88 +105,60 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // ユーザー情報を取得（visibility_mode に応じて投稿者情報を出し分け）
-    const enrichedRequests = await Promise.all(
-      (requests || []).map(async (req: any) => {
-        const caseData = req.org_alignment_cases;
-        const visibilityMode = caseData.visibility_mode;
+    // 氏名は、メンバー管理と同じ取得元（認証ユーザー）から取る。匿名の依頼者と、投稿者（匿名でない場合）だけを対象にする
+    const identityIds: string[] = [];
+    for (const row of rows) {
+      const visibilityMode = row.org_alignment_cases?.visibility_mode;
+      const requesterId = externalRequesterId(visibilityMode, row.requested_by);
+      if (requesterId) identityIds.push(requesterId);
+      const creatorId = row.org_alignment_cases?.created_by as string | null;
+      if (visibilityMode !== 'anonymous' && creatorId) identityIds.push(creatorId);
+    }
+    const { data: adminMembers } = await admin
+      .from('company_members')
+      .select('user_id')
+      .eq('company_id', companyId)
+      .eq('role', 'admin');
+    const adminIds = (adminMembers ?? []).map((row: any) => row.user_id as string);
+    const identities = await loadMemberIdentities(admin, [...identityIds, ...adminIds]);
+    const admins = adminIds.map((id) => ({ id, name: identities.get(id)?.name ?? null }));
 
-        const requesterId = externalRequesterId(visibilityMode, req.requested_by);
-        let requesterName: string | null = null;
-        let requesterEmail: string | null = null;
-        let posterName: string | null = null;
-        let posterEmail: string | null = null;
+    const enrichedRequests = rows.map((row) => {
+      const caseData = row.org_alignment_cases;
+      const visibilityMode = caseData.visibility_mode as string;
+      const requesterId = externalRequesterId(visibilityMode, row.requested_by);
+      const creatorId = caseData.created_by as string | null;
+      const requester = requesterId ? identities.get(requesterId) : undefined;
+      const poster = visibilityMode !== 'anonymous' && creatorId ? identities.get(creatorId) : undefined;
 
-        // 依頼者情報（匿名の依頼では、本人を特定できる情報を取らない・返さない）
-        if (requesterId) {
-          const { data: requester, error: requesterError } = await admin
-            .from('profiles')
-            .select('full_name, email')
-            .eq('id', requesterId)
-            .single();
-
-          if (!requesterError && requester) {
-            requesterName = (requester as any).full_name || null;
-            requesterEmail = (requester as any).email || null;
-          }
-        }
-
-        // 投稿者情報（visibility_mode に応じて）
-        if (visibilityMode !== 'anonymous' && caseData.created_by) {
-          const { data: poster, error: posterError } = await admin
-            .from('profiles')
-            .select('full_name, email')
-            .eq('id', caseData.created_by)
-            .single();
-
-          if (!posterError && poster) {
-            posterName = (poster as any).full_name || null;
-            posterEmail = (poster as any).email || null;
-          }
-        }
-
-        return {
-          id: req.id,
-          caseId: req.case_id,
-          requestedBy: requesterId,
-          requesterName,
-          requesterEmail,
-          requestedAt: req.requested_at,
-          status: req.status,
-          handledBy: req.handled_by,
-          handledAt: req.handled_at,
-          adminNote: req.admin_note,
-          createdAt: req.created_at,
-          updatedAt: req.updated_at,
-          messages: messagesByRequest.get(req.id) ?? [],
-          // ケース情報
-          case: {
-            id: caseData.id,
-            situationText: caseData.situation_text,
-            counterpartyType: caseData.counterparty_type,
-            counterpartyDetail: caseData.counterparty_detail,
-            visibilityMode: caseData.visibility_mode,
-            createdAt: caseData.created_at,
-            createdBy: externalCreatorId(caseData.visibility_mode, caseData.created_by),
-            posterName,
-            posterEmail,
-          },
-        };
-      })
-    );
-
-    console.log('[admin/requests] Fetched requests:', {
-      companyId,
-      count: enrichedRequests.length,
-      statuses,
+      return {
+        id: row.id,
+        caseId: row.case_id,
+        summary: row.submitted_summary ?? null,
+        requestedBy: requesterId,
+        requesterName: requester?.name ?? null,
+        requestedAt: row.requested_at,
+        status: row.status,
+        handledBy: row.handled_by,
+        handledAt: row.handled_at,
+        adminNote: row.admin_note ?? null,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        messages: messagesByRequest.get(row.id) ?? [],
+        case: {
+          id: caseData.id,
+          counterpartyType: caseData.counterparty_type,
+          visibilityMode,
+          createdAt: caseData.created_at,
+          createdBy: externalCreatorId(visibilityMode, creatorId),
+          posterName: poster?.name ?? null,
+        },
+      };
     });
 
-    return NextResponse.json({ requests: enrichedRequests }, { status: 200 });
+    return NextResponse.json({ requests: enrichedRequests, admins }, { status: 200 });
   } catch (err: any) {
-    console.error('[admin/requests] Exception:', err);
-    return NextResponse.json(
-      { error: 'internal_server_error' },
-      { status: 500 }
-    );
+    console.error('[admin/requests] Exception:', err?.name ?? 'unknown');
+    return NextResponse.json({ error: 'internal_server_error' }, { status: 500 });
   }
 }

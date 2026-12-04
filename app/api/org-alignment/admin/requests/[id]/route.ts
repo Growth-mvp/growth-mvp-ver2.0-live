@@ -55,10 +55,13 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     }
 
     if (body?.action === 'assign') {
+      const assigneeId = typeof (body as { assigneeId?: unknown }).assigneeId === 'string'
+        ? ((body as { assigneeId: string }).assigneeId)
+        : userId;
       const { data, error } = await admin.rpc('org_alignment_request_assign', {
         p_actor: userId,
         p_request_id: requestId,
-        p_assignee: userId,
+        p_assignee: assigneeId,
       });
       if (error) {
         const mapped = mapRequestRpcError(error);

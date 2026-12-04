@@ -13,7 +13,7 @@ import {
 } from '@/utils/supabase/org-alignment-request-handling';
 
 const REQUEST_SELECT =
-  'id, company_id, case_id, status, requested_at, requester_read_at, org_alignment_cases!inner(situation_text, visibility_mode)';
+  'id, company_id, case_id, status, requested_at, requester_read_at, submitted_summary, org_alignment_cases!inner(visibility_mode)';
 
 export async function GET(req: NextRequest) {
   try {
@@ -104,7 +104,7 @@ export async function GET(req: NextRequest) {
         return {
           id: row.id,
           caseId: row.case_id,
-          situationText: row.org_alignment_cases?.situation_text ?? null,
+          summary: row.submitted_summary ?? null,
           visibilityMode: row.org_alignment_cases?.visibility_mode ?? null,
           requestedAt: row.requested_at,
           status: row.status,

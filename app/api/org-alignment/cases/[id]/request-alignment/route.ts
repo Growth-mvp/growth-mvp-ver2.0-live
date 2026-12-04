@@ -1,5 +1,6 @@
 // POST /api/org-alignment/cases/[id]/request-alignment
-// 投稿者本人、または投稿の会社の管理者がすり合わせ依頼を作成する
+// 投稿者本人が、送信内容（要約）と氏名の扱いを確認したうえで、管理者へすり合わせ依頼を届ける
+// 匿名の投稿は、投稿者の照合を保護領域（所有者）で行う。他人の匿名投稿には依頼できない
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -9,12 +10,16 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer } from '@/lib/server/rbacGuard';
 import { isOrgAlignmentVisibilityMode } from '@/utils/supabase/org-alignment-visibility';
 
+const MAX_SUMMARY_LENGTH = 2000;
+
 type RouteContext = {
   params: Promise<{ id: string }>;
 };
 
+type AdminClient = ReturnType<typeof getSupabaseAdmin>;
+
 async function findExistingRequestId(
-  admin: ReturnType<typeof getSupabaseAdmin>,
+  admin: AdminClient,
   companyId: string,
   caseId: string,
   userId: string,
@@ -49,7 +54,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
     }
 
     const body = (await req.json().catch(() => null)) as
-      | { visibilityMode?: unknown; companyId?: unknown }
+      | { visibilityMode?: unknown; companyId?: unknown; summary?: unknown }
       | null;
     const visibilityMode = body?.visibilityMode;
 
@@ -58,6 +63,10 @@ export async function POST(req: NextRequest, context: RouteContext) {
     }
     if (!isOrgAlignmentVisibilityMode(visibilityMode)) {
       return NextResponse.json({ error: 'visibilityMode is invalid' }, { status: 400 });
+    }
+    const summary = typeof body?.summary === 'string' ? body.summary.trim() : '';
+    if (!summary || summary.length > MAX_SUMMARY_LENGTH) {
+      return NextResponse.json({ error: 'summary_required' }, { status: 400 });
     }
 
     const { data: caseRow, error: caseError } = await admin
@@ -89,17 +98,34 @@ export async function POST(req: NextRequest, context: RouteContext) {
     }
 
     const isAdmin = (memberships[0] as any).role === 'admin';
-    const isAuthor = (caseRow as any).created_by === userId;
+    const currentMode = (caseRow as any).visibility_mode as string;
 
+    // 匿名の投稿は作成者列が空のため、保護領域の所有者で本人を確認する
+    const { data: ownerRow } = await admin
+      .from('org_alignment_case_owners')
+      .select('user_id')
+      .eq('case_id', caseId)
+      .maybeSingle();
+    const ownerId = ownerRow ? ((ownerRow as any).user_id as string) : ((caseRow as any).created_by as string | null);
+    const isAuthor = ownerId === userId;
+
+    // 匿名の投稿は、本人だけが依頼できる（管理者でも他人の匿名投稿には依頼しない）
+    if (currentMode === 'anonymous' && !isAuthor) {
+      return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    }
     // 他人の投稿への依頼は、会社の管理者のみ。一般社員・管理職は自分の投稿だけ
     if (!isAuthor && !isAdmin) {
       return NextResponse.json({ error: 'forbidden' }, { status: 403 });
     }
-
     // 公開範囲は投稿者本人だけが変えられる（管理者でも本人の同意なく変更しない）
-    const currentMode = (caseRow as any).visibility_mode as string;
     if (visibilityMode !== currentMode && !isAuthor) {
       return NextResponse.json({ error: 'visibility_change_requires_author' }, { status: 403 });
+    }
+
+    // 同じ依頼の再送は、既存の依頼を返す（投稿の状態・要約は書き換えない）
+    const existingId = await findExistingRequestId(admin, companyId, caseId, userId);
+    if (existingId) {
+      return NextResponse.json({ ok: true, requestId: existingId, duplicate: true }, { status: 200 });
     }
 
     const now = new Date().toISOString();
@@ -129,15 +155,16 @@ export async function POST(req: NextRequest, context: RouteContext) {
         company_id: companyId,
         case_id: caseId,
         requested_by: userId,
+        submitted_summary: summary,
       })
-      .select()
+      .select('id')
       .single();
 
     if (insertError) {
       if (insertError.code === '23505') {
-        const existingId = await findExistingRequestId(admin, companyId, caseId, userId);
-        if (existingId) {
-          return NextResponse.json({ ok: true, requestId: existingId, duplicate: true }, { status: 200 });
+        const raced = await findExistingRequestId(admin, companyId, caseId, userId);
+        if (raced) {
+          return NextResponse.json({ ok: true, requestId: raced, duplicate: true }, { status: 200 });
         }
       }
       console.error('[request-alignment] Failed to insert request:', insertError.code ?? 'unknown');
