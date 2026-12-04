@@ -20,6 +20,8 @@ type Body = {
   summary?: unknown;
   intake?: unknown;
   aiResult?: unknown;
+  requesterName?: unknown;
+  requesterDepartment?: unknown;
 };
 
 function text(value: unknown, max: number): string | null {
@@ -47,6 +49,9 @@ export async function POST(req: NextRequest) {
     const clientKey = typeof body.clientKey === 'string' && body.clientKey.length >= 8 && body.clientKey.length <= 100 ? body.clientKey : null;
     const visibilityMode = body.visibilityMode === 'anonymous' || body.visibilityMode === 'named' ? body.visibilityMode : null;
     const summary = text(body.summary, MAX_TEXT);
+    const requesterName = body.visibilityMode === 'named' ? text(body.requesterName, 120) : null;
+    const requesterDepartment = body.visibilityMode === 'named' ? text(body.requesterDepartment, 120) : null;
+    if (body.visibilityMode === 'named' && ((typeof body.requesterName === 'string' && requesterName === null) || (typeof body.requesterDepartment === 'string' && requesterDepartment === null))) return NextResponse.json({ error: '氏名・所属部署はそれぞれ120文字以内で入力してください。' }, { status: 400 });
     const intake = (body.intake && typeof body.intake === 'object' ? body.intake : null) as Record<string, unknown> | null;
     const situationText = intake ? text(intake.situationText, MAX_TEXT) : null;
 
@@ -71,6 +76,8 @@ export async function POST(req: NextRequest) {
       p_visibility: visibilityMode,
       p_summary: summary,
       p_client_key: clientKey,
+      p_requester_name: requesterName,
+      p_requester_department: requesterDepartment,
     });
 
     if (error) {

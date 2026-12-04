@@ -115,6 +115,8 @@ export default function OrgTransformationPage() {
   } | null>(null);
   const [sendClientKey, setSendClientKey] = useState<string>("");
   const [displayedName, setDisplayedName] = useState<string | null>(null);
+  const [requesterName, setRequesterName] = useState("");
+  const [requesterDepartment, setRequesterDepartment] = useState("");
   const [displayedNameLoaded, setDisplayedNameLoaded] = useState(false);
 
   useEffect(() => {
@@ -131,6 +133,7 @@ export default function OrgTransformationPage() {
       const body = res.ok ? await res.json() : { name: null };
       if (!cancelled) {
         setDisplayedName(body.name ?? null);
+        setRequesterName(body.name ?? "");
         setDisplayedNameLoaded(true);
       }
     })().catch(() => {
@@ -332,6 +335,8 @@ export default function OrgTransformationPage() {
           summary: summaryDraft.trim(),
           intake: intakeInput,
           aiResult: alignmentResult,
+          requesterName: sendNameMode === "named" ? requesterName.trim() : null,
+          requesterDepartment: sendNameMode === "named" ? requesterDepartment.trim() : null,
         }),
       });
 
@@ -631,15 +636,25 @@ export default function OrgTransformationPage() {
                   </fieldset>
 
                   {sendNameMode === "named" && (
-                    <p className="rounded-lg bg-slate-50 p-3 text-xs leading-6 text-slate-700">
-                      管理者の画面に表示される氏名：
-                      <span className="font-semibold text-slate-950">
-                        {!displayedNameLoaded
-                          ? "確認しています…"
-                          : displayedName ??
-                            "（未登録のため、管理者の画面には「氏名を取得できません」と表示されます）"}
-                      </span>
-                    </p>
+                    <div className="space-y-3 rounded-lg bg-slate-50 p-3">
+                      <label className="block space-y-1 text-sm font-semibold text-slate-800">
+                        氏名
+                        <input value={requesterName} onChange={(event) => setRequesterName(event.target.value)}
+                          maxLength={120} disabled={isRequesting} placeholder="氏名を入力してください"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal" />
+                      </label>
+                      <label className="block space-y-1 text-sm font-semibold text-slate-800">
+                        所属部署（任意）
+                        <input value={requesterDepartment} onChange={(event) => setRequesterDepartment(event.target.value)}
+                          maxLength={120} disabled={isRequesting} placeholder="例：営業部"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal" />
+                      </label>
+                      <p className="text-xs leading-5 text-slate-600">
+                        入力した氏名と所属部署は、この依頼を受ける会社の管理者に表示されます。全社公開される論点には含まれません。
+                        {!displayedNameLoaded && " 登録済みの氏名を確認しています…"}
+                        {displayedNameLoaded && !displayedName && " アカウントに氏名が未登録の場合は、ここに入力してください。"}
+                      </p>
+                    </div>
                   )}
 
                   <button

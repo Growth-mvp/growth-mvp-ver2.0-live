@@ -22,6 +22,8 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [aiSourceText, setAiSourceText] = useState('');
+  const [aiSourceConfirmed, setAiSourceConfirmed] = useState(false);
 
   const fetchTopic = useCallback(async (body?: object) => {
     const { ok, data } = await safeGetSession();
@@ -40,6 +42,8 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
   const select = useCallback((draft: TopicDraft | null) => {
     setActive(draft);
     setContent({ ...emptyTopicContent, ...draft?.content });
+    setAiSourceText(draft?.org_alignment_requests?.submitted_summary ?? '');
+    setAiSourceConfirmed(false);
     setPreview(false);
     setReviewed(false);
   }, []);
@@ -93,6 +97,18 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
     }
   };
 
+  const generateFromRequest = async () => {
+    if (!active?.request_id || busy || !aiSourceText.trim() || !aiSourceConfirmed) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await fetchTopic({ action: 'generate_from_request', requestId: active.request_id, sourceText: aiSourceText.trim(), sanitizedConfirmed: true }) as { topicId: string; content: TopicContent };
+      const { drafts: loaded } = await fetchTopic() as { drafts: TopicDraft[] };
+      setDrafts(loaded); select(loaded.find((item) => item.topic_id === result.topicId) ?? null);
+      setNotice('AIが論点案を下書きしました。内容を編集し、公開するか管理者が判断してください。');
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'AI論点案を作成できませんでした。'); }
+    finally { setBusy(false); }
+  };
+
   const createManualDraft = async () => {
     if (busy) return;
     setBusy(true);
@@ -115,7 +131,7 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5">
       <h2 className="text-xl font-bold text-slate-950">全社論点の公開</h2>
-      <p className="mt-1 text-sm text-slate-600">AI再集計を使わず、管理者が論点を直接入力して公開できます。完了した個別依頼から下書きを作ることもできます。</p>
+      <p className="mt-1 text-sm text-slate-600">全社一括再集計と個別依頼の論点化は別の機能です。個別依頼からAIで下書きを作り、管理者が確認して公開を決定します。</p>
       {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
       {notice && <p role="status" className="mt-3 text-sm text-emerald-700">{notice}</p>}
       {busy && <p className="mt-3 text-sm text-slate-600">処理中…</p>}
@@ -143,6 +159,16 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
               <summary className="cursor-pointer font-semibold">元の依頼を確認する（管理者向け）</summary>
               <p className="mt-2 whitespace-pre-wrap text-slate-700">{active.org_alignment_requests.submitted_summary}</p>
             </details>
+          )}
+          {active.request_id && state !== 'published' && (
+            <div className="space-y-3 rounded-lg border border-indigo-200 bg-indigo-50 p-4">
+              <h3 className="font-semibold text-indigo-950">個別依頼からAIで全社論点案を作成</h3>
+              <p className="text-sm leading-6 text-indigo-900">下の文章を編集し、氏名・部署・顧客名・案件名など個人や案件を推測できる情報を除いてください。確認後の文章だけをAIに送り、公開用の論点案を作ります。</p>
+              <textarea value={aiSourceText} onChange={(event) => { setAiSourceText(event.target.value); setAiSourceConfirmed(false); }} rows={5} maxLength={2000} disabled={busy} aria-label="AIに渡す匿名化済みの内容" className="w-full rounded-lg border border-indigo-300 bg-white p-3 text-sm" />
+              <label className="flex items-start gap-2 text-sm text-indigo-950"><input type="checkbox" checked={aiSourceConfirmed} onChange={(event) => setAiSourceConfirmed(event.target.checked)} disabled={busy} />個人や案件を推測できる情報を除き、AIへ送る内容を確認しました。</label>
+              <button type="button" disabled={busy || !aiSourceConfirmed || !aiSourceText.trim()} onClick={() => void generateFromRequest()} className="rounded-lg bg-accent-action px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? '論点案を作成中…' : '確認した内容からAIで論点案を作る'}</button>
+              <p className="text-xs text-indigo-900">AIは下書きだけを作成します。全社への公開は、管理者が内容を確認して「全社に公開」を押すまで行われません。</p>
+            </div>
           )}
           {!active.request_id && (
             <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
