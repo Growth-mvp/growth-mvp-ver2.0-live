@@ -114,17 +114,22 @@ SET search_path = public
 AS $$
 DECLARE
   v_company uuid;
+  v_status text;
   v_message uuid;
 BEGIN
-  SELECT r.company_id INTO v_company
+  SELECT r.company_id, r.status INTO v_company, v_status
   FROM public.org_alignment_requests r
   WHERE r.id = p_request_id
     AND (
       r.requested_by = p_actor
       OR EXISTS (SELECT 1 FROM public.org_alignment_request_requesters q WHERE q.request_id = r.id AND q.user_id = p_actor)
-    );
+    )
+  FOR UPDATE;
   IF v_company IS NULL THEN
     RAISE EXCEPTION 'not_requester' USING ERRCODE = '42501';
+  END IF;
+  IF v_status = 'resolved' THEN
+    RAISE EXCEPTION 'request_resolved' USING ERRCODE = 'P0001';
   END IF;
   IF p_body IS NULL OR char_length(btrim(p_body)) = 0 THEN
     RAISE EXCEPTION 'empty_body' USING ERRCODE = '22023';

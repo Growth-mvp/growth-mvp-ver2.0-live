@@ -38,6 +38,9 @@ export async function POST(req: NextRequest, context: RouteContext) {
     });
 
     if (error) {
+      if (error.code === 'P0001' && error.message === 'request_resolved') {
+        return NextResponse.json({ error: 'この依頼は完了しているため、追加の確認は送れません。' }, { status: 409 });
+      }
       const mapped = mapRequestRpcError(error);
       return NextResponse.json({ error: mapped.error }, { status: mapped.status });
     }

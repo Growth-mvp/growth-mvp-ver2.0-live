@@ -461,6 +461,11 @@ async function scenarioRequestHandling() {
 
   const complete = await tryServiceFn(`select public.org_alignment_request_reply(${sqlQuote(UID.admin)}, ${sqlQuote(NEW_ANON_REQUEST)}, ${sqlQuote('対応を完了しました。')}, true) as r`);
   check('依頼の対応：返答して完了すると、状態は完了になる', complete.ok && complete.rows[0].r?.status === 'resolved', complete.ok ? `状態=${complete.rows[0].r?.status}` : complete.message);
+  const postAfterCompletion = await tryServiceFn(`select public.org_alignment_request_post_message(${sqlQuote(UID.poster)}, ${sqlQuote(NEW_ANON_REQUEST)}, ${sqlQuote('完了後の追加確認')}) as r`);
+  const messagesAfterCompletion = await db.query('select count(*)::int as n from org_alignment_request_messages where request_id = $1 and body = $2', [NEW_ANON_REQUEST, '完了後の追加確認']);
+  check('依頼の対応：完了後は本人でも追加確認を保存できない',
+    !postAfterCompletion.ok && postAfterCompletion.message === 'request_resolved' && messagesAfterCompletion.rows[0].n === 0,
+    postAfterCompletion.ok ? '追加確認が保存された' : postAfterCompletion.message);
   const unread2 = await asServiceRole((tx) => tx.query(`select (select max(created_at) from org_alignment_request_messages where request_id = '${NEW_ANON_REQUEST}' and sender_role = 'admin') > (select requester_read_at from org_alignment_requests where id = '${NEW_ANON_REQUEST}') as unread`));
   check('依頼の対応：既読のあとに新しい返答があれば未読になる', unread2.rows[0].unread === true, `未読=${unread2.rows[0].unread}`);
 
@@ -597,6 +602,8 @@ async function scenarioRequestHandling() {
     check('依頼の対応：切り戻し後は返答の表が無い', left.rows[0].gone === true, '');
     const afterRollback = await asUser(UID.admin, (tx) => tx.query(`select situation_text from org_alignment_cases where id = '${created.rows[0].r.caseId}'`));
     check('切り戻し：管理者に投稿原文の閲覧権限を戻さない', afterRollback.rows.length === 0, `行数=${afterRollback.rows.length}`);
+    const noteAfterRollback = await tryAs(UID.poster, (tx) => tx.query('select admin_note from org_alignment_requests where id = $1', [REQ_NAMED]));
+    check('切り戻し：依頼者に管理者メモの閲覧権限を戻さない', !noteAfterRollback.ok && noteAfterRollback.code === '42501', noteAfterRollback.ok ? '読めた' : noteAfterRollback.message);
   }
 }
 

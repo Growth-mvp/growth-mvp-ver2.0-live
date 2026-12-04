@@ -31,7 +31,6 @@ ALTER TABLE public.org_alignment_requests DROP COLUMN IF EXISTS requester_read_a
 ALTER TABLE public.org_alignment_requests DROP COLUMN IF EXISTS submitted_summary;
 ALTER TABLE public.org_alignment_requests DROP COLUMN IF EXISTS client_request_key;
 
--- 本人だけが原文を読めるポリシーは、引き続き適用する。
-GRANT SELECT ON public.org_alignment_requests TO anon, authenticated;
+-- 投稿原文の閲覧ポリシーと、管理者メモを除いた列単位の権限は維持する。
 
 COMMIT;
