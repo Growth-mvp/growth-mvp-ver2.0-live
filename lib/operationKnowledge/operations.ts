@@ -1134,7 +1134,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     source: { file: 'components/org-transformation/OrgAlignmentFixedIntakeForm.tsx', line: 174 },
     purpose: '入力した違和感を、AIに認識のズレとして整理させる。整理結果は、確認して届けるまで管理者には届かない。',
     steps: ['「何が起きましたか？」を入力する（必須）', '必要に応じて、ほかの欄（任意）を入力する', '「この内容で認識のズレを整理する」を押す'],
-    conditions: '「何が起きましたか？」が入力されているときに有効。入力内容はAIに送られ、整理に使われる',
+    conditions: '「何が起きましたか？」が入力されているときに有効。入力文（場面・本人の受け止め・理想・期待・相手情報）と会社の戦略情報をOpenAI SDK経由で外部AI接続先へ送信して整理する。接続先はOPENAI_BASE_URL設定で上書きされ得るため、本番の設定値は別途確認が必要',
     permission: {
       minRole: 'member',
       enforcement: 'none',
