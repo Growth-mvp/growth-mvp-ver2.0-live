@@ -3,7 +3,7 @@
 import { supabase } from '@/utils/supabase/client';
 import { createRemotePlanOps, createRemotePlanStore, type ApiOptions } from '@/lib/stage4/plan/planClient';
 import type { PlanDocActor, PlanDocKey, PlanDocRecord } from '@/lib/stage4/plan/planDocumentStore';
-import { actionsOf, currentValueOf, dueYmFrom, goalAfter, goalOf, matchAction, type Stage4Draft, type Stage4Intent, type Stage4Change } from './stage4';
+import { actionsOf, currentValueOf, dueYmFrom, goalAfter, goalOf, matchAction, monthOnlyClarifyOf, type Stage4Draft, type Stage4Intent, type Stage4Change } from './stage4';
 import type { OperationProposal } from './instruction';
 import { stableIdOf } from '@/lib/stage4/plan/projectResolver';
 import { isProjectActive } from '@/lib/cascade/projectLifecycle';
@@ -31,7 +31,7 @@ export function stage4ViewNote(withScreen: string, withoutScreen: string): strin
 
 export type Stage4Result =
   | { kind: 'message'; text: string }
-  | { kind: 'proposal'; proposal: Extract<OperationProposal, { kind: 'stage4.plan' }> }
+  | { kind: 'proposal'; proposal: Extract<OperationProposal, { kind: 'stage4.plan' | 'stage4.adopt' }> }
   | { kind: 'navigate'; href: string; text: string };
 
 const GENERATE_MESSAGE: Record<string, string> = {
@@ -82,6 +82,8 @@ export function changesFor(
   }
   const dueYm = dueYmFrom(intent.dueText, now);
   if (!dueYm) return { message: '期限を読み取れませんでした。「来年3月末」のように年と月を入れてください。' };
+  const monthOnly = monthOnlyClarifyOf(intent.dueText, dueYm);
+  if (monthOnly) return { message: monthOnly };
   const itemId = `action:${hit.order}:due`;
   const before = currentValueOf(draft, edits, itemId, hit.dueYm);
   if (before === dueYm) return { message: `実施事項「${hit.title}」の期限は、すでに${dueYm}です。` };
@@ -157,6 +159,31 @@ export async function requestStage4(args: {
   }
   if (loaded.status !== 'FOUND') {
     return { kind: 'message', text: '実行計画書を読み込めませんでした。時間をおいて再度お試しください。' };
+  }
+  if (intent.kind === 'adopt') {
+    if (loaded.record.adoption) {
+      return { kind: 'message', text: `「${project.title}」の実行計画書は、すでに採用されています。` };
+    }
+    const check = await planOps().transition(key, loaded.record.version, 'CHECK_ADOPT');
+    if (check.status === 'BLOCKED') {
+      return { kind: 'message', text: `「${project.title}」の実行計画書は、まだ採用できません：${check.blockers.join('、')}` };
+    }
+    if (check.status !== 'OK') {
+      return { kind: 'message', text: '採用の可否を確かめられませんでした。画面を読み直して、もう一度お試しください。' };
+    }
+    return {
+      kind: 'proposal',
+      proposal: {
+        kind: 'stage4.adopt',
+        pathname: '/okr',
+        companyId: args.companyId,
+        strategyId: args.strategyId,
+        projectId: project.projectId,
+        departmentName: project.departmentName,
+        projectTitle: project.title,
+        expectedVersion: loaded.record.version,
+      },
+    };
   }
   const built = changesFor(intent, loaded.record, args.now);
   if ('message' in built) return { kind: 'message', text: built.message };

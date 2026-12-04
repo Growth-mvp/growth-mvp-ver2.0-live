@@ -127,3 +127,29 @@ describe('proposalStaleReason：STAGE1 経営課題の追加', () => {
     expect(proposalRequiredRole(ISSUE)).toBe('manager');
   });
 });
+
+describe('stage5.kr の照合（承認の前に実績が変わっていたら保存しない）', () => {
+  const KR: OperationProposal = {
+    kind: 'stage5.kr',
+    pathname: '/execution',
+    companyId: 'c',
+    strategyId: 's',
+    projectId: 'p',
+    departmentName: '部門',
+    projectTitle: '案件',
+    krId: 'k',
+    krLabel: '送付件数',
+    unit: '件',
+    asOf: '2026-03',
+    value: 12,
+    beforeKey: '|',
+    beforeValue: null,
+    beforeAsOf: null,
+  };
+  it('入力案を作った時点と実績が同じなら通す', () => {
+    expect(proposalStaleReason(KR, { stage5KrKey: '|' })).toBeNull();
+  });
+  it('実績が変わっていたら、破棄する', () => {
+    expect(proposalStaleReason(KR, { stage5KrKey: '99|2026-04' })?.discard).toBe(true);
+  });
+});
