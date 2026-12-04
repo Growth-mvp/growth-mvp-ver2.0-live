@@ -147,9 +147,11 @@ function seed() {
       {
         insight_id: SOURCE_INSIGHT,
         case_id: 'case-1',
-        org_alignment_cases: { created_by: RESTRICTED_AUTHOR, visibility_mode: 'anonymous' },
+        org_alignment_cases: { id: 'case-1', created_by: null, visibility_mode: 'anonymous' },
       },
     ] as Row[],
+    // 匿名の投稿者は保護領域（所有者）に記録される（作成者列は空）
+    org_alignment_case_owners: [{ case_id: 'case-1', user_id: RESTRICTED_AUTHOR }] as Row[],
     profiles: [
       { id: RESTRICTED_AUTHOR, full_name: '匿名 太郎', email: 'restricted@example.com' },
     ] as Row[],

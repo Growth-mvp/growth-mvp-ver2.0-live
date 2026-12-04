@@ -8,7 +8,7 @@ import { NextResponse, NextRequest } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer } from '@/lib/server/rbacGuard';
 import { requireAdminMfa } from '@/lib/server/mfaGuard';
-import { externalCreatorId } from '@/utils/supabase/org-alignment-visibility';
+import { externalCreatorId, externalRequesterId } from '@/utils/supabase/org-alignment-visibility';
 
 export async function GET(req: NextRequest) {
   try {
@@ -97,17 +97,18 @@ export async function GET(req: NextRequest) {
         const caseData = req.org_alignment_cases;
         const visibilityMode = caseData.visibility_mode;
 
+        const requesterId = externalRequesterId(visibilityMode, req.requested_by);
         let requesterName: string | null = null;
         let requesterEmail: string | null = null;
         let posterName: string | null = null;
         let posterEmail: string | null = null;
 
-        // 依頼者情報
-        if (req.requested_by) {
+        // 依頼者情報（匿名の依頼では、本人を特定できる情報を取らない・返さない）
+        if (requesterId) {
           const { data: requester, error: requesterError } = await admin
             .from('profiles')
             .select('full_name, email')
-            .eq('id', req.requested_by)
+            .eq('id', requesterId)
             .single();
 
           if (!requesterError && requester) {
@@ -133,7 +134,7 @@ export async function GET(req: NextRequest) {
         return {
           id: req.id,
           caseId: req.case_id,
-          requestedBy: req.requested_by,
+          requestedBy: requesterId,
           requesterName,
           requesterEmail,
           requestedAt: req.requested_at,

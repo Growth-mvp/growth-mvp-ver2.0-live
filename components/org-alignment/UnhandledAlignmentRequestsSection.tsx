@@ -346,7 +346,9 @@ export default function UnhandledAlignmentRequestsSection({
                     <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 space-y-1">
                       <p>
                         <span className="font-semibold">依頼者:</span>{' '}
-                        {request.requesterName || request.requesterEmail || '不明'}
+                        {request.case.visibilityMode === 'anonymous'
+                          ? '匿名の依頼（依頼者は表示しません）'
+                          : request.requesterName || request.requesterEmail || '不明'}
                       </p>
                       <p>
                         <span className="font-semibold">対象部門:</span>{' '}
