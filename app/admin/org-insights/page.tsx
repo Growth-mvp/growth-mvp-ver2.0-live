@@ -38,6 +38,7 @@ export default function OrgAlignmentAdminInsightsPage() {
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [insight, setInsight] = useState<OrgAlignmentInsightRow | null>(null);
+  const [aiGenerationEnabled, setAiGenerationEnabled] = useState(false);
   const [error, setError] = useState<string>('');
   const [expandedInsight, setExpandedInsight] = useState<number | null>(null);
   const [sharingInsightIndex, setSharingInsightIndex] = useState<number | null>(null);
@@ -83,6 +84,7 @@ export default function OrgAlignmentAdminInsightsPage() {
 
       const resData = await res.json();
       setInsight(resData.insight || null);
+      setAiGenerationEnabled(resData.generationEnabled === true);
     } catch (err: any) {
       console.error('fetchLatestInsight error:', err);
       setError(err.message || '集計結果の取得に失敗しました。');
@@ -409,6 +411,11 @@ export default function OrgAlignmentAdminInsightsPage() {
           )}
 
           {/* ===== 再集計ボタン ===== */}
+          {!aiGenerationEnabled && (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+              全社の再集計は現在停止しています。個人の投稿を外部AIへ送る前の保護策が整うまで、全社論点は管理者が手動で作成します。
+            </p>
+          )}
           <div className="flex items-center justify-between">
             <div>
               {insight && (
@@ -421,7 +428,7 @@ export default function OrgAlignmentAdminInsightsPage() {
             <button
               type="button"
               onClick={handleGenerate}
-              disabled={generating || loading}
+              disabled={generating || loading || !aiGenerationEnabled}
               className="rounded-xl bg-accent-action px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-slate-400"
             >
               {generating ? 'AI集計中...' : '最新の投稿をもとに再集計'}

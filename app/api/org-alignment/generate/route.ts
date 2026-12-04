@@ -479,9 +479,9 @@ export async function POST(req: NextRequest) {
     }
 
     const situationText = firstText(payload.situationText, payload.situation_text);
-    const myRecognitionText = firstText(payload.myRecognitionText, payload.my_recognition_text);
-    const idealText = firstText(payload.idealText, payload.ideal_text);
-    const expectationText = firstText(payload.expectationText, payload.expectation_text);
+    const myRecognitionText = firstText(payload.myRecognitionText, payload.my_recognition_text) || '（未入力）';
+    const idealText = firstText(payload.idealText, payload.ideal_text) || '（未入力）';
+    const expectationText = firstText(payload.expectationText, payload.expectation_text) || '（未入力）';
     const counterpartyType = firstText(payload.counterpartyType, payload.counterparty_type, 'unknown');
     const counterpartyDetail = firstText(payload.counterpartyDetail, payload.counterparty_detail);
     const visibilityMode = firstText(payload.visibilityMode, payload.visibility_mode, 'manager_only');
@@ -491,8 +491,8 @@ export async function POST(req: NextRequest) {
       return json({ error: 'forbidden', code: 'company_mismatch' }, 403);
     }
 
-    if (!situationText || !myRecognitionText || !idealText || !expectationText) {
-      return json({ error: '入力フィールドが不足しています。' }, 400);
+    if (!situationText) {
+      return json({ error: '「何が起きましたか？」を入力してください。' }, 400);
     }
 
     // ★ FIX: strategyId が null の場合、companyId から最新の strategy を取得

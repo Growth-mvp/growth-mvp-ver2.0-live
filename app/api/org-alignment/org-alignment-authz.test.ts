@@ -47,6 +47,8 @@ const TOPIC_1 = 'topic-1';
 const REQUEST_1 = 'request-1';
 const REQUEST_NAMED = 'request-named';
 const CASE_NAMED = 'case-named';
+const CASE_ANON_OWNED = 'case-anon-owned';
+const CASE_OWN_NEW = 'case-own-new';
 const CANDIDATE_1 = 'candidate-1';
 
 const TOKENS: Record<string, string> = {
@@ -85,6 +87,20 @@ function seedDb(): Record<string, Row[]> {
         status: 'generated',
       },
       {
+        id: CASE_OWN_NEW,
+        company_id: COMPANY_A,
+        created_by: MEMBER,
+        visibility_mode: 'named',
+        status: 'generated',
+      },
+      {
+        id: CASE_ANON_OWNED,
+        company_id: COMPANY_A,
+        created_by: null,
+        visibility_mode: 'anonymous',
+        status: 'generated',
+      },
+      {
         id: CASE_B,
         company_id: COMPANY_B,
         created_by: 'user-b-member',
@@ -92,7 +108,11 @@ function seedDb(): Record<string, Row[]> {
         status: 'generated',
       },
     ],
-    profiles: [{ id: MEMBER, full_name: '依頼した社員', email: 'member@example.test' }],
+    auth_users: [
+      { id: MEMBER, email: 'member@example.test', user_metadata: { name: '依頼した社員' } },
+      { id: ADMIN, email: 'admin@example.test', user_metadata: { full_name: '管理者A' } },
+    ],
+    org_alignment_case_owners: [{ case_id: CASE_ANON_OWNED, user_id: MEMBER }],
     org_alignment_requests: [
       { id: REQUEST_1, company_id: COMPANY_A, case_id: CASE_1, status: 'pending', requested_by: MEMBER },
       { id: REQUEST_NAMED, company_id: COMPANY_A, case_id: CASE_NAMED, status: 'pending', requested_by: MEMBER },
@@ -197,6 +217,14 @@ function createFakeAdmin(db: Record<string, Row[]>) {
       TOKENS[token]
         ? { data: { user: { id: TOKENS[token] } }, error: null }
         : { data: { user: null }, error: { message: 'invalid token' } },
+    admin: {
+      getUserById: async (id: string) => {
+        const user = (db.auth_users ?? []).find((row) => row.id === id);
+        return user
+          ? { data: { user: { ...user } }, error: null }
+          : { data: { user: null }, error: { message: 'user not found' } };
+      },
+    },
   };
 
   return { client: { from, auth }, db, writes };
@@ -239,21 +267,59 @@ function writesTo(table: string): Write[] {
 }
 
 describe('組織変革ルーム：すり合わせ依頼（POST /cases/[id]/request-alignment）', () => {
-  const call = (userId: string, visibilityMode = 'named') =>
+  const SUMMARY = '送信内容の要約（テスト用）';
+  const call = (userId: string, visibilityMode = 'named', caseId = CASE_1) =>
     requestAlignment(
-      request(`${URL_BASE}/cases/${CASE_1}/request-alignment`, tokenOf[userId], 'POST', { visibilityMode }),
-      { params: Promise.resolve({ id: CASE_1 }) }
+      request(`${URL_BASE}/cases/${caseId}/request-alignment`, tokenOf[userId], 'POST', { visibilityMode, summary: SUMMARY }),
+      { params: Promise.resolve({ id: caseId }) }
     );
 
   it('作成者本人は、自分のケースの依頼を作成できる', async () => {
-    const res = await call(MEMBER);
+    const res = await call(MEMBER, 'named', CASE_OWN_NEW);
     expect(res.status).toBe(201);
     expect(writesTo('org_alignment_requests').some((w) => w.op === 'insert')).toBe(true);
   });
 
-  it('会社の管理者は、他人のケースの依頼を作成できる（公開範囲は現状のまま）', async () => {
-    const res = await call(ADMIN, 'anonymous');
+  it('作成者列が空の匿名投稿でも、保護領域の所有者である本人は依頼できる', async () => {
+    const res = await call(MEMBER, 'anonymous', CASE_ANON_OWNED);
     expect(res.status).toBe(201);
+    const insert = writesTo('org_alignment_requests').find((w) => w.op === 'insert');
+    expect(insert?.payload).toMatchObject({ requested_by: MEMBER, submitted_summary: SUMMARY });
+  });
+
+  it('保護領域の所有者でない社員は、他人の匿名投稿に依頼できない', async () => {
+    const res = await call(OTHER_MEMBER, 'anonymous', CASE_ANON_OWNED);
+    expect(res.status).toBe(403);
+    expect(writesTo('org_alignment_requests')).toEqual([]);
+  });
+
+  it('会社の管理者も、他人の匿名投稿には依頼できない', async () => {
+    const res = await call(ADMIN, 'anonymous');
+    expect(res.status).toBe(403);
+    expect(writesTo('org_alignment_requests')).toEqual([]);
+    expect(caseUpdates()).toEqual([]);
+  });
+
+  it('会社の管理者は、他人の氏名付き投稿に依頼できる（公開範囲は現状のまま）', async () => {
+    const res = await call(ADMIN, 'named', CASE_NAMED);
+    expect(res.status).toBe(201);
+  });
+
+  it('送信内容（要約）が無い依頼は作らない', async () => {
+    const res = await requestAlignment(
+      request(`${URL_BASE}/cases/${CASE_NAMED}/request-alignment`, tokenOf[MEMBER], 'POST', { visibilityMode: 'named' }),
+      { params: Promise.resolve({ id: CASE_NAMED }) }
+    );
+    expect(res.status).toBe(400);
+    expect(writesTo('org_alignment_requests')).toEqual([]);
+    expect(caseUpdates()).toEqual([]);
+  });
+
+  it('同じ依頼を再送しても、依頼は増えず、投稿も書き換えない', async () => {
+    const res = await call(MEMBER, 'named', CASE_NAMED);
+    expect(res.status).toBe(200);
+    expect(writesTo('org_alignment_requests')).toEqual([]);
+    expect(caseUpdates()).toEqual([]);
   });
 
   it('会社に所属しない利用者は、依頼を作成できず、ケースも書き換えられない', async () => {
@@ -290,13 +356,13 @@ describe('組織変革ルーム：すり合わせ依頼（POST /cases/[id]/reque
   });
 
   it('作成者本人は、自分のケースの公開範囲を変えて依頼できる', async () => {
-    const res = await call(MEMBER, 'named');
+    const res = await call(MEMBER, 'anonymous', CASE_OWN_NEW);
     expect(res.status).toBe(201);
-    expect(caseUpdates()[0]?.payload).toMatchObject({ visibility_mode: 'named', status: 'alignment_requested' });
+    expect(caseUpdates()[0]?.payload).toMatchObject({ visibility_mode: 'anonymous', status: 'alignment_requested' });
   });
 
-  it('管理者は、他人のケースに依頼を作れるが、公開範囲は変えられない', async () => {
-    const res = await call(ADMIN, 'anonymous');
+  it('管理者は、他人の氏名付き投稿に依頼できるが、公開範囲は変えられない', async () => {
+    const res = await call(ADMIN, 'named', CASE_NAMED);
     expect(res.status).toBe(201);
     const payload = caseUpdates()[0]?.payload ?? {};
     expect(payload.status).toBe('alignment_requested');
@@ -317,19 +383,19 @@ describe('組織変革ルーム：すり合わせ依頼（POST /cases/[id]/reque
   });
 
   it('body の企業IDが投稿の会社と一致しない場合は、投稿の存在を明かさず 404 にする', async () => {
-    const res = await callCase(CASE_1, ADMIN, { visibilityMode: 'anonymous', companyId: COMPANY_B });
+    const res = await callCase(CASE_NAMED, ADMIN, { visibilityMode: 'named', summary: SUMMARY, companyId: COMPANY_B });
     expect(res.status).toBe(404);
     expect(caseUpdates()).toEqual([]);
   });
 
   it('複数企業に所属する利用者は、投稿の会社（A社）での所属で判定される（A社では一般社員）', async () => {
-    const res = await callCase(CASE_1, MULTI, { visibilityMode: 'anonymous' });
+    const res = await callCase(CASE_1, MULTI, { visibilityMode: 'anonymous', summary: SUMMARY });
     expect(res.status).toBe(403);
     expect(caseUpdates()).toEqual([]);
   });
 
   it('複数企業に所属する利用者は、B社の投稿についてはB社の管理者として依頼できる（公開範囲は変えられない）', async () => {
-    const res = await callCase(CASE_B, MULTI, { visibilityMode: 'manager_only' });
+    const res = await callCase(CASE_B, MULTI, { visibilityMode: 'manager_only', summary: SUMMARY });
     expect(res.status).toBe(201);
     expect(caseUpdates()[0]?.payload).not.toHaveProperty('visibility_mode');
   });
@@ -458,7 +524,6 @@ describe('組織変革ルーム：管理画面の依頼一覧（匿名の依頼�
     const anonymous = body.requests.find((r: any) => r.id === REQUEST_1);
     expect(anonymous.requestedBy).toBeNull();
     expect(anonymous.requesterName).toBeNull();
-    expect(anonymous.requesterEmail).toBeNull();
     expect(JSON.stringify(anonymous)).not.toContain('member@example.test');
     expect(JSON.stringify(anonymous)).not.toContain('依頼した社員');
   });

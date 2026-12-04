@@ -10,7 +10,7 @@ export interface AlignmentRequest {
   caseId: string;
   requestedBy: string;
   requesterName: string | null;
-  requesterEmail: string | null;
+  summary: string | null;
   requestedAt: string;
   status: string;
   handledBy: string | null;
@@ -18,16 +18,14 @@ export interface AlignmentRequest {
   adminNote: string | null;
   createdAt: string;
   updatedAt: string;
+  messages: Array<{ id: string; senderRole: string; body: string; createdAt: string }>;
   case: {
     id: string;
-    situationText: string | null;
     counterpartyType: string | null;
-    counterpartyDetail: string | null;
     visibilityMode: string | null;
     createdAt: string;
     createdBy: string | null;
     posterName: string | null;
-    posterEmail: string | null;
   };
 }
 
@@ -42,6 +40,15 @@ const statusLabels: Record<string, { label: string; color: string }> = {
   resolved: { label: '対応完了', color: 'text-success' },
   on_hold: { label: '保留', color: 'text-gray-600' },
 };
+
+type BucketValue = 'unhandled' | 'in_progress' | 'done' | 'all';
+
+const bucketOptions: { value: BucketValue; label: string }[] = [
+  { value: 'unhandled', label: '未対応' },
+  { value: 'in_progress', label: '対応中' },
+  { value: 'done', label: '完了' },
+  { value: 'all', label: 'すべて' },
+];
 
 const statusOptions = [
   { value: 'pending', label: '未対応' },
@@ -61,10 +68,15 @@ export default function UnhandledAlignmentRequestsSection({
   const [updatingRequestId, setUpdatingRequestId] = useState<string | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState<Record<string, string>>({});
   const [adminNotes, setAdminNotes] = useState<Record<string, string>>({});
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [bucket, setBucket] = useState<BucketValue>('unhandled');
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [admins, setAdmins] = useState<Array<{ id: string; name: string | null }>>([]);
+  const [assigneeDrafts, setAssigneeDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     fetchRequests();
-  }, [companyId]);
+  }, [companyId, bucket]);
 
   const fetchRequests = async () => {
     setLoading(true);
@@ -78,8 +90,9 @@ export default function UnhandledAlignmentRequestsSection({
         return;
       }
 
+      setCurrentUserId(sessionData.session.user?.id ?? null);
       const res = await fetch(
-        `/api/org-alignment/admin/requests?companyId=${companyId}&status=pending`,
+        `/api/org-alignment/admin/requests?companyId=${companyId}&bucket=${bucket}`,
         {
           method: 'GET',
           headers: {
@@ -95,6 +108,7 @@ export default function UnhandledAlignmentRequestsSection({
 
       const resData = await res.json();
       setRequests(resData.requests || []);
+      setAdmins(resData.admins || []);
 
       // 初期化
       const initialStatuses: Record<string, string> = {};
@@ -131,10 +145,7 @@ export default function UnhandledAlignmentRequestsSection({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${sessionData.session.access_token}`,
         },
-        body: JSON.stringify({
-          status: newStatus,
-          adminNote: adminNotes[requestId] || null,
-        }),
+        body: JSON.stringify({ status: newStatus }),
       });
 
       if (!res.ok) {
@@ -150,6 +161,71 @@ export default function UnhandledAlignmentRequestsSection({
       console.error('handleStatusChange error:', err);
       setError(err.message || 'ステータス更新に失敗しました。');
       setUpdatingRequestId(null);
+    }
+  };
+
+  const callAdmin = async (
+    requestId: string,
+    subPath: string,
+    method: 'PATCH' | 'POST',
+    payload: unknown,
+  ): Promise<boolean> => {
+    setUpdatingRequestId(requestId);
+    setError('');
+    try {
+      const { ok, data: sessionData } = await safeGetSession();
+      if (!ok || !sessionData?.session?.access_token) {
+        setError('ログインセッションが無効です。');
+        return false;
+      }
+      const res = await fetch(`/api/org-alignment/admin/requests/${requestId}${subPath}`, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionData.session.access_token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `API error: ${res.status}`);
+      }
+      return true;
+    } catch (err: any) {
+      console.error('callAdmin error:', err);
+      setError(err.message || '保存に失敗しました。');
+      return false;
+    } finally {
+      setUpdatingRequestId(null);
+    }
+  };
+
+  const handleAssign = async (requestId: string, assigneeId: string) => {
+    if (await callAdmin(requestId, '', 'PATCH', { action: 'assign', assigneeId })) {
+      setAssigneeDrafts((prev) => {
+        const next = { ...prev };
+        delete next[requestId];
+        return next;
+      });
+      await fetchRequests();
+    }
+  };
+
+  const handleSaveMemo = async (requestId: string) => {
+    if (await callAdmin(requestId, '', 'PATCH', { adminNote: adminNotes[requestId] ?? '' })) {
+      await fetchRequests();
+    }
+  };
+
+  const handleReply = async (requestId: string, complete: boolean) => {
+    const body = (replyDrafts[requestId] ?? '').trim();
+    if (!body) {
+      setError('本人へ返す文章を入力してください。');
+      return;
+    }
+    if (await callAdmin(requestId, '/reply', 'POST', { body, complete })) {
+      setReplyDrafts((prev) => ({ ...prev, [requestId]: '' }));
+      await fetchRequests();
     }
   };
 
@@ -186,16 +262,35 @@ export default function UnhandledAlignmentRequestsSection({
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-bold text-slate-950">
-            未対応のすり合わせ依頼
+            すり合わせ依頼
           </h2>
           <p className="mt-1 text-sm text-slate-600">
             メンバーから依頼されたすり合わせの状態を管理します。
           </p>
         </div>
         <div className="rounded-full bg-caution-soft px-4 py-2 text-center">
-          <p className="text-xs font-semibold text-caution">未対応</p>
+          <p className="text-xs font-semibold text-caution">
+            {bucketOptions.find((option) => option.value === bucket)?.label}
+          </p>
           <p className="text-2xl font-bold text-caution">{requests.length}</p>
         </div>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {bucketOptions.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            onClick={() => setBucket(option.value)}
+            className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+              bucket === option.value
+                ? 'bg-slate-900 text-white'
+                : 'border border-slate-300 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            {option.label}
+          </button>
+        ))}
       </div>
 
       {error && (
@@ -206,7 +301,7 @@ export default function UnhandledAlignmentRequestsSection({
 
       {requests.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-600">
-          未対応のすり合わせ依頼はありません
+          この条件のすり合わせ依頼はありません
         </div>
       ) : (
         <div className="space-y-3">
@@ -243,8 +338,8 @@ export default function UnhandledAlignmentRequestsSection({
                       </div>
 
                       <h3 className="text-sm font-semibold text-slate-950">
-                        {request.case.situationText?.substring(0, 80) || '（テキストなし）'}
-                        {request.case.situationText && request.case.situationText.length > 80
+                        {request.summary?.substring(0, 80) || '（送信内容なし）'}
+                        {request.summary && request.summary.length > 80
                           ? '...'
                           : ''}
                       </h3>
@@ -257,7 +352,9 @@ export default function UnhandledAlignmentRequestsSection({
                         </span>
                         <span>
                           投稿者:{' '}
-                          {request.case.posterName || '（匿名）'}
+                          {request.case.visibilityMode === 'anonymous'
+                            ? '匿名'
+                            : request.case.posterName ?? '氏名を取得できません'}
                         </span>
                         <span>
                           依頼日: {formatDateTime(request.requestedAt)}
@@ -294,8 +391,111 @@ export default function UnhandledAlignmentRequestsSection({
                         状況・違和感
                       </p>
                       <p className="mt-2 text-sm leading-6 text-slate-700">
-                        {request.case.situationText}
+                        {request.summary}
                       </p>
+                    </div>
+
+                    {/* 担当 */}
+                    <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700 space-y-2">
+                      <p>
+                        <span className="font-semibold">担当:</span>{' '}
+                        {request.handledBy
+                          ? request.handledBy === currentUserId
+                            ? '自分'
+                            : admins.find((a) => a.id === request.handledBy)?.name ?? '氏名を取得できません'
+                          : '未設定'}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleAssign(request.id, currentUserId ?? '')}
+                          disabled={isUpdating || !currentUserId || request.handledBy === currentUserId}
+                          className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          この依頼を引き受ける
+                        </button>
+                        <select
+                          value={assigneeDrafts[request.id] ?? request.handledBy ?? ''}
+                          onChange={(e) => setAssigneeDrafts({ ...assigneeDrafts, [request.id]: e.target.value })}
+                          disabled={isUpdating}
+                          className="rounded-lg border border-slate-300 px-2 py-2 text-xs"
+                        >
+                          <option value="">担当を選ぶ</option>
+                          {admins.map((admin) => (
+                            <option key={admin.id} value={admin.id}>
+                              {admin.id === currentUserId ? '自分' : admin.name ?? '氏名を取得できません'}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => handleAssign(request.id, assigneeDrafts[request.id] ?? '')}
+                          disabled={
+                            isUpdating ||
+                            !(assigneeDrafts[request.id] ?? '') ||
+                            assigneeDrafts[request.id] === request.handledBy
+                          }
+                          className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          担当を変更
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* やり取り（本人へ返した文章と、本人の追加確認） */}
+                    <div>
+                      <p className="text-xs font-semibold text-slate-500">やり取り</p>
+                      {request.messages.length === 0 ? (
+                        <p className="mt-2 text-sm text-slate-500">まだ返答はありません</p>
+                      ) : (
+                        <ul className="mt-2 space-y-2">
+                          {request.messages.map((message) => (
+                            <li
+                              key={message.id}
+                              className={`rounded-lg p-3 text-sm ${
+                                message.senderRole === 'admin' ? 'bg-blue-50' : 'bg-slate-100'
+                              }`}
+                            >
+                              <p className="text-xs font-semibold text-slate-500">
+                                {message.senderRole === 'admin' ? '管理者の返答' : '依頼者の追加確認'} /{' '}
+                                {formatDateTime(message.createdAt)}
+                              </p>
+                              <p className="mt-1 whitespace-pre-wrap text-slate-800">{message.body}</p>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+
+                      <p className="mt-3 text-xs font-semibold text-slate-500">
+                        本人へ返す文章（本人の履歴に表示されます）
+                      </p>
+                      <textarea
+                        value={replyDrafts[request.id] || ''}
+                        onChange={(e) =>
+                          setReplyDrafts({ ...replyDrafts, [request.id]: e.target.value })
+                        }
+                        className="mt-2 w-full rounded-lg border border-slate-300 p-2 text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        placeholder="本人に伝える内容を書いてください"
+                        rows={3}
+                      />
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleReply(request.id, false)}
+                          disabled={isUpdating}
+                          className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          返答を送る
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleReply(request.id, true)}
+                          disabled={isUpdating}
+                          className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          返答して完了する
+                        </button>
+                      </div>
                     </div>
 
                     {/* ステータス変更 */}
@@ -340,6 +540,15 @@ export default function UnhandledAlignmentRequestsSection({
                         placeholder="対応内容などのメモを記入してください"
                         rows={3}
                       />
+                      <p className="mt-1 text-xs text-slate-500">管理者メモは本人には表示されません</p>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveMemo(request.id)}
+                        disabled={isUpdating}
+                        className="mt-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        メモを保存
+                      </button>
                     </div>
 
                     {/* 情報表示 */}
@@ -348,7 +557,7 @@ export default function UnhandledAlignmentRequestsSection({
                         <span className="font-semibold">依頼者:</span>{' '}
                         {request.case.visibilityMode === 'anonymous'
                           ? '匿名の依頼（依頼者は表示しません）'
-                          : request.requesterName || request.requesterEmail || '不明'}
+                          : request.requesterName ?? '氏名を取得できません'}
                       </p>
                       <p>
                         <span className="font-semibold">対象部門:</span>{' '}
