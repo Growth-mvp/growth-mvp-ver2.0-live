@@ -10,10 +10,10 @@ BEGIN READ ONLY;
 SELECT v.section, v.item, v.expected, v.actual, CASE WHEN v.expected = '記録のみ' THEN NULL ELSE v.expected = v.actual END AS 一致, v.note
 FROM (VALUES
   -- 移行履歴（supabase_migrations が無い環境では「該当なし」）
-  ('移行履歴', 'migration 20261202000000 の適用（移行後の一覧）', '適用済み',
+  ('移行履歴', 'migration 20261202000000 の適用（supabase_migrations の記録）', '適用済み',
      CASE WHEN to_regclass('supabase_migrations.schema_migrations') IS NULL THEN '該当なし（移行履歴の表が無い）'
-          ELSE COALESCE((xpath('/row/v/text()', query_to_xml($q$SELECT string_agg(version || ' ' || name, ', ' ORDER BY version) AS v FROM supabase_migrations.schema_migrations WHERE version >= '20261201'$q$, false, true, '')))[1]::text, '該当なし') END,
-     '20261202000000 が含まれれば適用済み'),
+          ELSE COALESCE((xpath('/row/v/text()', query_to_xml($q$SELECT CASE WHEN EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261202000000') THEN '適用済み' ELSE '未適用' END AS v$q$, false, true, '')))[1]::text, '該当なし') END,
+     '20261202000000 の記録があれば適用済み（移行の後に手動で記録する）'),
 
   -- 表と行単位の権限
   ('表', 'org_alignment_case_owners（保護領域・所有者）', 'あり',
