@@ -62,7 +62,8 @@ export async function PATCH(req: NextRequest) {
       .from('org_alignment_stage_reflection_candidates')
       .select('id, status')
       .eq('company_id', companyId)
-      .eq('shared_topic_id', shared_topic_id);
+      .eq('shared_topic_id', shared_topic_id)
+      .is('source_published_at', null);
 
     console.log(`[${ROUTE_TAG}] Found candidates:`, candidates);
 
@@ -80,6 +81,7 @@ export async function PATCH(req: NextRequest) {
       })
       .eq('company_id', companyId)
       .eq('shared_topic_id', shared_topic_id)
+      .is('source_published_at', null)
       .in('status', ['pending', 'accepted'])
       .select('id, status');
 
@@ -96,7 +98,8 @@ export async function PATCH(req: NextRequest) {
       .from('org_alignment_stage_reflection_candidates')
       .select('id, target_stage, status')
       .eq('company_id', companyId)
-      .eq('shared_topic_id', shared_topic_id);
+      .eq('shared_topic_id', shared_topic_id)
+      .is('source_published_at', null);
 
     console.log(`[${ROUTE_TAG}] Candidates after reset:`, afterReset);
 

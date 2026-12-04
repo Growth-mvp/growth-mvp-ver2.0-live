@@ -177,6 +177,8 @@ interface StrategyBookDeskProps {
   /** 読み取り専用の企業・戦略スコープ。store復元完了後に親から渡す。 */
   readCompanyId: string | null;
   readStrategyId: string | null;
+  handoffInput?: { title: string; purpose: string } | null;
+  handoffDepartment?: string | null;
   generateDepartment: (index: number, mode: 'draft' | 'regen') => Promise<StrategyBookGenerateResult | null | undefined | void>;
   /** 再生成の前に、未保存の回答を保存する。保存できなければ再生成しない。 */
   prepareRegeneration?: (index: number) => Promise<{ ok: true } | { ok: false; message: string }>;
@@ -660,6 +662,8 @@ export function StrategyBookDesk({
   getWriteGate,
   readCompanyId,
   readStrategyId,
+  handoffInput,
+  handoffDepartment,
   generateDepartment,
   prepareRegeneration,
   renderSixQuestions,
@@ -744,6 +748,20 @@ export function StrategyBookDesk({
   const [pendingChoices, setPendingChoices] = useState<Record<string, string>>({});
   // 確定後の表示。簡潔な完了表示が初期画面で、閲覧・修正の操作を選んだときだけ詳細の画面を開く（保存データは変えない）
   const [confirmedView, setConfirmedView] = useState<'summary' | 'detail'>('summary');
+  const handoffOpened = useRef<string | null>(null);
+  useEffect(() => {
+    if (!handoffDepartment || !readStrategyId) return;
+    const key = `${readStrategyId}:${handoffDepartment}`;
+    if (handoffOpened.current === key) return;
+    const matches = departments.map((dept, index) => dept.name === handoffDepartment ? index : -1).filter((index) => index !== -1);
+    if (matches.length !== 1) return;
+    handoffOpened.current = key;
+    setTab(`dept:${matches[0]}`);
+    setConfirmedView('detail');
+  }, [departments, handoffDepartment, readStrategyId]);
+  useEffect(() => {
+    if (handoffInput) setConfirmedView('detail');
+  }, [handoffInput]);
   // 調整案の変更（採用による変更案の作成と再検証）を済ませたか。採否を変えると false に戻る（保存はしない）
   const [adjustmentsPrepared, setAdjustmentsPrepared] = useState(false);
 
@@ -2770,6 +2788,12 @@ export function StrategyBookDesk({
                   >
                     ＋ プロジェクトを追加
                   </Button>
+                  {handoffInput && (
+                    <Button variant="outline" disabled={!canOperate || !latest || manualAdd !== null}
+                      onClick={() => setManualAdd({ deptKey: key, title: handoffInput.title.slice(0, 300), purpose: handoffInput.purpose })} className="ml-2 rounded-full h-8 px-3 text-xs">
+                      全社論点の内容を入力する
+                    </Button>
+                  )}
                   {reasonLine(!latest ? '先に、部門の戦略書のたたき台を作成してください。' : null)}
                 </div>
               )}
@@ -3046,7 +3070,7 @@ export function StrategyBookDesk({
         </Link>
       </div>
     )}
-    <article className="space-y-6 rounded-2xl border border-gray-200 bg-white p-6 text-slate-900 md:p-8">
+    <article id="stage3-strategy-book" className="scroll-mt-6 space-y-6 rounded-2xl border border-gray-200 bg-white p-6 text-slate-900 md:p-8">
       {blockingError && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger">
           <span>{blockingError}</span>

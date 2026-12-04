@@ -9,7 +9,7 @@ export const USER_IDS: Record<string, string> = {
 
 export function viewerKey(): string {
   try {
-    return new URLSearchParams(window.location.search).get('as') ?? 'poster';
+    return new URLSearchParams(window.location.search).get('as') ?? sessionStorage.getItem('org-room-test-actor') ?? 'poster';
   } catch {
     return 'poster';
   }

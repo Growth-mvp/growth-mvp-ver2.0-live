@@ -5,6 +5,8 @@ import { PGlite } from '@electric-sql/pglite';
 const schema = readFileSync(new URL('../../supabase/schema_remote_20260708.sql', import.meta.url), 'utf8');
 const migration = readFileSync(new URL('../../supabase/migrations/20261204000100_org_alignment_topic_publication.sql', import.meta.url), 'utf8');
 const sharedTopicTable = schema.match(/CREATE TABLE IF NOT EXISTS "public"\."org_alignment_shared_topics" \([\s\S]*?\n\);/u)[0];
+const candidateTable = schema.match(/CREATE TABLE IF NOT EXISTS "public"\."org_alignment_stage_reflection_candidates" \([\s\S]*?\n\);/u)[0];
+const handoffMigration = readFileSync(new URL('../../supabase/migrations/20261204000200_org_alignment_stage_handoff.sql', import.meta.url), 'utf8');
 const legacyPolicies = [...schema.matchAll(/CREATE POLICY "(?:Admins can manage|Members can read published) shared topics"[\s\S]*?;/gu)];
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [company, otherCompany, admin, member, outsider, resolved, unresolved] = [1, 2, 3, 4, 5, 6, 7].map(id);
@@ -97,12 +99,95 @@ try {
   await rejects(save(2, 'publish', revision), '40001');
   verify(await save(3, 'publish', revision), [{ revision: 4 }]);
   verify((await published(member))[0].alignment_result, revision.decision);
-  verify(await save(4, 'hide'), [{ revision: 5 }]);
+
+  await db.exec(`
+    ${candidateTable}
+    ALTER TABLE public.org_alignment_stage_reflection_candidates ADD PRIMARY KEY (id);
+    ALTER TABLE public.org_alignment_stage_reflection_candidates ENABLE ROW LEVEL SECURITY;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON public.org_alignment_stage_reflection_candidates TO authenticated;
+    GRANT SELECT ON public.org_alignment_stage_reflection_candidates TO service_role;
+    CREATE POLICY legacy_candidate_access ON public.org_alignment_stage_reflection_candidates TO authenticated
+      USING (true) WITH CHECK (true);
+    CREATE TABLE public.strategy_data (id uuid PRIMARY KEY, company_id uuid, departments jsonb);
+    CREATE TABLE public.okrs (company_id uuid, strategy_id uuid, project_id text, is_deleted boolean);
+  `);
+  await db.exec(handoffMigration);
+  const manager = id(8);
+  const strategy = id(9);
+  const otherStrategy = id(10);
+  const departments = [{ name: '業務部', projects: [{ id: 'saved', title: '正式なプロジェクト' },
+    { id: 'stopped', title: '中止したプロジェクト', lifecycle: { status: 'STOPPED' } },
+    { id: 'duplicate', title: '重複ID1' }, { id: 'duplicate', title: '重複ID2' }] }];
+  await db.query(`INSERT INTO public.company_members VALUES ($1, $2, 'manager')`, [company, manager]);
+  await db.query('INSERT INTO public.strategy_data VALUES ($1, $3, $5), ($2, $4, $5)', [strategy, otherStrategy, company, otherCompany, JSON.stringify(departments)]);
+  const version = async () => (await db.query('SELECT published_at FROM public.org_alignment_shared_topics WHERE id = $1', [topicId])).rows[0].published_at;
+  const send = (stage, time, actor = admin, scope = company, role = 'service_role') => asRole(role, actor,
+    'SELECT public.org_alignment_send_stage_handoff($1, $2, $3, $4, $5) AS id', [scope, actor, topicId, stage, time]);
+  const adopt = (candidate, stage, time, overrides = {}) => {
+    const { actor = manager, scope = company, targetStrategy = strategy, project = 'saved', document = false } = overrides;
+    return asRole('service_role', actor, 'SELECT public.org_alignment_adopt_stage_handoff($1, $2, $3, $4, $5, $6, $7, $8) AS destination',
+      [scope, actor, candidate, stage, targetStrategy, project, document, time]);
+  };
+  const oldTime = await version();
+  await rejects(send('stage3', oldTime, member), '42501');
+  await rejects(send('stage3', oldTime, manager), '42501');
+  await rejects(send('stage3', oldTime, outsider, otherCompany), 'P0002');
+  await rejects(send('stage3', oldTime, admin, company, 'authenticated'), '42501');
+  const [{ id: stage3Id }] = await send('stage3', oldTime);
+  verify(await send('stage3', oldTime), [{ id: stage3Id }]);
+  const [{ id: stage4Id }] = await send('stage4', oldTime);
+  verify((await db.query('SELECT title, summary, owner, due_date::text FROM org_alignment_stage_reflection_candidates WHERE id = $1', [stage4Id])).rows,
+    [{ title: '担当を決める', summary: '更新した対応', owner: '業務チーム', due_date: '2027-01-20' }]);
+  verify(await asRole('authenticated', admin, 'SELECT id FROM public.org_alignment_stage_reflection_candidates'), []);
+  verify(await asRole('authenticated', admin, "UPDATE public.org_alignment_stage_reflection_candidates SET status = 'accepted' RETURNING id"), []);
+  await rejects(adopt(stage3Id, 'stage3', oldTime, { actor: member }), '42501');
+  await rejects(adopt(stage3Id, 'stage3', oldTime, { actor: outsider, scope: otherCompany }), 'P0002');
+  await rejects(adopt(stage3Id, 'stage4', oldTime), 'P0002');
+  await rejects(adopt(stage3Id, 'stage3', oldTime, { targetStrategy: otherStrategy }), 'P0002');
+  await rejects(adopt(stage3Id, 'stage3', oldTime, { project: 'unsaved' }), 'P0002');
+  await rejects(adopt(stage3Id, 'stage3', oldTime, { project: 'stopped' }), 'P0002');
+  await rejects(adopt(stage3Id, 'stage3', oldTime, { project: 'duplicate' }), 'P0002');
+  await rejects(adopt(stage4Id, 'stage4', oldTime, { document: true }), '40001');
+  await rejects(adopt(stage4Id, 'stage4', oldTime), '40001');
+
+  verify(await save(4, 'publish', { ...revision, decision: '改善手順を確定' }), [{ revision: 5 }]);
+  const newTime = await version();
+  await rejects(send('stage3', oldTime), '40001');
+  await rejects(adopt(stage3Id, 'stage3', oldTime), '40001');
+  verify(await send('stage3', newTime), [{ id: stage3Id }]);
+  await rejects(adopt(stage3Id, 'stage3', oldTime), '40001');
+  const destination = { strategyId: strategy, projectId: 'saved', projectTitle: '正式なプロジェクト', departmentName: '業務部' };
+  verify(await adopt(stage3Id, 'stage3', newTime), [{ destination }]);
+  verify(await adopt(stage3Id, 'stage3', newTime), [{ destination }]);
+  await rejects(adopt(stage3Id, 'stage3', newTime, { project: 'another' }), '40001');
+  verify(await send('stage4', newTime), [{ id: stage4Id }]);
+  await db.query('INSERT INTO public.okrs VALUES ($1, $2, $3, true)', [company, strategy, 'saved']);
+  await rejects(adopt(stage4Id, 'stage4', newTime), '40001');
+  await db.query('INSERT INTO public.okrs VALUES ($1, $2, $3, false)', [company, strategy, 'saved']);
+  verify(await adopt(stage4Id, 'stage4', newTime), [{ destination }]);
+  verify((await db.query('SELECT departments FROM public.strategy_data WHERE id = $1', [strategy])).rows[0].departments, departments);
+
+  // 文書型では従来のOKRがある場合でも、保存済みの実行計画書を確かめる。
+  await db.exec('CREATE TABLE public.stage4_plan_documents (company_id uuid, strategy_id uuid, project_id text, status text)');
+  const otherTopic = (await db.query(`INSERT INTO public.org_alignment_shared_topics
+    (company_id, title, status, publication_state, alignment_result, published_at)
+    VALUES ($1, '文書型の論点', 'action_planned', 'published', '決めた対応', $2) RETURNING id`, [company, newTime])).rows[0].id;
+  const [{ id: documentCandidate }] = await asRole('service_role', admin,
+    'SELECT public.org_alignment_send_stage_handoff($1, $2, $3, $4, $5) AS id', [company, admin, otherTopic, 'stage4', newTime]);
+  await rejects(adopt(documentCandidate, 'stage4', newTime, { document: true }), '40001');
+  await db.query("INSERT INTO public.stage4_plan_documents VALUES ($1, $2, $3, 'GENERATING')", [company, strategy, 'saved']);
+  await rejects(adopt(documentCandidate, 'stage4', newTime, { document: true }), '40001');
+  await db.query("UPDATE public.stage4_plan_documents SET status = 'DRAFT' WHERE company_id = $1", [company]);
+  verify(await adopt(documentCandidate, 'stage4', newTime, { document: true }), [{ destination }]);
+
+  verify(await save(5, 'hide'), [{ revision: 6 }]);
   verify(await published(member), []);
+  await rejects(send('stage3', newTime), 'P0002');
+  await rejects(adopt(stage3Id, 'stage3', newTime), 'P0002');
   await db.query('DELETE FROM public.org_alignment_requests WHERE id = $1', [resolved]);
-  await rejects(save(5, 'publish', revision), '40001');
+  await rejects(save(6, 'publish', revision), '40001');
   verify(await published(member), []);
-  console.log(`全社論点の下書き・公開・権限 ${checks}/${checks} 件が合格`);
+  console.log(`全社論点の公開・権限・STAGE3/4への反映 ${checks}/${checks} 件が合格`);
 } finally {
   await db.close();
 }

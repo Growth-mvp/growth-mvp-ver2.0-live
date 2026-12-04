@@ -31,9 +31,9 @@ export const SCREENS: readonly ScreenEntry[] = [
   { id: 'stage0', helpEnabled: true, pathname: '/stage0', label: 'STAGE0 アイスブレイク', area: 'stage', stage: 0, navVisible: true, status: 'active' },
   { id: 'stage1', helpEnabled: true, pathname: '/stage1', label: 'STAGE1 会社の現状はどうか', area: 'stage', stage: 1, navVisible: true, status: 'active' },
   { id: 'stage2', helpEnabled: true, pathname: '/stage2', label: 'STAGE2 会社は何を目指すのか', area: 'stage', stage: 2, navVisible: true, status: 'active' },
-  { id: 'stage3', helpEnabled: true, pathname: '/cascade', label: 'STAGE3 各部門の役割は何か', area: 'stage', stage: 3, navVisible: true, status: 'active' },
+  { id: 'stage3', helpEnabled: true, pathname: '/cascade', label: 'STAGE3 各部門の役割は何か', area: 'stage', stage: 3, navVisible: true, status: 'active', note: '全社論点の候補を確認し、確定したプロジェクトを採用先に記録できる' },
   { id: 'stage3-redirect', lifecycle: 'legacy', pathname: '/stage3', label: 'STAGE3（旧ルート）', area: 'stage', stage: 3, navVisible: false, status: 'redirect', redirectTo: '/cascade' },
-  { id: 'stage4', helpEnabled: true, pathname: '/okr', label: 'STAGE4 現場は何をするのか', area: 'stage', stage: 4, navVisible: true, status: 'active' },
+  { id: 'stage4', helpEnabled: true, pathname: '/okr', label: 'STAGE4 現場は何をするのか', area: 'stage', stage: 4, navVisible: true, status: 'active', note: '全社論点の候補を確認し、保存済みの実行計画を採用先に記録できる' },
   {
     id: 'stage4-page',
     lifecycle: 'undetermined',
@@ -60,7 +60,7 @@ export const SCREENS: readonly ScreenEntry[] = [
   },
 
   { id: 'org-personal', helpEnabled: true, pathname: '/org-transformation', label: '組織変革・違和感を伝えるルーム', area: 'org', navVisible: true, status: 'active' },
-  { id: 'org-shared', helpEnabled: true, pathname: '/org-transformation/shared', label: '組織変革・全社すり合わせルーム', area: 'org', navVisible: true, status: 'active', note: '公開済みの論点と会社の対応を閲覧する' },
+  { id: 'org-shared', helpEnabled: true, pathname: '/org-transformation/shared', label: '組織変革・全社すり合わせルーム', area: 'org', navVisible: true, status: 'active', note: '公開済みの論点と会社の対応、STAGE3・4での採用先を閲覧する' },
 
   { id: 'plan-hub', helpEnabled: true, pathname: '/report', label: '経営計画書', area: 'plan', navVisible: true, status: 'active' },
   { id: 'plan-bank', helpEnabled: true, pathname: '/report/bank-plan', label: '銀行向け経営計画書', area: 'plan', navVisible: false, status: 'active' },

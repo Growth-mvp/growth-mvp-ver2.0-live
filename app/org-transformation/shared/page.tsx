@@ -3,6 +3,7 @@
 import { useMemo, useState, useEffect, type ReactNode } from "react";
 import { safeGetSession } from "@/utils/supabase/client";
 import { useUserStore } from "@/store/userStore";
+import { TopicHandoffs } from "@/components/org-alignment/StageHandoffs";
 
 // ===== 型定義 =====
 type TopicStatus = "すり合わせ予定" | "すり合わせ中" | "対応方針決定";
@@ -53,6 +54,8 @@ type StrategyReflection = {
 type SharedAlignmentTopic = {
   id: string;
   managedPublication?: boolean;
+  companyId?: string;
+  publishedAt?: string;
   title: string;
   status: TopicStatus;
   importance: Level;
@@ -891,7 +894,7 @@ function TopicCard({
   const updateTopic = (patch: TopicEditablePatch) => onUpdateTopic(topic.id, patch);
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div id={`org-topic-${topic.id}`} className="scroll-mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="p-6">
         {/* ヘッダー：タイトル + 分類・重要度 */}
         <div className="space-y-4">
@@ -978,6 +981,9 @@ function TopicCard({
               </section>
             )}
             {topic.announcement_text && <p className="whitespace-pre-wrap">{topic.announcement_text}</p>}
+            {topic.companyId && topic.publishedAt && (
+              <TopicHandoffs companyId={topic.companyId} topicId={topic.id} publishedAt={topic.publishedAt} />
+            )}
           </div>
         ) : <div className="border-t border-slate-200 bg-white p-6">
           <div className="space-y-6">
@@ -1142,6 +1148,7 @@ function TopicCard({
 export default function OrganizationSharedRoomPage() {
   const [selectedFilter, setSelectedFilter] = useState<TopicStatus | "すべて">("すべて");
   const [expandedTopicId, setExpandedTopicId] = useState<string | null>(null);
+  const [linkedTopicId, setLinkedTopicId] = useState<string | null>(null);
   const [topics, setTopics] = useState<SharedAlignmentTopic[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>("");
@@ -1151,9 +1158,18 @@ export default function OrganizationSharedRoomPage() {
 
   // ===== データ取得 =====
   useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get('topicId');
+    setLinkedTopicId(requested);
+    setExpandedTopicId(requested);
     fetchTopics();
     checkAdminRole();
   }, []);
+
+  useEffect(() => {
+    if (linkedTopicId && topics.some((topic) => topic.id === linkedTopicId)) {
+      document.getElementById(`org-topic-${linkedTopicId}`)?.scrollIntoView({ block: 'start' });
+    }
+  }, [linkedTopicId, topics]);
 
   const checkAdminRole = async () => {
     try {
@@ -1224,6 +1240,8 @@ export default function OrganizationSharedRoomPage() {
         const convertedTopics: SharedAlignmentTopic[] = resData.topics.map((topic: any) => ({
           id: topic.id,
           managedPublication: topic.managed_publication === true,
+          companyId,
+          publishedAt: topic.published_at,
           title: topic.title,
           status: mapDbStatusToUiStatus(topic.status),
           importance: topic.importance || "中",
@@ -1621,6 +1639,10 @@ export default function OrganizationSharedRoomPage() {
               このルームの使い方
             </button>
           </div>
+
+          {linkedTopicId && !loading && !error && !topics.some((topic) => topic.id === linkedTopicId) && (
+            <p className="text-sm text-slate-600">指定された全社論点は現在表示できません。</p>
+          )}
 
           <div className="flex flex-wrap gap-3">
             {filters.map((filter) => (

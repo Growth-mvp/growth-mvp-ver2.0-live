@@ -108,6 +108,7 @@ export async function getPendingReflectionCandidates(
     .eq('company_id', companyId)
     .eq('target_stage', targetStage)
     .eq('status', 'pending')
+    .is('source_published_at', null)
     .order('created_at', { ascending: false });
 
   if (error) {
@@ -166,6 +167,7 @@ export async function updateReflectionCandidateStatus(
     .update(updatePayload)
     .eq('company_id', companyId)
     .eq('id', candidateId)
+    .is('source_published_at', null)
     .select()
     .single();
 

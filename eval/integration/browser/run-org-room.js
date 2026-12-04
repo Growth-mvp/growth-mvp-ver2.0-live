@@ -48,6 +48,8 @@ const backend = {
   messages: [],
   topic: null,
   publishedTopic: null,
+  handoffs: [],
+  savedPlan: false,
 };
 const now = () => new Date(Date.now() + backend.seq++ * 1000).toISOString();
 const bucketStatuses = {
@@ -93,6 +95,31 @@ function requestForAdmin(r) {
 }
 
 function handleApi(method, pathname, search, userId, body) {
+  if (pathname === '/api/org-alignment/stage-handoffs') {
+    const params = new URLSearchParams(search);
+    const editor = ADMINS.includes(userId);
+    const topic = backend.publishedTopic;
+    const selectedStage = params.get('stage');
+    if (method === 'GET') return [200, {
+      candidates: topic ? backend.handoffs.filter((candidate) => !selectedStage || candidate.target_stage === selectedStage) : [],
+      canSend: editor, canAdopt: editor,
+      projects: [{ projectId: 'saved-project', projectTitle: '面談基準の運用', departmentName: '業務部',
+        canLink: selectedStage === 'stage3' || backend.savedPlan }],
+    }];
+    if (!editor || !topic) return [403, { error: 'forbidden' }];
+    if (body.action === 'send') {
+      const action = topic.next_actions[0];
+      const candidate = { id: `candidate-${body.stage}`, shared_topic_id: topic.id, target_stage: body.stage, title: action.title,
+        summary: topic.alignment_result, owner: action.owner, due_date: action.dueDate, status: 'pending', adopted_destination: null,
+        source_published_at: topic.published_at, org_alignment_shared_topics: { title: topic.title, published_at: topic.published_at } };
+      backend.handoffs.push(candidate);
+      return [200, { candidateId: candidate.id }];
+    }
+    const candidate = backend.handoffs.find((item) => item.id === body.candidateId);
+    candidate.status = 'accepted';
+    candidate.adopted_destination = { strategyId: 'saved-strategy', projectId: body.projectId, projectTitle: '面談基準の運用', departmentName: '業務部' };
+    return [200, { destination: candidate.adopted_destination }];
+  }
   if (pathname === '/api/org-alignment/shared/topics' && method === 'GET') {
     return [200, { topics: backend.publishedTopic ? [backend.publishedTopic] : [] }];
   }
@@ -111,7 +138,7 @@ function handleApi(method, pathname, search, userId, body) {
       const { title, summary, companyAxis, decision, actionTitle, actionOwner, actionDueDate } = body.content;
       backend.topic.org_alignment_shared_topics = { title, publication_state: 'published' };
       backend.publishedTopic = { id: backend.topic.topic_id, title, summary, company_axis: companyAxis,
-        alignment_result: decision, status: 'action_planned', managed_publication: true,
+        alignment_result: decision, status: 'action_planned', managed_publication: true, published_at: now(),
         next_actions: [{ title: actionTitle, owner: actionOwner, dueDate: actionDueDate }] };
     } else if (body.action === 'hide') {
       backend.topic.org_alignment_shared_topics.publication_state = 'hidden';
@@ -228,7 +255,9 @@ function serve(dir) {
   const types = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css' };
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
-      const file = path.join(dir, decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, ''));
+      const pathname = new URL(req.url, 'http://x').pathname;
+      const file = path.join(dir, ['/cascade', '/okr', '/org-transformation/shared'].includes(pathname)
+        ? 'org-room.html' : decodeURIComponent(pathname).replace(/^\/+/, ''));
       fs.readFile(file, (err, data) => {
         if (err) {
           res.writeHead(404);
@@ -272,6 +301,8 @@ async function openAs(browser, base, query, label) {
   });
   await context.route('**/api/auth/me', (route) => route.fulfill({ json: { role: 'member' } }));
   const page = await context.newPage();
+  const testActor = new URLSearchParams(query).get('as');
+  await context.addInitScript((actor) => sessionStorage.setItem('org-room-test-actor', actor), testActor || 'poster');
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (msg) => {
     if (msg.type() === 'error' && !/Failed to load resource|status of 4\d\d|status of 5\d\d/.test(msg.text())) errors.push(`console: ${msg.text()}`);
@@ -443,6 +474,37 @@ async function openAs(browser, base, query, label) {
     await s.getByRole('button', { name: /詳細を見る/ }).click();
     check('全社論点：編集した下書きを保存しても社員には公開版が表示される',
       await s.getByText('月1回、面談の基準を確認する。').isVisible());
+
+    const publicationAdmin = await openAs(browser, base, 'view=shared&as=admin-b&topicId=topic-1', 'handoff-admin');
+    const h = publicationAdmin.page;
+    const stage3 = h.getByText('STAGE3の部門戦略', { exact: true }).locator('..');
+    const stage4 = h.getByText('STAGE4の実行計画', { exact: true }).locator('..');
+    await stage3.getByRole('button', { name: '反映候補を送る' }).click();
+    await stage4.getByRole('button', { name: '反映候補を送る' }).click();
+    check('反映候補：公開された対応が両STAGEに送られる', backend.handoffs.length === 2 &&
+      backend.handoffs.every((item) => item.summary === '月1回、面談の基準を確認する。'));
+    await stage3.getByRole('link', { name: '送信済みの候補を開く' }).click();
+    await h.getByRole('link', { name: /元の論点 · 面談の判断基準をそろえる/ }).waitFor();
+    await h.getByLabel('採用先のプロジェクト').selectOption('saved-project');
+    await h.getByRole('button', { name: '採用先を確認' }).click();
+    check('採用先：確認を表示した時点では採用されない', backend.handoffs[0].adopted_destination === null);
+    await h.getByRole('button', { name: '採用先を記録する' }).click();
+    await h.getByText('採用先 · 業務部 ／ 面談基準の運用').waitFor();
+    await h.getByRole('link', { name: /元の論点 · 面談の判断基準をそろえる/ }).click();
+    await stage3.getByRole('link', { name: /採用済み · 業務部/ }).waitFor();
+    check('STAGE3：採用先を記録したあと元の論点へ戻れる', backend.handoffs[0].status === 'accepted');
+    await stage4.getByRole('link', { name: '送信済みの候補を開く' }).click();
+    await h.getByLabel('採用先のプロジェクト').selectOption('saved-project');
+    await h.getByText('このプロジェクトの実行計画を保存すると採用先にできます。').waitFor();
+    check('STAGE4：計画を保存するまでは採用先にできない', await h.getByRole('button', { name: '採用先を確認' }).isDisabled());
+    backend.savedPlan = true;
+    await h.getByRole('button', { name: '保存先を更新' }).click();
+    await h.getByRole('button', { name: '採用先を確認' }).click();
+    await h.getByRole('button', { name: '採用先を記録する' }).click();
+    await h.getByText('採用先 · 業務部 ／ 面談基準の運用').waitFor();
+    await h.reload();
+    await h.getByText('採用先 · 業務部 ／ 面談基準の運用').waitFor();
+    check('STAGE4：計画保存後の採用先が再表示される', backend.handoffs[1].status === 'accepted');
     b.once('dialog', (dialog) => dialog.accept());
     await b.getByRole('button', { name: '非公開にする' }).click();
     await b.getByText('非公開にしました。').waitFor();
@@ -454,8 +516,8 @@ async function openAs(browser, base, query, label) {
     const injected = /requests\/create\] API error|failed_to_save/;
     const injectedCount = [...emp.errors].filter((e) => injected.test(e)).length;
     check('送信の失敗は、意図的に起こした1回だけ（想定どおりのログ）', injectedCount >= 1, `件数=${injectedCount}`);
-    const allErrors = [...emp.errors, ...adminA.errors, ...adminB.errors, ...shared.errors].filter((e) => !injected.test(e));
-    const allExternal = [...emp.external, ...adminA.external, ...adminB.external, ...shared.external];
+    const allErrors = [...emp.errors, ...adminA.errors, ...adminB.errors, ...shared.errors, ...publicationAdmin.errors].filter((e) => !injected.test(e));
+    const allExternal = [...emp.external, ...adminA.external, ...adminB.external, ...shared.external, ...publicationAdmin.external];
     check('実行中に、予期しない例外・コンソールエラーがない', allErrors.length === 0, allErrors.slice(0, 3).join(' | '));
     check('外部への通信は発生していない（遮断して記録）', allExternal.length === 0, allExternal.slice(0, 3).join(' | '));
     check('下書きの段階では、社員の画面から投稿を直接書き込んでいない（Supabaseに触れていない）', !allErrors.some((e) => e.includes('harness: 画面が Supabase')));
