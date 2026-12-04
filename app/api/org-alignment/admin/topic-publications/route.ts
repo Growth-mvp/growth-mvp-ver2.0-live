@@ -88,9 +88,11 @@ export async function POST(req: NextRequest) {
       }
       const { data: topicId, error: createError } = await admin.rpc('org_alignment_create_topic_draft', { p_company: companyId, p_actor: userId, p_request: requestId });
       if (createError) return json({ error: '全社論点の下書きを作成できませんでした。' }, 500);
-      const { error: saveError } = await admin.rpc('org_alignment_save_topic_draft', { p_company: companyId, p_actor: userId, p_topic: topicId, p_revision: 0, p_action: 'save', p_content: content });
+      const { data: currentDraft, error: revisionError } = await admin.from('org_alignment_topic_drafts').select('revision').eq('company_id', companyId).eq('topic_id', topicId).maybeSingle();
+      if (revisionError || !currentDraft) return json({ error: '下書きの版を確認できませんでした。' }, 503);
+      const { data: revision, error: saveError } = await admin.rpc('org_alignment_save_topic_draft', { p_company: companyId, p_actor: userId, p_topic: topicId, p_revision: currentDraft.revision, p_action: 'save', p_content: content });
       if (saveError) return json({ error: 'AI案を下書きに保存できませんでした。' }, 500);
-      return json({ topicId, content, revision: 1 });
+      return json({ topicId, content, revision });
     } catch { return json({ error: 'AI論点案を作成できませんでした。下書きは公開されていません。' }, 502); }
   }
 

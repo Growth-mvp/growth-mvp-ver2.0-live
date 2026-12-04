@@ -10,6 +10,7 @@ export interface AlignmentRequest {
   caseId: string;
   requestedBy: string;
   requesterName: string | null;
+  requesterDepartment?: string | null;
   summary: string | null;
   requestedAt: string;
   status: string;
@@ -567,6 +568,12 @@ export default function UnhandledAlignmentRequestsSection({
                           ? '匿名の依頼（依頼者は表示しません）'
                           : request.requesterName ?? '氏名を取得できません'}
                       </p>
+                      {request.case.visibilityMode !== 'anonymous' && (
+                        <p>
+                          <span className="font-semibold">依頼者の所属部署:</span>{' '}
+                          {request.requesterDepartment || '未入力'}
+                        </p>
+                      )}
                       <p>
                         <span className="font-semibold">対象部門:</span>{' '}
                         {request.case.counterpartyType || '未設定'}

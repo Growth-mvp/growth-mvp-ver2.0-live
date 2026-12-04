@@ -138,7 +138,7 @@ export async function GET(req: NextRequest) {
         caseId: row.case_id,
         summary: row.submitted_summary ?? null,
         requestedBy: requesterId,
-        requesterName: visibilityMode === "named" ? (row.requester_display_name || requester?.name || null) : null,
+        requesterName: visibilityMode === "named" ? (row.requester_display_name !== null ? row.requester_display_name : requester?.name ?? null) : null,
         requesterDepartment: visibilityMode === "named" ? (row.requester_department ?? null) : null,
         requestedAt: row.requested_at,
         status: row.status,

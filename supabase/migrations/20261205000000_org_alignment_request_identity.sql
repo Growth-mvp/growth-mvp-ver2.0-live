@@ -70,7 +70,7 @@ BEGIN
   INSERT INTO public.org_alignment_requests (company_id, case_id, requested_by, submitted_summary, client_request_key, requester_display_name, requester_department)
   VALUES (
     p_company, v_case, p_actor, v_summary, p_client_key,
-    CASE WHEN p_visibility = 'named' THEN nullif(btrim(p_requester_name), '') ELSE NULL END,
+    CASE WHEN p_visibility = 'named' THEN btrim(coalesce(p_requester_name, '')) ELSE NULL END,
     CASE WHEN p_visibility = 'named' THEN nullif(btrim(p_requester_department), '') ELSE NULL END
   )
   RETURNING id INTO v_request;
