@@ -444,7 +444,7 @@ export default function OrgAlignmentAdminInsightsPage() {
                   </ol>
                 )}
                 <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
-                  AIによる全社再集計は停止中です。この画面での手動作成では個人の投稿をAIに送りません。個別依頼を送る前のAI整理は別機能で、入力内容を外部AIサービスへ送信して処理します。
+                  {!aiGenerationEnabled && 'AIによる全社再集計は停止中です。'}この画面での手動作成では個人の投稿をAIに送りません。個別依頼を送る前のAI整理は別機能で、入力内容を外部AIサービスへ送信して処理します。
                 </p>
               </details>
               {section === 'requests' ? (
