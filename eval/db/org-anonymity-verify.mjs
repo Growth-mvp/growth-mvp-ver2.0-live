@@ -197,6 +197,28 @@ async function scenarioAfterMigration() {
   await tryAs(UID.poster, (tx) => tx.exec(`update org_alignment_cases set visibility_mode = 'anonymous' where id = '${NEW_ANON_CASE}';`));
 }
 
+/* 依頼者を移さない（手順2を外した）不完全な移行は、依頼の確認（手順5）で止まり、何も変えない */
+function backfillWithoutRequesterMove(sql) {
+  const from = sql.indexOf('-- 2) ');
+  const to = sql.indexOf('-- 3) ');
+  if (from < 0 || to < from) throw new Error('backfill の構造が想定と違う（手順2・3の位置）');
+  return sql.slice(0, from) + sql.slice(to);
+}
+async function scenarioBackfillGuard() {
+  let error = null;
+  try {
+    await exec(backfillWithoutRequesterMove(BACKFILL));
+  } catch (e) {
+    error = String(e.message ?? e).split('\n')[0];
+  }
+  try {
+    await exec('ROLLBACK;');
+  } catch {}
+  check('backfill：依頼者を移さない移行は、依頼の確認（保護領域の所有者を参照）で止まる', error !== null && error.includes('anonymous requests still carry the author'), error ? `例外=${error}` : '例外なし（不完全な移行が通った）');
+  const legacyReq = await asServiceRole((tx) => tx.query(`select requested_by from org_alignment_requests where id = '${LEGACY_ANON_REQUEST}'`));
+  check('backfill：止まった移行は何も変えない（既存の依頼者は作成者列に残る）', legacyReq.rows[0]?.requested_by === UID.poster, `値=${legacyReq.rows[0]?.requested_by ?? 'null'}`);
+}
+
 async function scenarioAfterBackfill() {
   const legacy = await asServiceRole((tx) => tx.query(`select created_by from org_alignment_cases where id = '${LEGACY_ANON_CASE}'`));
   check('backfill後：既存の匿名行の created_by が空になる', legacy.rows[0]?.created_by === null, `値=${legacy.rows[0]?.created_by ?? 'null'}`);
@@ -372,6 +394,7 @@ async function main() {
     await helperCheck('migration後・管理者にだけ共有', restrictedPosterIds, [MANAGER_CASE], 'found');
     if (ROLLBACK && !BACKFILL) await scenarioRollback(ROLLBACK);
     if (BACKFILL) {
+      await scenarioBackfillGuard();
       try {
         await exec(BACKFILL);
       } catch (e) {

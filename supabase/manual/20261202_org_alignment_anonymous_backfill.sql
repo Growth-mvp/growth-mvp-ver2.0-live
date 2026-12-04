@@ -3,12 +3,13 @@
 -- 本ファイルは migrations に含めない。本番では承認を得てから手動で実行する。
 -- 実行前に 0) の確認SQL、実行後に 2) の確認SQLで件数を確かめる。冪等（再実行しても欠損・二重登録は起きない）。
 
--- 0) 移行前の確認
+-- 0) 移行前の確認（読み取りのみ）。期待：匿名投稿 3・投稿者本人の匿名依頼 2
 SELECT
-  count(*) FILTER (WHERE visibility_mode = 'anonymous') AS anonymous_cases,
-  count(*) FILTER (WHERE visibility_mode = 'anonymous' AND created_by IS NOT NULL) AS anonymous_cases_with_creator,
-  (SELECT count(*) FROM org_alignment_case_owners) AS owners_before
-FROM org_alignment_cases;
+  (SELECT count(*) FROM org_alignment_cases WHERE visibility_mode = 'anonymous') AS anonymous_cases,
+  (SELECT count(*) FROM org_alignment_cases WHERE visibility_mode = 'anonymous' AND created_by IS NOT NULL) AS anonymous_cases_with_creator,
+  (SELECT count(*) FROM org_alignment_requests r JOIN org_alignment_cases c ON c.id = r.case_id
+    WHERE c.visibility_mode = 'anonymous' AND r.requested_by IS NOT NULL AND r.requested_by = c.created_by) AS anonymous_requests_by_author,
+  (SELECT count(*) FROM org_alignment_case_owners) AS owners_before;
 
 BEGIN;
 
@@ -68,7 +69,8 @@ BEGIN
   END IF;
   SELECT count(*) INTO v_left FROM org_alignment_requests r
   JOIN org_alignment_cases c ON c.id = r.case_id
-  WHERE c.visibility_mode = 'anonymous' AND r.requested_by IS NOT NULL AND r.requested_by = c.created_by;
+  JOIN org_alignment_case_owners o ON o.case_id = c.id
+  WHERE c.visibility_mode = 'anonymous' AND r.requested_by IS NOT NULL AND r.requested_by = o.user_id;
   IF v_left <> 0 THEN
     RAISE EXCEPTION 'backfill incomplete: % anonymous requests still carry the author', v_left;
   END IF;
@@ -76,9 +78,12 @@ END $$;
 
 COMMIT;
 
--- 2) 移行後の確認SQL（表示のみ）
+-- 2) 移行後の確認SQL（表示のみ）。期待：匿名投稿 3・作成者列 0・依頼者の保護領域 2・依頼者列 0
 SELECT
-  count(*) FILTER (WHERE visibility_mode = 'anonymous') AS anonymous_cases,
-  count(*) FILTER (WHERE visibility_mode = 'anonymous' AND created_by IS NOT NULL) AS anonymous_with_creator_must_be_0,
-  (SELECT count(*) FROM org_alignment_case_owners) AS owners_after
-FROM org_alignment_cases;
+  (SELECT count(*) FROM org_alignment_cases WHERE visibility_mode = 'anonymous') AS anonymous_cases,
+  (SELECT count(*) FROM org_alignment_cases WHERE visibility_mode = 'anonymous' AND created_by IS NOT NULL) AS anonymous_with_creator_must_be_0,
+  (SELECT count(*) FROM org_alignment_requests r JOIN org_alignment_cases c ON c.id = r.case_id
+    JOIN org_alignment_case_owners o ON o.case_id = c.id
+    WHERE c.visibility_mode = 'anonymous' AND r.requested_by IS NOT NULL AND r.requested_by = o.user_id) AS anonymous_requests_with_author_must_be_0,
+  (SELECT count(*) FROM org_alignment_request_requesters) AS requesters_after,
+  (SELECT count(*) FROM org_alignment_case_owners) AS owners_after;
