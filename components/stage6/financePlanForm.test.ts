@@ -1,4 +1,4 @@
-import { cashFlowFormFrom, debtFormFrom, toCashFlowAssumptions, toDebtDomain } from './financePlanForm';
+import { applyBaseScenarioInput, cashFlowFormFrom, debtFormFrom, toCashFlowAssumptions, toDebtDomain } from './financePlanForm';
 import type { CashFlowForm } from './CashFlowSection';
 import type { DebtForm } from './DebtPanel';
 
@@ -15,6 +15,17 @@ const cashForm: CashFlowForm = {
 };
 
 describe('画面入力と保存値の相互変換', () => {
+  it('承認済みの年度別シナリオを万円入力に反映し、他項目は保持する', () => {
+    const current = { 2027: { revenue: '12', operatingIncome: '1.5' }, 2028: { revenue: '', operatingIncome: '2' } };
+    expect(applyBaseScenarioInput(current, 2027, 'revenue', -5_000_000)).toEqual({
+      2027: { revenue: '-5', operatingIncome: '1.5' },
+      2028: { revenue: '', operatingIncome: '2' },
+    });
+    expect(applyBaseScenarioInput(current, 2029, 'operatingIncome', 2_500_000)).toEqual({
+      ...current, 2029: { revenue: '', operatingIncome: '2.5' },
+    });
+  });
+
   it('CF前提：百万円・%の入力を円・比率に変換し、元の入力に戻せる', () => {
     const a = toCashFlowAssumptions(cashForm);
     expect(a.minCashYen).toBe(200_000_000);

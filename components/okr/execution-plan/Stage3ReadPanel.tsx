@@ -1076,6 +1076,7 @@ function ReadOnlyProject({
   onRegenCancel: () => void;
 }) {
   const router = useRouter();
+  const canEditPlan = canAdoptCandidate(useUserStore((s) => s.role));
   const startingRef = useRef(false);
   const [starting, setStarting] = useState(false);
   const startFromDocument = async (input: StartInput) => {
@@ -1106,7 +1107,7 @@ function ReadOnlyProject({
   const bar = entry ? saveBarOf(entry) : null;
   const allPicked = saveView?.status === 'CONFLICT' && saveView.conflicts.every((k) => !!saveView.picks[k]);
 
-  if (entry && planView && entry.view === 'start') {
+  if (entry && planView && entry.view === 'start' && canEditPlan) {
     return (
       <section className="plan-main" aria-label="実行開始">
         <StartConfirmation
@@ -1221,7 +1222,7 @@ function ReadOnlyProject({
           <style>{PLAN_SAVEBAR_CSS}</style>
           <div className="plan-toolbar plan-savebar" role="toolbar" aria-label="計画の保存">
             <div className="plan-savebar-main">
-              <button type="button" className="plan-btn-primary" onClick={onSave} disabled={saving || entry.save.status === 'CONFLICT'}>
+              <button type="button" className="plan-btn-primary" onClick={onSave} disabled={saving || entry.save.status === 'CONFLICT' || !canEditPlan}>
                 計画を保存
               </button>
               <span role="status" aria-live="polite" className={`plan-savebar-status plan-savebar-${bar?.tone ?? 'ok'}`}>
@@ -1271,7 +1272,7 @@ function ReadOnlyProject({
           )}
           {(
             <>
-              {remote && entry.plan.mode === 'read' && !entry.plan.started && !regen && (
+              {canEditPlan && remote && entry.plan.mode === 'read' && !entry.plan.started && !regen && (
                 <div className="plan-regen">
                   <button type="button" className="plan-btn-quiet" onClick={onRegenStart} disabled={saving}>
                     AIでもう一度作る
@@ -1285,6 +1286,7 @@ function ReadOnlyProject({
               ) : (
               <PlanDocument
                 key={`doc-${entry.stored?.version ?? 0}`}
+                readOnly={!canEditPlan}
                 bundle={entry.aiDraft}
                 mode={entry.plan.mode}
                 committed={entry.plan.committed}
@@ -1307,7 +1309,7 @@ function ReadOnlyProject({
                 onUnadopt={() => (remote ? onTransition('UNADOPT') : onPlan(unadopt))}
                 onOpenStart={() => onView('start')}
                 startPanel={
-                  remote && entry && planView ? (
+                  remote && canEditPlan && entry && planView ? (
                     <StartConfirmation
                       plan={entry.plan}
                       view={planView}

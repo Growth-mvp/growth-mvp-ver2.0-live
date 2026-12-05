@@ -8,13 +8,13 @@ import { normalizeFiscalYearEnd } from '@/utils/stage6/fiscalYear';
 import { ISSUE_DESCRIPTION_MAX, ISSUE_TITLE_MAX, isNegatedOrDeferred } from './consultOperation';
 import { parseYenAmounts } from './instruction';
 
-export type ProfileField = 'companyName' | 'industry' | 'location' | 'employees' | 'fiscalYearEnd';
+export type ProfileField = 'companyName' | 'industry' | 'location' | 'employees' | 'fiscalYearEnd' | 'isListed' | 'ticker' | 'pbrManual';
 export type SegmentTextField = 'summary' | 'keyCustomers' | 'overseasRegions';
 export type FinanceTable = 'pl' | 'bs';
 export type IssueEditField = 'title' | 'description' | 'scope' | 'linkedMetrics';
 
 export type StageOp =
-  | { kind: 'profile'; field: ProfileField; value: string; display: string }
+  | { kind: 'profile'; field: ProfileField; value: string | boolean; display: string; expectedBefore?: string | boolean | null }
   | { kind: 'segment.add'; name: string }
   | { kind: 'segment.rename'; from: string; to: string }
   | { kind: 'segment.set'; name: string; field: SegmentTextField; value: string | string[] | null }
@@ -39,6 +39,7 @@ export type Stage1InputResult =
 export type Stage1InputContext = {
   segmentNames: string[];
   issueTitles: string[];
+  profileValues?: Partial<Record<ProfileField, string | boolean | null>>;
   financeYen: (args: { table: FinanceTable; key: string; year: number; segment?: string }) => number | null;
 };
 
@@ -136,6 +137,16 @@ function profileResult(field: ProfileField, value: string): Stage1InputResult {
   return { kind: 'op', op: { kind: 'profile', field, value: month, display: `${Number(month)}月` }, confirm: false };
 }
 
+function importantProfileResult(field: 'isListed' | 'ticker' | 'pbrManual', value: boolean | string, display: string, ctx: Stage1InputContext): Stage1InputResult {
+  const expectedBefore = ctx.profileValues?.[field] ?? null;
+  if (expectedBefore === value) return clarify(`${display}は、すでに同じ内容で登録されています。`);
+  return {
+    kind: 'op',
+    op: { kind: 'profile', field, value, display, expectedBefore },
+    confirm: true,
+  };
+}
+
 function findSegment(names: string[], name: string): string | null {
   return names.find((n) => sameName(n, name)) ?? null;
 }
@@ -222,6 +233,22 @@ export function resolveStage1Input(raw: string, ctx: Stage1InputContext): Stage1
   }
   if (/^企業価値分析を(?:更新|再計算|計算し直|計算|やり直)(?:して|し直して)?(?:ください)?$/.test(text)) {
     return { kind: 'op', op: { kind: 'valuation' }, confirm: false };
+  }
+
+  // 上場情報・証券コード・PBRは評価に影響するため、変更前後を確認してから反映する。
+  const listing = text.match(/^(上場企業|非上場企業)(?:に|として)(?:設定|変更)(?:して|してください)?$/);
+  if (listing) return importantProfileResult('isListed', listing[1] === '上場企業', listing[1], ctx);
+  const ticker = text.match(/^(?:証券コード|ティッカー)(?:を|は)(.+)$/);
+  if (ticker) {
+    const value = directiveValue(ticker[1]);
+    if (!value || value.length > 12 || !/^[A-Za-z0-9.-]+$/.test(value)) return clarify('証券コードは英数字・ピリオド・ハイフンの1〜12字で指示してください。');
+    return importantProfileResult('ticker', value.toUpperCase(), value.toUpperCase(), ctx);
+  }
+  const pbr = text.match(/^PBR(?:は|を)(\d+(?:\.\d+)?)(?:倍)?(?:に(?:設定|変更|修正)(?:して|してください)?|です)$/i);
+  if (pbr) {
+    const value = Number(pbr[1]);
+    if (!(value > 0 && value <= 1000)) return clarify('PBRは0より大きく1000以下の数値で指示してください。');
+    return importantProfileResult('pbrManual', String(value), `${value}倍`, ctx);
   }
 
   // 経営課題の題名・説明・対象範囲・根拠となる指標の修正（対象は「」で示された題名で特定する）

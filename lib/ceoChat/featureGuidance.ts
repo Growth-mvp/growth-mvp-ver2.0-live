@@ -7,7 +7,7 @@ const FEATURES: ReadonlyArray<{ screenId: string; purpose: string; when: string 
   { screenId: 'stage2', purpose: '会社がどこを目指すかを決める', when: '会社の進む方向が分からない、新しい事業を考えたい' },
   { screenId: 'stage3', purpose: '部門ごとの役割と目標を決める', when: '自分の部門が何をすべきか分からない、部門の役割が曖昧' },
   { screenId: 'stage4', purpose: '実行する前の計画を作る、または計画そのものを見直す', when: '戦略を具体的な仕事に落とせない、実行計画や目標を作り直したい' },
-  { screenId: 'stage5', purpose: '計画を実行する段階で、進捗や困りごとを確認し、次の行動を考える', when: '計画を実行しているが仕事が進まない、仕事を進めるうえで困っている' },
+  { screenId: 'stage5', purpose: '計画を実行する段階で、進捗や困りごとを確認し、次の行動を考える。管理職以上は明示依頼と承認で実施事項の進捗メモを変更できる', when: '計画を実行しているが仕事が進まない、仕事を進めるうえで困っている' },
   { screenId: 'stage6', purpose: 'この戦略で利益や資金が足りるかを試算する', when: 'この戦略で利益が増えるか、投資で資金が足りなくならないかを知りたい' },
   {
     screenId: 'org-personal',

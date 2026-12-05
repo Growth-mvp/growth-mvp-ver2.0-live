@@ -63,22 +63,115 @@ export function pickProject(
 }
 
 export function changesFor(
-  intent: Extract<Stage4Intent, { kind: 'goal' | 'due' }>,
+  intent: Extract<Stage4Intent, { kind: 'goal' | 'due' | 'action-title' | 'action-field' | 'kpi-target' | 'kpi-field' | 'finance-amount' | 'action-add' }>,
   record: PlanDocRecord,
   now: Date,
-): { changes: Stage4Change[]; edits: Record<string, string> } | { message: string } {
+): { changes: Stage4Change[]; edits: Record<string, string | number> } | { message: string } {
   const draft = ((record.aiDraft as { plan?: unknown }).plan ?? record.aiDraft) as Stage4Draft;
   const edits = (record.userEdits ?? {}) as Record<string, unknown>;
+  if (intent.kind === 'action-add') {
+    if (!intent.title || !intent.ownerRole || !intent.dueYm) return { message: '追加する実施事項名・担当・期限を指定してください。例：実施事項に「顧客ヒアリング」を担当「営業部長」期限「2027-03」で追加して' };
+    if (record.adopted || record.adoption || record.startInfo) return { message: '採用・実行開始済みの計画への実施事項追加はできません。画面で計画の状態を確認してください。' };
+    const period = (draft as unknown as { period?: { startYm: string; endYm: string } }).period;
+    const actions = ((draft as unknown as { section2?: { actions?: Array<{ title?: string }> } }).section2?.actions) ?? [];
+    if (period && (intent.dueYm < period.startYm || intent.dueYm > period.endYm)) return { message: `期限は計画期間（${period.startYm}〜${period.endYm}）の中で指定してください。` };
+    if (actions.length >= 8) return { message: '実施事項は8件までです。既存の実施事項を見直してから追加してください。' };
+    if (actions.some((x) => (x.title ?? '').trim() === intent.title)) return { message: '同じ名称の実施事項がすでにあります。別の名称を指定してください。' };
+    return { changes: [{ itemId: '__aiAppendAction', label: '実施事項の追加', before: '追加なし', after: `${intent.title}／担当：${intent.ownerRole}／期限：${intent.dueYm}` }], edits: { __aiAppendAction: JSON.stringify({ title: intent.title, ownerRole: intent.ownerRole, dueYm: intent.dueYm }) } };
+  }
+  if (intent.kind === 'finance-amount') {
+    const hits = (draft.section4?.financeItems ?? []).filter((f) => f.label === intent.label);
+    if (hits.length !== 1) return { message: '投資・財務効果の項目名を一意に確認できません。計画書にある項目名を指定してください。' };
+    const itemId = `finance:${hits[0].key}:amountYen`;
+    if (edits[`finance:${hits[0].key}:confirmed`] === true) return { message: 'この財務項目は確認済みです。画面で確認状態を見直してから金額を変更してください。' };
+    const before = typeof edits[itemId] === 'number' ? `${edits[itemId]}円` : '未設定';
+    return { changes: [{ itemId, label: `未確認の財務項目「${intent.label}」の金額`, before, after: `${intent.amountYen}円（未確認）` }], edits: { [itemId]: intent.amountYen } };
+  }
   if (intent.kind === 'goal') {
     const before = currentValueOf(draft, edits, 'goal', goalOf(draft));
     const after = goalAfter(before, intent.addition);
     return { changes: [{ itemId: 'goal', label: '目的', before, after }], edits: { goal: after } };
   }
+  if (intent.kind === 'kpi-target') {
+    const draft = ((record.aiDraft as { plan?: unknown }).plan ?? record.aiDraft) as Stage4Draft;
+    const kpis = draft.section3?.kpis ?? [];
+    const hit = matchAction(kpis.map((k, i) => ({ order: i + 1, title: k.label, kpi: k })), intent.kpiHint);
+    if (!hit) return { message: 'KPIがまだありません。計画書のKPIを作ってから、もう一度指示してください。' };
+    if ('ambiguous' in hit) return { message: `どのKPIの目標値か教えてください：${hit.ambiguous.join('、')}` };
+    const kpi = hit.kpi;
+    const itemId = `kpi:${kpi.key}:target`;
+    const unitId = `kpi:${kpi.key}:unit`;
+    const numericText = intent.target.replace(/[,%％人件社円万円倍日回ポイントpt]/g, '').replace(/,/g, '');
+    const target = Number(numericText);
+    const suffix = intent.target.replace(/％/g, '%').match(/(万円|ポイント|pt|%|人|件|社|円|倍|日|回)$/)?.[1] ?? null;
+    const currentUnitValue = Object.prototype.hasOwnProperty.call(edits, unitId) ? edits[unitId] : kpi.unit ?? null;
+    const unit = suffix ?? (typeof currentUnitValue === 'string' ? currentUnitValue : '');
+    const beforeTarget = currentValueOf(draft, edits, itemId, String(kpi.target));
+    const beforeUnit = typeof currentUnitValue === 'string' ? currentUnitValue : '';
+    const before = `${beforeTarget}${beforeUnit}`;
+    const after = `${target}${unit}`;
+    if (before === after) return { message: `KPI「${kpi.label}」の目標値は、すでに${after}です。` };
+    const nextEdits: Record<string, string | number> = { [itemId]: target };
+    const changes: Stage4Change[] = [{ itemId, label: `KPI「${kpi.label}」の目標値`, before, after }];
+    if (suffix && suffix !== beforeUnit) {
+      nextEdits[unitId] = suffix;
+      changes.push({ itemId: unitId, label: `KPI「${kpi.label}」の単位`, before: beforeUnit, after: suffix });
+    }
+    return { changes, edits: nextEdits };
+  }
+  if (intent.kind === 'kpi-field') {
+    const kpis = draft.section3?.kpis ?? [];
+    const hit = matchAction(kpis.map((k, i) => ({ order: i + 1, title: k.label, kpi: k })), intent.kpiHint);
+    if (!hit) return { message: 'KPIがまだありません。計画書のKPIを作ってから、もう一度指示してください。' };
+    const fieldLabel = intent.field === 'due' ? '判定時期' : '担当';
+    if ('ambiguous' in hit) return { message: `どのKPIの${fieldLabel}か教えてください：${hit.ambiguous.join('、')}` };
+    const kpi = hit.kpi;
+    const itemId = `kpi:${kpi.key}:${intent.field}`;
+    const fallback = intent.field === 'due' ? kpi.due ?? '' : kpi.owner ?? '';
+    const before = currentValueOf(draft, edits, itemId, fallback);
+    let after = intent.value;
+    if (intent.field === 'due') {
+      const dueYm = dueYmFrom(intent.value, now);
+      if (!dueYm) return { message: 'KPIの判定時期を読み取れません。「来年3月末」のように年と月を入れてください。' };
+      const monthOnly = monthOnlyClarifyOf(intent.value, dueYm);
+      if (monthOnly) return { message: monthOnly };
+      after = dueYm;
+    }
+    if (before === after) return { message: `KPI「${kpi.label}」の${fieldLabel}は、すでに${after}です。` };
+    return {
+      changes: [{ itemId, label: `KPI「${kpi.label}」の${fieldLabel}`, before, after }],
+      edits: { [itemId]: after },
+    };
+  }
   const actions = actionsOf(draft);
   const hit = matchAction(actions, intent.actionHint);
   if (!hit) return { message: '実施事項がまだありません。計画書の実施事項を作ってから、もう一度指示してください。' };
   if ('ambiguous' in hit) {
-    return { message: `どの実施事項の期限か教えてください：${hit.ambiguous.join('、')}` };
+    const field = intent.kind === 'action-field'
+      ? intent.field === 'owner' ? '担当' : intent.field === 'content' ? '主な内容' : intent.field === 'deliverable' ? '成果物' : '完了条件'
+      : intent.kind === 'action-title' ? '名称' : '期限';
+    return { message: `どの実施事項の${field}か教えてください：${hit.ambiguous.join('、')}` };
+  }
+  if (intent.kind === 'action-title') {
+    const itemId = `action:${hit.order}:title`;
+    const before = currentValueOf(draft, edits, itemId, hit.title);
+    if (before === intent.title) return { message: `実施事項「${hit.title}」は、すでに同じ名称です。` };
+    return {
+      changes: [{ itemId, label: `実施事項「${hit.title}」の名称`, before, after: intent.title }],
+      edits: { [itemId]: intent.title },
+    };
+  }
+  if (intent.kind === 'action-field') {
+    const keySuffix = intent.field === 'owner' ? 'owner' : intent.field === 'content' ? 'content' : intent.field === 'deliverable' ? 'deliverable' : 'exit';
+    const itemId = `action:${hit.order}:${keySuffix}`;
+    const fallback = intent.field === 'owner' ? hit.ownerRole : intent.field === 'content' ? hit.content : intent.field === 'deliverable' ? hit.deliverable : hit.exitCondition;
+    const before = currentValueOf(draft, edits, itemId, fallback);
+    const fieldLabel = intent.field === 'owner' ? '担当' : intent.field === 'content' ? '主な内容' : intent.field === 'deliverable' ? '成果物' : '完了条件';
+    if (before === intent.value) return { message: `${fieldLabel}は、すでに同じ内容です。` };
+    return {
+      changes: [{ itemId, label: `実施事項「${hit.title}」の${fieldLabel}`, before, after: intent.value }],
+      edits: { [itemId]: intent.value },
+    };
   }
   const dueYm = dueYmFrom(intent.dueText, now);
   if (!dueYm) return { message: '期限を読み取れませんでした。「来年3月末」のように年と月を入れてください。' };
@@ -109,9 +202,6 @@ export async function requestStage4(args: {
   hasPendingStage4: boolean;
 }): Promise<Stage4Result> {
   const { intent } = args;
-  if (intent.kind === 'action-add') {
-    return { kind: 'message', text: '実施事項の追加は、この画面では扱えません。計画書の「実施事項」から追加してください。実施事項の期限や目的の変更は、ここで指示できます。' };
-  }
   if (intent.kind === 'save') {
     return {
       kind: 'message',

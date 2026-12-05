@@ -295,10 +295,14 @@ export function buildOperationGuidance(input: GuidanceInput): GuidanceResult {
   const excludedByRole = pool.length - allowed.length;
 
   const queryPairs = bigrams(input.query);
+  const asksScreenOverview = mentioned.length > 0 && /(何をする|何ができる|概要|使うの|役割)/.test(input.query);
   const matched = allowed
     .map((op, index) => ({ op, index, score: relevance(op, queryPairs) }))
     .filter((x) => x.score >= MATCH_THRESHOLD)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .sort((a, b) =>
+      (asksScreenOverview ? Number(a.op.operationId.startsWith('common.')) - Number(b.op.operationId.startsWith('common.')) : 0) ||
+      b.score - a.score || a.index - b.index
+    )
     .map((x) => x.op);
   const matchedIds = new Set(matched.map((op) => op.operationId));
   const overview = allowed.filter((op) => !matchedIds.has(op.operationId));

@@ -29,6 +29,40 @@ describe('parseStage4Intent', () => {
     expect(parseStage4Intent('実行計画の進め方を教えてください')).toBeNull();
     expect(parseStage4Intent('宅配事業の戦略を考えたい')).toBeNull();
   });
+
+  it('既存の実施事項の名称変更を解析し、相談は操作にしない', () => {
+    expect(parseStage4Intent('実施事項の配送ルートの見直しを「配送ルート最適化」に変更して')).toEqual({
+      kind: 'action-title', actionHint: '配送ルートの見直し', title: '配送ルート最適化',
+    });
+    expect(parseStage4Intent('実施事項の名称について相談したい')).toBeNull();
+  });
+
+  it('実施事項の担当・主な内容・成果物・完了条件の明示編集を解析する', () => {
+    expect(parseStage4Intent('実施事項「配送ルートの見直し」の担当者を「物流部の担当者」に変更して'))
+      .toEqual({ kind: 'action-field', actionHint: '配送ルートの見直し', field: 'owner', value: '物流部の担当者' });
+    expect(parseStage4Intent('行動「配送ルートの見直し」の主な内容を「曜日別の配送量を集計し、便を組み替える」に修正して'))
+      .toEqual({ kind: 'action-field', actionHint: '配送ルートの見直し', field: 'content', value: '曜日別の配送量を集計し、便を組み替える' });
+    expect(parseStage4Intent('実施事項「配送ルートの見直し」の成果物を「配送ルート比較表」にして'))
+      .toEqual({ kind: 'action-field', actionHint: '配送ルートの見直し', field: 'deliverable', value: '配送ルート比較表' });
+    expect(parseStage4Intent('実施事項「配送ルートの見直し」の完了条件を「実施記録で配送コストが基準内と確認できる」に変更して'))
+      .toEqual({ kind: 'action-field', actionHint: '配送ルートの見直し', field: 'exit', value: '実施記録で配送コストが基準内と確認できる' });
+    expect(parseStage4Intent('担当を誰にすべきか相談したい')).toBeNull();
+  });
+
+  it('KPI目標値の明示変更を解析し、相談文は操作にしない', () => {
+    expect(parseStage4Intent('KPI「顧客継続率」の目標を25％に変更して'))
+      .toEqual({ kind: 'kpi-target', kpiHint: '顧客継続率', target: '25%' });
+    expect(parseStage4Intent('顧客継続率の目標値を何％にすべきか相談したい')).toBeNull();
+    expect(parseStage4Intent('KPI「顧客継続率」の目標を-5％に変更して')).toBeNull();
+  });
+
+  it('名前を指定したKPIの判定時期・担当の変更を解析する', () => {
+    expect(parseStage4Intent('KPI「顧客継続率」の判定時期を「来年3月末」に変更して'))
+      .toEqual({ kind: 'kpi-field', kpiHint: '顧客継続率', field: 'due', value: '来年3月末' });
+    expect(parseStage4Intent('指標「月間受注数」の担当を「営業部」に変更して'))
+      .toEqual({ kind: 'kpi-field', kpiHint: '月間受注数', field: 'owner', value: '営業部' });
+    expect(parseStage4Intent('顧客継続率の担当は誰がよい？')).toBeNull();
+  });
 });
 
 describe('parseStage4Intent：日付のない期限変更と相談', () => {

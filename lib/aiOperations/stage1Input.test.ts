@@ -134,6 +134,23 @@ describe('STAGE1の入力依頼：対象と値の読み取り', () => {
     expect(resolveStage1Input('保存して', ctx())).toEqual({ kind: 'action', action: { kind: 'save' } });
     expect(resolveStage1Input('STAGE2へ進めて', ctx())).toEqual({ kind: 'action', action: { kind: 'handover' } });
   });
+
+  it('上場情報・証券コード・PBRは変更前の値を含む確認案にする', () => {
+    const c = ctx({ profileValues: { isListed: false, ticker: '', pbrManual: '' } });
+    expect(resolveStage1Input('上場企業に設定して', c)).toEqual({
+      kind: 'op',
+      op: { kind: 'profile', field: 'isListed', value: true, display: '上場企業', expectedBefore: false },
+      confirm: true,
+    });
+    expect(resolveStage1Input('証券コードを5905に設定して', c)).toMatchObject({
+      kind: 'op', confirm: true, op: { field: 'ticker', value: '5905', expectedBefore: '' },
+    });
+    expect(resolveStage1Input('PBRを1.2に設定して', c)).toMatchObject({
+      kind: 'op', confirm: true, op: { field: 'pbrManual', value: '1.2', expectedBefore: '' },
+    });
+    expect(resolveStage1Input('上場企業に設定して', ctx({ profileValues: { isListed: true } }))).toMatchObject({ kind: 'clarify' });
+    expect(resolveStage1Input('PBRは0に設定して', c)).toMatchObject({ kind: 'clarify' });
+  });
 });
 
 describe('STAGE1の入力依頼：指示として扱わないもの', () => {

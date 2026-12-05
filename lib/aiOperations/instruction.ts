@@ -1,11 +1,24 @@
 /* 音声・文字の指示から、既存の入力欄への「入力案」を作る（AIは呼ばない。保存もしない）。
- * 対象は STAGE2「経営者の思い」への追加、STAGE1 財務表の全社売上高、STAGE3 6つの問いの回答。
+ * 対象はSTAGE2の経営者の思い、STAGE1全社売上高、STAGE3の6問回答と作業版文章項目。
  * STAGE3 の戦略書の再生成は入力案ではなく、既存の生成処理を呼ぶ指示として扱う。 */
 import { ISSUE_DESCRIPTION_MAX, ISSUE_TITLE_MAX, isDeicticTitle, isNegatedOrDeferred } from './consultOperation';
 import type { StageOp } from './stage1Input';
 import type { Stage2Op } from '@/lib/stage2/stage2Input';
+import type { SavedStage2Op, Stage2InputPreview } from '@/lib/stage2/stage2InputChange';
+import type { Stage6InputField } from './stage6Input';
+import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 
 export type OperationProposal =
+  | {
+      kind: 'stage2.input';
+      pathname: string;
+      companyId: string;
+      strategyId: string;
+      userId: string;
+      revision: number;
+      op: SavedStage2Op;
+      preview: Stage2InputPreview;
+    }
   | {
       kind: 'stage2.remove';
       pathname: '/stage2';
@@ -26,7 +39,7 @@ export type OperationProposal =
       pathname: '/stage1';
       companyId: string;
       strategyId: string;
-      op: Extract<StageOp, { kind: 'finance' }>;
+      op: Extract<StageOp, { kind: 'finance' | 'profile' }>;
     }
   | {
       kind: 'stage1.remove';
@@ -74,6 +87,57 @@ export type OperationProposal =
       answer: string;
     }
   | {
+      kind: 'stage3.mission';
+      pathname: '/cascade';
+      companyId: string;
+      strategyId: string;
+      expectedRevision: number;
+      departmentName: string;
+      departmentKey: string;
+      before: string;
+      after: string;
+    }
+  | {
+      kind: 'stage3.workField';
+      pathname: '/cascade';
+      companyId: string;
+      strategyId: string;
+      expectedRevision: number;
+      departmentName: string;
+      departmentKey: string;
+      item: 'strategicRole' | 'missionDescription' | 'currentPosition';
+      itemLabel: string;
+      before: string;
+      after: string;
+    }
+  | {
+      kind: 'stage3.keyIssueAdd';
+      pathname: '/cascade';
+      companyId: string;
+      strategyId: string;
+      expectedRevision: number;
+      departmentName: string;
+      departmentKey: string;
+      before: string[];
+      addition: string;
+    }
+  | {
+      kind: 'stage3.projectField';
+      candidateVersion?: number;
+      pathname: '/cascade';
+      companyId: string;
+      strategyId: string;
+      expectedRevision: number;
+      departmentName: string;
+      departmentKey: string;
+      projectId: string;
+      projectTitle: string;
+      field: 'title' | 'reason' | 'hypothesis' | 'description';
+      fieldLabel: string;
+      before: string;
+      after: string;
+    }
+  | {
       kind: 'stage4.plan';
       pathname: '/okr';
       companyId: string;
@@ -83,7 +147,7 @@ export type OperationProposal =
       projectTitle: string;
       expectedVersion: number;
       changes: Array<{ itemId: string; label: string; before: string; after: string }>;
-      edits: Record<string, string>;
+      edits: Record<string, string | number>;
     }
   | {
       kind: 'stage4.adopt';
@@ -111,16 +175,66 @@ export type OperationProposal =
       beforeKey: string;
       beforeValue: number | null;
       beforeAsOf: string | null;
+    }
+  | {
+      kind: 'stage5.financeActual';
+      pathname: '/execution';
+      companyId: string;
+      strategyId: string;
+      projectId: string;
+      projectTitle: string;
+      departmentName: string;
+      itemKey: string;
+      itemLabel: string;
+      ym: string;
+      amountYen: number;
+      beforeKey: string;
+      beforeAmountYen: number | null;
+      note?: string;
+    }
+  | {
+      kind: 'stage5.progressComment';
+      pathname: '/execution';
+      companyId: string;
+      strategyId: string;
+      projectId: string;
+      projectTitle: string;
+      departmentName: string;
+      actionKey: string;
+      actionNo: number;
+      actionTitle: string;
+      beforeComment: string;
+      afterComment: string;
+    }
+  | {
+      kind: 'stage6.input';
+      pathname: '/stage6';
+      companyId: string;
+      strategyId: string;
+      field: Stage6InputField;
+      label: string;
+      beforeValue: number | null;
+      value: number;
+      year?: number;
     };
 
 export type OperationContext = {
+  candidateVersion?: number;
   companyId: string;
   strategyId: string;
   ceoIntent: string;
   revenueYenByYear: Record<number, number | null | undefined>;
+  revision?: number;
   stage1IssueTitles?: string[];
   departments?: ReadonlyArray<{
+    id?: string | number;
     name: string;
+    mission?: string;
+    missionDescription?: string;
+    strategicRole?: string;
+    currentPosition?: string;
+    keyIssues?: ReadonlyArray<string>;
+    projects?: ReadonlyArray<{ id?: string | number; title: string; reason?: string | null; hypothesis?: string | null; description?: string | null }>;
     steps: ReadonlyArray<{ stepNumber: number; question?: string; answer?: string }>;
   }>;
 };
@@ -394,6 +508,147 @@ function resolveStage3(text: string, ctx: OperationContext): OperationInstructio
   };
 }
 
+// 部門ミッションの作業版変更案：名前を指定した明示的な変更指示だけを受ける。
+function resolveStage3Mission(text: string, ctx: OperationContext): OperationInstruction | null {
+  const match = text.trim().match(/^(?:(.+?)の)?ミッションを[「『](.+?)[」』](?:に変更|に修正|にして)(?:して|してください)?[。.]?$/);
+  if (!match) return null;
+  const after = match[2].trim();
+  if (!after || after.length > 1000) return { kind: 'clarify', message: 'ミッションの変更内容は1〜1000字で指定してください。' };
+  const departments = ctx.departments ?? [];
+  const named = mentionedDepartments(match[1] ?? '', departments);
+  if (named.length > 1) {
+    return { kind: 'clarify', message: `対象の部門が複数あります。どの部門のミッションか指定してください：${named.map((d) => `「${d.name}」`).join('、')}` };
+  }
+  const dept = named[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  if (!dept) return { kind: 'clarify', message: 'どの部門のミッションか教えてください。部門名を含めて指示してください。' };
+  const before = (dept.mission ?? '').trim();
+  if (before === after) return { kind: 'clarify', message: `${dept.name}のミッションは、すでに同じ内容です。` };
+  return {
+    kind: 'proposal',
+    proposal: {
+      kind: 'stage3.mission', pathname: '/cascade', companyId: ctx.companyId, strategyId: ctx.strategyId,
+      expectedRevision: ctx.revision ?? 0, departmentName: dept.name,
+      departmentKey: departmentKeyOf(dept as unknown as Record<string, unknown>), before, after,
+    },
+  };
+}
+
+/** 部門の全社戦略上の役割を、正式データに触れず作業版で変更する明示指示。 */
+function resolveStage3StrategicRole(text: string, ctx: OperationContext): OperationInstruction | null {
+  const match = text.trim().match(/^(?:(.+?)の)?(?:全社戦略における役割|全社戦略上の役割|中計上の役割)を[「『](.+?)[」』](?:に変更|に修正|にして)(?:して|してください)?[。.]?$/);
+  if (!match) return null;
+  const after = match[2].trim();
+  if (!after || after.length > 1000) return { kind: 'clarify', message: '役割の変更内容は1〜1000字で指定してください。' };
+  const departments = ctx.departments ?? [];
+  const named = mentionedDepartments(match[1] ?? '', departments);
+  if (named.length > 1) return { kind: 'clarify', message: `対象の部門が複数あります。どの部門の役割か指定してください：${named.map((d) => `「${d.name}」`).join('、')}` };
+  const dept = named[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  if (!dept) return { kind: 'clarify', message: 'どの部門の全社戦略上の役割か教えてください。部門名を含めて指示してください。' };
+  const before = (dept.strategicRole ?? '').trim();
+  if (before === after) return { kind: 'clarify', message: `${dept.name}の全社戦略上の役割は、すでに同じ内容です。` };
+  return { kind: 'proposal', proposal: {
+    kind: 'stage3.workField', pathname: '/cascade', companyId: ctx.companyId, strategyId: ctx.strategyId,
+    expectedRevision: ctx.revision ?? 0, departmentName: dept.name,
+    departmentKey: departmentKeyOf(dept as unknown as Record<string, unknown>),
+    item: 'strategicRole', itemLabel: '全社戦略における役割', before, after,
+  } };
+}
+
+/** 部門戦略書の「概要・仮説」だけを作業版変更案にする。 */
+function resolveStage3MissionDescription(text: string, ctx: OperationContext): OperationInstruction | null {
+  const match = text.trim().match(/^(?:(.+?)の)?戦略書の概要・仮説を[「『](.+?)[」』](?:に変更|に修正|にして)(?:して|してください)?[。.]?$/);
+  if (!match) return null;
+  const after = match[2].trim();
+  if (!after || after.length > 1000) return { kind: 'clarify', message: '概要・仮説の変更内容は1〜1000字で指定してください。' };
+  const departments = ctx.departments ?? [];
+  const named = mentionedDepartments(match[1] ?? '', departments);
+  if (named.length > 1) return { kind: 'clarify', message: `対象の部門が複数あります。どの部門の戦略書か指定してください：${named.map((d) => `「${d.name}」`).join('、')}` };
+  const dept = named[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  if (!dept) return { kind: 'clarify', message: 'どの部門の戦略書か教えてください。部門名を含めて指示してください。' };
+  const before = (dept.missionDescription ?? '').trim();
+  if (before === after) return { kind: 'clarify', message: `${dept.name}の戦略書の概要・仮説は、すでに同じ内容です。` };
+  return { kind: 'proposal', proposal: {
+    kind: 'stage3.workField', pathname: '/cascade', companyId: ctx.companyId, strategyId: ctx.strategyId,
+    expectedRevision: ctx.revision ?? 0, departmentName: dept.name,
+    departmentKey: departmentKeyOf(dept as unknown as Record<string, unknown>),
+    item: 'missionDescription', itemLabel: '概要・仮説', before, after,
+  } };
+}
+
+/** 部門戦略書の「現在の位置づけ」だけを作業版変更案にする。 */
+function resolveStage3CurrentPosition(text: string, ctx: OperationContext): OperationInstruction | null {
+  const match = text.trim().match(/^(?:(.+?)の)?戦略書の現在の位置づけを[「『](.+?)[」』](?:に変更|に修正|にして)(?:して|してください)?[。.]?$/);
+  if (!match) return null;
+  const after = match[2].trim();
+  if (!after || after.length > 1000) return { kind: 'clarify', message: '現在の位置づけの変更内容は1〜1000字で指定してください。' };
+  const departments = ctx.departments ?? [];
+  const named = mentionedDepartments(match[1] ?? '', departments);
+  if (named.length > 1) return { kind: 'clarify', message: `対象の部門が複数あります。どの部門の戦略書か指定してください：${named.map((d) => `「${d.name}」`).join('、')}` };
+  const dept = named[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  if (!dept) return { kind: 'clarify', message: 'どの部門の戦略書か教えてください。部門名を含めて指示してください。' };
+  const before = (dept.currentPosition ?? '').trim();
+  if (before === after) return { kind: 'clarify', message: `${dept.name}の戦略書の現在の位置づけは、すでに同じ内容です。` };
+  return { kind: 'proposal', proposal: {
+    kind: 'stage3.workField', pathname: '/cascade', companyId: ctx.companyId, strategyId: ctx.strategyId,
+    expectedRevision: ctx.revision ?? 0, departmentName: dept.name,
+    departmentKey: departmentKeyOf(dept as unknown as Record<string, unknown>),
+    item: 'currentPosition', itemLabel: '現在の位置づけ', before, after,
+  } };
+}
+
+/** 部門の重点課題・勝ち筋は、既存項目を維持して1件ずつ追加する。 */
+function resolveStage3KeyIssueAdd(text: string, ctx: OperationContext): OperationInstruction | null {
+  const match = text.trim().match(/^(?:(.+?)の)?(?:重点課題(?:と|・)勝ち筋|主要課題)に[「『](.+?)[」』](?:を)?追加(?:して|してください)?[。.]?$/);
+  if (!match) return null;
+  const addition = match[2].trim();
+  if (!addition || addition.length > 1000) return { kind: 'clarify', message: '追加する課題は1〜1000字で指定してください。' };
+  const departments = ctx.departments ?? [];
+  const named = mentionedDepartments(match[1] ?? '', departments);
+  if (named.length > 1) return { kind: 'clarify', message: `対象の部門が複数あります。どの部門の重点課題か指定してください：${named.map((d) => `「${d.name}」`).join('、')}` };
+  const dept = named[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  if (!dept) return { kind: 'clarify', message: 'どの部門の重点課題か教えてください。部門名を含めて指示してください。' };
+  const before = (dept.keyIssues ?? []).map((item) => item.trim()).filter(Boolean);
+  if (before.includes(addition)) return { kind: 'clarify', message: `${dept.name}の重点課題には、すでに同じ項目があります。` };
+  if (before.length >= 50) return { kind: 'clarify', message: `${dept.name}の重点課題は上限の50件です。既存項目を確認してから追加してください。` };
+  return { kind: 'proposal', proposal: {
+    kind: 'stage3.keyIssueAdd', pathname: '/cascade', companyId: ctx.companyId, strategyId: ctx.strategyId,
+    expectedRevision: ctx.revision ?? 0, departmentName: dept.name,
+    departmentKey: departmentKeyOf(dept as unknown as Record<string, unknown>), before, addition,
+  } };
+}
+
+// 操作登録簿ラベル: STAGE3施策本文（名称・目的・仮説・説明）
+/** 既存施策の文章項目をSTAGE3作業版へ変更する明示指示。正式データは戦略書確定まで変更しない。 */
+function resolveStage3ProjectField(text: string, ctx: OperationContext): OperationInstruction | null {
+  const match = text.trim().match(/^(?:(.+?)の)?(?:新規候補施策|候補施策|施策)[「『](.+?)[」』]の(名称|目的|仮説|説明|取り組み内容)を[「『](.+?)[」』](?:に変更|に修正|にして)(?:して|してください)?[。.]?$/);
+  if (!match) return null;
+  const field = match[3] === '名称' ? 'title' : match[3] === '目的' ? 'reason' : match[3] === '仮説' ? 'hypothesis' : 'description';
+  const fieldLabel = match[3];
+  const after = match[4].trim();
+  const max = field === 'title' ? 300 : 2000;
+  if (!after || after.length > max) return { kind: 'clarify', message: `${fieldLabel}は1〜${max}字で指定してください。` };
+  const departments = ctx.departments ?? [];
+  const namedDepartments = mentionedDepartments(match[1] ?? '', departments);
+  if (namedDepartments.length > 1) return { kind: 'clarify', message: `対象部門が複数あります。部門名を指定してください：${namedDepartments.map((d) => `「${d.name}」`).join('、')}` };
+  const dept = namedDepartments[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  if (!dept) return { kind: 'clarify', message: 'どの部門の施策か教えてください。部門名を含めて指示してください。' };
+  const projects = dept.projects ?? [];
+  const hits = projects.filter((p) => p.title === match[2].trim());
+  if (hits.length !== 1) {
+    return { kind: 'clarify', message: hits.length > 1 ? '同名の施策があります。対象を区別できるよう部門名も指定してください。' : `施策「${match[2].trim()}」が見つかりません。名称を確認してください。` };
+  }
+  const project = hits[0];
+  if (project.id === undefined || project.id === null || String(project.id).trim() === '') return { kind: 'clarify', message: '施策IDを確認できないため、AIからは編集できません。STAGE3の戦略書画面で編集してください。' };
+  const before = String(project[field] ?? '').trim();
+  if (before === after) return { kind: 'clarify', message: `施策「${project.title}」の${fieldLabel}は、すでに同じ内容です。` };
+  return { kind: 'proposal', proposal: {
+    kind: 'stage3.projectField', pathname: '/cascade', companyId: ctx.companyId, strategyId: ctx.strategyId,
+    expectedRevision: ctx.revision ?? 0, departmentName: dept.name, departmentKey: departmentKeyOf(dept as unknown as Record<string, unknown>),
+    projectId: String(project.id), projectTitle: project.title, field, fieldLabel, before, after,
+    ...(String(project.id).startsWith('np-') ? { candidateVersion: ctx.candidateVersion } : {}),
+  } };
+}
+
 function resolveRegenerate(text: string, ctx: OperationContext): OperationInstruction | null {
   if (!REGENERATE_CUE.test(text) || !STRATEGY_BOOK_CUE.test(text)) return null;
   const departments = ctx.departments ?? [];
@@ -414,6 +669,18 @@ export function resolveOperationInstruction(text: string, ctx: OperationContext)
   if (!trimmed) return null;
   if (CEO_INTENT_CUE.test(trimmed)) return resolveCeoIntent(trimmed, ctx);
   if (REGENERATE_CUE.test(trimmed)) return resolveRegenerate(trimmed, ctx);
+  const stage3Mission = resolveStage3Mission(trimmed, ctx);
+  if (stage3Mission) return stage3Mission;
+  const stage3Role = resolveStage3StrategicRole(trimmed, ctx);
+  if (stage3Role) return stage3Role;
+  const stage3Description = resolveStage3MissionDescription(trimmed, ctx);
+  if (stage3Description) return stage3Description;
+  const stage3Position = resolveStage3CurrentPosition(trimmed, ctx);
+  if (stage3Position) return stage3Position;
+  const stage3KeyIssueAdd = resolveStage3KeyIssueAdd(trimmed, ctx);
+  if (stage3KeyIssueAdd) return stage3KeyIssueAdd;
+  const stage3ProjectField = resolveStage3ProjectField(trimmed, ctx);
+  if (stage3ProjectField) return stage3ProjectField;
   if (STAGE3_QUESTION_CUE.test(trimmed) && (ctx.departments?.length ?? 0) > 0) {
     const stage3 = resolveStage3(trimmed, ctx);
     if (stage3) return stage3;
@@ -441,13 +708,27 @@ export function stage3AnswerOf(
 
 type StoreDepartmentLike = {
   name?: string;
+  id?: string | number;
+  mission?: string;
+  missionDescription?: string;
+  currentPosition?: string;
+  keyIssues?: string[];
+  projects?: ReadonlyArray<{ id?: string | number; title?: string; reason?: string | null; hypothesis?: string | null; description?: string | null }>;
   answers2?: ReadonlyArray<{ steps?: ReadonlyArray<{ stepNumber: number; question?: string; answer?: string }> }>;
 };
 
 /** 画面の部門データを、指示の解析に使う形にする（6問の回答は先頭の章の steps） */
 export function contextDepartments(departments: ReadonlyArray<StoreDepartmentLike> | undefined): NonNullable<OperationContext['departments']> {
   return (departments ?? []).map((d) => ({
+    id: d.id,
     name: d.name ?? '',
+    mission: d.mission ?? '',
+    missionDescription: d.missionDescription ?? '',
+    currentPosition: d.currentPosition ?? '',
+    keyIssues: Array.isArray(d.keyIssues) ? d.keyIssues.filter((item): item is string => typeof item === 'string') : [],
+    projects: (d.projects ?? []).filter((p) => typeof p?.title === 'string').map((p) => ({
+      ...(p.id !== undefined ? { id: p.id } : {}), title: p.title!, reason: p.reason, hypothesis: p.hypothesis, description: p.description,
+    })),
     steps: (d.answers2?.[0]?.steps ?? []).map((s) => ({ stepNumber: s.stepNumber, question: s.question, answer: s.answer })),
   }));
 }

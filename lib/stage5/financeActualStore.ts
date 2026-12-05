@@ -1,6 +1,6 @@
 import { findProjectPositionById } from '@/lib/stage4/planView/financeBridgeStore';
 import { applyFinanceActualToDepartments, patchStrategyDepartments } from '@/lib/stage5/partialStrategyWrite';
-import { upsertFinanceActual } from '@/lib/stage5/financeActuals';
+import { financeActualKeyOf, upsertFinanceActual } from '@/lib/stage5/financeActuals';
 import { actualMonthRefusal } from '@/lib/stage5/stoppedActuals';
 import { useStrategyStore } from '@/store/strategyStore';
 import { strategyPartialIo } from '@/utils/supabase/strategyPartial';
@@ -23,6 +23,8 @@ export async function writeFinanceActual(args: {
   amountYen: number;
   note?: string;
   userId: string;
+  /** Supplied by approved chat proposals; the screen form may omit it. */
+  expectedBeforeKey?: string;
 }): Promise<FinanceActualWriteResult> {
   const before = useStrategyStore.getState() as any;
   if (before.pendingCompanyId || before.companyId !== args.companyId || before.strategyId !== args.strategyId) {
@@ -34,6 +36,13 @@ export async function writeFinanceActual(args: {
   if (monthRefusal) return { ok: false, message: monthRefusal };
   if (!args.allowedItemKeys.includes(args.itemKey)) {
     return { ok: false, message: '対象の財務項目を特定できないため、保存しませんでした。画面を読み直してください。' };
+  }
+  if (args.expectedBeforeKey !== undefined) {
+    const current = (found.project as { financeActuals?: Parameters<typeof upsertFinanceActual>[0] }).financeActuals ?? [];
+    const existing = current.find((a) => a.itemKey === args.itemKey && a.ym === args.ym);
+    if (financeActualKeyOf(existing) !== args.expectedBeforeKey) {
+      return { ok: false, message: '入力案を作った後に、この財務実績が変わったため保存しませんでした。もう一度指示してください。' };
+    }
   }
 
   const nowIso = new Date().toISOString();
@@ -61,6 +70,7 @@ export async function writeFinanceActual(args: {
         amountYen: args.amountYen,
         note: args.note,
         nowIso,
+        expectedBeforeKey: args.expectedBeforeKey,
       }),
   });
   if (saved.ok) {
@@ -72,7 +82,7 @@ export async function writeFinanceActual(args: {
   if (now.companyId === args.companyId && now.strategyId === args.strategyId) {
     useStrategyStore.setState({ departments: prevDepartments } as never);
   }
-  if (saved.reason === 'revision_conflict') {
+  if (saved.reason === 'revision_conflict' || saved.reason === 'actual-conflict') {
     return { ok: false, message: '他の更新と競合したため、保存されませんでした。画面を再読み込みしてから、もう一度お試しください。' };
   }
   return { ok: false, message: '実績を保存できませんでした。もう一度お試しください。' };

@@ -828,7 +828,8 @@ export function StrategyBookDesk({
       );
       if (requestSeq !== loadSequenceRef.current) return;
       versionRef.current = res.version;
-      applyState(res.state);
+      decisionDraftRef.current = null;
+      applyState(decisionPatchesRef.current.length > 0 ? replayDecisions(res.state, decisionPatchesRef.current) : res.state);
       setLegacySettled(res.legacySettled);
       setWorkspaceErrorCode(null);
       applyStage2(res.stage2Status, res.companyStrategy);
@@ -844,6 +845,14 @@ export function StrategyBookDesk({
       if (requestSeq === loadSequenceRef.current) setLoaded(true);
     }
   };
+
+  useEffect(() => {
+    const refreshWorkspace = () => { void load(); };
+    window.addEventListener('growth:stage3-workspace-updated', refreshWorkspace);
+    return () => window.removeEventListener('growth:stage3-workspace-updated', refreshWorkspace);
+    // load reads the active company and strategy from this render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readCompanyId, readStrategyId]);
 
   const putWorkspace = async (g: { companyId: string; strategyId: string }, state: WorkspaceState, expectedVersion: number) => {
     const saved = await authFetchJson<SaveResponse>('/api/stage3/strategy-book', {

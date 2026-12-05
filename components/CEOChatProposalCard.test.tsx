@@ -6,16 +6,19 @@ import type { OperationProposal } from '@/lib/aiOperations/instruction';
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
 
 const mockSave = jest.fn();
+const mockSyncStage2 = jest.fn();
+const mockUser = { role: 'manager', companyId: 'company-1', user: { id: 'user-1' } };
 const strategyState: Record<string, unknown> = {};
 
 jest.mock('@/utils/supabase/client', () => ({
-  supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'token-1' } } }) } },
+  supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'token-1', user: { id: 'user-1' } } } }) } },
 }));
 jest.mock('@/store/strategyStore', () => ({
   useStrategyStore: { getState: () => strategyState },
+  enqueueStrategySave: (task: () => Promise<unknown>) => task(),
 }));
 jest.mock('@/store/userStore', () => ({
-  useUserStore: { getState: () => ({ role: 'manager' }) },
+  useUserStore: { getState: () => mockUser },
 }));
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -50,6 +53,8 @@ function approveButton() {
 }
 
 beforeEach(() => {
+  mockUser.role = 'manager';
+  window.history.replaceState({}, '', '/');
   mockSave.mockReset();
   mockSave.mockResolvedValue({ ok: true });
   setScreen();
@@ -162,5 +167,66 @@ describe('入力案の承認：説明文と検証（文字数・重複・上限�
     await waitFor(() => expect(screen.getByText(/同じ経営課題がすでにあるため/)).toBeTruthy());
     expect(mockSave).not.toHaveBeenCalled();
     expect(onResult).not.toHaveBeenCalled();
+  });
+});
+
+describe('STAGE2の画面横断入力案', () => {
+  const input: OperationProposal = {
+    kind: 'stage2.input', pathname: '/stage6', userId: 'user-1', companyId: 'company-1', strategyId: 'strategy-1', revision: 7,
+    op: { kind: 'swot.add', field: 'strength', text: '保守の速さ' },
+    preview: { target: 'SWOTの強み', before: '技術力', after: '技術力\n保守の速さ' },
+  };
+
+  beforeEach(() => {
+    mockUser.role = 'admin';
+    window.history.replaceState({}, '', '/stage6');
+    setScreen({ strength: '技術力', syncStage2InputSave: mockSyncStage2 });
+    mockSyncStage2.mockReset();
+    mockSyncStage2.mockReturnValue(true);
+    act(() => useOperationProposalStore.getState().setPending(input));
+  });
+
+  it('差分を表示し、承認するまで通信せず、成功後に画面へ保存値を渡す', async () => {
+    const patch = { strength: '技術力\n保守の速さ' };
+    (global.fetch as jest.Mock).mockResolvedValueOnce({ ok: true, json: async () => ({ patch, revision: 8, flash: 'stage2.swot.strength' }) });
+    const onResult = jest.fn();
+    const onStage2Saved = jest.fn();
+    render(<CEOChatProposalCard proposal={input} pathname="/stage6" onResult={onResult} onStage2Saved={onStage2Saved} />);
+    expect(screen.getByText('現在の値')).toBeTruthy();
+    expect(screen.getByText('変更後の値')).toBeTruthy();
+    expect(global.fetch).not.toHaveBeenCalled();
+    fireEvent.click(approveButton());
+    await waitFor(() => expect(onStage2Saved).toHaveBeenCalledTimes(1));
+    expect(mockSyncStage2).toHaveBeenCalledWith(strategyState, patch, 8);
+    expect(onResult).toHaveBeenCalledWith('SWOTの強みの変更を保存しました。');
+    expect(useOperationProposalStore.getState().pending).toBeNull();
+  });
+
+  it('取り消すと保存を開始しない', () => {
+    const onResult = jest.fn();
+    render(<CEOChatProposalCard proposal={input} pathname="/stage6" onResult={onResult} />);
+    fireEvent.click(screen.getByRole('button', { name: '取り消す' }));
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(useOperationProposalStore.getState().pending).toBeNull();
+    expect(onResult).toHaveBeenCalledWith('入力案を取り消しました。保存していません。');
+  });
+
+  it('保存失敗時には画面に上書きせず、成功を伝えない', async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce({ ok: false, status: 500 });
+    const onResult = jest.fn();
+    render(<CEOChatProposalCard proposal={input} pathname="/stage6" onResult={onResult} />);
+    fireEvent.click(approveButton());
+    await waitFor(() => expect(screen.getByText(/保存結果を確認できませんでした/)).toBeTruthy());
+    expect(mockSyncStage2).not.toHaveBeenCalled();
+    expect(onResult).not.toHaveBeenCalled();
+  });
+
+  it('提案後に管理職に変わった場合は保存しない', async () => {
+    mockUser.role = 'manager';
+    const onResult = jest.fn();
+    render(<CEOChatProposalCard proposal={input} pathname="/stage6" onResult={onResult} />);
+    fireEvent.click(approveButton());
+    await waitFor(() => expect(onResult).toHaveBeenCalledWith(expect.stringContaining('管理者に依頼')));
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 });

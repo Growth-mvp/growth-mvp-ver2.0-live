@@ -203,6 +203,23 @@ export function debtFormFrom(d: DebtDomain): DebtForm {
 export type BaseScenarioFormEntry = { revenue: string; operatingIncome: string };
 export type BaseScenarioForm = Record<number, BaseScenarioFormEntry>;
 
+/** 承認済みの年度別増減額だけを万円入力の対象欄へ反映し、他年度・他指標は保持する。 */
+export function applyBaseScenarioInput(
+  form: BaseScenarioForm,
+  year: number,
+  metric: 'revenue' | 'operatingIncome',
+  amountYen: number,
+): BaseScenarioForm {
+  const previous = form[year] ?? { revenue: '', operatingIncome: '' };
+  return {
+    ...form,
+    [year]: {
+      ...previous,
+      [metric]: asText(round6(amountYen / MILLION)),
+    },
+  };
+}
+
 export function baseScenarioFormFrom(s: BaseScenario | undefined): BaseScenarioForm {
   const out: BaseScenarioForm = {};
   if (!s) return out;

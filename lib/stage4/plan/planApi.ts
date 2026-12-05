@@ -2,6 +2,7 @@
  * 認証（利用者の確認）・ゲートウェイ・モデル呼び出しは外から渡す。本番では既存の認証と、利用者のトークンのクライアントを渡す。
  * 草案（AI内容）はクライアントから受け取らない。作るのはサーバーの生成経路だけ。 */
 import { z } from 'zod';
+import { APPEND_ACTION_KEY, appendActionToBundle } from './appendAction';
 
 import { generatePlanDraft, previewPlanDraft, type GenerateDeps } from './planGenerate';
 import { listPlans } from './planService';
@@ -140,6 +141,27 @@ export function createPlanApi(deps: PlanApiDeps) {
       const parsed = SaveBody.safeParse(await readJson(req));
       if (!parsed.success) return json(400, { error: 'Invalid input' });
       const { companyId, strategyId, projectId, expectedVersion, userEdits } = parsed.data;
+      if (Object.prototype.hasOwnProperty.call(userEdits, APPEND_ACTION_KEY)) {
+        const key = { companyId, strategyId, projectId };
+        const role = await ctx.gateway.membershipRole(ctx.userId, companyId);
+        if (!role.ok) return json(500, { status: 'FAILED' });
+        if (!['admin', 'manager'].includes(role.value ?? '')) return json(403, { status: 'DENIED' });
+        const loaded = await loadPlan(ctx, key);
+        if (loaded.status !== 'FOUND') return json(409, { status: 'NOT_READY' });
+        if (loaded.record.version !== expectedVersion) return json(409, { status: 'CONFLICT', current: loaded.record });
+        // Addition is allowed only before adoption/start. Existing edits must match exactly.
+        if (loaded.record.adopted || loaded.record.adoption || loaded.record.startInfo) return json(409, { status: 'NOT_READY' });
+        const { [APPEND_ACTION_KEY]: command, ...otherEdits } = userEdits;
+        if (JSON.stringify(Object.entries(otherEdits).sort()) !== JSON.stringify(Object.entries(loaded.record.userEdits ?? {}).sort())) return json(400, { status: 'INVALID' });
+        try {
+          const draft = appendActionToBundle(loaded.record.aiDraft, JSON.parse(String(command)));
+          const out = await transitionPlan(ctx, key, expectedVersion, 'USE_DRAFT', { aiDraft: draft, now: now() });
+          return out.status === 'OK' ? json(200, { status: 'SAVED', record: out.record }) : transitionResponse(out);
+        } catch { return json(400, { status: 'INVALID', message: '実施事項の内容・件数・計画期間を確認してください' }); }
+      }
+      const role = await ctx.gateway.membershipRole(ctx.userId, companyId);
+      if (!role.ok) return json(500, { status: 'FAILED' });
+      if (!['admin', 'manager'].includes(role.value ?? '')) return json(403, { status: 'DENIED' });
       const out = await saveEdits(ctx, { companyId, strategyId, projectId }, expectedVersion, userEdits);
       if (out.status === 'SAVED') return json(200, { status: 'SAVED', record: out.record });
       if (out.status === 'CONFLICT') return json(409, { status: 'CONFLICT', current: out.current });

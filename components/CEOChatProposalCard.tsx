@@ -8,6 +8,7 @@ import { appendCeoIntent, contextDepartments, issueProposalOf, stage3AnswerOf, t
 import { applyStageOp, formatYen, revenueOf, type Row } from '@/lib/aiOperations/applyDirect';
 import { saveSentenceOf, waitForSaveSettled } from '@/lib/aiOperations/saveSettle';
 import { applyStage2Op } from '@/lib/stage2/stage2Apply';
+import { approveStage2Input } from '@/lib/stage2/stage2InputClient';
 import { useStage2CommandStore } from '@/lib/stage2/stage2Command';
 import { useAiHighlightStore } from '@/store/aiHighlightStore';
 import { ISSUE_DESCRIPTION_MAX, ISSUE_TITLE_MAX } from '@/lib/aiOperations/consultOperation';
@@ -15,9 +16,16 @@ import { proposalBlockReason, proposalStaleReason } from '@/lib/aiOperations/gua
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
 import { planOps, planStore, stage4ViewNote } from '@/lib/aiOperations/stage4Client';
 import { currentKrKey, monthLabelOf } from '@/lib/aiOperations/stage5Client';
+import { currentStage5FinanceKey } from '@/lib/aiOperations/stage5FinanceActual';
 import { krSaveDenialMessage, saveKrActualAt } from '@/lib/stage5/krActualSave';
+import { financeActualItemsOf } from '@/lib/stage5/financeActuals';
+import { writeFinanceActual } from '@/lib/stage5/financeActualStore';
+import { writeActionProgress } from '@/lib/stage5/actionProgressStore';
+import { progressOf } from '@/lib/stage5/actionProgress';
 import { locateProject } from '@/lib/stage5/partialStrategyWrite';
 import { actualMonthRefusal } from '@/lib/stage5/stoppedActuals';
+import { useStage6CommandStore } from '@/lib/aiOperations/stage6Command';
+import { stage6DisplayValue, stage6RawValue } from '@/lib/aiOperations/stage6Input';
 import { useUserStore } from '@/store/userStore';
 
 const SAVE_FAILED_MESSAGE =
@@ -27,23 +35,64 @@ type Props = {
   proposal: OperationProposal;
   pathname: string;
   onResult: (message: string) => void;
+  onStage2Saved?: () => void;
 };
 
 type StoreStep = { stepNumber: number; question: string; reason?: string; answer: string } & Record<string, unknown>;
 type StoreDept = { name: string; answers2?: Array<{ chapterIndex: number; chapterTitle: string; steps: StoreStep[] } & Record<string, unknown>> } & Record<string, unknown>;
 
+function stage5ProgressCommentOf(departments: unknown, projectId: string, actionKey: string): string {
+  const list = Array.isArray(departments) ? departments : [];
+  const loc = locateProject(list, projectId);
+  if (!loc.ok) return '';
+  const project = ((list as Array<{ projects?: unknown[] }>)[loc.di]?.projects ?? [])[loc.pi];
+  return progressOf(project)[actionKey]?.result ?? '';
+}
+
+function stage3MissionOf(departments: unknown, departmentName: string): string {
+  const dept = ((Array.isArray(departments) ? departments : []) as StoreDept[]).find((d) => d.name === departmentName);
+  return typeof dept?.mission === 'string' ? dept.mission.trim() : '';
+}
+
+function stage3WorkFieldOf(departments: unknown, departmentName: string, item: 'strategicRole' | 'missionDescription' | 'currentPosition'): string {
+  const dept = ((Array.isArray(departments) ? departments : []) as Array<Record<string, unknown>>).find((d) => d.name === departmentName);
+  const value = dept?.[item];
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function stage3KeyIssuesOf(departments: unknown, departmentName: string): string[] {
+  const dept = ((Array.isArray(departments) ? departments : []) as Array<Record<string, unknown>>).find((d) => d.name === departmentName);
+  return Array.isArray(dept?.keyIssues) ? dept.keyIssues.filter((item): item is string => typeof item === 'string').map((item) => item.trim()).filter(Boolean) : [];
+}
+
+function stage3ProjectFieldOf(departments: unknown, projectId: string, field: 'title' | 'reason' | 'hypothesis' | 'description'): string {
+  const list = Array.isArray(departments) ? departments as Array<{ projects?: unknown[] }> : [];
+  const hits = list.flatMap((d) => Array.isArray(d.projects) ? d.projects : []).filter((p) =>
+    p && typeof p === 'object' && String((p as Record<string, unknown>).id ?? '') === projectId,
+  ) as Array<Record<string, unknown>>;
+  return hits.length === 1 ? String(hits[0][field] ?? '').trim() : '';
+}
+
 /** 入力案の確認と承認。承認するまで保存しない。承認後は、会社・画面・revision を確かめ直してから既存の保存処理で保存する */
-export default function CEOChatProposalCard({ proposal, pathname, onResult }: Props) {
+export default function CEOChatProposalCard({ proposal, pathname, onResult, onStage2Saved }: Props) {
   const [addition, setAddition] = useState(
     proposal.kind === 'stage2.ceoIntent'
       ? proposal.addition
       : proposal.kind === 'stage3.question'
         ? proposal.answer
+        : proposal.kind === 'stage3.mission'
+          ? proposal.after
+        : proposal.kind === 'stage3.workField'
+          ? proposal.after
+        : proposal.kind === 'stage3.keyIssueAdd'
+          ? proposal.addition
+        : proposal.kind === 'stage3.projectField'
+          ? proposal.after
         : proposal.kind === 'stage1.issue'
           ? proposal.title
           : '',
   );
-  const needsText = proposal.kind === 'stage2.ceoIntent' || proposal.kind === 'stage3.question' || proposal.kind === 'stage1.issue';
+  const needsText = proposal.kind === 'stage2.ceoIntent' || proposal.kind === 'stage3.question' || proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField' || proposal.kind === 'stage3.keyIssueAdd' || proposal.kind === 'stage3.projectField' || proposal.kind === 'stage1.issue';
   const applyVerb =
     proposal.kind === 'stage1.revenue' || proposal.kind === 'stage1.op' ? '反映' : proposal.kind === 'stage1.remove' ? '削除' : '保存';
   const [issueDescription, setIssueDescription] = useState(proposal.kind === 'stage1.issue' ? proposal.description : '');
@@ -57,6 +106,21 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
 
   const approve = async () => {
     if (busy) return;
+    if (proposal.kind === 'stage2.input') {
+      const stillPending = () => useOperationProposalStore.getState().pending === proposal && window.location.pathname === pathname;
+      setBusy(true);
+      setError(null);
+      const result = await approveStage2Input(proposal, stillPending);
+      setBusy(false);
+      if (result.saved) onStage2Saved?.();
+      if (!stillPending()) {
+        if (result.saved) onResult(result.message);
+        return;
+      }
+      if (result.discard) discard(result.message);
+      else setError(result.message);
+      return;
+    }
     if (proposal.kind === 'stage2.remove' || proposal.kind === 'stage2.commit') {
       const current = useStrategyStore.getState();
       if (current.companyId !== proposal.companyId || current.strategyId !== proposal.strategyId) {
@@ -120,10 +184,24 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
           ? { stage1IssueTitles: ((st.stage1Issues ?? []) as Array<{ title?: string }>).map((i) => i.title ?? '') }
           : proposal.kind === 'stage3.question'
             ? { stage3Answer: stage3AnswerOf(contextDepartments(st.departments as unknown as StoreDept[]), proposal.departmentName, proposal.stepNumber) }
+            : proposal.kind === 'stage3.mission'
+              ? { stage3Mission: stage3MissionOf(st.departments, proposal.departmentName) }
+            : proposal.kind === 'stage3.workField'
+              ? { stage3WorkField: stage3WorkFieldOf(st.departments, proposal.departmentName, proposal.item) }
+            : proposal.kind === 'stage3.keyIssueAdd'
+              ? { stage3KeyIssues: stage3KeyIssuesOf(st.departments, proposal.departmentName) }
+            : proposal.kind === 'stage3.projectField'
+              ? { stage3ProjectField: proposal.before } /* 作業版の値は画面から見えないため、施策の値の照合は保存時のサーバーに任せる */
             : proposal.kind === 'stage4.plan' || proposal.kind === 'stage4.adopt'
               ? { stage4Version: proposal.expectedVersion }
               : proposal.kind === 'stage5.kr'
                 ? { stage5KrKey: currentKrKey(st.departments, proposal.projectId, proposal.krId) }
+              : proposal.kind === 'stage5.financeActual'
+                ? { stage5FinanceKey: currentStage5FinanceKey(st.departments, proposal.projectId, proposal.itemKey, proposal.ym) }
+              : proposal.kind === 'stage5.progressComment'
+                ? { stage5ProgressComment: stage5ProgressCommentOf(st.departments, proposal.projectId, proposal.actionKey) }
+              : proposal.kind === 'stage6.input'
+                ? { stage6InputValue: stage6RawValue(st.csvFinanceData, proposal.field, proposal.companyId, proposal.year) }
               : { revenueYen: revenueOf(st.financePL as Row[] | undefined, proposal.year) };
     const stale = proposalStaleReason(proposal, current);
     if (stale) {
@@ -161,24 +239,228 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
               companyId: proposal.companyId,
               strategyId: proposal.strategyId,
               operation: proposal.kind,
+              ...((proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField' || proposal.kind === 'stage3.keyIssueAdd' || proposal.kind === 'stage3.projectField') ? { expectedRevision: proposal.expectedRevision } : {}),
               ...(proposal.kind === 'stage1.revenue' ? { year: proposal.year } : {}),
               ...(proposal.kind === 'stage5.kr' ? { projectId: proposal.projectId, asOf: proposal.asOf } : {}),
+              ...(proposal.kind === 'stage5.financeActual' ? {
+                projectId: proposal.projectId, asOf: proposal.ym, itemKey: proposal.itemKey, expectedBeforeKey: proposal.beforeKey,
+              } : {}),
+              ...(proposal.kind === 'stage5.progressComment' ? {
+                projectId: proposal.projectId, actionKey: proposal.actionKey, expectedBeforeComment: proposal.beforeComment,
+              } : {}),
+              ...(proposal.kind === 'stage6.input' ? {
+                stage6Field: proposal.field, year: proposal.year, expectedBeforeValue: proposal.beforeValue,
+              } : {}),
             }),
           })
         : null;
       if (!res || !res.ok) {
         // 施策の条件（担当者・開始・中止）で止めた理由は、そのまま示す
         const denied = res ? ((await res.json().catch(() => null)) as { reason?: string } | null) : null;
+        if ((proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField' || proposal.kind === 'stage3.keyIssueAdd' || proposal.kind === 'stage3.projectField') && res?.status === 409) {
+          discard('入力案を作った後に戦略データが更新されたため、保存しませんでした。再読み込みしてもう一度指示してください。');
+          return;
+        }
+        if (proposal.kind === 'stage6.input' && res?.status === 409) {
+          discard('入力案を作った後に、対象の入力値が変わったため保存しませんでした。再読み込みしてから、もう一度指示してください。');
+          return;
+        }
+        if (proposal.kind === 'stage5.progressComment' && res?.status === 409) {
+          discard('入力案を作った後に進捗メモが変わったため、保存しませんでした。最新の内容を確認して、もう一度指示してください。');
+          return;
+        }
         const reasonText = proposal.kind === 'stage5.kr' && denied?.reason ? krSaveDenialMessage(denied.reason) : null;
         if (reasonText && proposal.kind === 'stage5.kr') {
           discard(`「${proposal.projectTitle}」の${monthLabelOf(proposal.asOf)}の実績は保存しませんでした。${reasonText}`);
           return;
         }
+        if (proposal.kind === 'stage5.financeActual' && denied?.reason) {
+          const financeReason: Record<string, string> = {
+            'actual-changed': '入力案を作った後に、この年月の財務実績が更新されました。再読み込みしてから、もう一度指示してください。',
+            'month-refused': '中止した月より後の実績は登録できません。対象年月を確認してください。',
+            'item-missing': '対象の財務項目を保存済みデータで確認できませんでした。再読み込みしてください。',
+            'project-missing': '対象施策が実績登録の対象にありません。除外状態や選択中の会社を確認してください。',
+            'query-failed': '保存済みデータを確認できませんでした。時間をおいて再度お試しください。',
+          };
+          discard(financeReason[denied.reason] ?? '対象の財務実績を確認できなかったため、保存しませんでした。再読み込みしてください。');
+          return;
+        }
         setError('承認の確認ができませんでした。所属と権限を確認して、もう一度お試しください。');
+        return;
+      }
+      if (proposal.kind === 'stage3.keyIssueAdd') {
+        const { revision: serverRevision } = (await res.json()) as { revision?: number };
+        const latest = useStrategyStore.getState();
+        const currentIssues = stage3KeyIssuesOf(latest.departments, proposal.departmentName);
+        const unchanged = currentIssues.length === proposal.before.length && currentIssues.every((item, index) => item === proposal.before[index]);
+        if (typeof serverRevision !== 'number' || latest.revision !== serverRevision || latest.companyId !== proposal.companyId || latest.strategyId !== proposal.strategyId || !unchanged) {
+          discard('入力案を作った後に会社・データ版・重点課題が変わったため、保存しませんでした。もう一度指示してください。');
+          return;
+        }
+        const saved = await fetch('/api/stage3/strategy-book/ai-edit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            companyId: proposal.companyId,
+            strategyId: proposal.strategyId,
+            expectedRevision: proposal.expectedRevision,
+            departmentName: proposal.departmentName,
+            departmentKey: proposal.departmentKey,
+            item: 'keyIssues',
+            before: proposal.before,
+            after: addition.trim(),
+          }),
+        });
+        if (!saved.ok) {
+          const failure = (await saved.json().catch(() => null)) as { error?: string } | null;
+          if (failure?.error === 'revision_changed' || failure?.error === 'target_changed' || failure?.error === 'version_conflict') {
+            discard('対象部門の重点課題または作業版が更新されていたため、保存しませんでした。再読み込みしてもう一度指示してください。');
+          } else if (failure?.error === 'list_full') {
+            discard('重点課題が上限の50件に達しているため、追加しませんでした。既存の項目を確認してください。');
+          } else setError(SAVE_FAILED_MESSAGE);
+          return;
+        }
+        window.dispatchEvent(new Event('growth:stage3-workspace-updated'));
+        discard(`「${proposal.departmentName}」の重点課題を1件、STAGE3の作業版に追加しました。既存の項目は維持し、正式データはまだ変更していません。確定前に内容を確認してください。`);
+        return;
+      }
+      if (proposal.kind === 'stage3.projectField') {
+        const { revision: serverRevision } = (await res.json()) as { revision?: number };
+        const latest = useStrategyStore.getState();
+        if (typeof serverRevision !== 'number' || latest.revision !== serverRevision || latest.companyId !== proposal.companyId || latest.strategyId !== proposal.strategyId) {
+          discard(`入力案を作った後に会社・データ版・施策の${proposal.fieldLabel}が変わったため、保存しませんでした。もう一度指示してください。`);
+          return;
+        }
+        const saved = await fetch('/api/stage3/strategy-book/ai-project-edit', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ companyId: proposal.companyId, strategyId: proposal.strategyId, expectedRevision: proposal.expectedRevision,
+            departmentName: proposal.departmentName, departmentKey: proposal.departmentKey, projectId: proposal.projectId,
+            field: proposal.field, before: proposal.before, after: addition.trim(), candidateVersion: proposal.candidateVersion }),
+        });
+        if (!saved.ok) {
+          const failure = (await saved.json().catch(() => null)) as { error?: string } | null;
+          const message = failure?.error === 'revision_changed' || failure?.error === 'target_changed' || failure?.error === 'version_conflict'
+            ? '対象施策またはSTAGE3の作業版が更新されていたため、保存しませんでした。再読み込みしてもう一度指示してください。'
+            : failure?.error === 'duplicate_title' ? '同じ部門に同じ名称の施策があるため、名称を変更しませんでした。'
+              : SAVE_FAILED_MESSAGE;
+          if (failure?.error === 'revision_changed' || failure?.error === 'target_changed' || failure?.error === 'version_conflict' || failure?.error === 'duplicate_title') discard(message);
+          else setError(message);
+          return;
+        }
+        window.dispatchEvent(new Event('growth:stage3-workspace-updated'));
+        discard(`「${proposal.projectTitle}」の${proposal.fieldLabel}をSTAGE3の作業版に保存しました。正式データはまだ変わっていません。戦略書画面で確認してください。`);
+        return;
+      }
+      if (proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField') {
+        const item = proposal.kind === 'stage3.mission' ? 'mission' : proposal.item;
+        const itemLabel = proposal.kind === 'stage3.mission' ? 'ミッション' : proposal.itemLabel;
+        const { revision: serverRevision } = (await res.json()) as { revision?: number };
+        const latest = useStrategyStore.getState();
+        const currentValue = proposal.kind === 'stage3.mission'
+          ? stage3MissionOf(latest.departments, proposal.departmentName)
+          : stage3WorkFieldOf(latest.departments, proposal.departmentName, proposal.item);
+        if (typeof serverRevision !== 'number' || latest.revision !== serverRevision || latest.companyId !== proposal.companyId || latest.strategyId !== proposal.strategyId || currentValue !== proposal.before) {
+          discard(`入力案を作った後に会社・データ版・対象部門の${itemLabel}が変わったため、保存しませんでした。もう一度指示してください。`);
+          return;
+        }
+        const saved = await fetch('/api/stage3/strategy-book/ai-edit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            companyId: proposal.companyId,
+            strategyId: proposal.strategyId,
+            expectedRevision: proposal.expectedRevision,
+            departmentName: proposal.departmentName,
+            departmentKey: proposal.departmentKey,
+            item,
+            before: proposal.before,
+            after: addition.trim(),
+          }),
+        });
+        if (!saved.ok) {
+          const failure = (await saved.json().catch(() => null)) as { error?: string } | null;
+          if (failure?.error === 'revision_changed' || failure?.error === 'target_changed' || failure?.error === 'version_conflict') {
+            discard(`対象の${itemLabel}または作業版が更新されていたため、保存しませんでした。再読み込みしてもう一度指示してください。`);
+          } else setError(SAVE_FAILED_MESSAGE);
+          return;
+        }
+        window.dispatchEvent(new Event('growth:stage3-workspace-updated'));
+        discard(`「${proposal.departmentName}」の${itemLabel}変更案をSTAGE3の作業版に保存しました。正式な戦略データはまだ変わっていません。確定前に内容を確認してください。`);
         return;
       }
       if (proposal.kind === 'stage5.kr') {
         await approveStage5Kr(proposal, discard, setError);
+        return;
+      }
+      if (proposal.kind === 'stage5.financeActual') {
+        const { revision: serverRevision } = (await res.json()) as { revision?: number };
+        const latest = useStrategyStore.getState();
+        if (typeof serverRevision !== 'number' || latest.revision !== serverRevision || latest.companyId !== proposal.companyId || latest.strategyId !== proposal.strategyId ||
+            currentStage5FinanceKey(latest.departments, proposal.projectId, proposal.itemKey, proposal.ym) !== proposal.beforeKey) {
+          discard('入力案を作った後に会社・データ版・財務実績が変わったため、保存しませんでした。もう一度指示してください。');
+          return;
+        }
+        const loc = locateProject(latest.departments, proposal.projectId);
+        if (!loc.ok) {
+          discard('対象施策を確認できなかったため、保存しませんでした。再読み込みしてください。');
+          return;
+        }
+        const project = ((latest.departments as Array<{ projects?: unknown[] }>)[loc.di]?.projects ?? [])[loc.pi];
+        const who = useUserStore.getState();
+        const saved = await writeFinanceActual({
+          companyId: proposal.companyId,
+          strategyId: proposal.strategyId,
+          projectId: proposal.projectId,
+          allowedItemKeys: financeActualItemsOf(project as Parameters<typeof financeActualItemsOf>[0]).filter((item) => item.recordable).map((item) => item.itemKey),
+          itemKey: proposal.itemKey,
+          ym: proposal.ym,
+          amountYen: proposal.amountYen,
+          note: proposal.note,
+          expectedBeforeKey: proposal.beforeKey,
+          userId: who.user?.id ?? '',
+        });
+        if (saved.ok) {
+          discard(`「${proposal.projectTitle}」の${proposal.itemLabel}、${monthLabelOf(proposal.ym)}の財務実績を${proposal.amountYen.toLocaleString('ja-JP')}円で保存しました。`);
+        } else {
+          discard(saved.message);
+        }
+        return;
+      }
+      if (proposal.kind === 'stage5.progressComment') {
+        const { revision: serverRevision } = (await res.json()) as { revision?: number };
+        const latest = useStrategyStore.getState();
+        if (typeof serverRevision !== 'number' || latest.revision !== serverRevision || latest.companyId !== proposal.companyId ||
+            latest.strategyId !== proposal.strategyId || stage5ProgressCommentOf(latest.departments, proposal.projectId, proposal.actionKey) !== proposal.beforeComment) {
+          discard('入力案を作った後に会社・データ版・進捗メモが変わったため、保存しませんでした。もう一度指示してください。');
+          return;
+        }
+        const who = useUserStore.getState();
+        const saved = await writeActionProgress({
+          companyId: proposal.companyId, strategyId: proposal.strategyId, projectId: proposal.projectId,
+          allowedKeys: [proposal.actionKey], actionKey: proposal.actionKey, patch: { result: proposal.afterComment },
+          userId: who.user?.id ?? '', expectedResult: proposal.beforeComment,
+        });
+        if (saved.ok) discard(`「${proposal.projectTitle}」の実施事項「${proposal.actionTitle}」の進捗メモを保存しました。`);
+        else discard(saved.message);
+        return;
+      }
+      if (proposal.kind === 'stage6.input') {
+        const { revision: serverRevision } = (await res.json()) as { revision?: number };
+        const latest = useStrategyStore.getState();
+        if (typeof serverRevision !== 'number' || latest.revision !== serverRevision || latest.companyId !== proposal.companyId || latest.strategyId !== proposal.strategyId ||
+            stage6RawValue(latest.csvFinanceData, proposal.field, latest.companyId, proposal.year) !== proposal.beforeValue) {
+          discard('入力案を作った後に会社・データ版・STAGE6の条件が変わったため、反映しませんでした。もう一度指示してください。');
+          return;
+        }
+        useStage6CommandStore.getState().setPending({
+          companyId: proposal.companyId,
+          strategyId: proposal.strategyId,
+          field: proposal.field,
+          ...(proposal.year !== undefined ? { year: proposal.year } : {}),
+          beforeValue: proposal.beforeValue,
+          value: proposal.value,
+        });
+        discard(`STAGE6の${proposal.label}を${stage6DisplayValue(proposal.field, proposal.value)}にする案を画面の入力欄へ送りました。画面に反映されたことと計算結果を確認し、保存する場合はSTAGE6の「財務計画を保存」を押してください。`);
         return;
       }
       if (proposal.kind === 'stage4.adopt') {
@@ -343,6 +625,29 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
           <p className="text-[12px] text-zinc-600">現在の回答：{proposal.before || '（未回答）'}</p>
           {isConflict ? <p className="text-rose-700">登録済みの回答を、入力案の内容に置き換えます。内容を確かめてから承認してください。</p> : null}
         </>
+      ) : proposal.kind === 'stage3.keyIssueAdd' ? (
+        <>
+          <p className="text-zinc-700">対象：STAGE3「{proposal.departmentName}」の重点課題・勝ち筋（作業版）</p>
+          <div className="rounded-md bg-white p-2 text-[12px] text-zinc-700">
+            <p className="mb-1 font-medium">現在の項目（{proposal.before.length}件）</p>
+            {proposal.before.length ? <ul className="list-inside list-disc space-y-1">{proposal.before.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul> : <p>（未登録）</p>}
+          </div>
+          <label className="block text-[12px] text-zinc-700">
+            追加する項目（編集できます・1000字以内）
+            <textarea value={addition} onChange={(e) => setAddition(e.target.value)} rows={2} maxLength={1000} className="mt-1 w-full rounded-md border border-zinc-300 bg-white p-2 text-[13px] text-zinc-900" disabled={busy} />
+          </label>
+          <p className="text-[12px] text-zinc-600">承認すると既存項目を残して1件追加します。正式データへの反映は、戦略書の確定後です。</p>
+        </>
+      ) : proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField' ? (
+        <>
+          <p className="text-zinc-700">対象：STAGE3「{proposal.departmentName}」の{proposal.kind === 'stage3.mission' ? 'ミッション' : proposal.itemLabel}（作業版）</p>
+          <label className="block text-[12px] text-zinc-700">
+            変更後（編集できます）
+            <textarea value={addition} onChange={(e) => setAddition(e.target.value)} rows={3} className="mt-1 w-full rounded-md border border-zinc-300 bg-white p-2 text-[13px] text-zinc-900" disabled={busy} />
+          </label>
+          <p className="rounded-md bg-white p-2 text-[12px] text-zinc-700">現在：{proposal.before || '（未入力）'}</p>
+          <p className="text-[12px] text-zinc-600">承認すると変更案をSTAGE3の作業版に保存します。正式データへの反映は、戦略書の確定後です。</p>
+        </>
       ) : proposal.kind === 'stage1.issue' ? (
         <>
           <p className="text-zinc-700">対象：STAGE1「論点整理」に、経営課題を1件追加します（既存の経営課題は変わりません）</p>
@@ -374,9 +679,41 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
         <>
           <p className="text-zinc-700">対象：STAGE5「{proposal.projectTitle}」の{proposal.krLabel}（{proposal.departmentName}）</p>
           <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">
-            {monthLabelOf(proposal.asOf)} の実績：{proposal.beforeValue === null ? '（未登録）' : `${proposal.beforeValue}${proposal.unit}`} → <span className="font-medium">{proposal.value}{proposal.unit}</span>
+            {monthLabelOf(proposal.asOf)} の実績：{proposal.beforeValue === null ? '（未登録）' : `${proposal.beforeAsOf ? monthLabelOf(proposal.beforeAsOf) + ' ' : ''}${proposal.beforeValue}${proposal.unit}`} → <span className="font-medium">{proposal.value}{proposal.unit}</span>
           </p>
           <p className="text-[12px] text-zinc-600">承認すると、この実績の値だけを保存します。計画の目標や他の項目は変わりません。</p>
+        </>
+      ) : proposal.kind === 'stage5.financeActual' ? (
+        <>
+          <p className="text-zinc-700">対象：STAGE5「{proposal.projectTitle}」の{proposal.itemLabel}（{proposal.departmentName}）</p>
+          <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">
+            {monthLabelOf(proposal.ym)} の実績：{proposal.beforeAmountYen === null ? '（未登録）' : `${proposal.beforeAmountYen.toLocaleString('ja-JP')}円`} → <span className="font-medium">{proposal.amountYen.toLocaleString('ja-JP')}円</span>
+          </p>
+          {proposal.note ? <p className="text-[12px] text-zinc-600">既存の根拠メモを保持します。</p> : null}
+          <p className="text-[12px] text-zinc-600">承認すると、この財務項目・年月の実績だけを部分保存します。計画値やほかの月の実績は変わりません。</p>
+        </>
+      ) : proposal.kind === 'stage5.progressComment' ? (
+        <>
+          <p className="text-zinc-700">対象：STAGE5「{proposal.projectTitle}」の実施事項 {proposal.actionNo}. {proposal.actionTitle}（{proposal.departmentName}）</p>
+          <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">変更前：{proposal.beforeComment || '（未入力）'}</p>
+          <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">変更後：{proposal.afterComment}</p>
+          <p className="text-[12px] text-zinc-600">承認すると、この実施事項の進捗メモだけを保存します。進捗状態や計画内容は変わりません。</p>
+        </>
+      ) : proposal.kind === 'stage3.projectField' ? (
+        <>
+          <p className="text-zinc-700">対象：STAGE3「{proposal.projectTitle}」の{proposal.fieldLabel}（{proposal.departmentName}）</p>
+          <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">変更前：{proposal.before || '（未入力）'}</p>
+          <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">変更後：{addition.trim() || '（未入力）'}</p>
+          <p className="text-[12px] text-zinc-600">承認するとSTAGE3の作業版に保存します。正式データは戦略書確定まで変わりません。</p>
+        </>
+      ) : proposal.kind === 'stage6.input' ? (
+        <>
+          <p className="text-zinc-700">対象：STAGE6「経営計画の実現見通し」の{proposal.label}</p>
+          {proposal.year !== undefined ? <p className="text-zinc-700">対象：STAGE6の既存事業の年度別シナリオ条件（{proposal.label}）</p> : null}
+          <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">
+            {stage6DisplayValue(proposal.field, proposal.beforeValue)} → <span className="font-medium">{stage6DisplayValue(proposal.field, proposal.value)}</span>
+          </p>
+          <p className="text-[12px] text-zinc-600">承認すると試算条件の入力欄に反映します。計算結果を確かめ、保存はSTAGE6の「財務計画を保存」から行ってください。</p>
         </>
       ) : proposal.kind === 'stage4.adopt' ? (
         <>
@@ -395,6 +732,14 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
             ))}
           </ul>
           <p className="text-[12px] text-zinc-600">承認すると、この項目だけを実行計画書に保存します。AIの草案は変わりません。</p>
+        </>
+      ) : proposal.kind === 'stage2.input' ? (
+        <>
+          <p className="font-medium">STAGE2 {proposal.preview.target}</p>
+          <dl className="space-y-2 rounded-md bg-white p-2 text-[12px]">
+            <div><dt className="font-medium">現在の値</dt><dd className="whitespace-pre-wrap break-words">{proposal.preview.before || '（空欄）'}</dd></div>
+            <div><dt className="font-medium">変更後の値</dt><dd className="whitespace-pre-wrap break-words">{proposal.preview.after || '（空欄）'}</dd></div>
+          </dl>
         </>
       ) : proposal.kind === 'stage2.remove' ? (
         <>
@@ -418,15 +763,21 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
         </>
       ) : proposal.kind === 'stage1.op' ? (
         <>
-          <p className="text-zinc-700">
-            対象：STAGE1 財務（{proposal.op.segment ? `事業「${proposal.op.segment}」` : '全社'}・{proposal.op.year}年度の{proposal.op.label}）
-          </p>
-          <p>
-            現在：{formatYen(proposal.op.expectedBefore ?? null)}
-            <br />
-            入力案：{formatYen(proposal.op.yen)}
-          </p>
-          <p className="text-rose-700">既存の値を大きく変えるため、内容を確かめてから承認してください。</p>
+          {proposal.op.kind === 'finance' ? (
+            <>
+              <p className="text-zinc-700">
+                対象：STAGE1 財務（{proposal.op.segment ? `事業「${proposal.op.segment}」` : '全社'}・{proposal.op.year}年度の{proposal.op.label}）
+              </p>
+              <p>現在：{formatYen(proposal.op.expectedBefore ?? null)}<br />入力案：{formatYen(proposal.op.yen)}</p>
+              <p className="text-rose-700">既存の値を大きく変えるため、内容を確かめてから承認してください。</p>
+            </>
+          ) : (
+            <>
+              <p className="text-zinc-700">対象：STAGE1 上場情報・評価指標（{proposal.op.field}）</p>
+              <p className="rounded-md bg-white p-2">現在：{proposal.op.expectedBefore == null ? '未設定' : String(proposal.op.expectedBefore)} → 入力案：{proposal.op.display}</p>
+              <p className="text-rose-700">上場情報・PBRは企業評価に影響するため、内容を確認してから反映してください。</p>
+            </>
+          )}
         </>
       ) : (
         <>

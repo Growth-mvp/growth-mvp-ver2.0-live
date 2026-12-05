@@ -36,7 +36,7 @@ const rec = (version: number, status: PlanDocRecord['status'] = 'DRAFT'): PlanDo
 
 function gateway(over: Partial<PlanGateway> = {}): PlanGateway {
   return {
-    membershipRole: async () => ok<string | null>('member'),
+    membershipRole: async () => ok<string | null>('manager'),
     findPlan: async () => ok<PlanDocRecord | null>(null),
     listEvents: async () => ok([]),
     claimGeneration: async () => ok({ claimed: true as const, record: rec(1, 'GENERATING') }),
@@ -105,6 +105,12 @@ describe('草案の読み込みと修正の保存', () => {
     expect((await none.json()).status).toBe('NONE');
     const denied = await api(gateway({ membershipRole: async () => ok(null) })).plans(req('GET', 'plan-documents', undefined, SEARCH));
     expect(denied.status).toBe(403);
+  });
+
+  it('一般社員は、計画の内容を保存できない（403）。管理職は保存できる', async () => {
+    const put = () => req('PUT', 'plan-documents', { ...key, expectedVersion: 1, userEdits: { a: 'x' } });
+    expect((await api(gateway({ membershipRole: async () => ok<string | null>('member') })).plans(put())).status).toBe(403);
+    expect((await api(gateway({ membershipRole: async () => ok<string | null>('manager') })).plans(put())).status).toBe(200);
   });
 
   it('修正の保存：200。版番号が違えば 409（最新の内容つき）。生成中は 409（NOT_READY）', async () => {
@@ -707,5 +713,37 @@ describe('再生成の案：プレビューの署名と「この案を使う」�
     );
     expect(res.status).toBe(503);
     expect(h.state().aiDraft).toBe(bundle);
+  });
+});
+
+describe('AI承認による実施事項追加', () => {
+  const append = JSON.stringify({ title: '追加の顧客ヒアリング', ownerRole: '営業部長', dueYm: '2027-01' });
+  it('既存事項・編集を保持して版付きで追加する', async () => {
+    let saved: PlanDocRecord | null = null;
+    const current = rec(1);
+    const g = gateway({ membershipRole: async () => ok('manager'), findPlan: async () => ok(current), replaceDraft: async (_key, version, args) => {
+      expect(version).toBe(1); expect(args.userEdits).toEqual({});
+      saved = { ...current, version: 2, aiDraft: args.aiDraft };
+      return ok({ status: 'REPLACED', record: saved });
+    } });
+    const response = await api(g).plans(req('PUT', 'plan-documents', { ...key, expectedVersion: 1, userEdits: { __aiAppendAction: append } }));
+    expect(response.status).toBe(200);
+    const record = (await response.json()).record;
+    expect(record.aiDraft.plan.section2.actions.at(-1)).toMatchObject({ title: '追加の顧客ヒアリング', ownerRole: '営業部長' });
+    expect(record.aiDraft.plan.section2.actions.slice(0, -1)).toEqual((bundle as any).plan.section2.actions);
+  });
+  it('一般社員、古い版、採用済み、他編集の混在を拒否する', async () => {
+    const replace = jest.fn();
+    const cases = [
+      { role: 'member', record: rec(1), edits: {} },
+      { role: 'manager', record: rec(2), edits: {} },
+      { role: 'manager', record: { ...rec(1), adoption: { adoptedAt: 'today' } }, edits: {} },
+      { role: 'manager', record: rec(1), edits: { goal: '上書き' } },
+    ];
+    for (const c of cases) {
+      const g = gateway({ membershipRole: async () => ok(c.role), findPlan: async () => ok(c.record as PlanDocRecord), replaceDraft: replace });
+      expect((await api(g).plans(req('PUT', 'plan-documents', { ...key, expectedVersion: 1, userEdits: { ...c.edits, __aiAppendAction: append } }))).status).toBeGreaterThanOrEqual(400);
+    }
+    expect(replace).not.toHaveBeenCalled();
   });
 });
