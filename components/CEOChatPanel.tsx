@@ -1,5 +1,6 @@
 // /components/CEOChatPanel.tsx
 'use client';
+import { stableIdText } from '@/lib/cascade/stage3StrategyBook';
 import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
@@ -1281,6 +1282,22 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           const candidates = [...drafts].sort((a, b) => b.version - a.version)[0]?.newProjects ?? [];
           candidateVersion = workspace.version;
           operationDepartments = operationDepartments.map((dept) => ({ ...dept, projects: candidates.filter((c: { departmentKey: string }) => c.departmentKey === departmentKeyOf(dept as unknown as Record<string, unknown>)).map((c: { candidateId: string; project: Record<string, unknown> }) => ({ ...c.project, id: c.candidateId, title: String(c.project.title ?? '') })) }));
+        }
+        if (!/候補施策/.test(trimmed) && /施策/.test(trimmed)) {
+          const session = await supabase.auth.getSession();
+          const token = session.data.session?.access_token;
+          const response = await fetch(`/api/stage3/strategy-book?companyId=${encodeURIComponent(requestCompanyId)}&strategyId=${encodeURIComponent(latestStrategyId)}`, { headers: { Authorization: `Bearer ${token ?? ""}` } }).catch(() => null);
+          if (response?.ok) {
+            const workspace = await response.json();
+            const edits = (workspace.state?.projectEdits ?? []) as Array<{ departmentKey: string; projectId: string; fields: Record<string, unknown> }>;
+            operationDepartments = operationDepartments.map((dept) => {
+              const key = departmentKeyOf(dept as unknown as Record<string, unknown>);
+              return { ...dept, projects: (dept.projects ?? []).map((project) => {
+                const edit = edits.find((e) => e.departmentKey === key && e.projectId === stableIdText(project.id));
+                return edit ? { ...project, ...edit.fields } : project;
+              }) };
+            });
+          }
         }
         const instruction = resolveOperationInstruction(trimmed, {
           candidateVersion,

@@ -9,8 +9,9 @@ export type ProposalScreenState = {
 
 export type ProposalBlock = { message: string; discard: boolean };
 
-export function proposalRequiredRole(proposal: OperationProposal): 'admin' | 'manager' {
-  if (proposal.kind === 'stage5.kr') return 'manager'; // 登録時の担当者判定は共通ガードで別途行う
+export function proposalRequiredRole(proposal: OperationProposal): 'admin' | 'manager' | 'member' {
+  // 一般社員は担当の施策に限る。担当者・開始状態の判定は、承認の API（authorizeKrActual）で行う
+  if (proposal.kind === 'stage5.kr') return 'member';
   if (proposal.kind === 'stage5.financeActual') return 'manager';
   if (proposal.kind === 'stage5.progressComment') return 'manager';
   return proposal.kind === 'stage2.input' || proposal.kind === 'stage2.ceoIntent' || proposal.kind === 'stage2.remove' || proposal.kind === 'stage2.commit'
@@ -19,8 +20,9 @@ export function proposalRequiredRole(proposal: OperationProposal): 'admin' | 'ma
 }
 
 /** 入力案を作る前の確認（保存時の権限は、承認の API でも再検証する） */
-export function roleMeetsRequirement(role: string | null | undefined, required: 'admin' | 'manager'): boolean {
+export function roleMeetsRequirement(role: string | null | undefined, required: 'admin' | 'manager' | 'member'): boolean {
   if (role === 'admin') return true;
+  if (required === 'member') return role === 'manager' || role === 'member';
   return required === 'manager' && role === 'manager';
 }
 

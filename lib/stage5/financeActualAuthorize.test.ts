@@ -36,3 +36,41 @@ describe('STAGE5財務実績の承認条件', () => {
     })).toEqual({ ok: false, reason: 'project-missing' });
   });
 });
+
+describe('STAGE5財務実績の承認条件：所属の範囲', () => {
+  function adminWith(rows: Array<Record<string, unknown>>) {
+    return {
+      from: () => {
+        const filters: Record<string, unknown> = {};
+        const query = {
+          select: () => query,
+          eq: (key: string, value: unknown) => { filters[key] = value; return query; },
+          maybeSingle: async () => ({
+            data: rows.find((r) => Object.entries(filters).every(([k, v]) => r[k] === v)) ?? null,
+            error: null,
+          }),
+        };
+        return query;
+      },
+    };
+  }
+  const rows = [
+    { id: 's1', company_id: 'c1', departments: [{ projects: [project] }] },
+    { id: 's2', company_id: 'c2', departments: [{ projects: [project] }] },
+  ];
+  const base = { projectId: 'p1', itemKey: 'EFFECT:COST_REDUCTION', ym: '2026-11', expectedBeforeKey: financeActualKeyOf(project.financeActuals[0]) };
+
+  it('同じ会社・同じ戦略の施策だけを照合する', async () => {
+    expect(await authorizeFinanceActual(adminWith(rows), { ...base, companyId: 'c1', strategyId: 's1' })).toEqual({ ok: true });
+  });
+
+  it('別の戦略の指定では、同じ施策IDでも拒否する', async () => {
+    expect(await authorizeFinanceActual(adminWith(rows), { ...base, companyId: 'c1', strategyId: 's2' }))
+      .toEqual({ ok: false, reason: 'project-missing' });
+  });
+
+  it('別の会社の指定では、戦略が同じでも拒否する（他社データを読まない）', async () => {
+    expect(await authorizeFinanceActual(adminWith(rows), { ...base, companyId: 'c2', strategyId: 's1' }))
+      .toEqual({ ok: false, reason: 'project-missing' });
+  });
+});
