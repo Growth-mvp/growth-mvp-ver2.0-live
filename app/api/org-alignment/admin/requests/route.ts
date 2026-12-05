@@ -15,6 +15,7 @@ import {
   statusesForBucket,
 } from '@/utils/supabase/org-alignment-request-handling';
 import { loadMemberIdentities } from '@/utils/supabase/org-alignment-requests-server';
+import { topicListTitle } from '@/lib/orgAlignment/topicPublication';
 
 export async function GET(req: NextRequest) {
   try {
@@ -70,6 +71,7 @@ export async function GET(req: NextRequest) {
         admin_note,
         created_at,
         updated_at,
+        org_alignment_topic_drafts(company_id, content, org_alignment_shared_topics(title, publication_state)),
         org_alignment_cases!inner(
           id,
           counterparty_type,
@@ -133,11 +135,14 @@ export async function GET(req: NextRequest) {
       const requester = requesterId ? identities.get(requesterId) : undefined;
       const poster = visibilityMode !== 'anonymous' && creatorId ? identities.get(creatorId) : undefined;
       const requesterName = visibilityMode === "named" ? row.requester_display_name ?? requester?.name ?? null : null;
+      const joined = row.org_alignment_topic_drafts;
+      const draft = Array.isArray(joined) ? joined[0] : joined;
 
       return {
         id: row.id,
         caseId: row.case_id,
         summary: row.submitted_summary ?? null,
+        hasTopic: Boolean(draft?.company_id === companyId && draft.org_alignment_shared_topics && topicListTitle(draft)),
         requestedBy: requesterId,
         requesterName,
         requesterDepartment: visibilityMode === "named" ? (row.requester_department ?? null) : null,

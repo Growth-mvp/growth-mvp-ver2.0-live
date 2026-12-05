@@ -5,6 +5,8 @@ export const emptyTopicContent = {
 
 export type TopicContent = typeof emptyTopicContent;
 
+export type TopicSourceRequest = { id: string; summary: string | null };
+
 export type TopicDraft = {
   topic_id: string;
   request_id?: string | null;
@@ -13,6 +15,18 @@ export type TopicDraft = {
   org_alignment_shared_topics: { publication_state: 'draft' | 'published' | 'hidden'; title: string };
   org_alignment_requests?: { submitted_summary: string | null } | null;
 };
+
+// 以前の画面は、依頼を開いただけでも空の論点を作っていた。
+export function topicListTitle(draft: Pick<TopicDraft, 'content' | 'org_alignment_shared_topics'>): string | null {
+  const shared = draft.org_alignment_shared_topics;
+  const title = draft.content.title?.trim() || shared.title.trim();
+  if (title && title !== '全社論点の下書き') return title;
+  const description = Object.entries(draft.content)
+    .find(([key, value]) => key !== 'title' && value?.trim())?.[1];
+  if (description) return description.trim().slice(0, 40);
+  if (draft.content.title?.trim() || shared.publication_state !== 'draft') return '名称未設定の論点';
+  return null;
+}
 
 export function readTopicContent(value: unknown): TopicContent | null {
   if (!value || typeof value !== 'object') return null;

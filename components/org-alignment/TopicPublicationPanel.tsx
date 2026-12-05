@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { safeGetSession } from '@/utils/supabase/client';
-import { emptyTopicContent, readyToPublish } from '@/lib/orgAlignment/topicPublication';
-import type { TopicContent, TopicDraft } from '@/lib/orgAlignment/topicPublication';
+import { emptyTopicContent, readyToPublish, topicListTitle } from '@/lib/orgAlignment/topicPublication';
+import type { TopicContent, TopicDraft, TopicSourceRequest } from '@/lib/orgAlignment/topicPublication';
 
 const labels = { draft: '下書き', published: '公開中', hidden: '非公開' };
 const fields = [
@@ -13,22 +13,26 @@ const fields = [
   ['actionDueDate', '期限', 10],
 ] as const;
 
-export default function TopicPublicationPanel({ companyId, requestId }: { companyId: string; requestId: string | null }) {
+export default function TopicPublicationPanel({ companyId, request }: { companyId: string; request: TopicSourceRequest | null }) {
   const [drafts, setDrafts] = useState<TopicDraft[]>([]);
   const [active, setActive] = useState<TopicDraft | null>(null);
   const [content, setContent] = useState<TopicContent>(emptyTopicContent);
   const [preview, setPreview] = useState(false);
   const [reviewed, setReviewed] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [aiSourceText, setAiSourceText] = useState('');
+  const [source, setSource] = useState<TopicSourceRequest | null>(null);
+  const requestId = request?.id;
 
   const fetchTopic = useCallback(async (body?: object) => {
     const { ok, data } = await safeGetSession();
     const token = data?.session?.access_token;
     if (!ok || !token) throw new Error('再ログインしてください。');
-    const response = await fetch('/api/org-alignment/admin/topic-publications?companyId=' + encodeURIComponent(companyId), {
+    const params = new URLSearchParams({ companyId });
+    if (!body && requestId) params.set('requestId', requestId);
+    const response = await fetch('/api/org-alignment/admin/topic-publications?' + params, {
       method: body ? 'POST' : 'GET',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       body: body ? JSON.stringify(body) : undefined,
@@ -36,12 +40,16 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || '全社論点を操作できませんでした。');
     return result;
-  }, [companyId]);
+  }, [companyId, requestId]);
 
-  const select = useCallback((draft: TopicDraft | null) => {
+  const select = useCallback((draft: TopicDraft | null, requestSource?: TopicSourceRequest | null) => {
+    const selectedSource = requestSource ?? (draft?.request_id ? {
+      id: draft.request_id, summary: draft.org_alignment_requests?.submitted_summary ?? null,
+    } : null);
     setActive(draft);
     setContent({ ...emptyTopicContent, ...draft?.content });
-    setAiSourceText(draft?.org_alignment_requests?.submitted_summary ?? '');
+    setSource(selectedSource);
+    setAiSourceText(selectedSource?.summary ?? '');
     setPreview(false);
     setReviewed(false);
   }, []);
@@ -53,11 +61,11 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
     setNotice('');
     const load = async () => {
       try {
-        const created = requestId ? await fetchTopic({ action: 'create', requestId }) : null;
         const { drafts: loaded } = await fetchTopic() as { drafts: TopicDraft[] };
         if (cancelled) return;
         setDrafts(loaded);
-        select(loaded.find((item) => item.topic_id === created?.topicId) ?? loaded[0] ?? null);
+        const selected = request ? loaded.find((item) => item.request_id === request.id) : loaded.find(topicListTitle);
+        select(selected ?? null, request);
       } catch (failure) {
         if (!cancelled) setError(failure instanceof Error ? failure.message : '全社論点を取得できませんでした。');
       } finally {
@@ -66,7 +74,7 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
     };
     void load();
     return () => { cancelled = true; };
-  }, [fetchTopic, requestId, select]);
+  }, [fetchTopic, request, select]);
 
   const save = async (action: 'save' | 'publish' | 'hide') => {
     if (!active || busy) return;
@@ -96,43 +104,68 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
   };
 
   const generateFromRequest = async () => {
-    if (!active?.request_id || busy || !aiSourceText.trim()) return;
+    if (!source || busy || !aiSourceText.trim()) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      const result = await fetchTopic({ action: 'generate_from_request', requestId: active.request_id, sourceText: aiSourceText.trim(), sanitizedConfirmed: true }) as { topicId: string; content: TopicContent };
-      const { drafts: loaded } = await fetchTopic() as { drafts: TopicDraft[] };
-      setDrafts(loaded); select(loaded.find((item) => item.topic_id === result.topicId) ?? null);
+      const result = await fetchTopic({
+        action: 'generate_from_request', requestId: source.id, sourceText: aiSourceText.trim(),
+        expectedRevision: active?.revision ?? null, sanitizedConfirmed: true,
+      }) as { topicId: string; content: TopicContent; revision: number };
+      const draft: TopicDraft = {
+        topic_id: result.topicId, request_id: source.id, revision: result.revision, content: result.content,
+        org_alignment_shared_topics: active?.org_alignment_shared_topics ?? { publication_state: 'draft', title: '' },
+        org_alignment_requests: { submitted_summary: source.summary },
+      };
+      setDrafts((items) => [draft, ...items.filter((item) => item.topic_id !== draft.topic_id)]);
+      setActive(draft);
+      setContent(result.content);
+      setPreview(false);
+      setReviewed(false);
       setNotice('AIが論点案を下書きしました。内容を編集し、公開するか管理者が判断してください。');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'AI論点案を作成できませんでした。'); }
     finally { setBusy(false); }
   };
 
   const state = active?.org_alignment_shared_topics.publication_state;
+  const listed = drafts.flatMap((draft) => {
+    const title = topicListTitle(draft);
+    return title ? [{ draft, title }] : [];
+  });
+  const editing = active && topicListTitle(active);
+  const generationForm = source && state !== 'published' && (
+    <div className="space-y-3 rounded-lg border border-indigo-200 bg-indigo-50 p-4">
+      <label className="block font-semibold text-indigo-950" htmlFor="topic-ai-source">AIに渡す文章</label>
+      <p className="text-sm leading-6 text-indigo-900">氏名・部署・顧客名・案件名など、個人や案件を推測できる情報を除いてください。確認した文章だけをAIに送信します。</p>
+      <textarea id="topic-ai-source" value={aiSourceText} onChange={(event) => setAiSourceText(event.target.value)} rows={5} maxLength={2000} disabled={busy} className="w-full rounded-lg border border-indigo-300 bg-white p-3 text-sm" />
+      <button type="button" disabled={busy || !aiSourceText.trim()} onClick={() => void generateFromRequest()} className="rounded-lg bg-accent-action px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">確認した文章をAIへ送り論点案を作る</button>
+    </div>
+  );
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5">
       <h2 className="text-xl font-bold text-slate-950">全社論点の公開</h2>
-      <p className="mt-1 text-sm text-slate-600">完了した個別依頼からAIで論点案を作り、管理者が確認して公開を決定します。</p>
+      <p className="mt-1 text-sm text-slate-600">AIが作成した案は下書きに保存されます。社員への公開は管理者が決めます。</p>
       {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
       {notice && <p role="status" className="mt-3 text-sm text-emerald-700">{notice}</p>}
       {busy && <p className="mt-3 text-sm text-slate-600">処理中…</p>}
-      {!busy && !error && !active && drafts.length === 0 && !requestId && (
+      {!busy && !error && listed.length === 0 && !source && (
         <p className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">
-          公開済みの全社論点や下書きはありません。完了した依頼からAI論点案を作成できます。
+          全社論点はまだありません。「個別依頼」からAI論点案を作成できます。
         </p>
       )}
-      {drafts.length > 0 && (
+      {listed.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-2">
-          {drafts.map((item) => (
+          {listed.map(({ draft: item, title }) => (
             <button key={item.topic_id} type="button" disabled={busy}
               aria-pressed={active?.topic_id === item.topic_id}
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm aria-pressed:bg-slate-100"
               onClick={() => { setError(''); setNotice(''); select(item); }}>
-              {item.content.title || item.org_alignment_shared_topics.title}（{labels[item.org_alignment_shared_topics.publication_state]}）
+              {title}（{labels[item.org_alignment_shared_topics.publication_state]}）
             </button>
           ))}
         </div>
       )}
-      {active && (
+      {!editing && generationForm && <div className="mt-5">{generationForm}</div>}
+      {active && editing && (
         <div className="mt-5 space-y-4">
           {state === 'published' && <p className="text-sm text-slate-600">公開内容を更新するまで、社員には現在の版が表示されます。</p>}
           {active.org_alignment_requests?.submitted_summary && (
@@ -141,14 +174,11 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
               <p className="mt-2 whitespace-pre-wrap text-slate-700">{active.org_alignment_requests.submitted_summary}</p>
             </details>
           )}
-          {active.request_id && state !== 'published' && (
-            <div className="space-y-3 rounded-lg border border-indigo-200 bg-indigo-50 p-4">
-              <h3 className="font-semibold text-indigo-950">個別依頼からAIで全社論点案を作成</h3>
-              <p className="text-sm leading-6 text-indigo-900">下の文章を確認・編集し、氏名・部署・顧客名・案件名など個人や案件を推測できる情報を除いてください。「確認した文章をAIへ送り論点案を作る」を押すと、表示中の文章だけをAIに送信します。</p>
-              <textarea value={aiSourceText} onChange={(event) => setAiSourceText(event.target.value)} rows={5} maxLength={2000} disabled={busy} aria-label="AIに渡す匿名化済みの内容" className="w-full rounded-lg border border-indigo-300 bg-white p-3 text-sm" />
-              <button type="button" disabled={busy || !aiSourceText.trim()} onClick={() => void generateFromRequest()} className="rounded-lg bg-accent-action px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? '論点案を作成中…' : '確認した文章をAIへ送り論点案を作る'}</button>
-              <p className="text-xs text-indigo-900">AIは下書きだけを作成します。全社への公開は、管理者が内容を確認して「全社に公開」を押すまで行われません。</p>
-            </div>
+          {generationForm && (
+            <details key={active.topic_id} className="space-y-2">
+              <summary className="cursor-pointer text-sm font-semibold">AIで論点案を作り直す</summary>
+              {generationForm}
+            </details>
           )}
           {preview ? (
             <div className="rounded-lg border border-sky-200 bg-sky-50 p-4">
