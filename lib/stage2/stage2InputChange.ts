@@ -126,14 +126,14 @@ export function planStage2Input(
       const question = getStage2QuestionById(op.questionId);
       const answers = state.answers12 ?? [];
       const found = answers.filter((a) => a.id === op.questionId);
-      if (!question || found.length > 1) return { ok: false, message: '回答する問いを特定できません。問いの番号を確認してください。' };
+      if (!question || found.length !== 1 || answers.length !== 12) return { ok: false, message: '回答する問いを特定できません。STAGE2の画面で12の問いを読み込んでから、もう一度お試しください。' };
       const current = found[0];
       const before = String(current?.answer ?? '').trim();
       if (before === op.text) return unchanged;
       const next = { ...current, id: question.id, question: question.question, answer: op.text };
       return {
         ok: true, preview: { target: `12の問い（${question.id}） ${question.question}`, before, after: op.text },
-        patch: { answers12: current ? answers.map((a) => a === current ? next : a) : [...answers, next] },
+        patch: { answers12: answers.map((a) => a === current ? next : a) },
         flash: `stage2.question.${question.id}`, undo: { ...op, text: before },
       };
     }

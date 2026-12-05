@@ -828,7 +828,8 @@ export function StrategyBookDesk({
       );
       if (requestSeq !== loadSequenceRef.current) return;
       versionRef.current = res.version;
-      applyState(res.state);
+      decisionDraftRef.current = null;
+      applyState(decisionPatchesRef.current.length > 0 ? replayDecisions(res.state, decisionPatchesRef.current) : res.state);
       setLegacySettled(res.legacySettled);
       setWorkspaceErrorCode(null);
       applyStage2(res.stage2Status, res.companyStrategy);

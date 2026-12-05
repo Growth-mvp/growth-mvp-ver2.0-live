@@ -129,10 +129,12 @@ describe('STAGE2の直接反映：入力欄への反映', () => {
   });
 
   it('12の問いの回答は、質問IDで回答欄に入れ、質問を表示の対象にする', async () => {
-    const state = setStore();
+    const { STAGE2_QUESTIONS_12 } = await import('@/lib/stage2/questions12');
+    const state = setStore({ answers12: STAGE2_QUESTIONS_12.map((q) => ({ id: q.id, question: q.question, answer: '' })) });
     allowAuthorize();
     await applyStage2Op({ kind: 'answer.set', questionId: 'ch1-q2', text: '紹介が多い' }, { settleMs: 0 });
-    expect(state.answers12[0]).toMatchObject({ id: 'ch1-q2', answer: '紹介が多い' });
+    expect(state.answers12).toHaveLength(12);
+    expect(state.answers12.find((x: { id: string }) => x.id === 'ch1-q2')).toMatchObject({ answer: '紹介が多い' });
     expect(useAiHighlightStore.getState().target).toBe('stage2.question.ch1-q2');
   });
 });

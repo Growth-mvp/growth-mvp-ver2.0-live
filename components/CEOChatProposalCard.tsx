@@ -112,11 +112,13 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
       setError(null);
       const result = await approveStage2Input(proposal, stillPending);
       setBusy(false);
-      if (!stillPending()) return;
-      if (result.discard) {
-        discard(result.message);
-        if (result.saved) onStage2Saved?.();
-      } else setError(result.message);
+      if (result.saved) onStage2Saved?.();
+      if (!stillPending()) {
+        if (result.saved) onResult(result.message);
+        return;
+      }
+      if (result.discard) discard(result.message);
+      else setError(result.message);
       return;
     }
     if (proposal.kind === 'stage2.remove' || proposal.kind === 'stage2.commit') {
@@ -255,8 +257,12 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
       if (!res || !res.ok) {
         // 施策の条件（担当者・開始・中止）で止めた理由は、そのまま示す
         const denied = res ? ((await res.json().catch(() => null)) as { reason?: string } | null) : null;
-        if ((proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField' || proposal.kind === 'stage3.keyIssueAdd') && res?.status === 409) {
+        if ((proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField' || proposal.kind === 'stage3.keyIssueAdd' || proposal.kind === 'stage3.projectField') && res?.status === 409) {
           discard('入力案を作った後に戦略データが更新されたため、保存しませんでした。再読み込みしてもう一度指示してください。');
+          return;
+        }
+        if (proposal.kind === 'stage6.input' && res?.status === 409) {
+          discard('入力案を作った後に、対象の入力値が変わったため保存しませんでした。再読み込みしてから、もう一度指示してください。');
           return;
         }
         if (proposal.kind === 'stage5.progressComment' && res?.status === 409) {
@@ -455,7 +461,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
           beforeValue: proposal.beforeValue,
           value: proposal.value,
         });
-        discard(`STAGE6の${proposal.label}を${stage6DisplayValue(proposal.field, proposal.value)}にする案を画面へ反映しました。計算結果を確認し、保存する場合はSTAGE6の「財務計画を保存」を押してください。`);
+        discard(`STAGE6の${proposal.label}を${stage6DisplayValue(proposal.field, proposal.value)}にする案を画面の入力欄へ送りました。画面に反映されたことと計算結果を確認し、保存する場合はSTAGE6の「財務計画を保存」を押してください。`);
         return;
       }
       if (proposal.kind === 'stage4.adopt') {

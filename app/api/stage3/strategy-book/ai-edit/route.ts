@@ -48,14 +48,18 @@ export async function POST(req: Request) {
     const rawCurrent = currentValues[itemKey];
     let baseValue: string | string[];
     let proposedValue: string | string[];
+    const loaded = await loadWorkspace(admin, body.strategyId);
+    if (!loaded.ok) return jsonError(loaded.status, loaded.error);
+    const pending = loaded.workspace.state.selections.find((s) => s.departmentKey === body.departmentKey && s.item === item);
     if (item === 'keyIssues') {
       if (!Array.isArray(rawCurrent) || rawCurrent.some((value) => typeof value !== 'string') || !Array.isArray(body.before)) return jsonError(409, 'target_changed');
       const current = rawCurrent.map((value) => (value as string).trim()).filter(Boolean);
       if (JSON.stringify(current) !== JSON.stringify(body.before)) return jsonError(409, 'target_changed');
-      if (current.includes(body.after)) return jsonError(400, 'no_change');
-      if (current.length >= 50) return jsonError(400, 'list_full');
-      baseValue = current;
-      proposedValue = [...current, body.after];
+      const working = Array.isArray(pending?.proposed?.[itemKey]) ? (pending.proposed[itemKey] as string[]) : current;
+      if (working.includes(body.after)) return jsonError(400, 'no_change');
+      if (working.length >= 50) return jsonError(400, 'list_full');
+      baseValue = Array.isArray(pending?.base?.[itemKey]) ? (pending.base[itemKey] as string[]) : current;
+      proposedValue = [...working, body.after];
     } else {
       if (typeof rawCurrent !== 'string' || typeof body.before !== 'string') return jsonError(409, 'target_changed');
       const current = rawCurrent.trim();
@@ -64,9 +68,6 @@ export async function POST(req: Request) {
       baseValue = current;
       proposedValue = body.after;
     }
-
-    const loaded = await loadWorkspace(admin, body.strategyId);
-    if (!loaded.ok) return jsonError(loaded.status, loaded.error);
 
     const base = { [itemKey]: baseValue };
     const selection = {
