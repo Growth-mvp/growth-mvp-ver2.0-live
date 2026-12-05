@@ -377,6 +377,9 @@ function proposalIntroText(p: OperationProposal): string {
   if (p.kind === 'stage3.mission') {
     return `${p.departmentName}のミッション変更案を作りました（まだ保存していません）。承認するとSTAGE3の作業版に保存されます。正式な戦略への反映は、確定時に行われます。`;
   }
+  if (p.kind === 'stage3.workField') {
+    return `${p.departmentName}の「${p.itemLabel}」変更案を作りました（まだ保存していません）。承認するとSTAGE3の作業版に保存されます。正式な戦略への反映は、確定時に行われます。`;
+  }
   if (p.kind === 'stage2.ceoIntent') {
     return '「経営者の思い」への入力案を作りました（まだ保存していません）。内容を確かめ、「承認して保存」を押すと保存されます。';
   }

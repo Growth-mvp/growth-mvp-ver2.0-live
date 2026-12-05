@@ -16,7 +16,7 @@ import { emptyWorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 
 let storedWorkspace: { version: number; state: ReturnType<typeof emptyWorkspaceState> };
 
-const department = { id: 'd1', name: '宅配事業', mission: '地域へ新聞を届ける', projects: [] };
+const department = { id: 'd1', name: '宅配事業', mission: '地域へ新聞を届ける', strategicRole: '地域の情報を届ける', projects: [] };
 const body = {
   companyId: '11111111-1111-4111-8111-111111111111',
   strategyId: '22222222-2222-4222-8222-222222222222',
@@ -73,5 +73,29 @@ describe('STAGE3 ミッション変更案の作業版保存', () => {
     mockSaveWorkspace.mockResolvedValue({ ok: false, status: 409, error: 'version_conflict' });
     expect((await POST(request(body))).status).toBe(409);
     expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('全社戦略における役割も作業版だけに保存する', async () => {
+    const roleBody = { ...body, item: 'strategicRole', before: '地域の情報を届ける', after: '地域物流の改善を担う' };
+    const res = await POST(request(roleBody));
+    expect(res.status).toBe(200);
+    const sent = mockSaveWorkspace.mock.calls[0][1];
+    expect(sent.state.selections).toEqual([{
+      departmentKey: 'id:d1', departmentName: '宅配事業', item: 'strategicRole',
+      base: { strategicRole: '地域の情報を届ける' }, proposed: { strategicRole: '地域物流の改善を担う' }, decision: 'applied',
+    }]);
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'stage3_ai_work_field_draft_saved' }));
+    expect(department.strategicRole).toBe('地域の情報を届ける');
+  });
+
+  it('役割変更も権限・戦略版・変更前の値を再確認する', async () => {
+    const roleBody = { ...body, item: 'strategicRole', before: '地域の情報を届ける', after: '地域物流の改善を担う' };
+    mockLoadAccess.mockResolvedValueOnce({ ok: true, access: { userId: 'u1', role: 'member', revision: 8, departments: [department] } });
+    expect((await POST(request(roleBody))).status).toBe(403);
+    mockLoadAccess.mockResolvedValueOnce({ ok: true, access: { userId: 'u1', role: 'manager', revision: 9, departments: [department] } });
+    expect((await POST(request(roleBody))).status).toBe(409);
+    mockLoadAccess.mockResolvedValueOnce({ ok: true, access: { userId: 'u1', role: 'manager', revision: 8, departments: [{ ...department, strategicRole: '更新済み' }] } });
+    expect((await POST(request(roleBody))).status).toBe(409);
+    expect(mockSaveWorkspace).not.toHaveBeenCalled();
   });
 });

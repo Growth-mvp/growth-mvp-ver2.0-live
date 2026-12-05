@@ -19,13 +19,14 @@ const Body = z.object({
   expectedRevision: z.number().int().min(0),
   departmentName: z.string().trim().min(1).max(200),
   departmentKey: z.string().min(1).max(200),
+  item: z.enum(['mission', 'strategicRole']).default('mission'),
   before: z.string().max(1000),
   after: z.string().trim().min(1).max(1000),
 });
 
 const jsonError = (status: number, error: string) => NextResponse.json({ ok: false, error }, { status });
 
-/** ミッションの入力案だけをSTAGE3作業版へ保存する。正式な部門データは変更しない。 */
+/** 許可した部門の文章項目だけをSTAGE3作業版へ保存する。正式な部門データは変更しない。 */
 export async function POST(req: Request) {
   try {
     const parsed = Body.safeParse(await req.json().catch(() => null));
@@ -41,20 +42,23 @@ export async function POST(req: Request) {
     const matches = departments.filter((d) => d.name === body.departmentName && departmentKeyOf(d) === body.departmentKey);
     if (matches.length !== 1) return jsonError(409, 'department_changed');
     const dept = matches[0];
-    const currentMission = typeof dept.mission === 'string' ? dept.mission.trim() : '';
-    if (currentMission !== body.before) return jsonError(409, 'target_changed');
-    if (currentMission === body.after) return jsonError(400, 'no_change');
+    const item: DeptProposalItem = body.item;
+    const currentValues = currentItemValues(dept, item);
+    const itemKey = item === 'mission' ? 'mission' : 'strategicRole';
+    const rawCurrent = currentValues[itemKey];
+    const current = typeof rawCurrent === 'string' ? rawCurrent.trim() : '';
+    if (current !== body.before) return jsonError(409, 'target_changed');
+    if (current === body.after) return jsonError(400, 'no_change');
 
     const loaded = await loadWorkspace(admin, body.strategyId);
     if (!loaded.ok) return jsonError(loaded.status, loaded.error);
 
-    const item: DeptProposalItem = 'mission';
-    const base = currentItemValues(dept, item);
+    const base = { [itemKey]: current };
     const selection = {
       departmentKey: body.departmentKey,
       departmentName: body.departmentName,
       item,
-      proposed: { mission: body.after },
+      proposed: { [itemKey]: body.after },
       base,
       decision: 'applied' as const,
     };
@@ -82,7 +86,7 @@ export async function POST(req: Request) {
     await logAuditEvent({
       companyId: body.companyId,
       actorUserId: access.access.userId,
-      action: 'stage3_ai_mission_draft_saved',
+      action: item === 'mission' ? 'stage3_ai_mission_draft_saved' : 'stage3_ai_work_field_draft_saved',
       targetType: 'strategy',
       targetId: body.strategyId,
       metadata: { departmentKey: body.departmentKey, version: saved.version, item },

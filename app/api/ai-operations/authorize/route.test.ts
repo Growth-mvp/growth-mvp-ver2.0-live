@@ -104,6 +104,8 @@ describe('AI操作の承認API：操作ごとの役割', () => {
     ['manager', 'stage3.question', 200],
     ['member', 'stage3.mission', 403],
     ['manager', 'stage3.mission', 200],
+    ['member', 'stage3.workField', 403],
+    ['manager', 'stage3.workField', 200],
     ['member', 'stage4.plan', 403],
     ['manager', 'stage4.plan', 200],
     ['member', 'stage4.adopt', 403],
@@ -113,7 +115,7 @@ describe('AI操作の承認API：操作ごとの役割', () => {
     ['member', 'stage5.progressComment', 403],
   ])('役割 %s が %s を承認すると %d', async (role, operation, status) => {
     mockRequireMembership.mockResolvedValue({ companyId: 'c1', role });
-    const res = await POST(request({ ...IDS, operation, year: 2025, ...(operation === 'stage3.mission' ? { expectedRevision: 7 } : {}) }));
+    const res = await POST(request({ ...IDS, operation, year: 2025, ...(['stage3.mission', 'stage3.workField'].includes(String(operation)) ? { expectedRevision: 7 } : {}) }));
     expect(res.status).toBe(status);
     if (status === 200) {
       expect(await res.json()).toEqual({ ok: true, revision: 7 });

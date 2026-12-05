@@ -17,7 +17,7 @@ const ID_MAX = 100;
 const bodySchema = z.object({
   companyId: z.string().trim().min(1).max(ID_MAX),
   strategyId: z.string().trim().min(1).max(ID_MAX),
-  operation: z.enum(['stage2.ceoIntent', 'stage2.input', 'stage1.revenue', 'stage1.issue', 'stage1.input', 'stage3.question', 'stage3.mission', 'stage4.plan', 'stage4.adopt', 'stage5.kr', 'stage5.financeActual', 'stage5.progressComment', 'stage6.input']),
+  operation: z.enum(['stage2.ceoIntent', 'stage2.input', 'stage1.revenue', 'stage1.issue', 'stage1.input', 'stage3.question', 'stage3.mission', 'stage3.workField', 'stage4.plan', 'stage4.adopt', 'stage5.kr', 'stage5.financeActual', 'stage5.progressComment', 'stage6.input']),
   expectedRevision: z.number().int().min(0).optional(),
   year: z.number().int().min(1900).max(2100).optional(),
   projectId: z.string().trim().min(1).max(ID_MAX).optional(),
@@ -36,6 +36,7 @@ const REQUIRED_ROLE = {
   'stage2.input': 'admin',
   'stage3.question': 'manager',
   'stage3.mission': 'manager',
+  'stage3.workField': 'manager',
   'stage4.plan': 'manager',
   'stage4.adopt': 'manager',
   // 一般社員は、担当の施策に限って登録できる（条件は下の確認で見る）
@@ -59,7 +60,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'invalid_payload' }, { status: 400 });
     }
     const body = parsed.data;
-    if (body.operation === 'stage3.mission' && body.expectedRevision === undefined) {
+    if ((body.operation === 'stage3.mission' || body.operation === 'stage3.workField') && body.expectedRevision === undefined) {
       return NextResponse.json({ error: 'invalid_payload' }, { status: 400 });
     }
 
@@ -141,7 +142,7 @@ export async function POST(req: Request) {
     if (typeof row?.revision !== 'number') {
       return NextResponse.json({ error: 'forbidden' }, { status: 403 });
     }
-    if (body.operation === 'stage3.mission' && row.revision !== body.expectedRevision) {
+    if ((body.operation === 'stage3.mission' || body.operation === 'stage3.workField') && row.revision !== body.expectedRevision) {
       return NextResponse.json({ error: 'revision_changed' }, { status: 409 });
     }
 

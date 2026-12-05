@@ -98,6 +98,19 @@ export type OperationProposal =
       after: string;
     }
   | {
+      kind: 'stage3.workField';
+      pathname: '/cascade';
+      companyId: string;
+      strategyId: string;
+      expectedRevision: number;
+      departmentName: string;
+      departmentKey: string;
+      item: 'strategicRole';
+      itemLabel: string;
+      before: string;
+      after: string;
+    }
+  | {
       kind: 'stage4.plan';
       pathname: '/okr';
       companyId: string;
@@ -188,6 +201,7 @@ export type OperationContext = {
     id?: string | number;
     name: string;
     mission?: string;
+    strategicRole?: string;
     steps: ReadonlyArray<{ stepNumber: number; question?: string; answer?: string }>;
   }>;
 };
@@ -486,6 +500,27 @@ function resolveStage3Mission(text: string, ctx: OperationContext): OperationIns
   };
 }
 
+/** 部門の全社戦略上の役割を、正式データに触れず作業版で変更する明示指示。 */
+function resolveStage3StrategicRole(text: string, ctx: OperationContext): OperationInstruction | null {
+  const match = text.trim().match(/^(?:(.+?)の)?(?:全社戦略における役割|全社戦略上の役割|中計上の役割)を[「『](.+?)[」』](?:に変更|に修正|にして)(?:して|してください)?[。.]?$/);
+  if (!match) return null;
+  const after = match[2].trim();
+  if (!after || after.length > 1000) return { kind: 'clarify', message: '役割の変更内容は1〜1000字で指定してください。' };
+  const departments = ctx.departments ?? [];
+  const named = mentionedDepartments(match[1] ?? '', departments);
+  if (named.length > 1) return { kind: 'clarify', message: `対象の部門が複数あります。どの部門の役割か指定してください：${named.map((d) => `「${d.name}」`).join('、')}` };
+  const dept = named[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  if (!dept) return { kind: 'clarify', message: 'どの部門の全社戦略上の役割か教えてください。部門名を含めて指示してください。' };
+  const before = (dept.strategicRole ?? '').trim();
+  if (before === after) return { kind: 'clarify', message: `${dept.name}の全社戦略上の役割は、すでに同じ内容です。` };
+  return { kind: 'proposal', proposal: {
+    kind: 'stage3.workField', pathname: '/cascade', companyId: ctx.companyId, strategyId: ctx.strategyId,
+    expectedRevision: ctx.revision ?? 0, departmentName: dept.name,
+    departmentKey: departmentKeyOf(dept as unknown as Record<string, unknown>),
+    item: 'strategicRole', itemLabel: '全社戦略における役割', before, after,
+  } };
+}
+
 function resolveRegenerate(text: string, ctx: OperationContext): OperationInstruction | null {
   if (!REGENERATE_CUE.test(text) || !STRATEGY_BOOK_CUE.test(text)) return null;
   const departments = ctx.departments ?? [];
@@ -508,6 +543,8 @@ export function resolveOperationInstruction(text: string, ctx: OperationContext)
   if (REGENERATE_CUE.test(trimmed)) return resolveRegenerate(trimmed, ctx);
   const stage3Mission = resolveStage3Mission(trimmed, ctx);
   if (stage3Mission) return stage3Mission;
+  const stage3Role = resolveStage3StrategicRole(trimmed, ctx);
+  if (stage3Role) return stage3Role;
   if (STAGE3_QUESTION_CUE.test(trimmed) && (ctx.departments?.length ?? 0) > 0) {
     const stage3 = resolveStage3(trimmed, ctx);
     if (stage3) return stage3;

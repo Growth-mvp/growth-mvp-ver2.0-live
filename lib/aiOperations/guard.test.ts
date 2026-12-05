@@ -113,6 +113,20 @@ describe('STAGE3 ミッションの作業版入力案', () => {
   });
 });
 
+describe('STAGE3 全社戦略における役割の作業版入力案', () => {
+  const ROLE: OperationProposal = {
+    kind: 'stage3.workField', pathname: '/cascade', companyId: 'company-1', strategyId: 'strategy-1',
+    expectedRevision: 3, departmentName: '宅配事業', departmentKey: 'id:d1', item: 'strategicRole',
+    itemLabel: '全社戦略における役割', before: '地域の情報を届ける', after: '地域物流の改善を担う',
+  };
+  it('管理職以上に限定し、承認時に対象値と画面を再確認する', () => {
+    expect(proposalRequiredRole(ROLE)).toBe('manager');
+    expect(proposalStaleReason(ROLE, { stage3WorkField: '地域の情報を届ける' })).toBeNull();
+    expect(proposalStaleReason(ROLE, { stage3WorkField: '変更済み' })?.discard).toBe(true);
+    expect(proposalBlockReason(ROLE, { ...SAME, pathname: '/stage1' })?.discard).toBe(true);
+  });
+});
+
 describe('proposalStaleReason：STAGE1 経営課題の追加', () => {
   const ISSUE: OperationProposal = {
     kind: 'stage1.issue',

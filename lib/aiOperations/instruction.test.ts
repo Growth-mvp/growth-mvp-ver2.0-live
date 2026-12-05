@@ -61,6 +61,35 @@ describe('resolveOperationInstruction：STAGE2「経営者の思い」', () => {
   });
 });
 
+describe('resolveOperationInstruction：STAGE3 全社戦略における役割', () => {
+  const context: OperationContext = {
+    ...BASE,
+    revision: 12,
+    departments: [
+      { id: 'd1', name: '宅配事業', strategicRole: '地域の情報を届ける', steps: [] },
+      { id: 'd2', name: '印刷事業', strategicRole: '地域の声を形にする', steps: [] },
+    ],
+  };
+
+  it('対象部門・項目・変更後を特定して、承認用の作業版案を作る', () => {
+    expect(resolveOperationInstruction('宅配事業の全社戦略における役割を「地域物流の改善を担う」に変更して', context)).toEqual({
+      kind: 'proposal',
+      proposal: {
+        kind: 'stage3.workField', pathname: '/cascade', companyId: 'company-1', strategyId: 'strategy-1',
+        expectedRevision: 12, departmentName: '宅配事業', departmentKey: 'id:d1',
+        item: 'strategicRole', itemLabel: '全社戦略における役割',
+        before: '地域の情報を届ける', after: '地域物流の改善を担う',
+      },
+    });
+  });
+
+  it('部門名を省略して複数候補がある場合は確認し、通常相談は操作にしない', () => {
+    expect(resolveOperationInstruction('全社戦略上の役割を「地域を支える」にして', context)?.kind).toBe('clarify');
+    expect(resolveOperationInstruction('全社戦略における役割とは何ですか', context)).toBeNull();
+    expect(resolveOperationInstruction('宅配事業の全社戦略上の役割を「地域の情報を届ける」に変更して', context)?.kind).toBe('clarify');
+  });
+});
+
 describe('appendCeoIntent', () => {
   it('既存の文章を消さず、末尾に追記する', () => {
     expect(appendCeoIntent('A', 'B')).toBe('A\nB');
