@@ -128,4 +128,13 @@
 - 通常の全体Jestでは8,043件成功、26件失敗。基準コミットでは8,018件成功、28件失敗。両方で失敗したのは操作登録簿の既存の参照行、STAGE1公開資料フォーム、相談用ペイロードのドライラン、STAGE1指標ブロックの4スイート。今回の変更ファイルに関係する操作登録簿の参照行2件を修正した。
 - 上記の8,043件成功・26件失敗はSTAGE2までの過去実行結果。今回の継続分を含む最新の全体実行結果は、その後に記した8,137件成功・29件失敗。mainへの統合、本番DB接続、migration適用、デプロイは行っていない。
 
+### 2026-12-05 PR #34 再検証
+
+- 操作案内のSTAGE3概要質問で、共通AI操作に枠を占有されて部門固有操作を表示できない並び順を修正。AIチャットから別STAGEへ依頼できる操作の登録元を、対象STAGEの画面内に限るという誤ったテスト条件も修正した。
+- 操作登録簿のコード参照行を現行ソースに追従させた。現在の参照行検査は、組織変革ルームの既存4項目（`org.view-shared-topics`、`org.expand-shared-topic`、`org.read-room-guide`、`org.go-to-personal-room`）のみ失敗。組織変革ルーム本体は変更していない。
+- 最新PRブランチの全Jest: 633 suites passed、4 failed、22 skipped。テストは8,149 passed、25 failed、81 skipped、2 todo（8,257件）。基準 `596911ca` は4 suites failed、626 passed、21 skipped（651 suites）、テスト8,018 passed、28 failed、70 skipped、2 todo（8,118件）。PRでテスト失敗数の増加はなく、追加テスト139件を含む。
+- 全体型チェックは59件の既存エラーで失敗。今回の変更ファイルに起因するエラーは確認していない。今回の本番ビルドはプレースホルダーのSupabase/OpenAI環境変数で成功し、67/67ページを生成した。`@upstash/redis` のEdge Runtime警告は残る。
+- 製品のOpenAI認証情報がこの環境にないため、今回追加のSTAGE3施策編集を含む実サービスAIの意図判定E2Eは未実施。隔離DBでの既存操作検証は上記の各テスト範囲で実施。本番DB接続・migration・デプロイ・mainへの統合は未実施。
+- 本PRには、STAGE3新規候補施策編集、STAGE4実施事項追加および投資・財務効果編集、STAGE5の実績対象拡張と管理者フィードバック・履歴編集、STAGE6の借入条件・複数シナリオ比較が未実装で残る。したがって、今回の依頼範囲全体は完了していない。
+
 隔離DBの再実行は `NODE_OPTIONS=--experimental-vm-modules DB_MIGRATION_TEST=1 npm test -- --runInBand app/api/ai-operations/stage2/route.test.ts`。実モデルを含める場合は、ローカルでOpenAI互換のモデルサーバーを起動し、`STAGE2_LOCAL_MODEL_URL=http://127.0.0.1:<port>` を追加する。

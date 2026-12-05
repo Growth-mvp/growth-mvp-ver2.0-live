@@ -54,7 +54,10 @@ describe('初心者の質問：安全・整合（存在しないボタン・勝�
       expect({ id, exists: op !== null, label }).toEqual({ id, exists: true, label });
       expect({ id, label: op?.label }).toEqual({ id, label });
       const surface = SURFACE_OF_SCREEN[op!.screenIds[0] ?? ''];
-      if (surface) expect({ id, file: op!.source.file, inSurface: surface.test(op!.source.file) }).toEqual({ id, file: op!.source.file, inSurface: true });
+      // AI operations are initiated in the shared CEO chat and can target another stage.
+      // Their source is therefore the chat approval card, while their target remains stage5.
+      const sharedAiSurface = op!.operationId.startsWith('stage') && op!.operationId.includes('.ai-') && op!.source.file === 'components/CEOChatProposalCard.tsx';
+      if (surface && !sharedAiSurface) expect({ id, file: op!.source.file, inSurface: surface.test(op!.source.file) }).toEqual({ id, file: op!.source.file, inSurface: true });
     }
   });
 
