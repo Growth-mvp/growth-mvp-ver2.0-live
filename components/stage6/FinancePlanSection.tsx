@@ -27,13 +27,14 @@ import {
   type CalcSnapshotMeta,
   type FinancePlanDomain,
 } from '@/utils/stage6/financePlanSnapshot';
-import { CashFlowPanel, EMPTY_CASHFLOW_FORM, type CashFlowForm } from './CashFlowSection';
+import { CashFlowPanel, EMPTY_CASHFLOW_FORM, MILLION, type CashFlowForm } from './CashFlowSection';
 import { DebtPanel, EMPTY_DEBT_FORM, fundingNeedOf, isDebtEntered, type DebtForm } from './DebtPanel';
 import { FinanceVerdictPanel } from './FinanceVerdictPanel';
 import { FinanceSummary } from './FinanceSummary';
 import { FinanceOutlookCharts } from './FinanceOutlookCharts';
 import { FinanceEffectProjectList } from './FinanceEffectProjectList';
 import { useConsultFocus } from '@/hooks/useConsultFocus';
+import { useStage6CommandStore } from '@/lib/aiOperations/stage6Command';
 import { FINANCE_CONSULT_OWNER, buildFinanceConsultFocus } from './financeConsultFocus';
 import Stage4ScenarioPanel from './Stage4ScenarioPanel';
 import { PlanActualByProject } from './PlanActualByProject';
@@ -119,6 +120,8 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
   const setFinancePlanAssumptions = useStrategyStore((s: StrategyState) => s.setFinancePlanAssumptions);
   const saveStrategyData = useStrategyStore((s: StrategyState) => s.saveStrategyData);
   const storeDirty = useStrategyStore((s: StrategyState) => s.dirty);
+  const stage6Command = useStage6CommandStore((s) => s.pending);
+  const clearStage6Command = useStage6CommandStore((s) => s.clearPending);
 
   const stored = useMemo(() => readStoredFinancePlan(storedRaw, companyId), [storedRaw, companyId]);
 
@@ -235,6 +238,26 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
     const d = toDebtDomain(debtForm, forecastYears);
     return { assumptions, existingLoans: d.existingLoans, newLoans: d.newLoans, dividendsYen: d.dividendsYen };
   }, [debtForm, forecastYears, assumptions]);
+
+  useEffect(() => {
+    if (!stage6Command) return;
+    if (stage6Command.companyId !== companyId || stage6Command.strategyId !== strategyId) {
+      clearStage6Command();
+      return;
+    }
+    if (currentDomain.assumptions[stage6Command.field] !== stage6Command.beforeValue) {
+      setSaveMessage('画面の試算条件が入力案を作った後に変わったため、反映しませんでした。条件を確認してもう一度指示してください。');
+      clearStage6Command();
+      return;
+    }
+    const key = stage6Command.field === 'targetRevenueYen' ? 'targetRevenue'
+      : stage6Command.field === 'targetOperatingIncomeYen' ? 'targetOperatingIncome' : 'targetYear';
+    const value = key === 'targetYear' ? String(stage6Command.value) : String(stage6Command.value / MILLION);
+    setCfFormByUser((previous) => ({ ...previous, [key]: value }));
+    setTab('target');
+    setSaveMessage('承認した条件を入力欄に反映しました。試算結果を確認し、保存する場合は「財務計画を保存」を押してください。');
+    clearStage6Command();
+  }, [stage6Command, clearStage6Command, companyId, strategyId, currentDomain]);
 
   const financeOutlook = useMemo(
     () =>

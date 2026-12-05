@@ -63,7 +63,7 @@ export function pickProject(
 }
 
 export function changesFor(
-  intent: Extract<Stage4Intent, { kind: 'goal' | 'due' }>,
+  intent: Extract<Stage4Intent, { kind: 'goal' | 'due' | 'action-title' }>,
   record: PlanDocRecord,
   now: Date,
 ): { changes: Stage4Change[]; edits: Record<string, string> } | { message: string } {
@@ -79,6 +79,15 @@ export function changesFor(
   if (!hit) return { message: '実施事項がまだありません。計画書の実施事項を作ってから、もう一度指示してください。' };
   if ('ambiguous' in hit) {
     return { message: `どの実施事項の期限か教えてください：${hit.ambiguous.join('、')}` };
+  }
+  if (intent.kind === 'action-title') {
+    const itemId = `action:${hit.order}:title`;
+    const before = currentValueOf(draft, edits, itemId, hit.title);
+    if (before === intent.title) return { message: `実施事項「${hit.title}」は、すでに同じ名称です。` };
+    return {
+      changes: [{ itemId, label: `実施事項「${hit.title}」の名称`, before, after: intent.title }],
+      edits: { [itemId]: intent.title },
+    };
   }
   const dueYm = dueYmFrom(intent.dueText, now);
   if (!dueYm) return { message: '期限を読み取れませんでした。「来年3月末」のように年と月を入れてください。' };
@@ -110,7 +119,7 @@ export async function requestStage4(args: {
 }): Promise<Stage4Result> {
   const { intent } = args;
   if (intent.kind === 'action-add') {
-    return { kind: 'message', text: '実施事項の追加は、この画面では扱えません。計画書の「実施事項」から追加してください。実施事項の期限や目的の変更は、ここで指示できます。' };
+    return { kind: 'message', text: '実施事項の追加は原案の構造を変更するため、AI操作では扱えません。計画書の画面から追加してください。既存の実施事項の名称・期限や目的の変更は、承認案を作れます。' };
   }
   if (intent.kind === 'save') {
     return {

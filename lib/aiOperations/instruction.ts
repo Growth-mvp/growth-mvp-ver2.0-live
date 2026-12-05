@@ -5,6 +5,7 @@ import { ISSUE_DESCRIPTION_MAX, ISSUE_TITLE_MAX, isDeicticTitle, isNegatedOrDefe
 import type { StageOp } from './stage1Input';
 import type { Stage2Op } from '@/lib/stage2/stage2Input';
 import type { SavedStage2Op, Stage2InputPreview } from '@/lib/stage2/stage2InputChange';
+import type { Stage6InputField } from './stage6Input';
 
 export type OperationProposal =
   | {
@@ -37,7 +38,7 @@ export type OperationProposal =
       pathname: '/stage1';
       companyId: string;
       strategyId: string;
-      op: Extract<StageOp, { kind: 'finance' }>;
+      op: Extract<StageOp, { kind: 'finance' | 'profile' }>;
     }
   | {
       kind: 'stage1.remove';
@@ -122,6 +123,16 @@ export type OperationProposal =
       beforeKey: string;
       beforeValue: number | null;
       beforeAsOf: string | null;
+    }
+  | {
+      kind: 'stage6.input';
+      pathname: '/stage6';
+      companyId: string;
+      strategyId: string;
+      field: Stage6InputField;
+      label: string;
+      beforeValue: number | null;
+      value: number;
     };
 
 export type OperationContext = {

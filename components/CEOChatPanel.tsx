@@ -59,6 +59,7 @@ import { OPERATION_ROLE_DENIED, proposalRequiredRole, roleMeetsRequirement } fro
 import { useStage3CommandStore } from '@/lib/aiOperations/stage3Command';
 import { parseStage4Intent } from '@/lib/aiOperations/stage4';
 import { parseStage5KrIntent } from '@/lib/aiOperations/stage5Kr';
+import { parseStage6Input, stage6DisplayValue, stage6RawValue } from '@/lib/aiOperations/stage6Input';
 import { monthLabelOf, requestStage5Kr } from '@/lib/aiOperations/stage5Client';
 import { requestStage4, stage4ExcludedTitles, stage4PlanHref, stage4ProjectRefs } from '@/lib/aiOperations/stage4Client';
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
@@ -353,6 +354,9 @@ function proposalIntroText(p: OperationProposal): string {
   if (p.kind === 'stage5.kr') {
     return `「${p.projectTitle}」の${p.krLabel}の${monthLabelOf(p.asOf)}の実績（${p.value}${p.unit}）の入力案を作りました（まだ保存していません）。内容を確かめ、「承認して保存」を押すと保存されます。`;
   }
+  if (p.kind === 'stage6.input') {
+    return `STAGE6の${p.label}を${stage6DisplayValue(p.field, p.value)}にする入力案を作りました。承認すると画面の試算条件に反映します。財務計画として保存するには、試算結果を確認してSTAGE6の「財務計画を保存」を押してください。`;
+  }
   if (p.kind === 'stage4.adopt') {
     return `「${p.projectTitle}」の実行計画を採用する入力案を作りました（まだ採用していません）。内容を確かめ、「承認して保存」を押すと採用されます。`;
   }
@@ -372,7 +376,8 @@ function proposalIntroText(p: OperationProposal): string {
     return `${p.impact} 内容を確かめ、「削除を承認」を押すと削除されます（まだ削除していません）。`;
   }
   if (p.kind === 'stage1.op') {
-    return `${p.op.year}年度の${p.op.label}の入力案を作りました（まだ反映していません）。内容を確かめ、「既存の値を置き換えて反映」を押すと入力欄に反映されます。`;
+    const field = p.op.kind === 'finance' ? `${p.op.year}年度の${p.op.label}` : `STAGE1の${p.op.display}`;
+    return `${field}の変更案を作りました（まだ反映していません）。内容を確かめ、「既存の値を置き換えて反映」を押すと入力欄に反映されます。`;
   }
   return `${p.year}年度の全社売上高の入力案を作りました（まだ保存していません）。「承認して保存」を押すと、STAGE1の財務に反映して保存されます。`;
 }
@@ -991,6 +996,11 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         const stage1Input = resolveStage1Input(trimmed, {
           segmentNames: ((stage1Now.businessSegments ?? []) as Array<{ name: string }>).map((s) => s.name),
           issueTitles: ((stage1Now.stage1Issues ?? []) as Array<{ title?: string }>).map((i) => i.title ?? ''),
+          profileValues: {
+            isListed: stage1Now.isListed ?? false,
+            ticker: stage1Now.ticker ?? '',
+            pbrManual: stage1Now.pbrManual ?? '',
+          },
           financeYen: ({ table, key, year, segment }) => {
             const rows = segment
               ? ((((table === 'pl' ? stage1Now.segmentPL : stage1Now.segmentBS) ?? {}) as Record<string, Array<Record<string, unknown>>>)[segment] ?? [])
@@ -1046,7 +1056,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
               if (window.location.pathname !== '/stage1') router.push('/stage1');
               reply(`${plan.impact} 内容を確かめ、「削除を承認」を押すと削除されます（まだ削除していません）。`);
             }
-          } else if (stage1Input.confirm && stage1Input.op.kind === 'finance') {
+          } else if (stage1Input.confirm && (stage1Input.op.kind === 'finance' || stage1Input.op.kind === 'profile')) {
             useOperationProposalStore.getState().setPending({
               kind: 'stage1.op',
               pathname: '/stage1',
@@ -1055,7 +1065,8 @@ export default function CEOChatPanel({ embedded = true }: Props) {
               op: stage1Input.op,
             });
             if (window.location.pathname !== '/stage1') router.push('/stage1');
-            reply(`${stage1Input.op.label}は現在の値から大きく変わるため、入力案を作りました（まだ反映していません）。内容を確かめ、「既存の値を置き換えて反映」を押すと入力欄に反映されます。`);
+            const subject = stage1Input.op.kind === 'finance' ? stage1Input.op.label : stage1Input.op.display;
+            reply(`${subject}の変更案を作りました（まだ反映していません）。内容を確かめ、「既存の値を置き換えて反映」を押すと入力欄に反映されます。`);
           } else {
             const applied = await applyStageOp(stage1Input.op);
             if (applied.ok && window.location.pathname !== '/stage1') router.push('/stage1');
@@ -1063,6 +1074,35 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           }
           return true;
         }
+      }
+
+      // 試算条件（STAGE6）：目標値の変更案を承認後に画面へ反映する（DB保存は本人が行う）
+      const stage6Intent = parseStage6Input(trimmed);
+      if (stage6Intent && requestCompanyId && latestStrategyId) {
+        if (!roleMeetsRequirement(useUserStore.getState().role ?? null, 'manager')) {
+          updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: OPERATION_ROLE_DENIED }]);
+          return true;
+        }
+        const st = useStrategyStore.getState();
+        const beforeValue = stage6RawValue(st.csvFinanceData, stage6Intent.field, requestCompanyId);
+        if (beforeValue === stage6Intent.value) {
+          updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: `${stage6Intent.label}は、すでに同じ値です。` }]);
+          return true;
+        }
+        const proposal: OperationProposal = {
+          kind: 'stage6.input',
+          pathname: '/stage6',
+          companyId: requestCompanyId,
+          strategyId: latestStrategyId,
+          field: stage6Intent.field,
+          label: stage6Intent.label,
+          beforeValue,
+          value: stage6Intent.value,
+        };
+        useOperationProposalStore.getState().setPending(proposal);
+        if (window.location.pathname !== '/stage6') router.push('/stage6');
+        updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: proposalIntroText(proposal) }]);
+        return true;
       }
 
       // KPI実績の登録（STAGE5）：入力案を作る（保存はしない。承認は入力案のカードで行う）

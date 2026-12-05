@@ -10,6 +10,7 @@ export type ProposalScreenState = {
 export type ProposalBlock = { message: string; discard: boolean };
 
 export function proposalRequiredRole(proposal: OperationProposal): 'admin' | 'manager' {
+  if (proposal.kind === 'stage5.kr') return 'manager'; // 登録時の担当者判定は共通ガードで別途行う
   return proposal.kind === 'stage2.input' || proposal.kind === 'stage2.ceoIntent' || proposal.kind === 'stage2.remove' || proposal.kind === 'stage2.commit'
     ? 'admin'
     : 'manager';
@@ -48,7 +49,7 @@ export function proposalBlockReason(proposal: OperationProposal, state: Proposal
 /** 入力案を作った後に、保存済みの値が変わっていないか。変わっていれば保存せず、作り直しを求める */
 export function proposalStaleReason(
   proposal: OperationProposal,
-  current: { ceoIntent?: string; revenueYen?: number | null; stage3Answer?: string; stage4Version?: number; stage1IssueTitles?: string[]; stage5KrKey?: string },
+  current: { ceoIntent?: string; revenueYen?: number | null; stage3Answer?: string; stage4Version?: number; stage1IssueTitles?: string[]; stage5KrKey?: string; stage6InputValue?: number | null },
 ): ProposalBlock | null {
   // 財務の値・削除の対象は、反映の直前に applyStageOp が照合する
   if (proposal.kind === 'stage1.op' || proposal.kind === 'stage1.remove') return null;
@@ -75,6 +76,11 @@ export function proposalStaleReason(
     return (current.stage5KrKey ?? '') === proposal.beforeKey
       ? null
       : { message: '入力案を作った後に、このKPIの実績が変わったため、保存しません。もう一度指示してください。', discard: true };
+  }
+  if (proposal.kind === 'stage6.input') {
+    return current.stage6InputValue === proposal.beforeValue
+      ? null
+      : { message: '入力案を作った後にSTAGE6の前提が変わったため、反映しません。もう一度指示してください。', discard: true };
   }
   if (proposal.kind === 'stage4.plan' || proposal.kind === 'stage4.adopt') {
     return current.stage4Version === proposal.expectedVersion

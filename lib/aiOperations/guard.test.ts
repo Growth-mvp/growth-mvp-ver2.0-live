@@ -153,3 +153,15 @@ describe('stage5.kr の照合（承認の前に実績が変わっていたら保
     expect(proposalStaleReason(KR, { stage5KrKey: '99|2026-04' })?.discard).toBe(true);
   });
 });
+
+describe('stage6.input の照合と権限', () => {
+  const STAGE6: OperationProposal = {
+    kind: 'stage6.input', pathname: '/stage6', companyId: 'c', strategyId: 's',
+    field: 'targetRevenueYen', label: '目標売上', beforeValue: null, value: 100_000_000,
+  };
+  it('管理職以上に限定し、条件が変わった入力案は破棄する', () => {
+    expect(proposalRequiredRole(STAGE6)).toBe('manager');
+    expect(proposalStaleReason(STAGE6, { stage6InputValue: null })).toBeNull();
+    expect(proposalStaleReason(STAGE6, { stage6InputValue: 80_000_000 })?.discard).toBe(true);
+  });
+});

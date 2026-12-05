@@ -19,6 +19,8 @@ import { currentKrKey, monthLabelOf } from '@/lib/aiOperations/stage5Client';
 import { krSaveDenialMessage, saveKrActualAt } from '@/lib/stage5/krActualSave';
 import { locateProject } from '@/lib/stage5/partialStrategyWrite';
 import { actualMonthRefusal } from '@/lib/stage5/stoppedActuals';
+import { useStage6CommandStore } from '@/lib/aiOperations/stage6Command';
+import { stage6DisplayValue, stage6RawValue } from '@/lib/aiOperations/stage6Input';
 import { useUserStore } from '@/store/userStore';
 
 const SAVE_FAILED_MESSAGE =
@@ -139,6 +141,8 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
               ? { stage4Version: proposal.expectedVersion }
               : proposal.kind === 'stage5.kr'
                 ? { stage5KrKey: currentKrKey(st.departments, proposal.projectId, proposal.krId) }
+              : proposal.kind === 'stage6.input'
+                ? { stage6InputValue: stage6RawValue(st.csvFinanceData, proposal.field, proposal.companyId) }
               : { revenueYen: revenueOf(st.financePL as Row[] | undefined, proposal.year) };
     const stale = proposalStaleReason(proposal, current);
     if (stale) {
@@ -194,6 +198,24 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
       }
       if (proposal.kind === 'stage5.kr') {
         await approveStage5Kr(proposal, discard, setError);
+        return;
+      }
+      if (proposal.kind === 'stage6.input') {
+        const { revision: serverRevision } = (await res.json()) as { revision?: number };
+        const latest = useStrategyStore.getState();
+        if (typeof serverRevision !== 'number' || latest.revision !== serverRevision || latest.companyId !== proposal.companyId || latest.strategyId !== proposal.strategyId ||
+            stage6RawValue(latest.csvFinanceData, proposal.field, latest.companyId) !== proposal.beforeValue) {
+          discard('入力案を作った後に会社・データ版・STAGE6の条件が変わったため、反映しませんでした。もう一度指示してください。');
+          return;
+        }
+        useStage6CommandStore.getState().setPending({
+          companyId: proposal.companyId,
+          strategyId: proposal.strategyId,
+          field: proposal.field,
+          beforeValue: proposal.beforeValue,
+          value: proposal.value,
+        });
+        discard(`STAGE6の${proposal.label}を${stage6DisplayValue(proposal.field, proposal.value)}にする案を画面へ反映しました。計算結果を確認し、保存する場合はSTAGE6の「財務計画を保存」を押してください。`);
         return;
       }
       if (proposal.kind === 'stage4.adopt') {
@@ -393,6 +415,14 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
           </p>
           <p className="text-[12px] text-zinc-600">承認すると、この実績の値だけを保存します。計画の目標や他の項目は変わりません。</p>
         </>
+      ) : proposal.kind === 'stage6.input' ? (
+        <>
+          <p className="text-zinc-700">対象：STAGE6「経営計画の実現見通し」の{proposal.label}</p>
+          <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">
+            {stage6DisplayValue(proposal.field, proposal.beforeValue)} → <span className="font-medium">{stage6DisplayValue(proposal.field, proposal.value)}</span>
+          </p>
+          <p className="text-[12px] text-zinc-600">承認すると試算条件の入力欄に反映します。計算結果を確かめ、保存はSTAGE6の「財務計画を保存」から行ってください。</p>
+        </>
       ) : proposal.kind === 'stage4.adopt' ? (
         <>
           <p className="text-zinc-700">対象：STAGE4「{proposal.projectTitle}」の実行計画書（{proposal.departmentName}）</p>
@@ -441,15 +471,21 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
         </>
       ) : proposal.kind === 'stage1.op' ? (
         <>
-          <p className="text-zinc-700">
-            対象：STAGE1 財務（{proposal.op.segment ? `事業「${proposal.op.segment}」` : '全社'}・{proposal.op.year}年度の{proposal.op.label}）
-          </p>
-          <p>
-            現在：{formatYen(proposal.op.expectedBefore ?? null)}
-            <br />
-            入力案：{formatYen(proposal.op.yen)}
-          </p>
-          <p className="text-rose-700">既存の値を大きく変えるため、内容を確かめてから承認してください。</p>
+          {proposal.op.kind === 'finance' ? (
+            <>
+              <p className="text-zinc-700">
+                対象：STAGE1 財務（{proposal.op.segment ? `事業「${proposal.op.segment}」` : '全社'}・{proposal.op.year}年度の{proposal.op.label}）
+              </p>
+              <p>現在：{formatYen(proposal.op.expectedBefore ?? null)}<br />入力案：{formatYen(proposal.op.yen)}</p>
+              <p className="text-rose-700">既存の値を大きく変えるため、内容を確かめてから承認してください。</p>
+            </>
+          ) : (
+            <>
+              <p className="text-zinc-700">対象：STAGE1 上場情報・評価指標（{proposal.op.field}）</p>
+              <p className="rounded-md bg-white p-2">現在：{proposal.op.expectedBefore == null ? '未設定' : String(proposal.op.expectedBefore)} → 入力案：{proposal.op.display}</p>
+              <p className="text-rose-700">上場情報・PBRは企業評価に影響するため、内容を確認してから反映してください。</p>
+            </>
+          )}
         </>
       ) : (
         <>

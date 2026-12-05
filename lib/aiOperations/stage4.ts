@@ -5,6 +5,7 @@ export type Stage4Intent =
   | { kind: 'generate' }
   | { kind: 'goal'; addition: string }
   | { kind: 'due'; actionHint: string; dueText: string }
+  | { kind: 'action-title'; actionHint: string; title: string }
   | { kind: 'action-add' }
   | { kind: 'save' }
   | { kind: 'adopt' };
@@ -23,6 +24,7 @@ const GOAL_PATTERN = /目的に(.+?)を?(?:追加|加え|入れ|足し)(?:して
 const GOAL_CUE = /目的に.+(?:追加|加え|入れ|足し)/;
 const GENERATE_PATTERN = /実行計画書?を(?:作って|作成して|つくって|作成|作って)/;
 const ACTION_ADD_PATTERN = /実施事項に.+(?:追加|加え)/;
+const ACTION_TITLE_PATTERN = /(?:実施事項|行動)(?:の)?(.+?)を「?(.+?)」?(?:に変更|に修正|にして|へ変更)(?:して|してください)?$/;
 const SAVE_PATTERN = /^(?:この内容で|この計画で|この内容を)?保存して$/;
 const ADOPT_PATTERN = /(?:計画|実行計画書?)を?採用(?:して|してください|する|します)?$/;
 
@@ -62,6 +64,13 @@ export function parseStage4Intent(text: string): Stage4Intent | null {
   if (dueNoDate && DUE_TARGET_CUE.test(dueNoDate[1])) {
     const hint = dueNoDate[1].replace(/^.*?(?:実施事項|行動)の?/, '').replace(/の?$/, '');
     return { kind: 'due', actionHint: hint, dueText: '' };
+  }
+  const title = trimmed.match(ACTION_TITLE_PATTERN);
+  if (title) {
+    const actionHint = title[1].replace(/[「『」』\s　]/g, '').trim();
+    const nextTitle = title[2].replace(/[「『」』\s　]/g, ' ').trim();
+    if (actionHint && nextTitle && nextTitle.length <= 120) return { kind: 'action-title', actionHint, title: nextTitle };
+    return null;
   }
   if (GOAL_CUE.test(trimmed)) {
     const m = trimmed.match(GOAL_PATTERN);

@@ -29,6 +29,13 @@ describe('parseStage4Intent', () => {
     expect(parseStage4Intent('実行計画の進め方を教えてください')).toBeNull();
     expect(parseStage4Intent('宅配事業の戦略を考えたい')).toBeNull();
   });
+
+  it('既存の実施事項の名称変更を解析し、相談は操作にしない', () => {
+    expect(parseStage4Intent('実施事項の配送ルートの見直しを「配送ルート最適化」に変更して')).toEqual({
+      kind: 'action-title', actionHint: '配送ルートの見直し', title: '配送ルート最適化',
+    });
+    expect(parseStage4Intent('実施事項の名称について相談したい')).toBeNull();
+  });
 });
 
 describe('parseStage4Intent：日付のない期限変更と相談', () => {
