@@ -63,7 +63,7 @@ export function pickProject(
 }
 
 export function changesFor(
-  intent: Extract<Stage4Intent, { kind: 'goal' | 'due' | 'action-title' | 'action-field' | 'kpi-target' }>,
+  intent: Extract<Stage4Intent, { kind: 'goal' | 'due' | 'action-title' | 'action-field' | 'kpi-target' | 'kpi-field' }>,
   record: PlanDocRecord,
   now: Date,
 ): { changes: Stage4Change[]; edits: Record<string, string | number> } | { message: string } {
@@ -100,6 +100,30 @@ export function changesFor(
       changes.push({ itemId: unitId, label: `KPI「${kpi.label}」の単位`, before: beforeUnit, after: suffix });
     }
     return { changes, edits: nextEdits };
+  }
+  if (intent.kind === 'kpi-field') {
+    const kpis = draft.section3?.kpis ?? [];
+    const hit = matchAction(kpis.map((k, i) => ({ order: i + 1, title: k.label, kpi: k })), intent.kpiHint);
+    if (!hit) return { message: 'KPIがまだありません。計画書のKPIを作ってから、もう一度指示してください。' };
+    const fieldLabel = intent.field === 'due' ? '判定時期' : '担当';
+    if ('ambiguous' in hit) return { message: `どのKPIの${fieldLabel}か教えてください：${hit.ambiguous.join('、')}` };
+    const kpi = hit.kpi;
+    const itemId = `kpi:${kpi.key}:${intent.field}`;
+    const fallback = intent.field === 'due' ? kpi.due ?? '' : kpi.owner ?? '';
+    const before = currentValueOf(draft, edits, itemId, fallback);
+    let after = intent.value;
+    if (intent.field === 'due') {
+      const dueYm = dueYmFrom(intent.value, now);
+      if (!dueYm) return { message: 'KPIの判定時期を読み取れません。「来年3月末」のように年と月を入れてください。' };
+      const monthOnly = monthOnlyClarifyOf(intent.value, dueYm);
+      if (monthOnly) return { message: monthOnly };
+      after = dueYm;
+    }
+    if (before === after) return { message: `KPI「${kpi.label}」の${fieldLabel}は、すでに${after}です。` };
+    return {
+      changes: [{ itemId, label: `KPI「${kpi.label}」の${fieldLabel}`, before, after }],
+      edits: { [itemId]: after },
+    };
   }
   const actions = actionsOf(draft);
   const hit = matchAction(actions, intent.actionHint);

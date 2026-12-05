@@ -55,6 +55,14 @@ describe('parseStage4Intent', () => {
     expect(parseStage4Intent('顧客継続率の目標値を何％にすべきか相談したい')).toBeNull();
     expect(parseStage4Intent('KPI「顧客継続率」の目標を-5％に変更して')).toBeNull();
   });
+
+  it('名前を指定したKPIの判定時期・担当の変更を解析する', () => {
+    expect(parseStage4Intent('KPI「顧客継続率」の判定時期を「来年3月末」に変更して'))
+      .toEqual({ kind: 'kpi-field', kpiHint: '顧客継続率', field: 'due', value: '来年3月末' });
+    expect(parseStage4Intent('指標「月間受注数」の担当を「営業部」に変更して'))
+      .toEqual({ kind: 'kpi-field', kpiHint: '月間受注数', field: 'owner', value: '営業部' });
+    expect(parseStage4Intent('顧客継続率の担当は誰がよい？')).toBeNull();
+  });
 });
 
 describe('parseStage4Intent：日付のない期限変更と相談', () => {

@@ -9,7 +9,7 @@ const record = {
     }] },
     section3: { kpis: [
       { key: 'renewal', label: '顧客継続率', target: 20, unit: '%' },
-      { key: 'orders', label: '月間受注数', target: 100, unit: '件' },
+      { key: 'orders', label: '月間受注数', target: 100, unit: '件', due: '2027-03', owner: '営業部' },
     ] },
   } },
   userEdits: {},
@@ -58,5 +58,12 @@ describe('STAGE4 施策詳細の入力案', () => {
     } as unknown as PlanDocRecord;
     expect(changesFor({ kind: 'kpi-target', kpiHint: '顧客継続率', target: '25%' }, multi, new Date()))
       .toMatchObject({ message: 'どのKPIの目標値か教えてください：1. 顧客継続率、2. 顧客継続率改善率' });
+  });
+
+  it('名前を指定したKPIの判定時期と担当だけを変更する', () => {
+    expect(changesFor({ kind: 'kpi-field', kpiHint: '月間受注数', field: 'due', value: '来年4月末' }, record, new Date('2026-12-05T00:00:00Z')))
+      .toEqual({ changes: [{ itemId: 'kpi:orders:due', label: 'KPI「月間受注数」の判定時期', before: '2027-03', after: '2027-04' }], edits: { 'kpi:orders:due': '2027-04' } });
+    expect(changesFor({ kind: 'kpi-field', kpiHint: '月間受注数', field: 'owner', value: '営業企画部' }, record, new Date()))
+      .toEqual({ changes: [{ itemId: 'kpi:orders:owner', label: 'KPI「月間受注数」の担当', before: '営業部', after: '営業企画部' }], edits: { 'kpi:orders:owner': '営業企画部' } });
   });
 });

@@ -8,6 +8,7 @@ export type Stage4Intent =
   | { kind: 'action-title'; actionHint: string; title: string }
   | { kind: 'action-field'; actionHint: string; field: 'owner' | 'content' | 'deliverable' | 'exit'; value: string }
   | { kind: 'kpi-target'; kpiHint: string; target: string }
+  | { kind: 'kpi-field'; kpiHint: string; field: 'due' | 'owner'; value: string }
   | { kind: 'action-add' }
   | { kind: 'save' }
   | { kind: 'adopt' };
@@ -17,7 +18,7 @@ export type Stage4Change = { itemId: string; label: string; before: string; afte
 export type Stage4Draft = {
   section1?: { goalState?: { text?: string } };
   section2?: { actions?: Array<{ order: number; title: string; dueYm?: string; ownerRole?: string; mechanism?: { stateChange?: string | null } | null; deliverable?: string | null; exitCondition?: string | null }> };
-  section3?: { kpis?: Array<{ key: string; label: string; target: number | string; unit?: string | null }> };
+  section3?: { kpis?: Array<{ key: string; label: string; target: number | string; unit?: string | null; due?: string | null; owner?: string | null }> };
 };
 
 const DUE_CUE = /期限を(.+?)に(?:変更|変えて|して|修正)/;
@@ -31,6 +32,7 @@ const ACTION_TITLE_PATTERN = /(?:実施事項|行動)(?:の)?(.+?)を「?(.+?)�
 const ACTION_FIELD_PATTERN = /(?:実施事項|行動)[「『](.+?)[」』]の(担当者|担当|主な内容|内容|成果物名|成果物|完了の条件|完了条件|次に進める条件)を[「『](.+?)[」』](?:に変更|に修正|にして|へ変更)(?:して|してください)?$/;
 // KPI目標値の変更案を作成する。指示は対象名と具体的な値・単位がある時だけ受ける。
 const KPI_TARGET_PATTERN = /(?:KPI|指標)[「『](.+?)[」』]の(?:目標値|目標)を([0-9０-９][0-9０-９,，.]*(?:%|％|人|件|社|円|万円|倍|日|回|ポイント|pt)?)に(?:変更|修正|設定)(?:して|してください)?$/;
+const KPI_FIELD_PATTERN = /(?:KPI|指標)[「『](.+?)[」』]の(判定時期|期限|担当者|担当)を[「『](.+?)[」』](?:に変更|に修正|に設定|にして)(?:して|してください)?$/;
 const SAVE_PATTERN = /^(?:この内容で|この計画で|この内容を)?保存して$/;
 const ADOPT_PATTERN = /(?:計画|実行計画書?)を?採用(?:して|してください|する|します)?$/;
 
@@ -80,6 +82,14 @@ export function parseStage4Intent(text: string): Stage4Intent | null {
     const max = mapped === 'owner' ? 40 : mapped === 'deliverable' ? 120 : mapped === 'exit' ? 160 : 1000;
     if (!actionHint || !value || value.length > max) return null;
     return { kind: 'action-field', actionHint, field: mapped, value };
+  }
+  const kpiField = trimmed.match(KPI_FIELD_PATTERN);
+  if (kpiField) {
+    const kpiHint = kpiField[1].trim();
+    const value = kpiField[3].trim();
+    const mapped = ['判定時期', '期限'].includes(kpiField[2]) ? 'due' : 'owner';
+    if (!kpiHint || !value || value.length > (mapped === 'owner' ? 40 : 40)) return null;
+    return { kind: 'kpi-field', kpiHint, field: mapped, value };
   }
   const kpiTarget = trimmed.match(KPI_TARGET_PATTERN);
   if (kpiTarget) {
