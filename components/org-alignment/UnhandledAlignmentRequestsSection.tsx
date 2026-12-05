@@ -43,15 +43,6 @@ const statusLabels: Record<string, { label: string; color: string }> = {
   on_hold: { label: '保留', color: 'text-gray-600' },
 };
 
-type BucketValue = 'unhandled' | 'in_progress' | 'done' | 'all';
-
-const bucketOptions: { value: BucketValue; label: string }[] = [
-  { value: 'unhandled', label: '未対応' },
-  { value: 'in_progress', label: '対応中' },
-  { value: 'done', label: '完了' },
-  { value: 'all', label: 'すべて' },
-];
-
 const statusOptions = [
   { value: 'pending', label: '未対応' },
   { value: 'reviewing', label: '確認中' },
@@ -72,7 +63,7 @@ export default function UnhandledAlignmentRequestsSection({
   const [updatingStatus, setUpdatingStatus] = useState<Record<string, string>>({});
   const [adminNotes, setAdminNotes] = useState<Record<string, string>>({});
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
-  const [bucket, setBucket] = useState<BucketValue>('unhandled');
+  const bucket = 'all';
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [admins, setAdmins] = useState<Array<{ id: string; name: string | null }>>([]);
   const [assigneeDrafts, setAssigneeDrafts] = useState<Record<string, string>>({});
@@ -272,28 +263,9 @@ export default function UnhandledAlignmentRequestsSection({
           </p>
         </div>
         <div className="rounded-full bg-caution-soft px-4 py-2 text-center">
-          <p className="text-xs font-semibold text-caution">
-            {bucketOptions.find((option) => option.value === bucket)?.label}
-          </p>
+          <p className="text-xs font-semibold text-caution">依頼数</p>
           <p className="text-2xl font-bold text-caution">{requests.length}</p>
         </div>
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        {bucketOptions.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            onClick={() => setBucket(option.value)}
-            className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
-              bucket === option.value
-                ? 'bg-slate-900 text-white'
-                : 'border border-slate-300 text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            {option.label}
-          </button>
-        ))}
       </div>
 
       {error && (
@@ -304,7 +276,7 @@ export default function UnhandledAlignmentRequestsSection({
 
       {requests.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-600">
-          この条件のすり合わせ依頼はありません
+          すり合わせ依頼はありません
         </div>
       ) : (
         <div className="space-y-3">
@@ -363,6 +335,15 @@ export default function UnhandledAlignmentRequestsSection({
                           依頼日: {formatDateTime(request.requestedAt)}
                         </span>
                       </div>
+                      {request.status === 'resolved' && onCreateTopicDraft && (
+                        <button
+                          type="button"
+                          onClick={(event) => { event.stopPropagation(); onCreateTopicDraft(request.id); }}
+                          className="mt-3 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+                        >
+                          AI論点案を作成
+                        </button>
+                      )}
                     </div>
 
                     <div className="text-right">
@@ -396,12 +377,6 @@ export default function UnhandledAlignmentRequestsSection({
                       <p className="mt-2 text-sm leading-6 text-slate-700">
                         {request.summary}
                       </p>
-                      {request.status === 'resolved' && onCreateTopicDraft && (
-                        <button type="button" onClick={() => onCreateTopicDraft(request.id)}
-                          className="mt-3 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">
-                          全社論点の下書きを作る
-                        </button>
-                      )}
                     </div>
 
                     {/* 担当 */}
