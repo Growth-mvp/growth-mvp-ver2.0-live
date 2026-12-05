@@ -338,6 +338,24 @@ export const OPERATIONS: readonly OperationEntry[] = [
     save: { kind: 'api', target: 'STAGE3戦略書の作業版 selections に重点課題を1件追加する。既存項目は維持する。' },
   },
   {
+    operationId: 'common.chat-stage3-project-field',
+    screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
+    label: 'STAGE3施策本文（名称・目的・仮説・説明）',
+    source: { file: 'lib/aiOperations/instruction.ts', line: 618 },
+    purpose: 'AI経営コンサルタントに、部門名・施策名・項目・変更後の文章を明示して頼むと、STAGE3の既存施策の名称・目的・仮説・説明の変更案を作る。承認後も作業版だけが変わり、正式データは戦略書確定まで変わらない。',
+    steps: [
+      'AI経営コンサルタントに「宅配事業の施策『配送網の再設計』の目的を『地域の小口需要に応える』に変更して」のように、部門・施策・項目・変更後の文章を指定して送信する',
+      '対象と変更前後を確かめ、「承認して保存」を押す',
+      'STAGE3の戦略書画面で作業版を確認する。正式データへの反映は「戦略書を確定する」操作後',
+    ],
+    conditions: '管理職以上。対象施策を名前と部門で一意に特定できる必要がある。承認時に所属・戦略版・変更前値を再確認し、作業版の競合や同名施策があれば保存しない。',
+    permission: {
+      minRole: 'manager', enforcement: 'ui-and-api', apiRoute: 'app/api/stage3/strategy-book/ai-project-edit/route.ts',
+      mfaRequired: false, note: '共通承認APIで所属・権限・戦略版を再確認し、作業版保存APIでも施策と変更前値・作業版版数を照合する。',
+    },
+    save: { kind: 'api', target: 'stage3_strategy_books の projectEdits に作業版として保存する。正式な部門データは変更しない。' },
+  },
+  {
     operationId: 'common.chat-stage6-base-scenario-input',
     screenIds: ['stage6'],
     label: '既存事業の年度別シナリオ条件',

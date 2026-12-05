@@ -267,6 +267,19 @@ describe('resolveOperationInstruction：STAGE3 6つの問い', () => {
     expect(resolveOperationInstruction('ミッションを「顧客価値を高める」に変更して', ctx)?.kind).toBe('clarify');
   });
 
+  it('施策の文章項目は作業版の承認案にし、相談文は操作にしない', () => {
+    const ctx: OperationContext = { ...STAGE3_CTX, revision: 7, departments: [{
+      id: 'dept-delivery', name: '宅配事業', mission: '', steps: [], projects: [
+        { id: 'project-1', title: '配送網の再設計', reason: '地域配送を改善する', hypothesis: '需要予測で効率化する', description: '配送ルートを見直す' },
+      ],
+    }] };
+    expect(resolveOperationInstruction('宅配事業の施策「配送網の再設計」の目的を「地域の小口需要に応える」に変更して', ctx)).toEqual({
+      kind: 'proposal', proposal: expect.objectContaining({ kind: 'stage3.projectField', projectId: 'project-1', field: 'reason', before: '地域配送を改善する', after: '地域の小口需要に応える', expectedRevision: 7 }),
+    });
+    expect(resolveOperationInstruction('配送網の再設計の説明をどう書くべきですか', ctx)).toBeNull();
+    expect(resolveOperationInstruction('宅配事業の施策「配送網の再設計」の説明を「配送ルートを見直す」に変更して', ctx)?.kind).toBe('clarify');
+  });
+
   it('6問の部門データが無ければ、6問の入力は対象外にする', () => {
     expect(resolveOperationInstruction('6つの問いの1番目に、地域の配送需要を取り込むと入力して', BASE)).toBeNull();
   });

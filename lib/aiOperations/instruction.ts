@@ -122,6 +122,21 @@ export type OperationProposal =
       addition: string;
     }
   | {
+      kind: 'stage3.projectField';
+      pathname: '/cascade';
+      companyId: string;
+      strategyId: string;
+      expectedRevision: number;
+      departmentName: string;
+      departmentKey: string;
+      projectId: string;
+      projectTitle: string;
+      field: 'title' | 'reason' | 'hypothesis' | 'description';
+      fieldLabel: string;
+      before: string;
+      after: string;
+    }
+  | {
       kind: 'stage4.plan';
       pathname: '/okr';
       companyId: string;
@@ -217,6 +232,7 @@ export type OperationContext = {
     strategicRole?: string;
     currentPosition?: string;
     keyIssues?: ReadonlyArray<string>;
+    projects?: ReadonlyArray<{ id?: string | number; title: string; reason?: string | null; hypothesis?: string | null; description?: string | null }>;
     steps: ReadonlyArray<{ stepNumber: number; question?: string; answer?: string }>;
   }>;
 };
@@ -599,6 +615,37 @@ function resolveStage3KeyIssueAdd(text: string, ctx: OperationContext): Operatio
   } };
 }
 
+// 操作登録簿ラベル: STAGE3施策本文（名称・目的・仮説・説明）
+/** 既存施策の文章項目をSTAGE3作業版へ変更する明示指示。正式データは戦略書確定まで変更しない。 */
+function resolveStage3ProjectField(text: string, ctx: OperationContext): OperationInstruction | null {
+  const match = text.trim().match(/^(?:(.+?)の)?施策[「『](.+?)[」』]の(名称|目的|仮説|説明|取り組み内容)を[「『](.+?)[」』](?:に変更|に修正|にして)(?:して|してください)?[。.]?$/);
+  if (!match) return null;
+  const field = match[3] === '名称' ? 'title' : match[3] === '目的' ? 'reason' : match[3] === '仮説' ? 'hypothesis' : 'description';
+  const fieldLabel = match[3];
+  const after = match[4].trim();
+  const max = field === 'title' ? 300 : 2000;
+  if (!after || after.length > max) return { kind: 'clarify', message: `${fieldLabel}は1〜${max}字で指定してください。` };
+  const departments = ctx.departments ?? [];
+  const namedDepartments = mentionedDepartments(match[1] ?? '', departments);
+  if (namedDepartments.length > 1) return { kind: 'clarify', message: `対象部門が複数あります。部門名を指定してください：${namedDepartments.map((d) => `「${d.name}」`).join('、')}` };
+  const dept = namedDepartments[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  if (!dept) return { kind: 'clarify', message: 'どの部門の施策か教えてください。部門名を含めて指示してください。' };
+  const projects = dept.projects ?? [];
+  const hits = projects.filter((p) => p.title === match[2].trim());
+  if (hits.length !== 1) {
+    return { kind: 'clarify', message: hits.length > 1 ? '同名の施策があります。対象を区別できるよう部門名も指定してください。' : `施策「${match[2].trim()}」が見つかりません。名称を確認してください。` };
+  }
+  const project = hits[0];
+  if (project.id === undefined || project.id === null || String(project.id).trim() === '') return { kind: 'clarify', message: '施策IDを確認できないため、AIからは編集できません。STAGE3の戦略書画面で編集してください。' };
+  const before = String(project[field] ?? '').trim();
+  if (before === after) return { kind: 'clarify', message: `施策「${project.title}」の${fieldLabel}は、すでに同じ内容です。` };
+  return { kind: 'proposal', proposal: {
+    kind: 'stage3.projectField', pathname: '/cascade', companyId: ctx.companyId, strategyId: ctx.strategyId,
+    expectedRevision: ctx.revision ?? 0, departmentName: dept.name, departmentKey: departmentKeyOf(dept as unknown as Record<string, unknown>),
+    projectId: String(project.id), projectTitle: project.title, field, fieldLabel, before, after,
+  } };
+}
+
 function resolveRegenerate(text: string, ctx: OperationContext): OperationInstruction | null {
   if (!REGENERATE_CUE.test(text) || !STRATEGY_BOOK_CUE.test(text)) return null;
   const departments = ctx.departments ?? [];
@@ -629,6 +676,8 @@ export function resolveOperationInstruction(text: string, ctx: OperationContext)
   if (stage3Position) return stage3Position;
   const stage3KeyIssueAdd = resolveStage3KeyIssueAdd(trimmed, ctx);
   if (stage3KeyIssueAdd) return stage3KeyIssueAdd;
+  const stage3ProjectField = resolveStage3ProjectField(trimmed, ctx);
+  if (stage3ProjectField) return stage3ProjectField;
   if (STAGE3_QUESTION_CUE.test(trimmed) && (ctx.departments?.length ?? 0) > 0) {
     const stage3 = resolveStage3(trimmed, ctx);
     if (stage3) return stage3;
@@ -661,6 +710,7 @@ type StoreDepartmentLike = {
   missionDescription?: string;
   currentPosition?: string;
   keyIssues?: string[];
+  projects?: ReadonlyArray<{ id?: string | number; title?: string; reason?: string | null; hypothesis?: string | null; description?: string | null }>;
   answers2?: ReadonlyArray<{ steps?: ReadonlyArray<{ stepNumber: number; question?: string; answer?: string }> }>;
 };
 
@@ -673,6 +723,9 @@ export function contextDepartments(departments: ReadonlyArray<StoreDepartmentLik
     missionDescription: d.missionDescription ?? '',
     currentPosition: d.currentPosition ?? '',
     keyIssues: Array.isArray(d.keyIssues) ? d.keyIssues.filter((item): item is string => typeof item === 'string') : [],
+    projects: (d.projects ?? []).filter((p) => typeof p?.title === 'string').map((p) => ({
+      ...(p.id !== undefined ? { id: p.id } : {}), title: p.title!, reason: p.reason, hypothesis: p.hypothesis, description: p.description,
+    })),
     steps: (d.answers2?.[0]?.steps ?? []).map((s) => ({ stepNumber: s.stepNumber, question: s.question, answer: s.answer })),
   }));
 }

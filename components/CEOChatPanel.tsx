@@ -383,6 +383,9 @@ function proposalIntroText(p: OperationProposal): string {
   if (p.kind === 'stage3.keyIssueAdd') {
     return `${p.departmentName}の重点課題を1件追加する案を作りました（まだ保存していません）。既存の項目を確認し、承認するとSTAGE3の作業版に保存されます。正式な戦略への反映は、確定時に行われます。`;
   }
+  if (p.kind === 'stage3.projectField') {
+    return `「${p.projectTitle}」の${p.fieldLabel}変更案を作りました（まだ保存していません）。承認するとSTAGE3の作業版に保存され、正式データは戦略書を確定するまで変わりません。`;
+  }
   if (p.kind === 'stage2.ceoIntent') {
     return '「経営者の思い」への入力案を作りました（まだ保存していません）。内容を確かめ、「承認して保存」を押すと保存されます。';
   }
