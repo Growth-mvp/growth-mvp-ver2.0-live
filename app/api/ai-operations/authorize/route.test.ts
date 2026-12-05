@@ -29,18 +29,15 @@ jest.mock('@/lib/stage5/financeActualAuthorize', () => ({
   authorizeFinanceActual: (...a: unknown[]) => mockAuthorizeFinance(...a),
 }));
 
-const admin = {
-  from: () => ({
-    select: () => ({
-      eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { revision: 7 } }) }) }),
-    }),
-  }),
-};
+const mockFrom = jest.fn();
+const admin = { from: (table: string) => mockFrom(table) };
 jest.mock('@/lib/supabaseAdmin', () => ({ getSupabaseAdmin: () => admin }));
 
 import { POST } from './route';
+import { actionKeysFor } from '@/lib/stage5/actionProgress';
 
 const IDS = { companyId: 'c1', strategyId: 's1' };
+const ACTION_KEY = actionKeysFor('2026-01-01T00:00:00.000Z', { plan: { section2: { actions: [{ order: 1, title: 'Action' }] } } })[0].key;
 
 function request(body: unknown, token: string | null = 'token') {
   return new Request('http://localhost/api/ai-operations/authorize', {
@@ -55,6 +52,19 @@ beforeEach(() => {
   mockGetUserId.mockResolvedValue('u1');
   mockRequireMembership.mockResolvedValue({ companyId: 'c1', role: 'admin' });
   mockAssertScope.mockResolvedValue('c1');
+  mockFrom.mockImplementation((table: string) => {
+    let columns = '';
+    const query = {
+      select: (value: string) => { columns = value; return query; },
+      eq: () => query,
+      maybeSingle: async () => {
+        if (table === 'stage4_plan_documents') return { data: { status: 'DRAFT', start_info: { at: '2026-01-01T00:00:00.000Z' }, ai_draft: { plan: { section2: { actions: [{ order: 1, title: 'Action' }] } } } }, error: null };
+        if (table === 'strategy_data' && columns === 'departments') return { data: { departments: [{ projects: [{ id: 'p1', executionProgress: { [ACTION_KEY]: { status: 'IN_PROGRESS', result: 'before' } } }] }] }, error: null };
+        return { data: { revision: 7 }, error: null };
+      },
+    };
+    return query;
+  });
 });
 
 describe('AI操作の承認API：認証と所属', () => {
@@ -100,6 +110,7 @@ describe('AI操作の承認API：操作ごとの役割', () => {
     ['manager', 'stage4.adopt', 200],
     ['member', 'stage6.input', 403],
     ['manager', 'stage6.input', 200],
+    ['member', 'stage5.progressComment', 403],
   ])('役割 %s が %s を承認すると %d', async (role, operation, status) => {
     mockRequireMembership.mockResolvedValue({ companyId: 'c1', role });
     const res = await POST(request({ ...IDS, operation, year: 2025, ...(operation === 'stage3.mission' ? { expectedRevision: 7 } : {}) }));
@@ -136,6 +147,25 @@ describe('AI操作の承認API：KPI実績の登録（STAGE5・担当者・開�
   it('施策と対象年月がなければ 400（条件を確かめられないため）', async () => {
     const res = await POST(request({ ...IDS, operation: 'stage5.kr' }));
     expect(res.status).toBe(400);
+  });
+});
+
+describe('AI操作の承認API：STAGE5進捗メモの編集', () => {
+  const command = { ...IDS, operation: 'stage5.progressComment', projectId: 'p1', actionKey: ACTION_KEY, expectedBeforeComment: 'before' };
+
+  it('実行開始済み計画にある実施事項と変更前コメントを再確認して承認する', async () => {
+    mockRequireMembership.mockResolvedValue({ companyId: 'c1', role: 'manager' });
+    const res = await POST(request(command));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, revision: 7 });
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ operation: 'stage5.progressComment' }) }));
+  });
+
+  it('変更前コメントが変わっていれば拒否し、監査に記録しない', async () => {
+    mockRequireMembership.mockResolvedValue({ companyId: 'c1', role: 'manager' });
+    const res = await POST(request({ ...command, expectedBeforeComment: 'stale' }));
+    expect(res.status).toBe(409);
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 });
 

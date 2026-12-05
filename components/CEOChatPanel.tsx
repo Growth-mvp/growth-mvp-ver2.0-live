@@ -62,6 +62,7 @@ import { parseStage5KrIntent } from '@/lib/aiOperations/stage5Kr';
 import { parseStage5FinanceActualIntent, requestStage5FinanceActual } from '@/lib/aiOperations/stage5FinanceActual';
 import { parseStage6Input, stage6DisplayValue, stage6RawValue } from '@/lib/aiOperations/stage6Input';
 import { monthLabelOf, requestStage5Kr } from '@/lib/aiOperations/stage5Client';
+import { parseStage5ProgressCommentIntent, requestStage5ProgressComment } from '@/lib/aiOperations/stage5ProgressComment';
 import { requestStage4, stage4ExcludedTitles, stage4PlanHref, stage4ProjectRefs } from '@/lib/aiOperations/stage4Client';
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
 import CEOChatProposalCard from '@/components/CEOChatProposalCard';
@@ -357,6 +358,9 @@ function proposalIntroText(p: OperationProposal): string {
   }
   if (p.kind === 'stage5.financeActual') {
     return `「${p.projectTitle}」の${p.itemLabel}、${monthLabelOf(p.ym)}の財務実績を${p.amountYen.toLocaleString('ja-JP')}円にする案を作りました（まだ保存していません）。変更前後を確認し、「承認して保存」を押してください。`;
+  }
+  if (p.kind === 'stage5.progressComment') {
+    return `「${p.projectTitle}」の実施事項「${p.actionTitle}」の進捗メモを変更する案を作りました（まだ保存していません）。変更前後を確認し、「承認して保存」を押してください。`;
   }
   if (p.kind === 'stage6.input') {
     return `STAGE6の${p.label}を${stage6DisplayValue(p.field, p.value)}にする入力案を作りました。承認すると画面の試算条件に反映します。財務計画として保存するには、試算結果を確認してSTAGE6の「財務計画を保存」を押してください。`;
@@ -1109,6 +1113,27 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         useOperationProposalStore.getState().setPending(proposal);
         if (window.location.pathname !== '/stage6') router.push('/stage6');
         updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: proposalIntroText(proposal) }]);
+        return true;
+      }
+
+      // KPI実績の登録（STAGE5）：入力案を作る（保存はしない。承認は入力案のカードで行う）
+      const progressCommentIntent = parseStage5ProgressCommentIntent(trimmed);
+      if (progressCommentIntent && requestCompanyId && latestStrategyId && user?.id) {
+        if (!roleMeetsRequirement(useUserStore.getState().role ?? null, 'manager')) {
+          updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: OPERATION_ROLE_DENIED }]);
+          return true;
+        }
+        const result = await requestStage5ProgressComment({
+          text: trimmed, intent: progressCommentIntent, companyId: requestCompanyId, strategyId: latestStrategyId,
+          userId: user.id, departments: useStrategyStore.getState().departments,
+          selectedProjectId: useSelectedProjectStore.getState().selection?.projectId ?? null,
+          contextTitle: new URLSearchParams(window.location.search).get('project'),
+        });
+        if (result.kind === 'proposal') {
+          useOperationProposalStore.getState().setPending(result.proposal);
+          if (window.location.pathname !== '/execution') router.push('/execution');
+          updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: proposalIntroText(result.proposal) }]);
+        } else updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: result.text }]);
         return true;
       }
 

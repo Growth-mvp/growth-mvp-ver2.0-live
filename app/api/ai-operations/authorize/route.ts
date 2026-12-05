@@ -6,6 +6,7 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { logAuditEvent } from '@/lib/server/auditLog';
 import { authorizeKrActual } from '@/lib/stage5/krActualAuthorize';
 import { authorizeFinanceActual } from '@/lib/stage5/financeActualAuthorize';
+import { actionKeysFor, progressOf } from '@/lib/stage5/actionProgress';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,13 +17,15 @@ const ID_MAX = 100;
 const bodySchema = z.object({
   companyId: z.string().trim().min(1).max(ID_MAX),
   strategyId: z.string().trim().min(1).max(ID_MAX),
-  operation: z.enum(['stage2.ceoIntent', 'stage2.input', 'stage1.revenue', 'stage1.issue', 'stage1.input', 'stage3.question', 'stage3.mission', 'stage4.plan', 'stage4.adopt', 'stage5.kr', 'stage5.financeActual', 'stage6.input']),
+  operation: z.enum(['stage2.ceoIntent', 'stage2.input', 'stage1.revenue', 'stage1.issue', 'stage1.input', 'stage3.question', 'stage3.mission', 'stage4.plan', 'stage4.adopt', 'stage5.kr', 'stage5.financeActual', 'stage5.progressComment', 'stage6.input']),
   expectedRevision: z.number().int().min(0).optional(),
   year: z.number().int().min(1900).max(2100).optional(),
   projectId: z.string().trim().min(1).max(ID_MAX).optional(),
   asOf: z.string().regex(/^\d{4}-\d{2}$/).optional(),
   itemKey: z.string().trim().min(1).max(200).optional(),
   expectedBeforeKey: z.string().max(1000).optional(),
+  actionKey: z.string().min(1).max(300).optional(),
+  expectedBeforeComment: z.string().max(500).optional(),
 });
 
 const REQUIRED_ROLE = {
@@ -38,6 +41,7 @@ const REQUIRED_ROLE = {
   // 一般社員は、担当の施策に限って登録できる（条件は下の確認で見る）
   'stage5.kr': 'member',
   'stage5.financeActual': 'manager',
+  'stage5.progressComment': 'manager',
   'stage6.input': 'manager',
 } as const;
 
@@ -100,6 +104,32 @@ export async function POST(req: Request) {
         expectedBeforeKey: body.expectedBeforeKey,
       });
       if (!check.ok) return NextResponse.json({ error: 'forbidden', reason: check.reason }, { status: 403 });
+    }
+
+    if (body.operation === 'stage5.progressComment') {
+      if (!body.projectId || !body.actionKey || body.expectedBeforeComment === undefined) {
+        return NextResponse.json({ error: 'invalid_payload' }, { status: 400 });
+      }
+      const { data: strategy } = await admin.from('strategy_data').select('departments')
+        .eq('id', body.strategyId).eq('company_id', body.companyId).maybeSingle();
+      if (!strategy) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+      const departments = Array.isArray((strategy as { departments?: unknown }).departments)
+        ? (strategy as { departments: unknown[] }).departments : [];
+      const projectHits = departments.flatMap((d) => {
+        const projects = (d as { projects?: unknown[] } | null)?.projects;
+        return Array.isArray(projects) ? projects : [];
+      }).filter((p) => String((p as { id?: unknown } | null)?.id ?? '') === body.projectId);
+      if (projectHits.length !== 1) return NextResponse.json({ error: 'project_missing' }, { status: 403 });
+      const planResult = await admin.from('stage4_plan_documents').select('status, start_info, ai_draft')
+        .eq('company_id', body.companyId).eq('strategy_id', body.strategyId).eq('project_id', body.projectId).maybeSingle();
+      const plan = planResult.data as { status?: unknown; start_info?: { at?: unknown } | null; ai_draft?: unknown } | null;
+      if (planResult.error || !plan || plan.status !== 'DRAFT' || !plan.start_info || typeof plan.start_info.at !== 'string') {
+        return NextResponse.json({ error: 'plan_unavailable' }, { status: 403 });
+      }
+      const allowed = actionKeysFor(plan.start_info.at, plan.ai_draft).map((x) => x.key);
+      if (!allowed.includes(body.actionKey)) return NextResponse.json({ error: 'action_missing' }, { status: 403 });
+      const existing = progressOf(projectHits[0])[body.actionKey]?.result ?? '';
+      if (existing !== body.expectedBeforeComment) return NextResponse.json({ error: 'progress_changed' }, { status: 409 });
     }
 
     const { data: row } = await admin

@@ -20,6 +20,8 @@ import { currentStage5FinanceKey } from '@/lib/aiOperations/stage5FinanceActual'
 import { krSaveDenialMessage, saveKrActualAt } from '@/lib/stage5/krActualSave';
 import { financeActualItemsOf } from '@/lib/stage5/financeActuals';
 import { writeFinanceActual } from '@/lib/stage5/financeActualStore';
+import { writeActionProgress } from '@/lib/stage5/actionProgressStore';
+import { progressOf } from '@/lib/stage5/actionProgress';
 import { locateProject } from '@/lib/stage5/partialStrategyWrite';
 import { actualMonthRefusal } from '@/lib/stage5/stoppedActuals';
 import { useStage6CommandStore } from '@/lib/aiOperations/stage6Command';
@@ -38,6 +40,14 @@ type Props = {
 
 type StoreStep = { stepNumber: number; question: string; reason?: string; answer: string } & Record<string, unknown>;
 type StoreDept = { name: string; answers2?: Array<{ chapterIndex: number; chapterTitle: string; steps: StoreStep[] } & Record<string, unknown>> } & Record<string, unknown>;
+
+function stage5ProgressCommentOf(departments: unknown, projectId: string, actionKey: string): string {
+  const list = Array.isArray(departments) ? departments : [];
+  const loc = locateProject(list, projectId);
+  if (!loc.ok) return '';
+  const project = ((list as Array<{ projects?: unknown[] }>)[loc.di]?.projects ?? [])[loc.pi];
+  return progressOf(project)[actionKey]?.result ?? '';
+}
 
 function stage3MissionOf(departments: unknown, departmentName: string): string {
   const dept = ((Array.isArray(departments) ? departments : []) as StoreDept[]).find((d) => d.name === departmentName);
@@ -155,6 +165,8 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
                 ? { stage5KrKey: currentKrKey(st.departments, proposal.projectId, proposal.krId) }
               : proposal.kind === 'stage5.financeActual'
                 ? { stage5FinanceKey: currentStage5FinanceKey(st.departments, proposal.projectId, proposal.itemKey, proposal.ym) }
+              : proposal.kind === 'stage5.progressComment'
+                ? { stage5ProgressComment: stage5ProgressCommentOf(st.departments, proposal.projectId, proposal.actionKey) }
               : proposal.kind === 'stage6.input'
                 ? { stage6InputValue: stage6RawValue(st.csvFinanceData, proposal.field, proposal.companyId) }
               : { revenueYen: revenueOf(st.financePL as Row[] | undefined, proposal.year) };
@@ -200,6 +212,9 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
               ...(proposal.kind === 'stage5.financeActual' ? {
                 projectId: proposal.projectId, asOf: proposal.ym, itemKey: proposal.itemKey, expectedBeforeKey: proposal.beforeKey,
               } : {}),
+              ...(proposal.kind === 'stage5.progressComment' ? {
+                projectId: proposal.projectId, actionKey: proposal.actionKey, expectedBeforeComment: proposal.beforeComment,
+              } : {}),
             }),
           })
         : null;
@@ -208,6 +223,10 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
         const denied = res ? ((await res.json().catch(() => null)) as { reason?: string } | null) : null;
         if (proposal.kind === 'stage3.mission' && res?.status === 409) {
           discard('入力案を作った後に戦略データが更新されたため、保存しませんでした。再読み込みしてもう一度指示してください。');
+          return;
+        }
+        if (proposal.kind === 'stage5.progressComment' && res?.status === 409) {
+          discard('入力案を作った後に進捗メモが変わったため、保存しませんでした。最新の内容を確認して、もう一度指示してください。');
           return;
         }
         const reasonText = proposal.kind === 'stage5.kr' && denied?.reason ? krSaveDenialMessage(denied.reason) : null;
@@ -297,6 +316,24 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
         } else {
           discard(saved.message);
         }
+        return;
+      }
+      if (proposal.kind === 'stage5.progressComment') {
+        const { revision: serverRevision } = (await res.json()) as { revision?: number };
+        const latest = useStrategyStore.getState();
+        if (typeof serverRevision !== 'number' || latest.revision !== serverRevision || latest.companyId !== proposal.companyId ||
+            latest.strategyId !== proposal.strategyId || stage5ProgressCommentOf(latest.departments, proposal.projectId, proposal.actionKey) !== proposal.beforeComment) {
+          discard('入力案を作った後に会社・データ版・進捗メモが変わったため、保存しませんでした。もう一度指示してください。');
+          return;
+        }
+        const who = useUserStore.getState();
+        const saved = await writeActionProgress({
+          companyId: proposal.companyId, strategyId: proposal.strategyId, projectId: proposal.projectId,
+          allowedKeys: [proposal.actionKey], actionKey: proposal.actionKey, patch: { result: proposal.afterComment },
+          userId: who.user?.id ?? '', expectedResult: proposal.beforeComment,
+        });
+        if (saved.ok) discard(`「${proposal.projectTitle}」の実施事項「${proposal.actionTitle}」の進捗メモを保存しました。`);
+        else discard(saved.message);
         return;
       }
       if (proposal.kind === 'stage6.input') {
@@ -532,6 +569,13 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
           </p>
           {proposal.note ? <p className="text-[12px] text-zinc-600">既存の根拠メモを保持します。</p> : null}
           <p className="text-[12px] text-zinc-600">承認すると、この財務項目・年月の実績だけを部分保存します。計画値やほかの月の実績は変わりません。</p>
+        </>
+      ) : proposal.kind === 'stage5.progressComment' ? (
+        <>
+          <p className="text-zinc-700">対象：STAGE5「{proposal.projectTitle}」の実施事項 {proposal.actionNo}. {proposal.actionTitle}（{proposal.departmentName}）</p>
+          <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">変更前：{proposal.beforeComment || '（未入力）'}</p>
+          <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">変更後：{proposal.afterComment}</p>
+          <p className="text-[12px] text-zinc-600">承認すると、この実施事項の進捗メモだけを保存します。進捗状態や計画内容は変わりません。</p>
         </>
       ) : proposal.kind === 'stage6.input' ? (
         <>

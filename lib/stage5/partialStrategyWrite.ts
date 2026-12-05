@@ -81,12 +81,15 @@ export function applyKrActualToDepartments(
 
 export function applyActionProgressToDepartments(
   departments: unknown[],
-  input: { projectId: string; actionKey: string; patch: ActionProgressPatch; nowIso: string; userId: string },
+  input: { projectId: string; actionKey: string; patch: ActionProgressPatch; nowIso: string; userId: string; expectedResult?: string },
 ): ApplyResult {
   const loc = locateProject(departments, input.projectId);
   if (!loc.ok) return loc;
   const project = projectsOf(departments[loc.di])[loc.pi] as StoredProject;
   const existing = progressOf(project)[input.actionKey];
+  if (input.expectedResult !== undefined && (existing?.result ?? '') !== input.expectedResult) {
+    return { ok: false, reason: 'progress-conflict' };
+  }
   const record = nextRecord({ existing, patch: input.patch, nowIso: input.nowIso, userId: input.userId });
   if (sameProgress(existing, record)) return { ok: true, departments };
   return {

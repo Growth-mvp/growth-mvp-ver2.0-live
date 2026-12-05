@@ -153,6 +153,20 @@ export type OperationProposal =
       note?: string;
     }
   | {
+      kind: 'stage5.progressComment';
+      pathname: '/execution';
+      companyId: string;
+      strategyId: string;
+      projectId: string;
+      projectTitle: string;
+      departmentName: string;
+      actionKey: string;
+      actionNo: number;
+      actionTitle: string;
+      beforeComment: string;
+      afterComment: string;
+    }
+  | {
       kind: 'stage6.input';
       pathname: '/stage6';
       companyId: string;
