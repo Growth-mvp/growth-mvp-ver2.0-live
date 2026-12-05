@@ -18,6 +18,17 @@ describe('STAGE6の試算条件入力', () => {
     expect(parseStage6Input('売上目標を1億円に設定して')).toBeNull();
   });
 
+  it.each([
+    ['STAGE6の税率を30%に設定して', 'taxRate', 0.3],
+    ['試算の売上債権比率を12%に変更して', 'arRatio', 0.12],
+    ['STAGE6の棚卸資産比率を8.5%にして', 'inventoryRatio', 0.085],
+    ['試算の仕入債務比率を15%に設定して', 'apRatio', 0.15],
+    ['STAGE6の最低必要現預金を500万円に設定して', 'minCashYen', 5_000_000],
+    ['試算の減価償却費を1200万円に変更して', 'depreciationYen', 12_000_000],
+  ] as const)('%s', (text, field, value) => {
+    expect(parseStage6Input(text)).toMatchObject({ field, value });
+  });
+
   it('現在値を安全に読み、未設定を混同しない', () => {
     const csv = { financePlanAssumptions: { companyId: 'c1', cashFlow: { targetYear: 2030, targetRevenueYen: 120_000_000 } } };
     expect(stage6RawValue(csv, 'targetRevenueYen', 'c1')).toBe(120_000_000);

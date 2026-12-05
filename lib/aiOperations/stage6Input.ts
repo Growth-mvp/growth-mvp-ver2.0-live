@@ -1,15 +1,23 @@
 import { parseYenAmounts } from './instruction';
 
-export type Stage6InputField = 'targetRevenueYen' | 'targetOperatingIncomeYen' | 'targetYear';
+export type Stage6InputField =
+  | 'targetRevenueYen' | 'targetOperatingIncomeYen' | 'targetYear'
+  | 'minCashYen' | 'taxRate' | 'depreciationYen' | 'arRatio' | 'inventoryRatio' | 'apRatio';
 export type Stage6Input = { field: Stage6InputField; value: number; label: string };
 
 const TARGET_LABEL: Record<Stage6InputField, string> = {
   targetRevenueYen: '目標売上',
   targetOperatingIncomeYen: '目標営業利益',
   targetYear: '目標年度',
+  minCashYen: '最低必要現預金',
+  taxRate: '税率',
+  depreciationYen: '減価償却費',
+  arRatio: '売上債権比率',
+  inventoryRatio: '棚卸資産比率',
+  apRatio: '仕入債務比率',
 };
 
-/** STAGE6の主要目標だけを明示指示から読む。相談・曖昧な条件は操作にしない。 */
+/** STAGE6の明示された数値条件だけを読む。相談・曖昧な条件は操作にしない。 */
 export function parseStage6Input(text: string): Stage6Input | null {
   const t = text.normalize('NFKC').trim().replace(/[。.]$/, '');
   if (/[?？]|たい|考え|検討|かな|でしょう/.test(t) || !/(?:STAGE6|ステージ6|試算|シミュレーション)/i.test(t)) return null;
@@ -20,6 +28,32 @@ export function parseStage6Input(text: string): Stage6Input | null {
     const value = Number(year[1]);
     if (value < 2000 || value > 2100) return null;
     return { field: 'targetYear', value, label: TARGET_LABEL.targetYear };
+  }
+
+  const assumptionField: Stage6InputField | null = /(?:最低必要現預金|最低現預金|必要現預金)/.test(t)
+    ? 'minCashYen'
+    : /(?:減価償却費|償却費)/.test(t)
+      ? 'depreciationYen'
+      : /(?:税率|法人税率)/.test(t)
+        ? 'taxRate'
+        : /(?:売上債権比率|売掛金比率)/.test(t)
+          ? 'arRatio'
+          : /(?:棚卸資産比率|在庫比率)/.test(t)
+            ? 'inventoryRatio'
+            : /(?:仕入債務比率|買掛金比率)/.test(t)
+              ? 'apRatio'
+              : null;
+  if (assumptionField === 'taxRate' || assumptionField === 'arRatio' || assumptionField === 'inventoryRatio' || assumptionField === 'apRatio') {
+    const percent = t.match(/(?:を|は)\s*(\d+(?:\.\d+)?)\s*[%％](?:に)?(?:設定|変更|修正|にして)(?:して|してください)?$/);
+    if (!percent) return null;
+    const percentValue = Number(percent[1]);
+    if (percentValue < 0 || percentValue > 100) return null;
+    return { field: assumptionField, value: percentValue / 100, label: TARGET_LABEL[assumptionField] };
+  }
+  if (assumptionField === 'minCashYen' || assumptionField === 'depreciationYen') {
+    const amounts = parseYenAmounts(t);
+    if (amounts.length !== 1 || amounts[0] < 0 || amounts[0] > 1e15) return null;
+    return { field: assumptionField, value: amounts[0], label: TARGET_LABEL[assumptionField] };
   }
 
   const field = /営業利益目標|目標営業利益/.test(t)
@@ -45,5 +79,6 @@ export function stage6RawValue(csvFinanceData: unknown, field: Stage6InputField,
 export function stage6DisplayValue(field: Stage6InputField, value: number | null): string {
   if (value === null) return '未設定';
   if (field === 'targetYear') return `${value}年度`;
+  if (field === 'taxRate' || field === 'arRatio' || field === 'inventoryRatio' || field === 'apRatio') return `${(value * 100).toLocaleString('ja-JP')}%`;
   return `${Math.round(value).toLocaleString('ja-JP')}円`;
 }

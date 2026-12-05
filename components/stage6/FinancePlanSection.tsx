@@ -250,9 +250,16 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
       clearStage6Command();
       return;
     }
-    const key = stage6Command.field === 'targetRevenueYen' ? 'targetRevenue'
-      : stage6Command.field === 'targetOperatingIncomeYen' ? 'targetOperatingIncome' : 'targetYear';
-    const value = key === 'targetYear' ? String(stage6Command.value) : String(stage6Command.value / MILLION);
+    const fieldKeys = {
+      targetRevenueYen: 'targetRevenue', targetOperatingIncomeYen: 'targetOperatingIncome', targetYear: 'targetYear',
+      minCashYen: 'minCash', taxRate: 'taxRate', depreciationYen: 'depreciation',
+      arRatio: 'ar', inventoryRatio: 'inventory', apRatio: 'ap',
+    } as const;
+    const key = fieldKeys[stage6Command.field];
+    const percentField = ['taxRate', 'arRatio', 'inventoryRatio', 'apRatio'].includes(stage6Command.field);
+    const value = key === 'targetYear' ? String(stage6Command.value)
+      : percentField ? String(stage6Command.value * 100)
+        : String(stage6Command.value / MILLION);
     setCfFormByUser((previous) => ({ ...previous, [key]: value }));
     setTab('target');
     setSaveMessage('承認した条件を入力欄に反映しました。試算結果を確認し、保存する場合は「財務計画を保存」を押してください。');
