@@ -7,8 +7,8 @@ import { runGuardedWrite, type WriteOutcome } from '@/lib/aiOperations/guardedWr
 import { useAiUndoStore, type AiWriteRecord } from '@/lib/aiOperations/aiUndoStore';
 import { saveSentenceOf, waitForSaveSettled } from '@/lib/aiOperations/saveSettle';
 import { saveStatusTypeOf } from '@/lib/strategy/saveStatus';
-import type { CompanyTarget } from '@/types/strategy';
-import type { Stage2Op, SwotField } from './stage2Input';
+import type { Stage2Op } from './stage2Input';
+import { isSavedStage2Op, planStage2Input } from './stage2InputChange';
 
 export type Stage2ApplyResult = { ok: true; message: string } | { ok: false; message: string };
 
@@ -31,15 +31,9 @@ export function isStage2Op(op: { kind: string }): op is Stage2Op {
   return STAGE2_KINDS.has(op.kind);
 }
 
-const SWOT_LABEL: Record<SwotField, string> = { strength: '強み', weakness: '弱み', opportunity: '機会', threat: '脅威' };
-
 function appendLine(current: string | undefined, text: string): string {
   const cur = (current ?? '').replace(/\s+$/, '');
   return cur ? `${cur}\n${text}` : text;
-}
-
-function swotLinesOf(value: string | undefined): string[] {
-  return (value ?? '').split('\n');
 }
 
 /** 入力対象の全体の値。確認の前後で比べ、同じ項目が変わっていれば書き込まない */
@@ -68,6 +62,14 @@ export function stage2SignatureOf(op: Stage2Op, st: StrategyState): string {
 
 function writeStage2(op: Stage2Op): WriteOutcome {
   const st = useStrategyStore.getState();
+  if (isSavedStage2Op(op)) {
+    const change = planStage2Input(op, st, op.kind === 'target.add' ? globalThis.crypto.randomUUID() : '');
+    if (!change.ok) return change;
+    if (change.patch.companyTargets) st.setCompanyTargets(change.patch.companyTargets);
+    else if (change.patch.answers12) st.setAnswers12(change.patch.answers12);
+    else if ('field' in op) st.setSWOT({ [op.field]: change.patch[op.field] });
+    return { ok: true, message: `${change.preview.target}を入力欄に反映しました。`, flash: change.flash, undo: change.undo };
+  }
   switch (op.kind) {
     case 'ceo.append':
     case 'ceo.set': {
@@ -86,114 +88,11 @@ function writeStage2(op: Stage2Op): WriteOutcome {
       const label = { mission: 'ミッション', vision: 'ビジョン', value: 'バリュー' }[op.field];
       return { ok: true, message: `${label}を入力欄に反映しました。`, flash: 'stage2.mvv', undo: { kind: 'mvv.set', field: op.field, value: prev } };
     }
-    case 'target.add': {
-      const targets = st.companyTargets ?? [];
-      if (targets.some((t) => t.label === op.label && (t.dueYear ?? null) === (op.dueYear ?? null))) {
-        return { ok: false, message: `「${op.label}」の目標はすでにあります。値を変える場合は、同じ名前で目標値を指示してください。` };
-      }
-      const id =
-        typeof crypto !== 'undefined' && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `target_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-      const target = {
-        id,
-        label: op.label,
-        unit: op.unit,
-        base: op.base,
-        ...(op.dueYear ? { dueYear: op.dueYear } : {}),
-        priority: 3,
-        rationale: '',
-        linkedIssueIds: [],
-      } as unknown as CompanyTarget;
-      st.addCompanyTarget(target);
-      const year = op.dueYear ? `${op.dueYear}年度の` : '';
-      return {
-        ok: true,
-        message: `${year}${op.label}の目標を${op.base.toLocaleString('ja-JP')}${op.unit}として入力欄に追加しました。`,
-        flash: `stage2.target.${id}`,
-        undo: { kind: 'target.remove', id, label: op.label },
-      };
-    }
-    case 'target.setBase': {
-      const current = (st.companyTargets ?? []).find((t) => t.id === op.id);
-      if (!current) return { ok: false, message: `「${op.label}」の目標が見つかりません。反映しませんでした。` };
-      if (current.unit !== op.unit) return { ok: false, message: `「${op.label}」の単位は「${current.unit}」です。反映しませんでした。` };
-      const prevBase = current.base;
-      st.updateCompanyTarget(op.id, { base: op.base });
-      return {
-        ok: true,
-        message: `「${op.label}」の目標値を${op.base.toLocaleString('ja-JP')}${op.unit}に変更しました。`,
-        flash: `stage2.target.${op.id}`,
-        undo: { kind: 'target.setBase', id: op.id, label: op.label, unit: op.unit, base: prevBase },
-      };
-    }
-    case 'target.update': {
-      const current = (st.companyTargets ?? []).find((t) => t.id === op.id);
-      if (!current) return { ok: false, message: `「${op.label}」の目標が見つかりません。反映しませんでした。` };
-      const prevYear = current.dueYear;
-      st.updateCompanyTarget(op.id, { dueYear: op.dueYear });
-      return {
-        ok: true,
-        message: `「${op.label}」の年度を${op.dueYear}年度に変更しました。`,
-        flash: `stage2.target.${op.id}`,
-        undo: { kind: 'target.update', id: op.id, label: op.label, dueYear: prevYear },
-      };
-    }
     case 'target.remove': {
       const current = (st.companyTargets ?? []).find((t) => t.id === op.id);
       if (!current) return { ok: false, message: `「${op.label}」の目標が見つかりません。反映しませんでした。` };
       st.removeCompanyTarget(op.id);
       return { ok: true, message: `「${op.label}」の目標を削除しました。`, flash: 'stage2.targets', undo: null };
-    }
-    case 'swot.add': {
-      const prev = (st as unknown as Record<string, string | undefined>)[op.field];
-      st.setSWOT({ [op.field]: appendLine(prev, op.text) } as never);
-      return {
-        ok: true,
-        message: `${SWOT_LABEL[op.field]}に追加しました。`,
-        flash: `stage2.swot.${op.field}`,
-        undo: { kind: 'swot.remove', field: op.field, text: op.text },
-      };
-    }
-    case 'swot.replace': {
-      const prev = (st as unknown as Record<string, string | undefined>)[op.field];
-      const lines = swotLinesOf(prev);
-      const idx = lines.findIndex((l) => l.trim() === op.from);
-      if (idx < 0) return { ok: false, message: `${SWOT_LABEL[op.field]}に「${op.from}」が見つかりません。反映しませんでした。` };
-      lines[idx] = op.to;
-      st.setSWOT({ [op.field]: lines.join('\n') } as never);
-      return {
-        ok: true,
-        message: `${SWOT_LABEL[op.field]}の項目を修正しました。`,
-        flash: `stage2.swot.${op.field}`,
-        undo: { kind: 'swot.replace', field: op.field, from: op.to, to: op.from },
-      };
-    }
-    case 'swot.remove': {
-      const prev = (st as unknown as Record<string, string | undefined>)[op.field];
-      const lines = swotLinesOf(prev);
-      const idx = lines.findIndex((l) => l.trim() === op.text);
-      if (idx < 0) return { ok: false, message: `${SWOT_LABEL[op.field]}に「${op.text}」が見つかりません。反映しませんでした。` };
-      lines.splice(idx, 1);
-      st.setSWOT({ [op.field]: lines.join('\n') } as never);
-      return {
-        ok: true,
-        message: `${SWOT_LABEL[op.field]}から項目を削除しました。`,
-        flash: `stage2.swot.${op.field}`,
-        undo: { kind: 'swot.add', field: op.field, text: op.text },
-      };
-    }
-    case 'answer.set': {
-      const current = (st.answers12 ?? []).find((a) => a.id === op.questionId);
-      if (!current) return { ok: false, message: '回答欄が見つからないため、反映しませんでした。画面を再読み込みしてください。' };
-      const prev = current.answer ?? '';
-      st.updateAnswer12(op.questionId, { answer: op.text });
-      return {
-        ok: true,
-        message: '回答を入力欄に反映しました。',
-        flash: `stage2.question.${op.questionId}`,
-        undo: { kind: 'answer.set', questionId: op.questionId, text: prev },
-      };
     }
   }
 }

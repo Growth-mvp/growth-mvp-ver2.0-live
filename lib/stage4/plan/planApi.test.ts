@@ -709,3 +709,35 @@ describe('再生成の案：プレビューの署名と「この案を使う」�
     expect(h.state().aiDraft).toBe(bundle);
   });
 });
+
+describe('AI承認による実施事項追加', () => {
+  const append = JSON.stringify({ title: '追加の顧客ヒアリング', ownerRole: '営業部長', dueYm: '2027-01' });
+  it('既存事項・編集を保持して版付きで追加する', async () => {
+    let saved: PlanDocRecord | null = null;
+    const current = rec(1);
+    const g = gateway({ membershipRole: async () => ok('manager'), findPlan: async () => ok(current), replaceDraft: async (_key, version, args) => {
+      expect(version).toBe(1); expect(args.userEdits).toEqual({});
+      saved = { ...current, version: 2, aiDraft: args.aiDraft };
+      return ok({ status: 'REPLACED', record: saved });
+    } });
+    const response = await api(g).plans(req('PUT', 'plan-documents', { ...key, expectedVersion: 1, userEdits: { __aiAppendAction: append } }));
+    expect(response.status).toBe(200);
+    const record = (await response.json()).record;
+    expect(record.aiDraft.plan.section2.actions.at(-1)).toMatchObject({ title: '追加の顧客ヒアリング', ownerRole: '営業部長' });
+    expect(record.aiDraft.plan.section2.actions.slice(0, -1)).toEqual((bundle as any).plan.section2.actions);
+  });
+  it('一般社員、古い版、採用済み、他編集の混在を拒否する', async () => {
+    const replace = jest.fn();
+    const cases = [
+      { role: 'member', record: rec(1), edits: {} },
+      { role: 'manager', record: rec(2), edits: {} },
+      { role: 'manager', record: { ...rec(1), adoption: { adoptedAt: 'today' } }, edits: {} },
+      { role: 'manager', record: rec(1), edits: { goal: '上書き' } },
+    ];
+    for (const c of cases) {
+      const g = gateway({ membershipRole: async () => ok(c.role), findPlan: async () => ok(c.record as PlanDocRecord), replaceDraft: replace });
+      expect((await api(g).plans(req('PUT', 'plan-documents', { ...key, expectedVersion: 1, userEdits: { ...c.edits, __aiAppendAction: append } }))).status).toBeGreaterThanOrEqual(400);
+    }
+    expect(replace).not.toHaveBeenCalled();
+  });
+});

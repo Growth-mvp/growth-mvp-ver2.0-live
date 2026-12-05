@@ -43,6 +43,9 @@ const PROFILE_LABEL: Record<string, string> = {
   location: '本社所在地',
   employees: '従業員数',
   fiscalYearEnd: '決算月',
+  isListed: '上場区分',
+  ticker: '証券コード',
+  pbrManual: 'PBR',
 };
 
 export function isDirectProposal(proposal: OperationProposal): proposal is DirectProposal {
@@ -252,12 +255,15 @@ function writeOp(op: StageOp): Written {
     }
     case 'profile': {
       const prev = (st as unknown as Record<string, unknown>)[op.field];
+      if (op.expectedBefore !== undefined && JSON.stringify(prev ?? null) !== JSON.stringify(op.expectedBefore)) {
+        return { ok: false, message: '入力案を作った後に対象の上場情報が変わったため、反映しませんでした。もう一度指示してください。' };
+      }
       st.setProfile({ [op.field]: op.value } as never);
       return {
         ok: true,
-        message: `${PROFILE_LABEL[op.field]}を「${op.display}」として入力欄に反映しました。`,
+        message: `${PROFILE_LABEL[op.field] ?? op.field}を「${op.display}」として入力欄に反映しました。`,
         flash: `stage1.profile.${op.field}`,
-        undo: { kind: 'profile', field: op.field, value: typeof prev === 'string' ? prev : '', display: typeof prev === 'string' ? prev : '' },
+        undo: { kind: 'profile', field: op.field, value: typeof prev === 'boolean' ? prev : typeof prev === 'string' ? prev : '', display: typeof prev === 'boolean' ? (prev ? '上場企業' : '非上場企業') : typeof prev === 'string' ? prev : '' },
       };
     }
     case 'segment.add': {

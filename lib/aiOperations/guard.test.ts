@@ -101,6 +101,46 @@ describe('STAGE3 の6問の入力案', () => {
   });
 });
 
+describe('STAGE3 ミッションの作業版入力案', () => {
+  const MISSION: OperationProposal = {
+    kind: 'stage3.mission', pathname: '/cascade', companyId: 'company-1', strategyId: 'strategy-1',
+    expectedRevision: 3, departmentName: '宅配事業', departmentKey: 'id:d1',
+    before: '地域へ新聞を届ける', after: '地域の生活インフラを支える',
+  };
+  it('承認前に対象のミッションが変わっていれば破棄する', () => {
+    expect(proposalStaleReason(MISSION, { stage3Mission: '地域へ新聞を届ける' })).toBeNull();
+    expect(proposalStaleReason(MISSION, { stage3Mission: '別のミッション' })).toEqual(expect.objectContaining({ discard: true }));
+  });
+});
+
+describe('STAGE3 全社戦略における役割の作業版入力案', () => {
+  const ROLE: OperationProposal = {
+    kind: 'stage3.workField', pathname: '/cascade', companyId: 'company-1', strategyId: 'strategy-1',
+    expectedRevision: 3, departmentName: '宅配事業', departmentKey: 'id:d1', item: 'strategicRole',
+    itemLabel: '全社戦略における役割', before: '地域の情報を届ける', after: '地域物流の改善を担う',
+  };
+  it('管理職以上に限定し、承認時に対象値と画面を再確認する', () => {
+    expect(proposalRequiredRole(ROLE)).toBe('manager');
+    expect(proposalStaleReason(ROLE, { stage3WorkField: '地域の情報を届ける' })).toBeNull();
+    expect(proposalStaleReason(ROLE, { stage3WorkField: '変更済み' })?.discard).toBe(true);
+    expect(proposalBlockReason(ROLE, { ...SAME, pathname: '/stage1' })?.discard).toBe(true);
+  });
+});
+
+describe('STAGE3 重点課題の作業版追加案', () => {
+  const ISSUE_ADD: OperationProposal = {
+    kind: 'stage3.keyIssueAdd', pathname: '/cascade', companyId: 'company-1', strategyId: 'strategy-1',
+    expectedRevision: 3, departmentName: '宅配事業', departmentKey: 'id:d1',
+    before: ['顧客の小口需要に応える'], addition: '配送時間を選べるサービスを提供する',
+  };
+  it('管理職以上に限定し、承認時に既存リストを再確認する', () => {
+    expect(proposalRequiredRole(ISSUE_ADD)).toBe('manager');
+    expect(proposalStaleReason(ISSUE_ADD, { stage3KeyIssues: ['顧客の小口需要に応える'] })).toBeNull();
+    expect(proposalStaleReason(ISSUE_ADD, { stage3KeyIssues: ['別の課題'] })?.discard).toBe(true);
+    expect(proposalBlockReason(ISSUE_ADD, { ...SAME, pathname: '/stage1' })?.discard).toBe(true);
+  });
+});
+
 describe('proposalStaleReason：STAGE1 経営課題の追加', () => {
   const ISSUE: OperationProposal = {
     kind: 'stage1.issue',
@@ -151,5 +191,17 @@ describe('stage5.kr の照合（承認の前に実績が変わっていたら保
   });
   it('実績が変わっていたら、破棄する', () => {
     expect(proposalStaleReason(KR, { stage5KrKey: '99|2026-04' })?.discard).toBe(true);
+  });
+});
+
+describe('stage6.input の照合と権限', () => {
+  const STAGE6: OperationProposal = {
+    kind: 'stage6.input', pathname: '/stage6', companyId: 'c', strategyId: 's',
+    field: 'targetRevenueYen', label: '目標売上', beforeValue: null, value: 100_000_000,
+  };
+  it('管理職以上に限定し、条件が変わった入力案は破棄する', () => {
+    expect(proposalRequiredRole(STAGE6)).toBe('manager');
+    expect(proposalStaleReason(STAGE6, { stage6InputValue: null })).toBeNull();
+    expect(proposalStaleReason(STAGE6, { stage6InputValue: 80_000_000 })?.discard).toBe(true);
   });
 });

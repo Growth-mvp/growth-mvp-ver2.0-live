@@ -61,9 +61,12 @@ import {
   allowStage2Candidate,
   buildStage2OperationBlock,
   parseStage2Context,
+  matchesStage2Request,
+  stage2RequestArea,
   stage2ExtraParser,
   type Stage2Op,
 } from '@/lib/stage2/stage2Input';
+import { isSavedStage2Op } from '@/lib/stage2/stage2InputChange';
 import { computeStage1ValueAnalysis } from '@/utils/valueAnalysis';
 import { selectCanonicalStory } from '@/lib/ceoChat/strategyRationale';
 import {
@@ -1158,9 +1161,11 @@ export async function POST(req: Request) {
         .filter((k: unknown): k is string => typeof k === 'string' && /^[0-9a-f]{16}$/.test(k))
         .slice(0, 50),
     );
-    // STAGE2の操作（管理者の相談に限る。どの画面からでも提案・直接の反映ができる）
-    const stage2Ctx = isManual && companyContextUsed && !!strategy && membership.role === 'admin' ? parseStage2Context(body?.stage2Context) : null;
-    if (stage2Ctx) systemBase += '\n\n' + buildStage2OperationBlock(stage2Ctx);
+    // 明示されたSTAGE2の入力先は、相談の画面やページ案内の分類より優先する。
+    const stage2Area = stage2RequestArea(lastUser);
+    const stage2Ctx = (isManual && companyContextUsed || (stage2Area && !meta?.companion && output !== 'json' && (meta?.insights ?? 'none') === 'none')) &&
+      !!strategy && membership.role === 'admin' ? parseStage2Context(body?.stage2Context) : null;
+    if (stage2Ctx) systemBase += '\n\n' + buildStage2OperationBlock(stage2Ctx, stage2Area);
     const proposalOpen = body?.proposalOpen === true;
     const priorAssistant = [...(messages || [])].reverse().find((m) => m.role === 'assistant')?.content ?? '';
     if (operationProposalEnabled && consentWithoutProposal({ lastUser, previousAssistant: priorAssistant, openProposal: proposalOpen })) {
@@ -1335,8 +1340,15 @@ export async function POST(req: Request) {
         });
       }
       const stage2Allowed = allowStage2Candidate({ lastUser, role: membership.role, enabled: !!stage2Ctx });
-      if (op.extra && stage2Allowed) consultStage2 = op.extra as Stage2Op;
-      if (op.extra && !stage2Allowed) console.log('[ask-ceo-agent]', requestId, 'stage2_candidate_dropped', { role: membership.role });
+      const extra = op.extra as Stage2Op | null;
+      if (stage2Ctx && extra) {
+        const allowed = isSavedStage2Op(extra) ? matchesStage2Request(lastUser, extra, stage2Ctx) :
+          stage2Allowed && !stage2Area &&
+            (extra.kind === 'mvv.set' ? /ミッション|ビジョン|バリュー|MVV/i.test(lastUser) :
+              (extra.kind === 'ceo.append' || extra.kind === 'ceo.set') && /経営者の思い/.test(lastUser));
+        if (allowed) consultStage2 = extra;
+        else console.log('[ask-ceo-agent]', requestId, 'stage2_candidate_dropped', { role: membership.role });
+      }
       const allowed = allowConsultCandidate({ lastUser, openProposal: proposalOpen, role: membership.role, enabled: operationProposalEnabled });
       if (op.candidate && allowed) consultOperation = op.candidate;
       if (op.candidate && !allowed) console.log('[ask-ceo-agent]', requestId, 'operation_candidate_dropped', { role: membership.role });
@@ -1344,8 +1356,22 @@ export async function POST(req: Request) {
         const isStage2 = op.proposal.kind !== 'stage1.issue';
         const roleOk = isStage2 ? !!stage2Ctx : operationProposalEnabled;
         const declined = declinedKeys.has(proposalKeyOf(op.proposal as ProposedOp));
-        if (roleOk && !declined) consultProposal = op.proposal as ProposedOp;
+        if (roleOk && !declined) {
+          if (stage2Ctx && stage2Area && op.proposal.kind !== 'stage1.issue') {
+            if (matchesStage2Request(lastUser, op.proposal, stage2Ctx)) {
+              if (isSavedStage2Op(op.proposal)) consultStage2 = op.proposal;
+              if (op.proposal.kind === 'target.remove') consultProposal = op.proposal;
+            }
+          } else {
+            consultProposal = op.proposal;
+          }
+        }
         else console.log('[ask-ceo-agent]', requestId, 'operation_proposal_dropped', { role: membership.role, declined });
+      }
+      if (stage2Ctx && stage2Area && (extra || op.proposal || op.rejected) && consultProposal?.kind !== 'target.remove') {
+        content = consultStage2 && isSavedStage2Op(consultStage2)
+          ? 'STAGE2の変更内容を確認してください。承認後に保存します。'
+          : '対象の項目と入力する内容を1件ずつ指定してください。';
       }
       if (op.rejected) console.log('[ask-ceo-agent]', requestId, 'operation_mark_rejected');
     }

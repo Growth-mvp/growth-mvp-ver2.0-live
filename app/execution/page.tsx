@@ -457,6 +457,12 @@ function ExecPanel(props: {
     });
   }, [effectiveDbOkrId]);
 
+  const [aiLogRefresh, setAiLogRefresh] = useState(0);
+  useEffect(() => {
+    const refresh = () => setAiLogRefresh((n) => n + 1);
+    window.addEventListener('growth:stage5-log-updated', refresh);
+    return () => window.removeEventListener('growth:stage5-log-updated', refresh);
+  }, []);
   // 履歴ロード（content / score / status 版）
   useEffect(() => {
     const loadLogs = async () => {
@@ -501,7 +507,7 @@ function ExecPanel(props: {
       }
     };
     loadLogs();
-  }, [open, userId, resolvedProgressOkrId]);
+  }, [open, userId, resolvedProgressOkrId, aiLogRefresh]);
 
   // モーダル open 時に store から score を初期化
   useEffect(() => {
@@ -1328,7 +1334,7 @@ function ExecPanel(props: {
     return () => {
       cancelled = true;
     };
-  }, [open, companyId, resolvedProgressOkrId, saving]);
+  }, [open, companyId, resolvedProgressOkrId, saving, aiLogRefresh]);
 
   useEffect(() => {
     if (!open) return;

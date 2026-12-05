@@ -28,6 +28,7 @@ export async function writeActionProgress(args: {
   actionKey: string;
   patch: ActionProgressPatch;
   userId: string;
+  expectedResult?: string;
 }): Promise<ActionWriteResult> {
   const before = useStrategyStore.getState() as any;
   if (before.pendingCompanyId || before.companyId !== args.companyId || before.strategyId !== args.strategyId) {
@@ -64,6 +65,7 @@ export async function writeActionProgress(args: {
         patch: args.patch,
         nowIso: new Date().toISOString(),
         userId: args.userId,
+        expectedResult: args.expectedResult,
       }),
   });
   if (saved.ok) {

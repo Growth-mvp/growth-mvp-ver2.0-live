@@ -2,6 +2,7 @@
 'use client';
 
 import { create } from 'zustand';
+import { syncSwotSelection, type Stage2InputFields } from '@/lib/stage2/stage2InputChange';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import {
   saveStrategyData as saveStrategyDataApi,
@@ -35,7 +36,6 @@ import {
   candidatePoolOf,
   composeSwotSuggestions,
   editSelectedCandidate,
-  reconcileWithConfirmed,
   selectCandidate,
   selectionOf,
   type CandidatePool,
@@ -211,7 +211,7 @@ function isScopeSaveMessage(message: string | undefined): boolean {
   return !!message && SCOPE_SAVE_MESSAGES.includes(message);
 }
 
-function enqueueSave<T>(fn: () => Promise<T>): Promise<T> {
+export function enqueueStrategySave<T>(fn: () => Promise<T>): Promise<T> {
   const run = async () => fn();
   const p = __saveChain.then(run, run);
   __saveChain = p.then(
@@ -425,6 +425,7 @@ export type StrategyState = {
 
   /** after-save フック（互換のため残置） */
   __afterSave?: (serverData: Partial<StrategyState> & { revision?: number }) => void;
+  syncStage2InputSave: (before: StrategyState, patch: Stage2InputFields, revision: number) => boolean;
   syncPartialSave: (result: { departments: unknown[]; revision: number; preserveUnsaved?: boolean }) => boolean;
 
   /** 直近サーバ取得エラー */
@@ -1386,7 +1387,7 @@ let __ensureParentInflight: Promise<ParentReadiness> | null = null;
 async function ensureParentExists(): Promise<ParentReadiness> {
   if (__ensureParentInflight) return __ensureParentInflight;
 
-  __ensureParentInflight = enqueueSave(async (): Promise<ParentReadiness> => {
+  __ensureParentInflight = enqueueStrategySave(async (): Promise<ParentReadiness> => {
     const s = useStrategyStore.getState();
     const userId = useUserStore.getState().user?.id;
     // 切替中（保留の会社がある）は親行を作らない。表示中の店舗データを保留中の会社の行へ書かないため。
@@ -1556,17 +1557,6 @@ function displayResetFields(): Partial<StrategyState> {
     if (typeof v !== 'function') out[k] = v;
   }
   return out as Partial<StrategyState>;
-}
-
-/** 確定済み SWOT の行が変わったとき、候補の選択記録を行に合わせる（候補一覧は変えない） */
-function syncSelection(
-  suggestions: StrategyState['swotSuggestions'],
-  kind: 'opportunity' | 'threat',
-  lines: string[]
-): StrategyState['swotSuggestions'] {
-  if (!suggestions) return suggestions;
-  const { selection } = reconcileWithConfirmed(selectionOf(suggestions), kind, lines, new Date().toISOString());
-  return { ...suggestions, selection };
 }
 
 /* ===== 初期状態 ===== */
@@ -3451,8 +3441,8 @@ export const useStrategyStore = create<StrategyState>()(
       setSWOT: (patch: Partial<Pick<StrategyState, 'strength' | 'weakness' | 'opportunity' | 'threat'>>) =>
         set((s) => {
           let swotSuggestions = s.swotSuggestions;
-          if (patch.opportunity !== undefined) swotSuggestions = syncSelection(swotSuggestions, 'opportunity', patch.opportunity.split('\n'));
-          if (patch.threat !== undefined) swotSuggestions = syncSelection(swotSuggestions, 'threat', patch.threat.split('\n'));
+          if (patch.opportunity !== undefined) swotSuggestions = syncSwotSelection(swotSuggestions, 'opportunity', patch.opportunity.split('\n'));
+          if (patch.threat !== undefined) swotSuggestions = syncSwotSelection(swotSuggestions, 'threat', patch.threat.split('\n'));
           return { ...s, ...patch, swotSuggestions, dirty: true, version: (s.version ?? 0) + 1 };
         }),
 
@@ -3575,7 +3565,7 @@ export const useStrategyStore = create<StrategyState>()(
           return {
             ...s,
             opportunity: current.join('\n'),
-            swotSuggestions: syncSelection(s.swotSuggestions, 'opportunity', current),
+            swotSuggestions: syncSwotSelection(s.swotSuggestions, 'opportunity', current),
             dirty: true,
             version: (s.version ?? 0) + 1,
           };
@@ -3594,7 +3584,7 @@ export const useStrategyStore = create<StrategyState>()(
           return {
             ...s,
             threat: current.join('\n'),
-            swotSuggestions: syncSelection(s.swotSuggestions, 'threat', current),
+            swotSuggestions: syncSwotSelection(s.swotSuggestions, 'threat', current),
             dirty: true,
             version: (s.version ?? 0) + 1,
           };
@@ -3718,6 +3708,23 @@ export const useStrategyStore = create<StrategyState>()(
         setTimeout(() => get().recomputeValueAnalysis('setFinanceSummary'), 0);
       },
 
+      syncStage2InputSave(before, patch, revision) {
+        const current = get();
+        if (current.companyId !== before.companyId || current.strategyId !== before.strategyId ||
+            current.pendingCompanyId || current.revision !== before.revision) return false;
+        const keys = Object.keys(patch) as Array<keyof Stage2InputFields>;
+        const visiblePatch = Object.fromEntries(keys.filter((key) => current[key] === before[key]).map((key) => [key, patch[key]]));
+        if (__syncedRaw) __syncedRaw = { ...__syncedRaw, ...cloneState(patch), revision };
+        set({
+          ...visiblePatch,
+          revision,
+          version: (current.version ?? 0) + 1,
+          lastServerSyncAt: Date.now(),
+          ...(current.dirty ? {} : { lastSavedAt: Date.now(), saveError: undefined }),
+        });
+        return keys.every((key) => current[key] === before[key]);
+      },
+
       syncPartialSave({ departments, revision, preserveUnsaved }) {
         const cur = get();
         if ((cur.dirty && !preserveUnsaved) || cur.boot?.isSaving || cur._loadingSave) return false;
@@ -3752,7 +3759,7 @@ export const useStrategyStore = create<StrategyState>()(
         // AI操作：ストアを変えずに、差分を含めた内容で保存する。成功した時だけ差分を画面へ反映する
         const aiPatch = opts?.conflictRetry === false ? opts.patch : undefined;
         const baseState = (): StrategyState => (aiPatch ? ({ ...get(), ...aiPatch } as StrategyState) : (get() as StrategyState));
-        return enqueueSave(async () => {
+        return enqueueStrategySave(async () => {
           const reason = opts?.reason ?? 'manual';
           const force = opts?.force ?? false;
           const state0 = get();

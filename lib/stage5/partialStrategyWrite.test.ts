@@ -1,5 +1,6 @@
 import {
   applyKrActualToDepartments,
+  applyActionProgressToDepartments,
   applyWorkProgressToDepartments,
   patchStrategyDepartments,
   type StoredRow,
@@ -134,6 +135,18 @@ describe('applyWorkProgressToDepartments', () => {
       ok: false,
       reason: 'invalid-value',
     });
+  });
+});
+
+describe('進捗メモの承認時競合チェック', () => {
+  it('変更前コメントが一致しない場合は対象記録を書き換えない', () => {
+    const departments = [{ projects: [{ id: 'proj-a', executionProgress: {
+      action: { status: 'IN_PROGRESS', result: '最新の記録', issue: '', nextAction: '', krIds: [], updatedAt: '', updatedBy: '' },
+    } }] }];
+    expect(applyActionProgressToDepartments(departments, {
+      projectId: 'proj-a', actionKey: 'action', patch: { result: '変更案' }, nowIso: '2026-12-05T00:00:00.000Z', userId: 'manager', expectedResult: '古い記録',
+    })).toEqual({ ok: false, reason: 'progress-conflict' });
+    expect((departments[0].projects[0] as any).executionProgress.action.result).toBe('最新の記録');
   });
 });
 

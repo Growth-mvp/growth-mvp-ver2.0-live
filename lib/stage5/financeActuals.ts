@@ -7,7 +7,7 @@ import type { ExecutionHumanInvestment, FinanceActualEntry, FinanceEffect, Proje
 export const FINANCE_ACTUAL_NOTE_MAX = 300;
 const YM_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 
-export type FinanceActualKind = 'REVENUE_UP' | 'COST_REDUCTION' | 'COST_INCREASE' | 'OPEX';
+export type FinanceActualKind = 'REVENUE_UP' | 'COST_REDUCTION' | 'COST_INCREASE' | 'OPEX' | 'CAPEX';
 
 export type FinanceActualItem = {
   itemKey: string;
@@ -25,8 +25,8 @@ export type FinanceActualItem = {
 
 export type FinanceActualProject = Pick<Project, 'financeEffect' | 'financeEffects' | 'executionHumanInvestments' | 'financeActuals'>;
 
-const EFFECT_KINDS: Array<Exclude<FinanceActualKind, 'OPEX'>> = ['REVENUE_UP', 'COST_REDUCTION', 'COST_INCREASE'];
-const EFFECT_LABEL: Record<Exclude<FinanceActualKind, 'OPEX'>, string> = {
+const EFFECT_KINDS: Array<Exclude<FinanceActualKind, 'OPEX' | 'CAPEX'>> = ['REVENUE_UP', 'COST_REDUCTION', 'COST_INCREASE'];
+const EFFECT_LABEL: Record<Exclude<FinanceActualKind, 'OPEX' | 'CAPEX'>, string> = {
   REVENUE_UP: '売上増加',
   COST_REDUCTION: '費用削減',
   COST_INCREASE: '追加費用',
@@ -98,14 +98,16 @@ export function financeActualItemsOf(project: FinanceActualProject | null | unde
   }
 
   for (const record of Array.isArray(project.executionHumanInvestments) ? project.executionHumanInvestments : []) {
-    if (record?.spend?.category !== 'OPEX') continue;
+    if (record?.spend?.category !== 'OPEX' && record?.spend?.category !== 'CAPEX') continue;
+    const capex = record.spend.category === 'CAPEX';
     const hasId = String(record.id ?? '').trim() !== '';
-    const itemKey = hasId ? opexItemKey(String(record.id)) : '';
+    const itemKey = hasId ? capex ? `CAPEX:${record.id}` : opexItemKey(String(record.id)) : '';
     items.push({
       itemKey,
-      kind: 'OPEX',
-      label: record.name?.trim() || 'OPEX（名称未設定）',
+      kind: capex ? 'CAPEX' : 'OPEX',
+      label: record.name?.trim() || `${capex ? 'CAPEX' : 'OPEX'}（名称未設定）`,
       ...opexPlanOf(record),
+      ...(capex ? { statusText: '設備投資の実績（営業利益に直接計上しない）' } : {}),
       recordable: hasId,
       unrecordableReason: hasId ? null : 'この明細には識別子（ID）がないため、実績を記録できません',
       actuals: hasId ? actualsOf(itemKey) : [],
@@ -115,6 +117,12 @@ export function financeActualItemsOf(project: FinanceActualProject | null | unde
 }
 
 export type FinanceActualInput = { ym: string; amount: string; note: string };
+
+/** 承認前後の競合検知に使う、財務実績一件の安定キー */
+export function financeActualKeyOf(actual: FinanceActualEntry | null | undefined): string {
+  if (!actual) return JSON.stringify(null);
+  return JSON.stringify([actual.amountYen ?? null, actual.note ?? null, actual.recordedAt ?? null, actual.createdAt ?? null]);
+}
 
 export function parseFinanceActualInput(
   raw: FinanceActualInput,

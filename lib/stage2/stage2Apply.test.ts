@@ -34,15 +34,8 @@ function setStore(over: Record<string, unknown> = {}) {
     }),
     setMVV: jest.fn((patch: Record<string, string>) => Object.assign(state, patch)),
     setSWOT: jest.fn((patch: Record<string, string>) => Object.assign(state, patch)),
-    addCompanyTarget: jest.fn((t: Record<string, unknown>) => {
-      state.companyTargets = [...state.companyTargets, t];
-    }),
-    updateCompanyTarget: jest.fn((id: string, patch: Record<string, unknown>) => {
-      state.companyTargets = state.companyTargets.map((t: Record<string, unknown>) => (t.id === id ? { ...t, ...patch } : t));
-    }),
-    updateAnswer12: jest.fn((id: string, patch: Record<string, unknown>) => {
-      state.answers12 = state.answers12.map((a: Record<string, unknown>) => (a.id === id ? { ...a, ...patch } : a));
-    }),
+    setCompanyTargets: jest.fn((targets: unknown[]) => { state.companyTargets = targets; }),
+    setAnswers12: jest.fn((answers: unknown[]) => { state.answers12 = answers; }),
     ...over,
   };
   (useStrategyStore.getState as jest.Mock).mockReturnValue(state);

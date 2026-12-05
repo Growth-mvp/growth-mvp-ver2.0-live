@@ -27,13 +27,15 @@ import {
   type CalcSnapshotMeta,
   type FinancePlanDomain,
 } from '@/utils/stage6/financePlanSnapshot';
-import { CashFlowPanel, EMPTY_CASHFLOW_FORM, type CashFlowForm } from './CashFlowSection';
+import { CashFlowPanel, EMPTY_CASHFLOW_FORM, MILLION, type CashFlowForm } from './CashFlowSection';
 import { DebtPanel, EMPTY_DEBT_FORM, fundingNeedOf, isDebtEntered, type DebtForm } from './DebtPanel';
 import { FinanceVerdictPanel } from './FinanceVerdictPanel';
 import { FinanceSummary } from './FinanceSummary';
 import { FinanceOutlookCharts } from './FinanceOutlookCharts';
 import { FinanceEffectProjectList } from './FinanceEffectProjectList';
 import { useConsultFocus } from '@/hooks/useConsultFocus';
+import { loanFieldOf } from '@/lib/aiOperations/stage6Input';
+import { useStage6CommandStore } from '@/lib/aiOperations/stage6Command';
 import { FINANCE_CONSULT_OWNER, buildFinanceConsultFocus } from './financeConsultFocus';
 import Stage4ScenarioPanel from './Stage4ScenarioPanel';
 import { PlanActualByProject } from './PlanActualByProject';
@@ -63,6 +65,7 @@ import {
 import { buildCashSummary, buildFundingStatus, buildTargetSummary, type FundingStatus } from './financeSummaryModel';
 import {
   baseScenarioFormFrom,
+  applyBaseScenarioInput,
   cashFlowFormFrom,
   debtFormFrom,
   toBaseScenario,
@@ -119,6 +122,8 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
   const setFinancePlanAssumptions = useStrategyStore((s: StrategyState) => s.setFinancePlanAssumptions);
   const saveStrategyData = useStrategyStore((s: StrategyState) => s.saveStrategyData);
   const storeDirty = useStrategyStore((s: StrategyState) => s.dirty);
+  const stage6Command = useStage6CommandStore((s) => s.pending);
+  const clearStage6Command = useStage6CommandStore((s) => s.clearPending);
 
   const stored = useMemo(() => readStoredFinancePlan(storedRaw, companyId), [storedRaw, companyId]);
 
@@ -235,6 +240,69 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
     const d = toDebtDomain(debtForm, forecastYears);
     return { assumptions, existingLoans: d.existingLoans, newLoans: d.newLoans, dividendsYen: d.dividendsYen };
   }, [debtForm, forecastYears, assumptions]);
+
+  useEffect(() => {
+    if (!stage6Command) return;
+    if (stage6Command.companyId !== companyId || stage6Command.strategyId !== strategyId) {
+      clearStage6Command();
+      return;
+    }
+    const scenarioField = stage6Command.field === 'scenarioRevenueYen' || stage6Command.field === 'scenarioOperatingIncomeYen';
+    const scenarioValue = scenarioField && stage6Command.year !== undefined
+      ? currentDomain.assumptions.baseScenario?.[stage6Command.year]?.[stage6Command.field === 'scenarioRevenueYen' ? 'revenueYen' : 'operatingIncomeYen'] ?? null
+      : null;
+    const loan = loanFieldOf(stage6Command.field);
+    const loans = loan?.bucket === 'new' ? currentDomain.newLoans : currentDomain.existingLoans;
+    const loanTarget = loan ? loans.find((l) => l.id === loan.id) : undefined;
+    const currentValue = loan ? (loanTarget as unknown as Record<string, unknown> | undefined)?.[loan.key] ?? null : scenarioField
+      ? scenarioValue
+      : currentDomain.assumptions[stage6Command.field as keyof typeof currentDomain.assumptions];
+    if (currentValue !== stage6Command.beforeValue) {
+      setSaveMessage('画面の試算条件が入力案を作った後に変わったため、反映しませんでした。条件を確認してもう一度指示してください。');
+      clearStage6Command();
+      return;
+    }
+    if (loan) {
+      if (!loanTarget) { setSaveMessage('対象の借入が見つかりません。反映しませんでした。'); clearStage6Command(); return; }
+      const keys: Record<string, string> = { annualRate: 'rate', amountYen: 'amount', balanceYen: 'balance', termYears: 'term', graceYears: 'grace', drawYear: 'drawYear', drawMonth: 'drawMonth' };
+      const value = String(loan.key === 'annualRate' ? stage6Command.value * 100 : ['amountYen', 'balanceYen'].includes(loan.key) ? stage6Command.value / MILLION : stage6Command.value);
+      setDebtFormByUser((previous) => loan.bucket === 'new'
+        ? { ...previous, newLoans: previous.newLoans.map((row) => row.id === loan.id ? { ...row, [keys[loan.key]]: value } : row) }
+        : { ...previous, existing: previous.existing.map((row) => row.id === loan.id ? { ...row, [keys[loan.key]]: value } : row) });
+      setTab('debt');
+      setSaveMessage('承認した借入条件を入力欄に反映しました。返済試算を確認し、「財務計画を保存」を押してください。');
+      clearStage6Command();
+      return;
+    }
+    if (scenarioField) {
+      if (stage6Command.year === undefined) {
+        setSaveMessage('シナリオの対象年度を確認できないため、反映しませんでした。');
+        clearStage6Command();
+        return;
+      }
+      const year = stage6Command.year;
+      const metric = stage6Command.field === 'scenarioRevenueYen' ? 'revenue' : 'operatingIncome';
+      setScenarioFormByUser((previous) => applyBaseScenarioInput(previous, year, metric, stage6Command.value));
+      setTab('target');
+      setSaveMessage('承認した年度別シナリオを入力欄に反映しました。試算結果を確認し、保存する場合は「財務計画を保存」を押してください。');
+      clearStage6Command();
+      return;
+    }
+    const fieldKeys = {
+      targetRevenueYen: 'targetRevenue', targetOperatingIncomeYen: 'targetOperatingIncome', targetYear: 'targetYear',
+      minCashYen: 'minCash', taxRate: 'taxRate', depreciationYen: 'depreciation',
+      arRatio: 'ar', inventoryRatio: 'inventory', apRatio: 'ap',
+    } as const;
+    const key = fieldKeys[stage6Command.field as keyof typeof fieldKeys];
+    const percentField = ['taxRate', 'arRatio', 'inventoryRatio', 'apRatio'].includes(stage6Command.field);
+    const value = key === 'targetYear' ? String(stage6Command.value)
+      : percentField ? String(stage6Command.value * 100)
+        : String(stage6Command.value / MILLION);
+    setCfFormByUser((previous) => ({ ...previous, [key]: value }));
+    setTab('target');
+    setSaveMessage('承認した条件を入力欄に反映しました。試算結果を確認し、保存する場合は「財務計画を保存」を押してください。');
+    clearStage6Command();
+  }, [stage6Command, clearStage6Command, companyId, strategyId, currentDomain]);
 
   const financeOutlook = useMemo(
     () =>

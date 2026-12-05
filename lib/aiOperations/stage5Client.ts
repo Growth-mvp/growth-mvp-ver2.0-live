@@ -17,7 +17,7 @@ import {
 } from '@/lib/stage5/krActualPolicy';
 import { actualMonthRefusal } from '@/lib/stage5/stoppedActuals';
 import type { OperationProposal } from './instruction';
-import { countKrsOf, type Stage5KrIntent } from './stage5Kr';
+import { matchingKrsOf, type Stage5KrIntent } from './stage5Kr';
 
 /** 対象年月を、年を含めて画面に出す（例：2025年3月（2025-03））。取り違えを防ぐため、年は必ず示す */
 export function monthLabelOf(ym: string): string {
@@ -104,13 +104,20 @@ export async function requestStage5Kr(args: {
   const refusal = actualMonthRefusal(project, ym);
   if (refusal) return message(refusal);
 
-  const candidates = countKrsOf<StoredKr>(project?.okrsV2);
-  if (candidates.length === 0) return message(`「${ref.title}」には、単位が「件」のKPIがありません。`);
-  if (candidates.length > 1) {
-    return message(`どのKPIの実績か教えてください：${candidates.map((k) => String(k.label ?? '')).join('、')}`);
+  const candidates = matchingKrsOf<StoredKr>(project?.okrsV2, args.intent.unit);
+  const unitCandidates = candidates;
+  if (unitCandidates.length === 0) return message(`「${ref.title}」には単位が「${args.intent.unit}」のKPIがありません。登録できるKPIの名称と単位を確認してください。`);
+  const named = args.intent.krLabel
+    ? matchingKrsOf<StoredKr>(project?.okrsV2, args.intent.unit, args.intent.krLabel)
+    : unitCandidates;
+  if (named.length === 0) {
+    return message(`「${args.intent.krLabel}」というKPIが見つかりません。登録できる候補：${unitCandidates.map((k) => `${String(k.label ?? '')}（${String(k.unit)}）`).join('、')}`);
+  }
+  if (named.length > 1) {
+    return message(`どのKPIの実績か教えてください：${named.map((k) => `${String(k.label ?? '')}（${String(k.unit)}）`).join('、')}`);
   }
 
-  const kr = candidates[0];
+  const kr = named[0];
   const before = kr.actual ?? null;
   return {
     kind: 'proposal',
@@ -124,7 +131,7 @@ export async function requestStage5Kr(args: {
       projectTitle: ref.title,
       krId: kr.id,
       krLabel: String(kr.label ?? ''),
-      unit: '件',
+      unit: String(kr.unit),
       asOf: ym,
       value: args.intent.value,
       beforeKey: krActualKeyOf(before),

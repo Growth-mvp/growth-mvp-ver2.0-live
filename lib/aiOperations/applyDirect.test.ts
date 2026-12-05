@@ -218,6 +218,14 @@ describe('applyStageOp：STAGE1の各入力欄への反映', () => {
     expect(useAiHighlightStore.getState().target).toBe('stage1.profile.employees');
   });
 
+  it('確認案の後に上場情報が変わっていたら、上書きしない', async () => {
+    const state = setStore({ isListed: true });
+    allowAuthorize();
+    const result = await applyStageOp({ kind: 'profile', field: 'isListed', value: false, display: '非上場企業', expectedBefore: false });
+    expect(result.ok).toBe(false);
+    expect(state.setProfile).not.toHaveBeenCalled();
+  });
+
   it('事業の追加は、上限内で新しい事業を入力欄に加える', async () => {
     const state = setStore();
     allowAuthorize();
