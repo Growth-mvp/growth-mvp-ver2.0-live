@@ -1594,12 +1594,12 @@ export default function OrganizationSharedRoomPage() {
                 <>
                   <p className="mt-2 font-bold text-slate-950">まだ全社論点は公開されていません</p>
                   <p className="mt-2 text-xs leading-5 text-slate-600">
-                    管理者が完了した個別依頼からAIで論点案を作り、内容を確認して公開するとここに表示されます。
+                    個別依頼から作成した論点案を管理者が確認して公開すると、ここに表示されます。
                   </p>
                   {isAdmin && (
-                    <Link href="/admin/org-insights?section=topics"
+                    <Link href="/admin/org-insights"
                       className="mt-3 inline-flex rounded-lg bg-accent-action px-3 py-2 text-xs font-semibold text-white hover:bg-accent-hover">
-                      管理画面で全社論点を作成
+                      個別依頼からAI論点案を作成
                     </Link>
                   )}
                 </>

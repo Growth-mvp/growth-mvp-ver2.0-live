@@ -211,6 +211,51 @@ try {
   verify(await published(member), []);
   verify(await save(7, 'hide'), [{ revision: 8 }]);
   verify(await published(member), []);
+
+  const generatedMigration = readFileSync(new URL('../../supabase/migrations/20261205000100_org_alignment_store_generated_topic.sql', import.meta.url), 'utf8');
+  const manualApply = readFileSync(new URL('../../supabase/manual/20261205_org_alignment_store_generated_topic_apply.sql', import.meta.url), 'utf8');
+  verify(manualApply.includes(generatedMigration), true);
+  const inventory = async () => (await db.query('SELECT (SELECT count(*) FROM public.org_alignment_shared_topics) AS topics, (SELECT count(*) FROM public.org_alignment_topic_drafts) AS drafts')).rows;
+  const beforeApply = await inventory();
+  await db.exec('CREATE SCHEMA supabase_migrations; CREATE TABLE supabase_migrations.schema_migrations (version text PRIMARY KEY, name text)');
+  await db.exec(manualApply);
+  verify(await inventory(), beforeApply);
+  verify((await db.query('SELECT version FROM supabase_migrations.schema_migrations')).rows, [{ version: '20261205000100' }]);
+
+  const storeSql = 'SELECT public.org_alignment_store_generated_topic($1, $2, $3, $4, $5) AS saved';
+  const store = (requestId, expectedRevision, input = firstVersion) => asRole('service_role', admin, storeSql,
+    [company, admin, requestId, expectedRevision, JSON.stringify(input)]);
+  for (const [i, status] of ['pending', 'reviewing', 'scheduled', 'on_hold', 'resolved'].entries()) {
+    const requestId = id(30 + i);
+    await db.query('INSERT INTO public.org_alignment_requests VALUES ($1, $2, $3)', [requestId, company, status]);
+    const [{ saved }] = await store(requestId, null);
+    verify(saved.revision, 1);
+    await rejects(store(requestId, null), '40001');
+    verify((await store(requestId, 1, revision))[0].saved, { topicId: saved.topicId, revision: 2 });
+    verify((await db.query('SELECT status FROM public.org_alignment_requests WHERE id = $1', [requestId])).rows, [{ status }]);
+    verify((await db.query('SELECT content FROM public.org_alignment_topic_drafts WHERE request_id = $1', [requestId])).rows, [{ content: revision }]);
+    verify(await published(member), []);
+  }
+
+  const legacyRequest = id(40);
+  await db.query("INSERT INTO public.org_alignment_requests VALUES ($1, $2, 'resolved')", [legacyRequest, company]);
+  const [{ id: legacyTopic }] = await asRole('service_role', admin, create, [company, admin, legacyRequest]);
+  verify((await store(legacyRequest, 0))[0].saved, { topicId: legacyTopic, revision: 1 });
+  await asRole('service_role', admin, 'SELECT public.org_alignment_save_topic_draft($1,$2,$3,$4,$5,$6)',
+    [company, admin, legacyTopic, 1, 'publish', JSON.stringify(firstVersion)]);
+  await rejects(store(legacyRequest, 2), '40001');
+  verify((await db.query('SELECT title, publication_state FROM public.org_alignment_shared_topics WHERE id = $1', [legacyTopic])).rows,
+    [{ title: firstVersion.title, publication_state: 'published' }]);
+  const beforeFailures = await inventory();
+  await rejects(store(unresolved, null, {}), '22023');
+  // 公開用の器を挿入した後で、私有の本文保存に失敗した場合も両方を取り消す。
+  await db.exec("ALTER TABLE public.org_alignment_topic_drafts ADD CHECK (content->>'title' <> '検証用の保存失敗')");
+  await rejects(store(unresolved, null, { ...firstVersion, title: '検証用の保存失敗' }), '23514');
+  await rejects(store(id(98), null), 'P0002');
+  await rejects(asRole('service_role', outsider, storeSql, [otherCompany, outsider, unresolved, null, JSON.stringify(firstVersion)]), 'P0002');
+  await rejects(asRole('service_role', member, storeSql, [company, member, unresolved, null, JSON.stringify(firstVersion)]), '42501');
+  await rejects(asRole('authenticated', admin, storeSql, [company, admin, unresolved, null, JSON.stringify(firstVersion)]), '42501');
+  verify(await inventory(), beforeFailures);
   console.log(`全社論点の公開・権限・STAGE3/4への反映 ${checks}/${checks} 件が合格`);
 } finally {
   await db.close();

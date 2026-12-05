@@ -1,4 +1,5 @@
 jest.mock('server-only', () => ({}));
+jest.mock('openai', () => ({ __esModule: true, default: jest.fn() }));
 jest.mock('@/lib/supabaseAdmin', () => ({ getSupabaseAdmin: jest.fn() }));
 jest.mock('@/lib/server/rbacGuard', () => ({
   getAuthUserIdFromBearer: jest.fn(async () => 'actor'),
@@ -11,11 +12,12 @@ jest.mock('@/utils/supabase/org-alignment-publication-privacy', () => ({
 }));
 
 import { NextRequest } from 'next/server';
+import OpenAI from 'openai';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { requireMembership } from '@/lib/server/rbacGuard';
 import { requireAdminMfa } from '@/lib/server/mfaGuard';
 import { emptyTopicContent } from '@/lib/orgAlignment/topicPublication';
-import { POST } from './route';
+import { GET, POST } from './route';
 
 const companyId = '10000000-0000-4000-8000-000000000001';
 const topicId = '10000000-0000-4000-8000-000000000002';
@@ -52,6 +54,60 @@ test('管理者でもMFAが必要で、社員はMFAを通っても公開でき�
 test('公開確認と正しい期限を検査する', async () => {
   expect((await publish({ reviewed: false })).status).toBe(400);
   expect((await publish({ content: { ...original, actionTitle: '確認する', actionOwner: '経営企画', actionDueDate: '2027-02-30' } })).status).toBe(400);
+  expect(rpc).not.toHaveBeenCalled();
+});
+
+test('未対応の依頼も生成でき、AI失敗時・匿名化未確認時は保存しない。保存は公開と別操作', async () => {
+  const previousKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'test-only';
+  const generate = jest.fn().mockResolvedValue({ choices: [{ message: { content: JSON.stringify(original) } }] });
+  (OpenAI as unknown as jest.Mock).mockImplementation(() => ({ chat: { completions: { create: generate } } }));
+  const body = { action: 'generate_from_request', requestId: topicId, sourceText: '業務の優先度を確認する', sanitizedConfirmed: true, expectedRevision: null };
+  const query = { select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(),
+    maybeSingle: jest.fn().mockResolvedValue({ data: { id: topicId, status: 'pending' } }) };
+  (getSupabaseAdmin as jest.Mock).mockReturnValue({ rpc, from: () => query, auth: { admin: { getUserById } } });
+  try {
+    expect((await publish({ ...body, sanitizedConfirmed: false })).status).toBe(400);
+    expect(generate).not.toHaveBeenCalled();
+    generate.mockRejectedValueOnce(new Error('model unavailable'));
+    expect((await publish(body)).status).toBe(502);
+    expect(rpc).not.toHaveBeenCalled();
+    rpc.mockResolvedValueOnce({ data: { topicId, revision: 1 } });
+    expect(await (await publish(body)).json()).toEqual({ topicId, revision: 1, content: original });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith('org_alignment_store_generated_topic', {
+      p_company: companyId, p_actor: 'actor', p_request: topicId, p_expected_revision: null, p_content: original,
+    });
+    rpc.mockResolvedValueOnce({ error: { code: '40001' } });
+    expect((await publish(body)).status).toBe(409);
+  } finally {
+    if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousKey;
+  }
+});
+
+test('旧画面が依頼を開いても空の下書きを保存しない', async () => {
+  const query = { select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(),
+    maybeSingle: jest.fn().mockResolvedValueOnce({ data: null }).mockResolvedValueOnce({ data: { topic_id: topicId } }) };
+  (getSupabaseAdmin as jest.Mock).mockReturnValue({ rpc, from: () => query });
+  const open = () => publish({ action: 'create', requestId: topicId });
+  expect((await open()).status).toBe(409);
+  expect(await (await open()).json()).toEqual({ topicId });
+  expect(rpc).not.toHaveBeenCalled();
+});
+
+test('最新の一覧に含まれない依頼も、会社と依頼を指定して保存済みの論点を開く', async () => {
+  const requested = { topic_id: 'older-topic', request_id: topicId };
+  const query = {
+    select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(),
+    order: jest.fn().mockResolvedValue({ data: [{ topic_id: 'recent', request_id: 'other' }] }),
+    maybeSingle: jest.fn().mockResolvedValue({ data: requested }),
+  };
+  (getSupabaseAdmin as jest.Mock).mockReturnValue({ rpc, from: () => query });
+  const response = await GET(new NextRequest(`http://localhost/api/org-alignment/admin/topic-publications?companyId=${companyId}&requestId=${topicId}`));
+  expect((await response.json()).drafts).toContainEqual(requested);
+  expect(query.eq).toHaveBeenCalledWith('company_id', companyId);
+  expect(query.eq).toHaveBeenCalledWith('request_id', topicId);
   expect(rpc).not.toHaveBeenCalled();
 });
 

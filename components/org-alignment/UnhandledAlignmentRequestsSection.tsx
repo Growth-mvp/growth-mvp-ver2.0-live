@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { safeGetSession } from '@/utils/supabase/client';
 import { useUserStore } from '@/store/userStore';
+import type { TopicSourceRequest } from '@/lib/orgAlignment/topicPublication';
 
 export interface AlignmentRequest {
   id: string;
@@ -12,6 +13,7 @@ export interface AlignmentRequest {
   requesterName: string | null;
   requesterDepartment?: string | null;
   summary: string | null;
+  hasTopic?: boolean;
   requestedAt: string;
   status: string;
   handledBy: string | null;
@@ -32,7 +34,7 @@ export interface AlignmentRequest {
 
 interface UnhandledAlignmentRequestsSectionProps {
   companyId: string;
-  onCreateTopicDraft?: (requestId: string) => void;
+  onCreateTopicDraft?: (request: TopicSourceRequest) => void;
 }
 
 const statusLabels: Record<string, { label: string; color: string }> = {
@@ -335,13 +337,16 @@ export default function UnhandledAlignmentRequestsSection({
                           依頼日: {formatDateTime(request.requestedAt)}
                         </span>
                       </div>
-                      {request.status === 'resolved' && onCreateTopicDraft && (
+                      {onCreateTopicDraft && (
                         <button
                           type="button"
-                          onClick={(event) => { event.stopPropagation(); onCreateTopicDraft(request.id); }}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onCreateTopicDraft({ id: request.id, summary: request.summary });
+                          }}
                           className="mt-3 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
                         >
-                          AI論点案を作成
+                          {request.hasTopic ? '保存済みの論点を開く' : 'AI論点案を作成'}
                         </button>
                       )}
                     </div>

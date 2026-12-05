@@ -56,6 +56,15 @@ function setupFetch(requests: unknown[]) {
 }
 
 describe('管理者の依頼一覧：担当・返答・完了・氏名の表示', () => {
+  it.each(['pending', 'reviewing', 'scheduled', 'on_hold', 'resolved'])('%s の依頼から状態を変更せず論点案を開ける', async (status) => {
+    const calls = setupFetch([requestRow({ status })]);
+    const open = jest.fn();
+    render(<UnhandledAlignmentRequestsSection companyId="company-a" onCreateTopicDraft={open} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AI論点案を作成' }));
+    expect(open).toHaveBeenCalledWith({ id: 'req-1', summary: '起きたこと：面談で売上の話だけが出た' });
+    expect(calls.every((call) => call.method === 'GET')).toBe(true);
+  });
+
   it('氏名付きの依頼で氏名が入っていないときは「匿名」ではなく「氏名未入力」と表示する', async () => {
     setupFetch([requestRow({ requesterName: null })]);
     render(<UnhandledAlignmentRequestsSection companyId="company-a" />);

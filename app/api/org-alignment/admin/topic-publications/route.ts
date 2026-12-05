@@ -34,10 +34,20 @@ async function authorize(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const access = await authorize(req);
   if (access instanceof NextResponse) return access;
+  const requestId = req.nextUrl.searchParams.get('requestId');
+  if (requestId && !UUID.test(requestId)) return json({ error: '依頼を確認してください。' }, 400);
   const { data, error } = await access.admin.from('org_alignment_topic_drafts')
     .select(fields).eq('company_id', access.companyId).order('updated_at', { ascending: false });
   if (error) return json({ error: '全社論点を取得できませんでした。' }, 500);
-  return json({ drafts: data ?? [] });
+  const drafts = data ?? [];
+  // 古い依頼の論点が一覧の取得上限より先にあっても、その論点を開く。
+  if (requestId && !drafts.some((draft) => draft.request_id === requestId)) {
+    const selected = await access.admin.from('org_alignment_topic_drafts')
+      .select(fields).eq('company_id', access.companyId).eq('request_id', requestId).maybeSingle();
+    if (selected.error) return json({ error: '依頼の論点を取得できませんでした。' }, 503);
+    if (selected.data) drafts.push(selected.data);
+  }
+  return json({ drafts });
 }
 
 export async function POST(req: NextRequest) {
@@ -50,9 +60,12 @@ export async function POST(req: NextRequest) {
   if (body.action === 'generate_from_request') {
     const requestId = typeof body.requestId === 'string' && UUID.test(body.requestId) ? body.requestId : null;
     const sourceText = typeof body.sourceText === 'string' ? body.sourceText.trim() : '';
+    const expectedRevision = body.expectedRevision ?? null;
+    if (expectedRevision !== null && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) return json({ error: '下書きの版を確認してください。' }, 400);
     if (!requestId || !sourceText || sourceText.length > 2000 || body.sanitizedConfirmed !== true) return json({ error: '依頼と匿名化済みの内容を確認してください。' }, 400);
-    const { data: request, error: requestError } = await admin.from('org_alignment_requests').select('id, status, requester_display_name, requester_department').eq('company_id', companyId).eq('id', requestId).maybeSingle();
-    if (requestError || !request || request.status !== 'resolved') return json({ error: '対応完了した依頼が見つかりません。' }, 404);
+    const { data: request, error: requestError } = await admin.from('org_alignment_requests').select('id, requester_display_name, requester_department').eq('company_id', companyId).eq('id', requestId).maybeSingle();
+    if (requestError) return json({ error: '依頼を読み込めませんでした。' }, 503);
+    if (!request) return json({ error: '依頼が見つかりません。' }, 404);
     let sourceIds: string[];
     try {
       sourceIds = await requestPublicationIds(admin, companyId, requestId);
@@ -75,7 +88,7 @@ export async function POST(req: NextRequest) {
       ] });
       const parsed = JSON.parse(completion.choices?.[0]?.message?.content ?? '{}');
       const content = readTopicContent(parsed);
-      if (!content || !content.title || !content.summary || !content.companyAxis || !content.decision) return json({ error: 'AIの論点案を確認できませんでした。手動で作成してください。' }, 502);
+      if (!content || !content.title || !content.summary || !content.companyAxis || !content.decision) return json({ error: 'AIの論点案を確認できませんでした。もう一度生成してください。' }, 502);
       try {
         await checkPublicationText(admin, Object.values(content).join('\n'), sourceIds);
         const department = request.requester_department?.trim();
@@ -86,30 +99,30 @@ export async function POST(req: NextRequest) {
         if (failure instanceof PublicationPrivacyError) return json({ error: failure.message }, 422);
         return json({ error: 'AI案の個人情報照合に失敗しました。' }, 503);
       }
-      const { data: topicId, error: createError } = await admin.rpc('org_alignment_create_topic_draft', { p_company: companyId, p_actor: userId, p_request: requestId });
-      if (createError) return json({ error: '全社論点の下書きを作成できませんでした。' }, 500);
-      const { data: currentDraft, error: revisionError } = await admin.from('org_alignment_topic_drafts').select('revision').eq('company_id', companyId).eq('topic_id', topicId).maybeSingle();
-      if (revisionError || !currentDraft) return json({ error: '下書きの版を確認できませんでした。' }, 503);
-      const { data: revision, error: saveError } = await admin.rpc('org_alignment_save_topic_draft', { p_company: companyId, p_actor: userId, p_topic: topicId, p_revision: currentDraft.revision, p_action: 'save', p_content: content });
-      if (saveError) return json({ error: 'AI案を下書きに保存できませんでした。' }, 500);
-      return json({ topicId, content, revision });
+      const { data, error } = await admin.rpc('org_alignment_store_generated_topic', {
+        p_company: companyId, p_actor: userId, p_request: requestId, p_expected_revision: expectedRevision, p_content: content,
+      });
+      if (error?.code === '40001') return json({ error: 'この依頼の論点は別の操作で更新されました。個別依頼から開き直してください。' }, 409);
+      if (error?.code === 'P0002') return json({ error: '依頼が見つかりません。' }, 404);
+      if (error?.code === '42501') return json({ error: '操作する権限がありません。' }, 403);
+      if (error || !data) return json({ error: 'AI案を下書きに保存できませんでした。' }, 500);
+      return json({ topicId: data.topicId, revision: data.revision, content });
     } catch { return json({ error: 'AI論点案を作成できませんでした。下書きは公開されていません。' }, 502); }
   }
 
-  if (body.action === 'create') {
-    if (body.requestId !== null && (typeof body.requestId !== 'string' || !UUID.test(body.requestId))) {
+  // 古い画面の「開く」操作でも、新規の空下書きを保存しない。
+  if (body.action === 'create' && body.requestId !== null) {
+    if (typeof body.requestId !== 'string' || !UUID.test(body.requestId)) {
       return json({ error: '依頼を確認してください。' }, 400);
     }
-    const { data, error } = await admin.rpc('org_alignment_create_topic_draft', {
-      p_company: companyId, p_actor: userId, p_request: body.requestId,
-    });
-    if (error?.code === 'P0002') return json({ error: '対応完了した依頼が見つかりません。' }, 404);
-    if (error?.code === '42501') return json({ error: '操作する権限がありません。' }, 403);
-    if (error) return json({ error: '下書きを作成できませんでした。' }, 500);
-    return json({ topicId: data });
+    const { data, error } = await admin.from('org_alignment_topic_drafts')
+      .select('topic_id').eq('company_id', companyId).eq('request_id', body.requestId).maybeSingle();
+    if (error) return json({ error: '論点を取得できませんでした。' }, 503);
+    if (!data) return json({ error: '画面を再読み込みしてAI論点案を作成してください。' }, 409);
+    return json({ topicId: data.topic_id });
   }
 
-  if (body.action === 'create_manual') {
+  if (body.action === 'create_manual' || (body.action === 'create' && body.requestId === null)) {
     const { data, error } = await admin.rpc('org_alignment_create_topic_draft', {
       p_company: companyId, p_actor: userId, p_request: null,
     });

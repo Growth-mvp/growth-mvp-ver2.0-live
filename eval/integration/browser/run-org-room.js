@@ -73,6 +73,7 @@ function requestForAdmin(r) {
     id: r.id,
     caseId: r.caseId,
     summary: r.summary,
+    hasTopic: backend.topic?.request_id === r.id,
     requestedBy: named ? r.requesterId : null,
     requesterName: named ? NAMES[r.requesterId] ?? null : null,
     requestedAt: r.requestedAt,
@@ -125,17 +126,23 @@ function handleApi(method, pathname, search, userId, body) {
   }
   if (pathname === '/api/org-alignment/admin/topic-publications') {
     if (!ADMINS.includes(userId)) return [403, { error: 'not_admin' }];
-    if (method === 'GET') return [200, { drafts: backend.topic ? [backend.topic] : [] }];
-    if (body.action === 'create_manual') {
-      backend.topic = { topic_id: 'topic-manual', content: {}, revision: 0, request_id: null,
-        org_alignment_shared_topics: { title: '全社論点の下書き', publication_state: 'draft' }, org_alignment_requests: null };
-      return [200, { topicId: 'topic-manual' }];
-    }
-    if (body.action === 'create' && findRequest(body.requestId)?.status === 'resolved') {
-      backend.topic ??= { topic_id: 'topic-1', content: {}, revision: 0,
+    if (method === 'GET') {
+      const emptyDrafts = ['old-1', 'old-2', 'old-3', 'old-4'].map((id) => ({
+        topic_id: id, request_id: null, content: {}, revision: 0,
         org_alignment_shared_topics: { title: '全社論点の下書き', publication_state: 'draft' },
-        org_alignment_requests: { submitted_summary: findRequest(body.requestId).summary } };
-      return [200, { topicId: backend.topic.topic_id }];
+      }));
+      return [200, { drafts: backend.topic ? [...emptyDrafts, backend.topic] : emptyDrafts }];
+    }
+    if (body.action === 'generate_from_request') {
+      const request = findRequest(body.requestId);
+      if (!request || !body.sanitizedConfirmed || !body.sourceText.trim()) return [400, { error: 'invalid_request' }];
+      if ((backend.topic?.revision ?? null) !== body.expectedRevision) return [409, { error: 'draft_changed' }];
+      const content = { title: '優先する仕事の判断基準', summary: '顧客対応と提案準備の両立',
+        companyAxis: '提案準備の時間を確保する', decision: '未決定', actionTitle: '', actionOwner: '', actionDueDate: '' };
+      backend.topic = { topic_id: 'topic-1', request_id: request.id, content, revision: (backend.topic?.revision ?? 0) + 1,
+        org_alignment_shared_topics: { title: '全社論点の下書き', publication_state: 'draft' },
+        org_alignment_requests: { submitted_summary: request.summary } };
+      return [200, { topicId: backend.topic.topic_id, content, revision: backend.topic.revision }];
     }
     if (!backend.topic || body.revision !== backend.topic.revision) return [409, { error: 'draft_changed' }];
     if (body.action !== 'hide') backend.topic.content = body.content;
@@ -343,9 +350,9 @@ async function openAs(browser, base, query, label) {
     await shot(p, '01-ai-result');
 
     await p.getByRole('radio', { name: /氏名を添える/ }).check();
-    await p.getByText('管理者の画面に表示される氏名').waitFor();
-    await p.getByText(NAMES['user-poster']).first().waitFor({ timeout: 10000 });
-    check('氏名付き：送信前に、管理者の画面に表示される氏名（投稿者P）を本人が確認できる', (await p.getByText('管理者の画面に表示される氏名').textContent()).includes(NAMES['user-poster']));
+    const name = p.getByRole('textbox', { name: '氏名', exact: true });
+    await p.waitForFunction((value) => document.querySelector('input[placeholder="氏名を入力してください"]')?.value === value, NAMES['user-poster']);
+    check('氏名付き：管理者に表示する氏名を依頼者が確認できる', (await name.inputValue()) === NAMES['user-poster']);
     await shot(p, '02-named-preview');
 
     backend.failCreates = 1;
@@ -385,11 +392,27 @@ async function openAs(browser, base, query, label) {
     check('管理者の一覧：匿名の依頼は、依頼者の氏名が表示されない', (await anonCard.textContent()).includes('投稿者: 匿名') && !(await anonCard.textContent()).includes('投稿者P'));
     await shot(a, '06-admin-list');
 
+    // 未対応の匿名依頼を繰り返し開いても、明示的に生成するまで保存しない。
+    for (let visit = 0; visit < 2; visit += 1) {
+      await anonCard.getByRole('button', { name: 'AI論点案を作成' }).click();
+      await a.getByLabel('AIに渡す文章').waitFor();
+      check(`未対応の依頼を開く（${visit + 1}回目）：書き込みも空の論点ボタンもない`,
+        !backend.topic && !adminA.apiCalls.includes('POST /api/org-alignment/admin/topic-publications') &&
+        (await a.getByRole('button', { name: /全社論点の下書き/ }).count()) === 0);
+      if (!visit) await a.reload();
+    }
+    await a.getByLabel('AIに渡す文章').fill('顧客対応と提案準備の優先順位を整理したい。');
+    await a.getByRole('button', { name: '確認した文章をAIへ送り論点案を作る' }).click();
+    await a.getByRole('button', { name: '優先する仕事の判断基準（下書き）' }).waitFor();
+    check('未対応の匿名依頼：AI案は一件の下書きになり、個別対応は続けられる',
+      backend.topic.request_id === backend.requests[1].id && backend.topic.revision === 1 &&
+      backend.requests[1].status === 'pending' && !backend.publishedTopic);
+    await a.reload();
+
     await namedCard.getByRole('heading').first().click();
     await namedCard.getByRole('button', { name: 'この依頼を引き受ける' }).click();
-    await a.getByRole('button', { name: '対応中' }).click();
     await a.getByText('担当: 自分').first().waitFor({ timeout: 10000 });
-    check('引き受け：担当が自分に記録され、状態は確認中として「対応中」に移る', backend.requests[0].handledBy === 'user-admin-a' && backend.requests[0].status === 'reviewing');
+    check('引き受け：担当が自分に記録され、状態は確認中になる', backend.requests[0].handledBy === 'user-admin-a' && backend.requests[0].status === 'reviewing');
 
     await namedCard.locator('select').selectOption({ label: NAMES['user-admin-b'] });
     await namedCard.getByRole('button', { name: '担当を変更' }).click();
@@ -397,11 +420,9 @@ async function openAs(browser, base, query, label) {
     check('担当の変更：別の管理者（管理者B）に担当を変えられる', backend.requests[0].handledBy === 'user-admin-b', `担当=${backend.requests[0].handledBy}`);
     await shot(a, '07-assigned-to-b');
 
-    await a.getByRole('button', { name: '未対応' }).first().click();
     await anonCard.getByRole('heading').first().click();
     await anonCard.getByPlaceholder('本人に伝える内容を書いてください').fill('来週、状況を確認します。');
     await anonCard.getByRole('button', { name: '返答を送る' }).click();
-    await a.getByRole('button', { name: '対応中' }).click();
     await a.getByText('来週、状況を確認します。').first().waitFor({ timeout: 10000 });
     check('返答（匿名の依頼）：管理者Aの返答が保存され、状態は確認中になる', backend.requests[1].status === 'reviewing' && backend.messages.some((m) => m.requestId === 'req-2' && m.senderRole === 'admin'));
 
@@ -409,13 +430,11 @@ async function openAs(browser, base, query, label) {
     const adminB = await openAs(browser, base, 'view=admin&as=admin-b', 'admin-b');
     const b = adminB.page;
     await b.getByRole('heading', { name: 'すり合わせ依頼' }).waitFor({ timeout: 20000 });
-    await b.getByRole('button', { name: '対応中' }).click();
     const bNamed = b.locator('div.rounded-2xl').filter({ hasText: '投稿者P（架空）' }).first();
     await bNamed.getByRole('heading').first().waitFor({ timeout: 10000 });
     await bNamed.getByRole('heading').first().click();
     await bNamed.getByPlaceholder('本人に伝える内容を書いてください').fill('面談の日程を調整します。ご相談ありがとうございます。');
     await bNamed.getByRole('button', { name: '返答して完了する' }).click();
-    await b.getByRole('button', { name: '完了', exact: true }).first().click();
     await b.getByText('面談の日程を調整します。ご相談ありがとうございます。').first().waitFor({ timeout: 10000 });
     check('完了：担当の管理者が返答して完了すると、依頼は完了になる', backend.requests[0].status === 'resolved', `状態=${backend.requests[0].status}`);
     await shot(b, '08-admin-b-resolved');
@@ -448,7 +467,12 @@ async function openAs(browser, base, query, label) {
     await shot(p, '10-employee-followup');
 
     // ===== 管理者が全社論点を公開し、社員の画面に出る内容を確認 =====
-    await b.getByRole('button', { name: '全社論点の下書きを作る' }).click();
+    const bAnonymous = b.locator('div.rounded-2xl').filter({ hasText: '投稿者: 匿名' }).first();
+    await bAnonymous.getByRole('button', { name: '保存済みの論点を開く' }).click();
+    await b.getByRole('button', { name: '優先する仕事の判断基準（下書き）' }).waitFor();
+    check('別の管理者が同じ依頼を開くと保存済みの案を編集できる',
+      (await b.getByLabel('論点名').inputValue()) === '優先する仕事の判断基準' && backend.topic.revision === 1);
+
     await b.getByLabel('論点名').fill('面談の判断基準をそろえる');
     await b.getByLabel('繰り返し起きる認識のズレ').fill('部署により売上と顧客満足の優先順位が異なる。');
     await b.getByLabel('会社としてそろえる判断基準').fill('両方の指標で判断する。');
@@ -519,32 +543,11 @@ async function openAs(browser, base, query, label) {
     await s.getByText('まだ全社論点は公開されていません', { exact: true }).waitFor();
     check('全社論点：非公開後は社員の一覧に表示されない', !backend.publishedTopic);
 
-    // ===== 個別依頼なしで、管理者が全社論点を手動で作成・公開 =====
     const emptyShared = await openAs(browser, base, 'view=shared&as=admin-b', 'empty-shared-admin');
-    const es = emptyShared.page;
-    await es.getByText('まだ全社論点は公開されていません', { exact: true }).waitFor();
-    check('全社すり合わせルーム：空の場合、AI再集計の停止と作成画面へのリンクが出る',
-      await es.getByText('AI再集計は停止中です').isVisible() &&
-      (await es.getByRole('link', { name: '管理画面で全社論点を作成' }).getAttribute('href')) === '/admin/org-insights?section=topics');
-    await b.getByRole('button', { name: '手動で新しい全社論点を作成' }).click();
-    await b.getByText('手動の全社論点の下書きを作成しました。').waitFor();
-    check('手動作成：個別依頼なしで下書きが作られ、外部AIを使わない旨が出る',
-      await b.getByText('管理者が手動で作成した論点です。').isVisible());
-    await b.getByLabel('論点名').fill('手動で作る全社論点');
-    await b.getByLabel('繰り返し起きる認識のズレ').fill('部署ごとに目標の考え方が異なる。');
-    await b.getByLabel('会社としてそろえる判断基準').fill('両方の指標を確認する。');
-    await b.getByLabel('決まった対応').fill('四半期ごとに判断基準を見直す。');
-    await b.getByRole('button', { name: '下書きを保存' }).click();
-    await b.getByText('下書きを保存しました。').waitFor();
-    await b.getByRole('button', { name: '公開前に確認' }).click();
-    await b.getByRole('checkbox', { name: '個人を推測できる記述がないことを確認しました。' }).check();
-    await b.getByRole('button', { name: '全社に公開', exact: true }).click();
-    await b.getByText('全社に公開しました。').waitFor();
-    await s.reload();
-    await s.getByRole('heading', { name: '手動で作る全社論点' }).waitFor();
-    await s.getByRole('button', { name: /詳細を見る/ }).click();
-    check('手動作成：公開した論点を社員が読める', await s.getByText('両方の指標を確認する。').isVisible());
-    await shot(s, '11-employee-manual-topic');
+    await emptyShared.page.getByText('まだ全社論点は公開されていません', { exact: true }).waitFor();
+    const startFromRequest = emptyShared.page.getByRole('link', { name: '個別依頼からAI論点案を作成' });
+    check('全社すり合わせルーム：管理者は個別依頼の一覧から次の論点案を作成できる',
+      (await startFromRequest.getAttribute('href')) === '/admin/org-insights');
 
     // ===== 横断の確認 =====
     const injected = /requests\/create\] API error|failed_to_save/;

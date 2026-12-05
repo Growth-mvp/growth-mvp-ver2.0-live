@@ -5,13 +5,14 @@ import OrgTransformationPage from '@/app/org-transformation/page';
 import SharedPage from '@/app/org-transformation/shared/page';
 import UnhandledAlignmentRequestsSection from '@/components/org-alignment/UnhandledAlignmentRequestsSection';
 import TopicPublicationPanel from '@/components/org-alignment/TopicPublicationPanel';
+import type { TopicSourceRequest } from '@/lib/orgAlignment/topicPublication';
 import { StageHandoffInbox } from '@/components/org-alignment/StageHandoffs';
 import { COMPANY_ID } from './org-room-stubs/supabaseClient';
 
 function AdminRoom() {
-  const [requestId, setRequestId] = useState<string | null>(null);
-  return requestId ? <TopicPublicationPanel companyId={COMPANY_ID} requestId={requestId} /> : (
-    <UnhandledAlignmentRequestsSection companyId={COMPANY_ID} onCreateTopicDraft={setRequestId} />
+  const [request, setRequest] = useState<TopicSourceRequest | null>(null);
+  return request ? <TopicPublicationPanel companyId={COMPANY_ID} request={request} /> : (
+    <UnhandledAlignmentRequestsSection companyId={COMPANY_ID} onCreateTopicDraft={setRequest} />
   );
 }
 

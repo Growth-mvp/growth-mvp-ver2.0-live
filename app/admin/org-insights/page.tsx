@@ -8,6 +8,7 @@ import { useUserStore } from '@/store/userStore';
 import { useStrategyStore } from '@/store/strategyStore';
 import UnhandledAlignmentRequestsSection from '@/components/org-alignment/UnhandledAlignmentRequestsSection';
 import TopicPublicationPanel from '@/components/org-alignment/TopicPublicationPanel';
+import type { TopicSourceRequest } from '@/lib/orgAlignment/topicPublication';
 import type { OrgAlignmentInsightRow, OrgInsightNextAction } from '@/types/org-alignment';
 import {
   BarChart,
@@ -38,7 +39,8 @@ export default function OrgAlignmentAdminInsightsPage() {
 
   const [loading, setLoading] = useState(true);
   const [section, setSection] = useState<'requests' | 'topics'>('requests');
-  const [requestForTopic, setRequestForTopic] = useState<string | null>(null);
+  const [requestForTopic, setRequestForTopic] = useState<(TopicSourceRequest & { companyId: string }) | null>(null);
+  const topicSource = requestForTopic && requestForTopic.companyId === companyId ? requestForTopic : null;
   const [generating, setGenerating] = useState(false);
   const [insight, setInsight] = useState<OrgAlignmentInsightRow | null>(null);
   const [aiGenerationEnabled, setAiGenerationEnabled] = useState(false);
@@ -432,12 +434,12 @@ export default function OrgAlignmentAdminInsightsPage() {
                   <ol className="mt-3 list-inside list-decimal space-y-2 text-sm leading-6 text-slate-700">
                     <li>依頼は新しい順に表示され、状態は各カードで確認できます。カードを押すと詳細が開きます。</li>
                     <li>担当者を決め、「本人へ返す文章」から返答します。対応が完了したら「返答して完了する」を押します。</li>
-                    <li>完了した依頼を全社論点として扱う場合は、カード上の「AI論点案を作成」を押します。案は公開前の下書きとして作られます。</li>
+                    <li>全社で扱いたい依頼は、届いた時点から「AI論点案を作成」を選べます。本人への返答はそのまま続けられます。</li>
                     <li>管理者メモは本人には表示されません。</li>
                   </ol>
                 ) : (
                   <ol className="mt-3 list-inside list-decimal space-y-2 text-sm leading-6 text-slate-700">
-                    <li>完了した個別依頼の「AI論点案を作成」から、公開用の下書きを作成します。</li>
+                    <li>個別依頼の「AI論点案を作成」を押します。すでに案がある依頼は「保存済みの論点を開く」から確認できます。</li>
                     <li>AIに渡す文章を確認・編集し、個人や案件を推測できる情報を除いたうえで生成します。</li>
                     <li>生成案を確認・編集し、社員向けプレビューで内容を確認します。</li>
                     <li>個人を推測できる記述がないことを確認し、「全社に公開」を押します。公開後は全社すり合わせルームに表示されます。</li>
@@ -446,11 +448,11 @@ export default function OrgAlignmentAdminInsightsPage() {
                 )}
               </details>
               {section === 'requests' ? (
-                <UnhandledAlignmentRequestsSection companyId={companyId} onCreateTopicDraft={(id) => {
-                  setRequestForTopic(id);
+                <UnhandledAlignmentRequestsSection key={companyId} companyId={companyId} onCreateTopicDraft={(request) => {
+                  setRequestForTopic({ ...request, companyId });
                   setSection('topics');
                 }} />
-              ) : <TopicPublicationPanel key={companyId} companyId={companyId} requestId={requestForTopic} />}
+              ) : <TopicPublicationPanel key={companyId + (topicSource?.id ?? '')} companyId={companyId} request={topicSource} />}
             </>
           )}
 
