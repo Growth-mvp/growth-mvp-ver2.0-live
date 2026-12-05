@@ -20,32 +20,35 @@ beforeAll(() => {
 });
 
 const STOP_NOTE = /AIによる全社再集計は停止中です/;
-const bannerButton = () => screen.queryByRole('button', { name: '全社論点を手動で作成' });
+const manualButton = () => screen.queryByRole('button', { name: '全社論点を手動で作成' });
 
 function respondWith(body: unknown, ok = true) {
   global.fetch = jest.fn(async () => ({ ok, status: ok ? 200 : 500, json: async () => body })) as unknown as typeof fetch;
 }
 
-describe('管理画面のAI再集計停止バナー', () => {
-  test('AI再集計が無効なら停止中のバナーと手動作成への入口を表示し、操作ガイドにも停止中を書く', async () => {
+describe('管理画面：停止中の注意文と手動作成の入口を表示しない', () => {
+  test('AI再集計が無効でも、停止中の注意文と手動作成の入口を表示しない', async () => {
     respondWith({ insight: null, generationEnabled: false });
     render(<OrgAlignmentAdminInsightsPage />);
-    await waitFor(() => expect(bannerButton()).toBeTruthy());
-    expect(screen.getByText(/管理者は投稿本文を使わず/)).toBeTruthy();
-    expect(screen.getAllByText(STOP_NOTE).length).toBe(2);
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    expect(manualButton()).toBeNull();
+    expect(screen.queryByText(STOP_NOTE)).toBeNull();
+    expect(screen.queryByText(/管理者は投稿本文を使わず/)).toBeNull();
   });
 
-  test('AI再集計が有効なら、バナーも操作ガイドの停止中の文も表示しない', async () => {
+  test('AI再集計が有効でも、停止中の注意文は表示しない', async () => {
     respondWith({ insight: null, generationEnabled: true });
     render(<OrgAlignmentAdminInsightsPage />);
     await waitFor(() => expect(global.fetch).toHaveBeenCalled());
-    await waitFor(() => expect(bannerButton()).toBeNull());
+    expect(manualButton()).toBeNull();
     expect(screen.queryByText(STOP_NOTE)).toBeNull();
   });
 
-  test('状態の取得に失敗しても、停止中のバナーを表示する（既定で停止側）', async () => {
+  test('状態の取得に失敗しても、停止中の注意文と手動作成の入口を表示しない', async () => {
     respondWith({ error: 'failed' }, false);
     render(<OrgAlignmentAdminInsightsPage />);
-    await waitFor(() => expect(bannerButton()).toBeTruthy());
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    expect(manualButton()).toBeNull();
+    expect(screen.queryByText(STOP_NOTE)).toBeNull();
   });
 });

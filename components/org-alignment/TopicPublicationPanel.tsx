@@ -42,7 +42,6 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
     setActive(draft);
     setContent({ ...emptyTopicContent, ...draft?.content });
     setAiSourceText(draft?.org_alignment_requests?.submitted_summary ?? '');
-    setAiSourceConfirmed(false);
     setPreview(false);
     setReviewed(false);
   }, []);

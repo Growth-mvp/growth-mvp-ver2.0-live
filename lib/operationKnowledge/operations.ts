@@ -1774,7 +1774,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'admin.org-insights-requests',
     screenIds: ['admin-org-insights'],
     label: 'すり合わせ依頼',
-    source: { file: 'components/org-alignment/UnhandledAlignmentRequestsSection.tsx', line: 258 },
+    source: { file: 'components/org-alignment/UnhandledAlignmentRequestsSection.tsx', line: 259 },
     purpose: '一般社員からのすり合わせ依頼を確認し、担当・返答・完了を管理する。',
     steps: [
       '管理者でログインし、「組織論点ダッシュボード」（/admin/org-insights）を開く',
@@ -1792,7 +1792,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'admin.org-publish-topic',
     screenIds: ['admin-org-insights'],
     label: '全社論点の公開',
-    source: { file: 'components/org-alignment/TopicPublicationPanel.tsx', line: 115 },
+    source: { file: 'components/org-alignment/TopicPublicationPanel.tsx', line: 114 },
     purpose: '完了した個別依頼をもとにAIで論点案の下書きを作り、管理者が確認・編集して公開する。',
     steps: ['完了した依頼カードの「AI論点案を作成」を選ぶ', 'AIへ渡す文章から氏名・部署・顧客名など個人や案件を推測できる情報を除き、「確認した文章をAIへ送り論点案を作る」を押す', '生成された論点、認識のズレ、判断基準、決まった対応を確認・編集する', '「公開前に確認」で社員向けの表示を確認し、個人を推測できる記述がないことを確認して「全社に公開」を押す'],
     conditions: 'AI生成は管理者が匿名化を確認した文章だけを外部AIサービスへ送信する（氏名・部署などが残っている場合は送信しない）。AIが作った案は下書きで、管理者が「全社に公開」を押すまで社員には表示されない。編集中も既存の公開版は維持される。「非公開にする」で社員の一覧から外す',

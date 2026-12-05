@@ -1594,7 +1594,7 @@ export default function OrganizationSharedRoomPage() {
                 <>
                   <p className="mt-2 font-bold text-slate-950">まだ全社論点は公開されていません</p>
                   <p className="mt-2 text-xs leading-5 text-slate-600">
-                    AI再集計は停止中です。管理者が論点を手入力し、内容を確認して公開するとここに表示されます。
+                    管理者が完了した個別依頼からAIで論点案を作り、内容を確認して公開するとここに表示されます。
                   </p>
                   {isAdmin && (
                     <Link href="/admin/org-insights?section=topics"
