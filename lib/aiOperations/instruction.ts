@@ -125,6 +125,22 @@ export type OperationProposal =
       beforeAsOf: string | null;
     }
   | {
+      kind: 'stage5.financeActual';
+      pathname: '/execution';
+      companyId: string;
+      strategyId: string;
+      projectId: string;
+      projectTitle: string;
+      departmentName: string;
+      itemKey: string;
+      itemLabel: string;
+      ym: string;
+      amountYen: number;
+      beforeKey: string;
+      beforeAmountYen: number | null;
+      note?: string;
+    }
+  | {
       kind: 'stage6.input';
       pathname: '/stage6';
       companyId: string;

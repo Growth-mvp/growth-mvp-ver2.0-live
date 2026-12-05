@@ -1,5 +1,5 @@
 import type { FinanceActualEntry, FinanceEffect } from '@/types/strategy';
-import { financeActualItemsOf, parseFinanceActualInput, upsertFinanceActual } from './financeActuals';
+import { financeActualItemsOf, financeActualKeyOf, parseFinanceActualInput, upsertFinanceActual } from './financeActuals';
 import { applyFinanceActualToDepartments } from './partialStrategyWrite';
 
 const confirmed = { confirmed: true, sourceNote: '見積書（架空）', source: 'USER_INPUT' as const };
@@ -136,6 +136,18 @@ describe('実績の部分更新（対象の案件だけを書き換える）', (
     expect(target.executionHumanInvestments).toEqual(original.projects[0].executionHumanInvestments);
     expect(target.okrsV2).toEqual(original.projects[0].okrsV2);
     expect(after[1].projects[0]).toEqual(before[1].projects[0]);
+  });
+
+  it('承認時の変更前値が違えば、再取得後も部分更新しない', () => {
+    const before = departments();
+    const expected = financeActualKeyOf(null);
+    expect(applyFinanceActualToDepartments(before, {
+      projectId: 'p-1', itemKey: 'OPEX:ac16', ym: '2026-10', amountYen: 900_000, nowIso: 'new', expectedBeforeKey: expected,
+    }).ok).toBe(true);
+    const changed = [{ ...before[0], projects: [project({ financeActuals: [{ itemKey: 'OPEX:ac16', ym: '2026-10', amountYen: 1, recordedAt: 'old', createdAt: 'old' }] })] }, before[1]];
+    expect(applyFinanceActualToDepartments(changed, {
+      projectId: 'p-1', itemKey: 'OPEX:ac16', ym: '2026-10', amountYen: 900_000, nowIso: 'new', expectedBeforeKey: expected,
+    })).toEqual({ ok: false, reason: 'actual-conflict' });
   });
 
   it('案件が見つからない・同じIDが複数ある場合は書かない', () => {

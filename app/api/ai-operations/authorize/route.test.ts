@@ -24,6 +24,10 @@ const mockAuthorizeKr = jest.fn<Promise<{ ok: true } | { ok: false; reason: stri
 jest.mock('@/lib/stage5/krActualAuthorize', () => ({
   authorizeKrActual: (...a: unknown[]) => mockAuthorizeKr(...a),
 }));
+const mockAuthorizeFinance = jest.fn<Promise<{ ok: true } | { ok: false; reason: string }>, unknown[]>(async () => ({ ok: true }));
+jest.mock('@/lib/stage5/financeActualAuthorize', () => ({
+  authorizeFinanceActual: (...a: unknown[]) => mockAuthorizeFinance(...a),
+}));
 
 const admin = {
   from: () => ({
@@ -145,6 +149,32 @@ describe('AI操作の承認API：経営課題の追加（STAGE1）', () => {
     mockRequireMembership.mockResolvedValue({ companyId: 'c1', role: 'member' });
     const res = await POST(request({ ...IDS, operation: 'stage1.issue' }));
     expect(res.status).toBe(403);
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+});
+
+describe('AI操作の承認API：STAGE5財務実績', () => {
+  const finance = { ...IDS, operation: 'stage5.financeActual', projectId: 'p1', asOf: '2026-11', itemKey: 'EFFECT:COST_REDUCTION', expectedBeforeKey: 'before' };
+  it('管理職は対象項目・年月・変更前値を確認して承認できる', async () => {
+    mockRequireMembership.mockResolvedValue({ companyId: 'c1', role: 'manager' });
+    const res = await POST(request(finance));
+    expect(res.status).toBe(200);
+    expect(mockAuthorizeFinance).toHaveBeenCalledWith(admin, expect.objectContaining({ projectId: 'p1', itemKey: 'EFFECT:COST_REDUCTION', ym: '2026-11', expectedBeforeKey: 'before' }));
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: { operation: 'stage5.financeActual', projectId: 'p1', asOf: '2026-11', itemKey: 'EFFECT:COST_REDUCTION' },
+    }));
+  });
+  it('一般社員には承認を許可しない', async () => {
+    mockRequireMembership.mockResolvedValue({ companyId: 'c1', role: 'member' });
+    expect((await POST(request(finance))).status).toBe(403);
+    expect(mockAuthorizeFinance).not.toHaveBeenCalled();
+  });
+  it('対象の変更前値が変わっていれば拒否する', async () => {
+    mockRequireMembership.mockResolvedValue({ companyId: 'c1', role: 'manager' });
+    mockAuthorizeFinance.mockResolvedValue({ ok: false, reason: 'actual-changed' });
+    const res = await POST(request(finance));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'forbidden', reason: 'actual-changed' });
     expect(mockAudit).not.toHaveBeenCalled();
   });
 });

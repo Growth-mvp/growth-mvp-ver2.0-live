@@ -16,7 +16,10 @@ import { proposalBlockReason, proposalStaleReason } from '@/lib/aiOperations/gua
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
 import { planOps, planStore, stage4ViewNote } from '@/lib/aiOperations/stage4Client';
 import { currentKrKey, monthLabelOf } from '@/lib/aiOperations/stage5Client';
+import { currentStage5FinanceKey } from '@/lib/aiOperations/stage5FinanceActual';
 import { krSaveDenialMessage, saveKrActualAt } from '@/lib/stage5/krActualSave';
+import { financeActualItemsOf } from '@/lib/stage5/financeActuals';
+import { writeFinanceActual } from '@/lib/stage5/financeActualStore';
 import { locateProject } from '@/lib/stage5/partialStrategyWrite';
 import { actualMonthRefusal } from '@/lib/stage5/stoppedActuals';
 import { useStage6CommandStore } from '@/lib/aiOperations/stage6Command';
@@ -141,6 +144,8 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
               ? { stage4Version: proposal.expectedVersion }
               : proposal.kind === 'stage5.kr'
                 ? { stage5KrKey: currentKrKey(st.departments, proposal.projectId, proposal.krId) }
+              : proposal.kind === 'stage5.financeActual'
+                ? { stage5FinanceKey: currentStage5FinanceKey(st.departments, proposal.projectId, proposal.itemKey, proposal.ym) }
               : proposal.kind === 'stage6.input'
                 ? { stage6InputValue: stage6RawValue(st.csvFinanceData, proposal.field, proposal.companyId) }
               : { revenueYen: revenueOf(st.financePL as Row[] | undefined, proposal.year) };
@@ -182,6 +187,9 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
               operation: proposal.kind,
               ...(proposal.kind === 'stage1.revenue' ? { year: proposal.year } : {}),
               ...(proposal.kind === 'stage5.kr' ? { projectId: proposal.projectId, asOf: proposal.asOf } : {}),
+              ...(proposal.kind === 'stage5.financeActual' ? {
+                projectId: proposal.projectId, asOf: proposal.ym, itemKey: proposal.itemKey, expectedBeforeKey: proposal.beforeKey,
+              } : {}),
             }),
           })
         : null;
@@ -193,11 +201,56 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
           discard(`「${proposal.projectTitle}」の${monthLabelOf(proposal.asOf)}の実績は保存しませんでした。${reasonText}`);
           return;
         }
+        if (proposal.kind === 'stage5.financeActual' && denied?.reason) {
+          const financeReason: Record<string, string> = {
+            'actual-changed': '入力案を作った後に、この年月の財務実績が更新されました。再読み込みしてから、もう一度指示してください。',
+            'month-refused': '中止した月より後の実績は登録できません。対象年月を確認してください。',
+            'item-missing': '対象の財務項目を保存済みデータで確認できませんでした。再読み込みしてください。',
+            'project-missing': '対象施策が実績登録の対象にありません。除外状態や選択中の会社を確認してください。',
+            'query-failed': '保存済みデータを確認できませんでした。時間をおいて再度お試しください。',
+          };
+          discard(financeReason[denied.reason] ?? '対象の財務実績を確認できなかったため、保存しませんでした。再読み込みしてください。');
+          return;
+        }
         setError('承認の確認ができませんでした。所属と権限を確認して、もう一度お試しください。');
         return;
       }
       if (proposal.kind === 'stage5.kr') {
         await approveStage5Kr(proposal, discard, setError);
+        return;
+      }
+      if (proposal.kind === 'stage5.financeActual') {
+        const { revision: serverRevision } = (await res.json()) as { revision?: number };
+        const latest = useStrategyStore.getState();
+        if (typeof serverRevision !== 'number' || latest.revision !== serverRevision || latest.companyId !== proposal.companyId || latest.strategyId !== proposal.strategyId ||
+            currentStage5FinanceKey(latest.departments, proposal.projectId, proposal.itemKey, proposal.ym) !== proposal.beforeKey) {
+          discard('入力案を作った後に会社・データ版・財務実績が変わったため、保存しませんでした。もう一度指示してください。');
+          return;
+        }
+        const loc = locateProject(latest.departments, proposal.projectId);
+        if (!loc.ok) {
+          discard('対象施策を確認できなかったため、保存しませんでした。再読み込みしてください。');
+          return;
+        }
+        const project = ((latest.departments as Array<{ projects?: unknown[] }>)[loc.di]?.projects ?? [])[loc.pi];
+        const who = useUserStore.getState();
+        const saved = await writeFinanceActual({
+          companyId: proposal.companyId,
+          strategyId: proposal.strategyId,
+          projectId: proposal.projectId,
+          allowedItemKeys: financeActualItemsOf(project as Parameters<typeof financeActualItemsOf>[0]).filter((item) => item.recordable).map((item) => item.itemKey),
+          itemKey: proposal.itemKey,
+          ym: proposal.ym,
+          amountYen: proposal.amountYen,
+          note: proposal.note,
+          expectedBeforeKey: proposal.beforeKey,
+          userId: who.user?.id ?? '',
+        });
+        if (saved.ok) {
+          discard(`「${proposal.projectTitle}」の${proposal.itemLabel}、${monthLabelOf(proposal.ym)}の財務実績を${proposal.amountYen.toLocaleString('ja-JP')}円で保存しました。`);
+        } else {
+          discard(saved.message);
+        }
         return;
       }
       if (proposal.kind === 'stage6.input') {
@@ -414,6 +467,15 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
             {monthLabelOf(proposal.asOf)} の実績：{proposal.beforeValue === null ? '（未登録）' : `${proposal.beforeValue}${proposal.unit}`} → <span className="font-medium">{proposal.value}{proposal.unit}</span>
           </p>
           <p className="text-[12px] text-zinc-600">承認すると、この実績の値だけを保存します。計画の目標や他の項目は変わりません。</p>
+        </>
+      ) : proposal.kind === 'stage5.financeActual' ? (
+        <>
+          <p className="text-zinc-700">対象：STAGE5「{proposal.projectTitle}」の{proposal.itemLabel}（{proposal.departmentName}）</p>
+          <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">
+            {monthLabelOf(proposal.ym)} の実績：{proposal.beforeAmountYen === null ? '（未登録）' : `${proposal.beforeAmountYen.toLocaleString('ja-JP')}円`} → <span className="font-medium">{proposal.amountYen.toLocaleString('ja-JP')}円</span>
+          </p>
+          {proposal.note ? <p className="text-[12px] text-zinc-600">既存の根拠メモを保持します。</p> : null}
+          <p className="text-[12px] text-zinc-600">承認すると、この財務項目・年月の実績だけを部分保存します。計画値やほかの月の実績は変わりません。</p>
         </>
       ) : proposal.kind === 'stage6.input' ? (
         <>

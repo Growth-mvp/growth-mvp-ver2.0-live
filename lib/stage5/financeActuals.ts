@@ -116,6 +116,12 @@ export function financeActualItemsOf(project: FinanceActualProject | null | unde
 
 export type FinanceActualInput = { ym: string; amount: string; note: string };
 
+/** 承認前後の競合検知に使う、財務実績一件の安定キー */
+export function financeActualKeyOf(actual: FinanceActualEntry | null | undefined): string {
+  if (!actual) return JSON.stringify(null);
+  return JSON.stringify([actual.amountYen ?? null, actual.note ?? null, actual.recordedAt ?? null, actual.createdAt ?? null]);
+}
+
 export function parseFinanceActualInput(
   raw: FinanceActualInput,
 ): { ok: true; ym: string; amountYen: number; note?: string } | { ok: false; error: string } {

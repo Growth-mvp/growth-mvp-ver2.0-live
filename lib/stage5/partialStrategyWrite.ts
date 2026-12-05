@@ -1,6 +1,6 @@
 import { nextRecord, progressOf, sameProgress, type ActionProgressPatch } from '@/lib/stage5/actionProgress';
 import { recordKrActual } from '@/lib/stage5/krActual';
-import { upsertFinanceActual } from '@/lib/stage5/financeActuals';
+import { financeActualKeyOf, upsertFinanceActual } from '@/lib/stage5/financeActuals';
 import type { FinanceActualEntry, KrActual } from '@/types/strategy';
 
 export type StoredRow = { id: string; revision: number; departments: unknown[] };
@@ -120,10 +120,18 @@ export function applyWorkProgressToDepartments(
 
 export function applyFinanceActualToDepartments(
   departments: unknown[],
-  input: { projectId: string; itemKey: string; ym: string; amountYen: number; note?: string; nowIso: string },
+  input: { projectId: string; itemKey: string; ym: string; amountYen: number; note?: string; nowIso: string; expectedBeforeKey?: string },
 ): ApplyResult {
   const loc = locateProject(departments, input.projectId);
   if (!loc.ok) return loc;
+  if (input.expectedBeforeKey !== undefined) {
+    const project = projectsOf(departments[loc.di])[loc.pi] as StoredProject;
+    const existing = (Array.isArray(project.financeActuals) ? project.financeActuals : [])
+      .find((entry) => (entry as { itemKey?: unknown; ym?: unknown }).itemKey === input.itemKey && (entry as { ym?: unknown }).ym === input.ym);
+    if (financeActualKeyOf(existing as FinanceActualEntry | undefined) !== input.expectedBeforeKey) {
+      return { ok: false, reason: 'actual-conflict' };
+    }
+  }
   return {
     ok: true,
     departments: replaceProject(departments, loc.di, loc.pi, (p) => ({

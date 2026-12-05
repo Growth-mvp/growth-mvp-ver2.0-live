@@ -5,6 +5,7 @@ import { assertCompanyScopeByStrategyId, assertMinRole, getAuthUserIdFromBearer,
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { logAuditEvent } from '@/lib/server/auditLog';
 import { authorizeKrActual } from '@/lib/stage5/krActualAuthorize';
+import { authorizeFinanceActual } from '@/lib/stage5/financeActualAuthorize';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,10 +16,12 @@ const ID_MAX = 100;
 const bodySchema = z.object({
   companyId: z.string().trim().min(1).max(ID_MAX),
   strategyId: z.string().trim().min(1).max(ID_MAX),
-  operation: z.enum(['stage2.ceoIntent', 'stage2.input', 'stage1.revenue', 'stage1.issue', 'stage1.input', 'stage3.question', 'stage4.plan', 'stage4.adopt', 'stage5.kr', 'stage6.input']),
+  operation: z.enum(['stage2.ceoIntent', 'stage2.input', 'stage1.revenue', 'stage1.issue', 'stage1.input', 'stage3.question', 'stage4.plan', 'stage4.adopt', 'stage5.kr', 'stage5.financeActual', 'stage6.input']),
   year: z.number().int().min(1900).max(2100).optional(),
   projectId: z.string().trim().min(1).max(ID_MAX).optional(),
   asOf: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+  itemKey: z.string().trim().min(1).max(200).optional(),
+  expectedBeforeKey: z.string().max(1000).optional(),
 });
 
 const REQUIRED_ROLE = {
@@ -32,6 +35,7 @@ const REQUIRED_ROLE = {
   'stage4.adopt': 'manager',
   // 一般社員は、担当の施策に限って登録できる（条件は下の確認で見る）
   'stage5.kr': 'member',
+  'stage5.financeActual': 'manager',
   'stage6.input': 'manager',
 } as const;
 
@@ -78,6 +82,21 @@ export async function POST(req: Request) {
       }
     }
 
+    if (body.operation === 'stage5.financeActual') {
+      if (!body.projectId || !body.asOf || !body.itemKey || body.expectedBeforeKey === undefined) {
+        return NextResponse.json({ error: 'invalid_payload' }, { status: 400 });
+      }
+      const check = await authorizeFinanceActual(admin, {
+        companyId: body.companyId,
+        strategyId: body.strategyId,
+        projectId: body.projectId,
+        itemKey: body.itemKey,
+        ym: body.asOf,
+        expectedBeforeKey: body.expectedBeforeKey,
+      });
+      if (!check.ok) return NextResponse.json({ error: 'forbidden', reason: check.reason }, { status: 403 });
+    }
+
     const { data: row } = await admin
       .from('strategy_data')
       .select('revision')
@@ -94,7 +113,13 @@ export async function POST(req: Request) {
       action: 'AI_OPERATION_APPROVED',
       targetType: 'strategy',
       targetId: body.strategyId,
-      metadata: { operation: body.operation, ...(body.year !== undefined ? { year: body.year } : {}) },
+      metadata: {
+        operation: body.operation,
+        ...(body.year !== undefined ? { year: body.year } : {}),
+        ...(body.projectId ? { projectId: body.projectId } : {}),
+        ...(body.asOf ? { asOf: body.asOf } : {}),
+        ...(body.itemKey ? { itemKey: body.itemKey } : {}),
+      },
     });
 
     return NextResponse.json({ ok: true, revision: row.revision });
