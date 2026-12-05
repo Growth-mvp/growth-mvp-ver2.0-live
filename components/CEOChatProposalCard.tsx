@@ -54,7 +54,7 @@ function stage3MissionOf(departments: unknown, departmentName: string): string {
   return typeof dept?.mission === 'string' ? dept.mission.trim() : '';
 }
 
-function stage3WorkFieldOf(departments: unknown, departmentName: string, item: 'strategicRole' | 'missionDescription'): string {
+function stage3WorkFieldOf(departments: unknown, departmentName: string, item: 'strategicRole' | 'missionDescription' | 'currentPosition'): string {
   const dept = ((Array.isArray(departments) ? departments : []) as Array<Record<string, unknown>>).find((d) => d.name === departmentName);
   const value = dept?.[item];
   return typeof value === 'string' ? value.trim() : '';

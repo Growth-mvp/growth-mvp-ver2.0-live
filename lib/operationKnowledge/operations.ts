@@ -236,7 +236,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage3-mission',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
     label: '部門ミッションの作業版変更案',
-    source: { file: 'lib/aiOperations/instruction.ts', line: 479 },
+    source: { file: 'lib/aiOperations/instruction.ts', line: 480 },
     purpose: 'AI経営コンサルタントに「宅配事業のミッションを『地域の生活インフラを支える』に変更して」と頼むと、部門ミッションの変更案を作る。承認後もSTAGE3の作業版に入り、正式な部門戦略は確定まで変わらない。',
     steps: [
       'AI経営コンサルタントの入力欄に、部門名と変更後のミッションを指定して送信する',
@@ -257,7 +257,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage3-strategic-role',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
     label: '全社戦略における役割',
-    source: { file: 'lib/aiOperations/instruction.ts', line: 521 },
+    source: { file: 'lib/aiOperations/instruction.ts', line: 522 },
     purpose: 'AI経営コンサルタントに「宅配事業の全社戦略における役割を『地域物流の改善を担う』に変更して」と頼むと、部門の役割変更案を作る。管理職以上が承認するとSTAGE3の作業版に保存し、正式データは戦略書を確定するまで変わらない。',
     steps: [
       'AI経営コンサルタントに、部門名と変更後の役割を指定して送信する',
@@ -278,7 +278,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage3-mission-description',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
     label: '概要・仮説',
-    source: { file: 'lib/aiOperations/instruction.ts', line: 542 },
+    source: { file: 'lib/aiOperations/instruction.ts', line: 543 },
     purpose: 'AI経営コンサルタントに「宅配事業の戦略書の概要・仮説を『地域の小口配送を支える仕組みを整える』に変更して」と頼むと、指定した部門の概要・仮説の変更案を作る。管理職以上が承認するとSTAGE3の作業版に保存し、正式データは戦略書を確定するまで変わらない。',
     steps: [
       'AI経営コンサルタントに、部門名と変更後の概要・仮説を指定して送信する',
@@ -294,6 +294,27 @@ export const OPERATIONS: readonly OperationEntry[] = [
       note: '正式データは変更せず、確定前の作業版だけを版付き保存する。',
     },
     save: { kind: 'api', target: 'STAGE3戦略書の作業版 selections に概要・仮説の変更案を保存する。正式な部門戦略は変わらない。' },
+  },
+  {
+    operationId: 'common.chat-stage3-current-position',
+    screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
+    label: '現在の位置づけ',
+    source: { file: 'lib/aiOperations/instruction.ts', line: 564 },
+    purpose: 'AI経営コンサルタントに「宅配事業の戦略書の現在の位置づけを『地域の小口配送を担う段階』に変更して」と頼むと、指定した部門の現在の位置づけの変更案を作る。管理職以上が承認するとSTAGE3の作業版に保存し、正式データは戦略書を確定するまで変わらない。',
+    steps: [
+      'AI経営コンサルタントに、部門名と変更後の現在の位置づけを指定して送信する',
+      '対象部門・変更前後を確認し、「承認して保存」を押す',
+      'STAGE3の戦略書画面で作業版を確認する。正式データへの反映は、別途「確定を承認」した後',
+    ],
+    conditions: '管理職以上。部門と項目を明示する。承認時に会社・所属・戦略版・変更前の値を再確認し、作業版の保存競合があれば保存しない。',
+    permission: {
+      minRole: 'manager',
+      enforcement: 'ui-and-api',
+      apiRoute: 'app/api/stage3/strategy-book/ai-edit/route.ts',
+      mfaRequired: false,
+      note: '正式データは変更せず、確定前の作業版だけを版付き保存する。',
+    },
+    save: { kind: 'api', target: 'STAGE3戦略書の作業版 selections に現在の位置づけの変更案を保存する。正式な部門戦略は変わらない。' },
   },
   {
     operationId: 'stage3.ai-regenerate',

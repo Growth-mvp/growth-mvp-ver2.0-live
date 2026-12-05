@@ -16,7 +16,7 @@ import { emptyWorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 
 let storedWorkspace: { version: number; state: ReturnType<typeof emptyWorkspaceState> };
 
-const department = { id: 'd1', name: '宅配事業', mission: '地域へ新聞を届ける', strategicRole: '地域の情報を届ける', missionDescription: '地域の生活を支える配送網を整える', projects: [] };
+const department = { id: 'd1', name: '宅配事業', mission: '地域へ新聞を届ける', strategicRole: '地域の情報を届ける', missionDescription: '地域の生活を支える配送網を整える', currentPosition: '地域の配送網を構築中', projects: [] };
 const body = {
   companyId: '11111111-1111-4111-8111-111111111111',
   strategyId: '22222222-2222-4222-8222-222222222222',
@@ -103,6 +103,18 @@ describe('STAGE3 ミッション変更案の作業版保存', () => {
     }]);
     expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'stage3_ai_work_field_draft_saved' }));
     expect(department.missionDescription).toBe('地域の生活を支える配送網を整える');
+  });
+
+  it('戦略書の現在の位置づけも作業版だけに保存する', async () => {
+    const positionBody = { ...body, item: 'currentPosition', before: '地域の配送網を構築中', after: '地域の小口配送を担う段階' };
+    const res = await POST(request(positionBody));
+    expect(res.status).toBe(200);
+    const sent = mockSaveWorkspace.mock.calls[0][1];
+    expect(sent.state.selections).toEqual([{
+      departmentKey: 'id:d1', departmentName: '宅配事業', item: 'currentPosition',
+      base: { currentPosition: '地域の配送網を構築中' }, proposed: { currentPosition: '地域の小口配送を担う段階' }, decision: 'applied',
+    }]);
+    expect(department.currentPosition).toBe('地域の配送網を構築中');
   });
 
   it('役割変更も権限・戦略版・変更前の値を再確認する', async () => {

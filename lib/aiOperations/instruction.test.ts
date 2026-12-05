@@ -66,7 +66,7 @@ describe('resolveOperationInstruction：STAGE3 全社戦略における役割', 
     ...BASE,
     revision: 12,
     departments: [
-      { id: 'd1', name: '宅配事業', strategicRole: '地域の情報を届ける', missionDescription: '地域の生活を支える配送網を整える', steps: [] },
+      { id: 'd1', name: '宅配事業', strategicRole: '地域の情報を届ける', missionDescription: '地域の生活を支える配送網を整える', currentPosition: '地域の配送網を構築中', steps: [] },
       { id: 'd2', name: '印刷事業', strategicRole: '地域の声を形にする', steps: [] },
     ],
   };
@@ -100,6 +100,17 @@ describe('resolveOperationInstruction：STAGE3 全社戦略における役割', 
     });
     expect(resolveOperationInstruction('戦略書の概要・仮説を「地域を支える」に変更して', context)?.kind).toBe('clarify');
     expect(resolveOperationInstruction('戦略書の概要・仮説とは何ですか', context)).toBeNull();
+  });
+
+  it('戦略書の現在の位置づけを変更案にし、部門名がなければ確認する', () => {
+    expect(resolveOperationInstruction('宅配事業の戦略書の現在の位置づけを「地域の小口配送を担う段階」に変更して', context)).toMatchObject({
+      kind: 'proposal',
+      proposal: {
+        kind: 'stage3.workField', item: 'currentPosition', itemLabel: '現在の位置づけ',
+        departmentName: '宅配事業', before: '地域の配送網を構築中', after: '地域の小口配送を担う段階',
+      },
+    });
+    expect(resolveOperationInstruction('戦略書の現在の位置づけを「地域を支える」に変更して', context)?.kind).toBe('clarify');
   });
 });
 
@@ -250,11 +261,12 @@ describe('resolveOperationInstruction：STAGE3 6つの問い', () => {
 describe('contextDepartments と stage3AnswerOf', () => {
   it('章の先頭の steps を、6問の回答として取り出す', () => {
     const ctx = contextDepartments([
-      { name: '宅配事業', missionDescription: '概要文', answers2: [{ steps: [{ stepNumber: 1, question: 'q', answer: 'a' }] }] },
+      { name: '宅配事業', missionDescription: '概要文', currentPosition: '検討中', answers2: [{ steps: [{ stepNumber: 1, question: 'q', answer: 'a' }] }] },
       { name: '新聞販売' },
     ]);
     expect(stage3AnswerOf(ctx, '宅配事業', 1)).toBe('a');
     expect(ctx.find((d) => d.name === '宅配事業')?.missionDescription).toBe('概要文');
+    expect(ctx.find((d) => d.name === '宅配事業')?.currentPosition).toBe('検討中');
     expect(stage3AnswerOf(ctx, '新聞販売', 1)).toBe('');
   });
 });
