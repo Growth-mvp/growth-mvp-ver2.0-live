@@ -36,6 +36,18 @@ describe('parseStage4Intent', () => {
     });
     expect(parseStage4Intent('実施事項の名称について相談したい')).toBeNull();
   });
+
+  it('実施事項の担当・主な内容・成果物・完了条件の明示編集を解析する', () => {
+    expect(parseStage4Intent('実施事項「配送ルートの見直し」の担当者を「物流部の担当者」に変更して'))
+      .toEqual({ kind: 'action-field', actionHint: '配送ルートの見直し', field: 'owner', value: '物流部の担当者' });
+    expect(parseStage4Intent('行動「配送ルートの見直し」の主な内容を「曜日別の配送量を集計し、便を組み替える」に修正して'))
+      .toEqual({ kind: 'action-field', actionHint: '配送ルートの見直し', field: 'content', value: '曜日別の配送量を集計し、便を組み替える' });
+    expect(parseStage4Intent('実施事項「配送ルートの見直し」の成果物を「配送ルート比較表」にして'))
+      .toEqual({ kind: 'action-field', actionHint: '配送ルートの見直し', field: 'deliverable', value: '配送ルート比較表' });
+    expect(parseStage4Intent('実施事項「配送ルートの見直し」の完了条件を「実施記録で配送コストが基準内と確認できる」に変更して'))
+      .toEqual({ kind: 'action-field', actionHint: '配送ルートの見直し', field: 'exit', value: '実施記録で配送コストが基準内と確認できる' });
+    expect(parseStage4Intent('担当を誰にすべきか相談したい')).toBeNull();
+  });
 });
 
 describe('parseStage4Intent：日付のない期限変更と相談', () => {

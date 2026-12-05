@@ -63,7 +63,7 @@ export function pickProject(
 }
 
 export function changesFor(
-  intent: Extract<Stage4Intent, { kind: 'goal' | 'due' | 'action-title' }>,
+  intent: Extract<Stage4Intent, { kind: 'goal' | 'due' | 'action-title' | 'action-field' }>,
   record: PlanDocRecord,
   now: Date,
 ): { changes: Stage4Change[]; edits: Record<string, string> } | { message: string } {
@@ -87,6 +87,18 @@ export function changesFor(
     return {
       changes: [{ itemId, label: `実施事項「${hit.title}」の名称`, before, after: intent.title }],
       edits: { [itemId]: intent.title },
+    };
+  }
+  if (intent.kind === 'action-field') {
+    const keySuffix = intent.field === 'owner' ? 'owner' : intent.field === 'content' ? 'content' : intent.field === 'deliverable' ? 'deliverable' : 'exit';
+    const itemId = `action:${hit.order}:${keySuffix}`;
+    const fallback = intent.field === 'owner' ? hit.ownerRole : intent.field === 'content' ? hit.content : intent.field === 'deliverable' ? hit.deliverable : hit.exitCondition;
+    const before = currentValueOf(draft, edits, itemId, fallback);
+    const fieldLabel = intent.field === 'owner' ? '担当' : intent.field === 'content' ? '主な内容' : intent.field === 'deliverable' ? '成果物' : '完了条件';
+    if (before === intent.value) return { message: `${fieldLabel}は、すでに同じ内容です。` };
+    return {
+      changes: [{ itemId, label: `実施事項「${hit.title}」の${fieldLabel}`, before, after: intent.value }],
+      edits: { [itemId]: intent.value },
     };
   }
   const dueYm = dueYmFrom(intent.dueText, now);

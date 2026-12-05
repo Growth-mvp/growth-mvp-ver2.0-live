@@ -6,6 +6,7 @@ export type Stage4Intent =
   | { kind: 'goal'; addition: string }
   | { kind: 'due'; actionHint: string; dueText: string }
   | { kind: 'action-title'; actionHint: string; title: string }
+  | { kind: 'action-field'; actionHint: string; field: 'owner' | 'content' | 'deliverable' | 'exit'; value: string }
   | { kind: 'action-add' }
   | { kind: 'save' }
   | { kind: 'adopt' };
@@ -14,7 +15,7 @@ export type Stage4Change = { itemId: string; label: string; before: string; afte
 
 export type Stage4Draft = {
   section1?: { goalState?: { text?: string } };
-  section2?: { actions?: Array<{ order: number; title: string; dueYm?: string }> };
+  section2?: { actions?: Array<{ order: number; title: string; dueYm?: string; ownerRole?: string; mechanism?: { stateChange?: string | null } | null; deliverable?: string | null; exitCondition?: string | null }> };
 };
 
 const DUE_CUE = /期限を(.+?)に(?:変更|変えて|して|修正)/;
@@ -25,6 +26,7 @@ const GOAL_CUE = /目的に.+(?:追加|加え|入れ|足し)/;
 const GENERATE_PATTERN = /実行計画書?を(?:作って|作成して|つくって|作成|作って)/;
 const ACTION_ADD_PATTERN = /実施事項に.+(?:追加|加え)/;
 const ACTION_TITLE_PATTERN = /(?:実施事項|行動)(?:の)?(.+?)を「?(.+?)」?(?:に変更|に修正|にして|へ変更)(?:して|してください)?$/;
+const ACTION_FIELD_PATTERN = /(?:実施事項|行動)[「『](.+?)[」』]の(担当者|担当|主な内容|内容|成果物名|成果物|完了の条件|完了条件|次に進める条件)を[「『](.+?)[」』](?:に変更|に修正|にして|へ変更)(?:して|してください)?$/;
 const SAVE_PATTERN = /^(?:この内容で|この計画で|この内容を)?保存して$/;
 const ADOPT_PATTERN = /(?:計画|実行計画書?)を?採用(?:して|してください|する|します)?$/;
 
@@ -64,6 +66,15 @@ export function parseStage4Intent(text: string): Stage4Intent | null {
   if (dueNoDate && DUE_TARGET_CUE.test(dueNoDate[1])) {
     const hint = dueNoDate[1].replace(/^.*?(?:実施事項|行動)の?/, '').replace(/の?$/, '');
     return { kind: 'due', actionHint: hint, dueText: '' };
+  }
+  const field = trimmed.match(ACTION_FIELD_PATTERN);
+  if (field) {
+    const actionHint = field[1].trim();
+    const value = field[3].trim();
+    const mapped = ['担当者', '担当'].includes(field[2]) ? 'owner' : ['主な内容', '内容'].includes(field[2]) ? 'content' : ['成果物名', '成果物'].includes(field[2]) ? 'deliverable' : 'exit';
+    const max = mapped === 'owner' ? 40 : mapped === 'deliverable' ? 120 : mapped === 'exit' ? 160 : 1000;
+    if (!actionHint || !value || value.length > max) return null;
+    return { kind: 'action-field', actionHint, field: mapped, value };
   }
   const title = trimmed.match(ACTION_TITLE_PATTERN);
   if (title) {
@@ -119,8 +130,8 @@ export function currentValueOf(draft: Stage4Draft, edits: Record<string, unknown
   return fallback;
 }
 
-export function actionsOf(draft: Stage4Draft): Array<{ order: number; title: string; dueYm: string }> {
-  return (draft.section2?.actions ?? []).map((a) => ({ order: a.order, title: a.title, dueYm: a.dueYm ?? '' }));
+export function actionsOf(draft: Stage4Draft): Array<{ order: number; title: string; dueYm: string; ownerRole: string; content: string; deliverable: string; exitCondition: string }> {
+  return (draft.section2?.actions ?? []).map((a) => ({ order: a.order, title: a.title, dueYm: a.dueYm ?? '', ownerRole: a.ownerRole ?? '', content: a.mechanism?.stateChange ?? '', deliverable: a.deliverable ?? '', exitCondition: a.exitCondition ?? '' }));
 }
 
 export function goalOf(draft: Stage4Draft): string {
