@@ -54,9 +54,10 @@ function stage3MissionOf(departments: unknown, departmentName: string): string {
   return typeof dept?.mission === 'string' ? dept.mission.trim() : '';
 }
 
-function stage3StrategicRoleOf(departments: unknown, departmentName: string): string {
+function stage3WorkFieldOf(departments: unknown, departmentName: string, item: 'strategicRole' | 'missionDescription'): string {
   const dept = ((Array.isArray(departments) ? departments : []) as Array<Record<string, unknown>>).find((d) => d.name === departmentName);
-  return typeof dept?.strategicRole === 'string' ? dept.strategicRole.trim() : '';
+  const value = dept?.[item];
+  return typeof value === 'string' ? value.trim() : '';
 }
 
 /** 入力案の確認と承認。承認するまで保存しない。承認後は、会社・画面・revision を確かめ直してから既存の保存処理で保存する */
@@ -167,7 +168,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
             : proposal.kind === 'stage3.mission'
               ? { stage3Mission: stage3MissionOf(st.departments, proposal.departmentName) }
             : proposal.kind === 'stage3.workField'
-              ? { stage3WorkField: stage3StrategicRoleOf(st.departments, proposal.departmentName) }
+              ? { stage3WorkField: stage3WorkFieldOf(st.departments, proposal.departmentName, proposal.item) }
             : proposal.kind === 'stage4.plan' || proposal.kind === 'stage4.adopt'
               ? { stage4Version: proposal.expectedVersion }
               : proposal.kind === 'stage5.kr'
@@ -262,9 +263,9 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
         const itemLabel = proposal.kind === 'stage3.mission' ? 'ミッション' : proposal.itemLabel;
         const { revision: serverRevision } = (await res.json()) as { revision?: number };
         const latest = useStrategyStore.getState();
-        const currentValue = item === 'mission'
+        const currentValue = proposal.kind === 'stage3.mission'
           ? stage3MissionOf(latest.departments, proposal.departmentName)
-          : stage3StrategicRoleOf(latest.departments, proposal.departmentName);
+          : stage3WorkFieldOf(latest.departments, proposal.departmentName, proposal.item);
         if (typeof serverRevision !== 'number' || latest.revision !== serverRevision || latest.companyId !== proposal.companyId || latest.strategyId !== proposal.strategyId || currentValue !== proposal.before) {
           discard(`入力案を作った後に会社・データ版・対象部門の${itemLabel}が変わったため、保存しませんでした。もう一度指示してください。`);
           return;
@@ -532,7 +533,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
         </>
       ) : proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField' ? (
         <>
-          <p className="text-zinc-700">対象：STAGE3「{proposal.departmentName}」の{proposal.kind === 'stage3.mission' ? 'ミッション' : '全社戦略における役割'}（作業版）</p>
+          <p className="text-zinc-700">対象：STAGE3「{proposal.departmentName}」の{proposal.kind === 'stage3.mission' ? 'ミッション' : proposal.itemLabel}（作業版）</p>
           <label className="block text-[12px] text-zinc-700">
             変更後（編集できます）
             <textarea value={addition} onChange={(e) => setAddition(e.target.value)} rows={3} className="mt-1 w-full rounded-md border border-zinc-300 bg-white p-2 text-[13px] text-zinc-900" disabled={busy} />

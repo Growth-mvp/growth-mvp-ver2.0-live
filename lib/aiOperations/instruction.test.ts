@@ -66,7 +66,7 @@ describe('resolveOperationInstruction：STAGE3 全社戦略における役割', 
     ...BASE,
     revision: 12,
     departments: [
-      { id: 'd1', name: '宅配事業', strategicRole: '地域の情報を届ける', steps: [] },
+      { id: 'd1', name: '宅配事業', strategicRole: '地域の情報を届ける', missionDescription: '地域の生活を支える配送網を整える', steps: [] },
       { id: 'd2', name: '印刷事業', strategicRole: '地域の声を形にする', steps: [] },
     ],
   };
@@ -87,6 +87,19 @@ describe('resolveOperationInstruction：STAGE3 全社戦略における役割', 
     expect(resolveOperationInstruction('全社戦略上の役割を「地域を支える」にして', context)?.kind).toBe('clarify');
     expect(resolveOperationInstruction('全社戦略における役割とは何ですか', context)).toBeNull();
     expect(resolveOperationInstruction('宅配事業の全社戦略上の役割を「地域の情報を届ける」に変更して', context)?.kind).toBe('clarify');
+  });
+
+  it('戦略書の概要・仮説の明示的な変更だけを提案にする', () => {
+    expect(resolveOperationInstruction('宅配事業の戦略書の概要・仮説を「地域の小口配送を支える仕組みを整える」に変更して', context)).toMatchObject({
+      kind: 'proposal',
+      proposal: {
+        kind: 'stage3.workField', item: 'missionDescription', itemLabel: '概要・仮説',
+        departmentName: '宅配事業', before: '地域の生活を支える配送網を整える',
+        after: '地域の小口配送を支える仕組みを整える',
+      },
+    });
+    expect(resolveOperationInstruction('戦略書の概要・仮説を「地域を支える」に変更して', context)?.kind).toBe('clarify');
+    expect(resolveOperationInstruction('戦略書の概要・仮説とは何ですか', context)).toBeNull();
   });
 });
 
@@ -237,10 +250,11 @@ describe('resolveOperationInstruction：STAGE3 6つの問い', () => {
 describe('contextDepartments と stage3AnswerOf', () => {
   it('章の先頭の steps を、6問の回答として取り出す', () => {
     const ctx = contextDepartments([
-      { name: '宅配事業', answers2: [{ steps: [{ stepNumber: 1, question: 'q', answer: 'a' }] }] },
+      { name: '宅配事業', missionDescription: '概要文', answers2: [{ steps: [{ stepNumber: 1, question: 'q', answer: 'a' }] }] },
       { name: '新聞販売' },
     ]);
     expect(stage3AnswerOf(ctx, '宅配事業', 1)).toBe('a');
+    expect(ctx.find((d) => d.name === '宅配事業')?.missionDescription).toBe('概要文');
     expect(stage3AnswerOf(ctx, '新聞販売', 1)).toBe('');
   });
 });

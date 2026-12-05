@@ -19,7 +19,7 @@ const Body = z.object({
   expectedRevision: z.number().int().min(0),
   departmentName: z.string().trim().min(1).max(200),
   departmentKey: z.string().min(1).max(200),
-  item: z.enum(['mission', 'strategicRole']).default('mission'),
+  item: z.enum(['mission', 'strategicRole', 'missionDescription']).default('mission'),
   before: z.string().max(1000),
   after: z.string().trim().min(1).max(1000),
 });
@@ -44,7 +44,7 @@ export async function POST(req: Request) {
     const dept = matches[0];
     const item: DeptProposalItem = body.item;
     const currentValues = currentItemValues(dept, item);
-    const itemKey = item === 'mission' ? 'mission' : 'strategicRole';
+    const itemKey = item;
     const rawCurrent = currentValues[itemKey];
     const current = typeof rawCurrent === 'string' ? rawCurrent.trim() : '';
     if (current !== body.before) return jsonError(409, 'target_changed');
