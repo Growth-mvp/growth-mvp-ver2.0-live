@@ -23,7 +23,6 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [aiSourceText, setAiSourceText] = useState('');
-  const [aiSourceConfirmed, setAiSourceConfirmed] = useState(false);
 
   const fetchTopic = useCallback(async (body?: object) => {
     const { ok, data } = await safeGetSession();
@@ -43,7 +42,6 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
     setActive(draft);
     setContent({ ...emptyTopicContent, ...draft?.content });
     setAiSourceText(draft?.org_alignment_requests?.submitted_summary ?? '');
-    setAiSourceConfirmed(false);
     setPreview(false);
     setReviewed(false);
   }, []);
@@ -98,7 +96,7 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
   };
 
   const generateFromRequest = async () => {
-    if (!active?.request_id || busy || !aiSourceText.trim() || !aiSourceConfirmed) return;
+    if (!active?.request_id || busy || !aiSourceText.trim()) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const result = await fetchTopic({ action: 'generate_from_request', requestId: active.request_id, sourceText: aiSourceText.trim(), sanitizedConfirmed: true }) as { topicId: string; content: TopicContent };
@@ -109,36 +107,19 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
     finally { setBusy(false); }
   };
 
-  const createManualDraft = async () => {
-    if (busy) return;
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      const { topicId } = await fetchTopic({ action: 'create_manual' }) as { topicId: string };
-      const { drafts: loaded } = await fetchTopic() as { drafts: TopicDraft[] };
-      setDrafts(loaded);
-      select(loaded.find((item) => item.topic_id === topicId) ?? null);
-      setNotice('手動の全社論点の下書きを作成しました。内容を入力して公開前に確認してください。');
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : '手動の下書きを作成できませんでした。');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const state = active?.org_alignment_shared_topics.publication_state;
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5">
       <h2 className="text-xl font-bold text-slate-950">全社論点の公開</h2>
-      <p className="mt-1 text-sm text-slate-600">全社一括再集計と個別依頼の論点化は別の機能です。個別依頼からAIで下書きを作り、管理者が確認して公開を決定します。</p>
+      <p className="mt-1 text-sm text-slate-600">完了した個別依頼からAIで論点案を作り、管理者が確認して公開を決定します。</p>
       {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
       {notice && <p role="status" className="mt-3 text-sm text-emerald-700">{notice}</p>}
       {busy && <p className="mt-3 text-sm text-slate-600">処理中…</p>}
-      <button type="button" disabled={busy} onClick={() => void createManualDraft()}
-        className="mt-4 rounded-lg bg-accent-action px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
-        手動で新しい全社論点を作成
-      </button>
+      {!busy && !error && !active && drafts.length === 0 && !requestId && (
+        <p className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">
+          公開済みの全社論点や下書きはありません。完了した依頼からAI論点案を作成できます。
+        </p>
+      )}
       {drafts.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-2">
           {drafts.map((item) => (
@@ -163,17 +144,11 @@ export default function TopicPublicationPanel({ companyId, requestId }: { compan
           {active.request_id && state !== 'published' && (
             <div className="space-y-3 rounded-lg border border-indigo-200 bg-indigo-50 p-4">
               <h3 className="font-semibold text-indigo-950">個別依頼からAIで全社論点案を作成</h3>
-              <p className="text-sm leading-6 text-indigo-900">下の文章を編集し、氏名・部署・顧客名・案件名など個人や案件を推測できる情報を除いてください。確認後の文章だけをAIに送り、公開用の論点案を作ります。</p>
-              <textarea value={aiSourceText} onChange={(event) => { setAiSourceText(event.target.value); setAiSourceConfirmed(false); }} rows={5} maxLength={2000} disabled={busy} aria-label="AIに渡す匿名化済みの内容" className="w-full rounded-lg border border-indigo-300 bg-white p-3 text-sm" />
-              <label className="flex items-start gap-2 text-sm text-indigo-950"><input type="checkbox" checked={aiSourceConfirmed} onChange={(event) => setAiSourceConfirmed(event.target.checked)} disabled={busy} />個人や案件を推測できる情報を除き、AIへ送る内容を確認しました。</label>
-              <button type="button" disabled={busy || !aiSourceConfirmed || !aiSourceText.trim()} onClick={() => void generateFromRequest()} className="rounded-lg bg-accent-action px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? '論点案を作成中…' : '確認した内容からAIで論点案を作る'}</button>
+              <p className="text-sm leading-6 text-indigo-900">下の文章を確認・編集し、氏名・部署・顧客名・案件名など個人や案件を推測できる情報を除いてください。「確認した文章をAIへ送り論点案を作る」を押すと、表示中の文章だけをAIに送信します。</p>
+              <textarea value={aiSourceText} onChange={(event) => setAiSourceText(event.target.value)} rows={5} maxLength={2000} disabled={busy} aria-label="AIに渡す匿名化済みの内容" className="w-full rounded-lg border border-indigo-300 bg-white p-3 text-sm" />
+              <button type="button" disabled={busy || !aiSourceText.trim()} onClick={() => void generateFromRequest()} className="rounded-lg bg-accent-action px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? '論点案を作成中…' : '確認した文章をAIへ送り論点案を作る'}</button>
               <p className="text-xs text-indigo-900">AIは下書きだけを作成します。全社への公開は、管理者が内容を確認して「全社に公開」を押すまで行われません。</p>
             </div>
-          )}
-          {!active.request_id && (
-            <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
-              管理者が手動で作成した論点です。個人の投稿を外部AIへ送ることなく、入力内容を確認して公開できます。
-            </p>
           )}
           {preview ? (
             <div className="rounded-lg border border-sky-200 bg-sky-50 p-4">

@@ -430,22 +430,20 @@ export default function OrgAlignmentAdminInsightsPage() {
                 <summary className="cursor-pointer font-semibold text-slate-900">この画面の使い方</summary>
                 {section === 'requests' ? (
                   <ol className="mt-3 list-inside list-decimal space-y-2 text-sm leading-6 text-slate-700">
-                    <li>「未対応・対応中・完了・すべて」で依頼を絞り、カードを押して内容を開きます。0件なら、その条件に該当する依頼はありません。</li>
-                    <li>担当者を決めます。「この依頼を引き受ける」は自分が担当、「担当を変更」は一覧から選んだ管理者への変更です。</li>
-                    <li>「本人へ返す文章」に入力し、「返答を送る」または「返答して完了する」を押します。管理者メモ欄は本人には表示されません。</li>
-                    <li>個別依頼を全社で扱う場合は、依頼を完了してから「全社論点の下書きを作る」を選びます。下書きは公開するまで社員には表示されません。</li>
+                    <li>依頼は新しい順に表示され、状態は各カードで確認できます。カードを押すと詳細が開きます。</li>
+                    <li>担当者を決め、「本人へ返す文章」から返答します。対応が完了したら「返答して完了する」を押します。</li>
+                    <li>完了した依頼を全社論点として扱う場合は、カード上の「AI論点案を作成」を押します。案は公開前の下書きとして作られます。</li>
+                    <li>管理者メモは本人には表示されません。</li>
                   </ol>
                 ) : (
                   <ol className="mt-3 list-inside list-decimal space-y-2 text-sm leading-6 text-slate-700">
-                    <li>「手動で新しい全社論点を作成」を押すか、完了した個別依頼から下書きを作ります。</li>
-                    <li>論点名、繰り返し起きる認識のズレ、会社としてそろえる判断基準、決まった対応を記入します。次に行うことを記載する場合は、担当と期限も入力します。</li>
-                    <li>「下書きを保存」で保存し、「公開前に確認」で社員に見える内容を確認します。個人を推測できる情報がないことを確認してから「全社に公開」を押します。</li>
-                    <li>公開後は全社すり合わせルームに表示されます。STAGE3・STAGE4へつなぐ場合は、ルームの論点詳細から候補を送り、各STAGEで内容を確認して採用先を記録します。候補を送っただけでは計画に反映されません。</li>
+                    <li>完了した個別依頼の「AI論点案を作成」から、公開用の下書きを作成します。</li>
+                    <li>AIに渡す文章を確認・編集し、個人や案件を推測できる情報を除いたうえで生成します。</li>
+                    <li>生成案を確認・編集し、社員向けプレビューで内容を確認します。</li>
+                    <li>個人を推測できる記述がないことを確認し、「全社に公開」を押します。公開後は全社すり合わせルームに表示されます。</li>
+                    <li>STAGE3・STAGE4へつなぐ場合は、論点の詳細から候補を送り、各STAGEで内容を確認して採用先を記録します。候補を送っただけでは計画に反映されません。</li>
                   </ol>
                 )}
-                <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
-                  {!aiGenerationEnabled && 'AIによる全社再集計は停止中です。'}この画面での手動作成では個人の投稿をAIに送りません。個別依頼を送る前のAI整理は別機能で、入力内容を外部AIサービスへ送信して処理します。
-                </p>
               </details>
               {section === 'requests' ? (
                 <UnhandledAlignmentRequestsSection companyId={companyId} onCreateTopicDraft={(id) => {
@@ -457,35 +455,28 @@ export default function OrgAlignmentAdminInsightsPage() {
           )}
 
           {/* ===== 再集計ボタン ===== */}
-          {!aiGenerationEnabled && (
-            <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between">
-              <p>
-                AIによる全社再集計は停止中です。管理者は投稿本文を使わず、全社論点を直接作成・確認して公開できます。
-              </p>
-              <button type="button" onClick={() => { setRequestForTopic(null); setSection('topics'); }}
-                className="shrink-0 rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:bg-amber-100">
-                全社論点を手動で作成
-              </button>
-            </div>
-          )}
-          <div className="flex items-center justify-between">
-            <div>
-              {insight && (
-                <p className="text-sm text-slate-500">
-                  最終更新: {new Date(insight.generated_at).toLocaleString('ja-JP')} /{' '}
-                  集計元ケース数: {insight.source_case_count}件
-                </p>
+          {(aiGenerationEnabled || insight) && (
+            <div className="flex items-center justify-between">
+              <div>
+                {insight && (
+                  <p className="text-sm text-slate-500">
+                    最終更新: {new Date(insight.generated_at).toLocaleString('ja-JP')} /{' '}
+                    集計元ケース数: {insight.source_case_count}件
+                  </p>
+                )}
+              </div>
+              {aiGenerationEnabled && (
+                <button
+                  type="button"
+                  onClick={handleGenerate}
+                  disabled={generating || loading}
+                  className="rounded-xl bg-accent-action px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-slate-400"
+                >
+                  {generating ? 'AI集計中...' : '最新の投稿をもとに再集計'}
+                </button>
               )}
             </div>
-            <button
-              type="button"
-              onClick={handleGenerate}
-              disabled={generating || loading || !aiGenerationEnabled}
-              className="rounded-xl bg-accent-action px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-slate-400"
-            >
-              {generating ? 'AI集計中...' : '最新の投稿をもとに再集計'}
-            </button>
-          </div>
+          )}
 
           {/* ===== ローディング ===== */}
           {loading && (
@@ -495,11 +486,9 @@ export default function OrgAlignmentAdminInsightsPage() {
           )}
 
           {/* ===== データがない場合 ===== */}
-          {!loading && !insight && (
+          {!loading && !insight && aiGenerationEnabled && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center">
-              <p className="text-sm text-slate-600">
-                {aiGenerationEnabled ? 'まだ集計結果がありません。「最新の投稿をもとに再集計」から集計できます。' : 'AI集計結果はありません。全社論点タブから、管理者が内容を直接入力して公開できます。'}
-              </p>
+              <p className="text-sm text-slate-600">まだ集計結果がありません。</p>
             </div>
           )}
 
