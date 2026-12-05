@@ -102,7 +102,7 @@ describe('操作質問への案内（登録簿に基づく）', () => {
 
   it('「組織変革ルームはどう使うの？」は、一般社員にも使える組織変革の操作を提供する', () => {
     const r = buildOperationGuidance({ screenId: 'stage1', query: '組織変革ルームはどう使うの？', role: 'member' });
-    expect(r.text).toContain('「このルームの使い方」');
+    expect(r.text).toContain('「違和感を相談する」');
     expect(r.text).toContain('（/org-transformation/shared）');
   });
 
