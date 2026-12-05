@@ -8,6 +8,7 @@ import { appendCeoIntent, contextDepartments, issueProposalOf, stage3AnswerOf, t
 import { applyStageOp, formatYen, revenueOf, type Row } from '@/lib/aiOperations/applyDirect';
 import { saveSentenceOf, waitForSaveSettled } from '@/lib/aiOperations/saveSettle';
 import { applyStage2Op } from '@/lib/stage2/stage2Apply';
+import { approveStage2Input } from '@/lib/stage2/stage2InputClient';
 import { useStage2CommandStore } from '@/lib/stage2/stage2Command';
 import { useAiHighlightStore } from '@/store/aiHighlightStore';
 import { ISSUE_DESCRIPTION_MAX, ISSUE_TITLE_MAX } from '@/lib/aiOperations/consultOperation';
@@ -27,13 +28,14 @@ type Props = {
   proposal: OperationProposal;
   pathname: string;
   onResult: (message: string) => void;
+  onStage2Saved?: () => void;
 };
 
 type StoreStep = { stepNumber: number; question: string; reason?: string; answer: string } & Record<string, unknown>;
 type StoreDept = { name: string; answers2?: Array<{ chapterIndex: number; chapterTitle: string; steps: StoreStep[] } & Record<string, unknown>> } & Record<string, unknown>;
 
 /** 入力案の確認と承認。承認するまで保存しない。承認後は、会社・画面・revision を確かめ直してから既存の保存処理で保存する */
-export default function CEOChatProposalCard({ proposal, pathname, onResult }: Props) {
+export default function CEOChatProposalCard({ proposal, pathname, onResult, onStage2Saved }: Props) {
   const [addition, setAddition] = useState(
     proposal.kind === 'stage2.ceoIntent'
       ? proposal.addition
@@ -57,6 +59,19 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
 
   const approve = async () => {
     if (busy) return;
+    if (proposal.kind === 'stage2.input') {
+      const stillPending = () => useOperationProposalStore.getState().pending === proposal && window.location.pathname === pathname;
+      setBusy(true);
+      setError(null);
+      const result = await approveStage2Input(proposal, stillPending);
+      setBusy(false);
+      if (!stillPending()) return;
+      if (result.discard) {
+        discard(result.message);
+        if (result.saved) onStage2Saved?.();
+      } else setError(result.message);
+      return;
+    }
     if (proposal.kind === 'stage2.remove' || proposal.kind === 'stage2.commit') {
       const current = useStrategyStore.getState();
       if (current.companyId !== proposal.companyId || current.strategyId !== proposal.strategyId) {
@@ -395,6 +410,14 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult }: Pr
             ))}
           </ul>
           <p className="text-[12px] text-zinc-600">承認すると、この項目だけを実行計画書に保存します。AIの草案は変わりません。</p>
+        </>
+      ) : proposal.kind === 'stage2.input' ? (
+        <>
+          <p className="font-medium">STAGE2 {proposal.preview.target}</p>
+          <dl className="space-y-2 rounded-md bg-white p-2 text-[12px]">
+            <div><dt className="font-medium">現在の値</dt><dd className="whitespace-pre-wrap break-words">{proposal.preview.before || '（空欄）'}</dd></div>
+            <div><dt className="font-medium">変更後の値</dt><dd className="whitespace-pre-wrap break-words">{proposal.preview.after || '（空欄）'}</dd></div>
+          </dl>
         </>
       ) : proposal.kind === 'stage2.remove' ? (
         <>

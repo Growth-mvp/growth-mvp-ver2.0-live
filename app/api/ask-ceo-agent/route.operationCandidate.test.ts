@@ -268,3 +268,44 @@ describe('経営相談から操作の提案・直接の操作を得る（1回の
     expect(body.content).toBe('回答です。');
   });
 });
+
+describe('承認付きのSTAGE2入力候補', () => {
+  const stage2Context = {
+    swot: { strength: '既存の技術', weakness: '', opportunity: '', threat: '' },
+    targets: [], focusQuestionId: null, questionIds: ['ch0-q1'],
+  };
+  const currentScreen = { screenId: 'stage4' };
+  const op = { kind: 'swot.add', field: 'strength', text: '保守の速さ' };
+
+  it('別画面で入力を依頼されると、保存せずSTAGE2の候補を返す', async () => {
+    modelSays(`反映しました。\n${MARK(JSON.stringify(op))}`);
+    const { body } = await consult([{ role: 'user', content: '先ほどの内容をSWOTの強みに登録して' }],
+      { screen: currentScreen, stage2Context });
+    expect(body.stage2Operation).toEqual(op);
+    expect(body.content).toBe('STAGE2の変更内容を確認してください。承認後に保存します。');
+  });
+
+  it.each(['保守の速さはSWOTの強みに入れるべきでしょうか？', '先ほどの内容をSWOTの弱みに登録して'])(
+    '内容が「%s」の場合は強みを変更する候補を返さない', async (content) => {
+      modelSays(`承知しました。\n${MARK(JSON.stringify(op))}`);
+      const { body } = await consult([{ role: 'user', content }], { screen: currentScreen, stage2Context });
+      expect(body.stage2Operation).toBeUndefined();
+    },
+  );
+
+  it('問いが特定されないときにモデルが選んだ問いは使わない', async () => {
+    modelSays(`承知しました。\n${MARK(JSON.stringify({ kind: 'answer.set', questionId: 'ch0-q1', text: '保守の速さ' }))}`);
+    const { body } = await consult([{ role: 'user', content: 'これを12の問いへの回答として入力して' }],
+      { screen: currentScreen, stage2Context });
+    expect(body.stage2Operation).toBeUndefined();
+    expect(body.content).toContain('指定してください');
+  });
+
+  it.each(['manager', 'member'] as const)('%sには明示的な入力候補を返さない', async (role) => {
+    setRole(role);
+    modelSays(`承知しました。\n${MARK(JSON.stringify(op))}`);
+    const { body } = await consult([{ role: 'user', content: '保守の速さをSWOTの強みに登録して' }],
+      { screen: currentScreen, stage2Context });
+    expect(body.stage2Operation).toBeUndefined();
+  });
+});

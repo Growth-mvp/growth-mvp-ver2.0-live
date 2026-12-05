@@ -4,8 +4,19 @@
 import { ISSUE_DESCRIPTION_MAX, ISSUE_TITLE_MAX, isDeicticTitle, isNegatedOrDeferred } from './consultOperation';
 import type { StageOp } from './stage1Input';
 import type { Stage2Op } from '@/lib/stage2/stage2Input';
+import type { SavedStage2Op, Stage2InputPreview } from '@/lib/stage2/stage2InputChange';
 
 export type OperationProposal =
+  | {
+      kind: 'stage2.input';
+      pathname: string;
+      companyId: string;
+      strategyId: string;
+      userId: string;
+      revision: number;
+      op: SavedStage2Op;
+      preview: Stage2InputPreview;
+    }
   | {
       kind: 'stage2.remove';
       pathname: '/stage2';

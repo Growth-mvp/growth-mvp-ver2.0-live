@@ -193,7 +193,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.ai-input-approve',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4'],
     label: '承認して保存',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 453 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 476 },
     purpose:
       'AI経営コンサルタントに「宅配事業の6つの問いの1番目に〇〇と入力して」（STAGE3）、「目的に〇〇を追加して」（STAGE4）と指示すると、入力案を作る。入力案は保存されず、確認して承認すると保存される。STAGE2の「経営者の思い」は、明示して頼むと承認なしで入力欄に入る（この操作の対象外）。保存後は、再読込しても残る。STAGE1の売上高の既存値の置き換えも、この欄で確認して承認する（空の年度への入力は、入力欄に直接反映される）。',
     steps: [
@@ -211,6 +211,26 @@ export const OPERATIONS: readonly OperationEntry[] = [
       note: '承認時にサーバーで認証・所属・権限（STAGE2は管理者、STAGE1は管理職以上）・戦略の所属を再検証し、監査ログに操作名だけを残す',
     },
     save: { kind: 'api', target: '既存の保存処理（saveStrategyData）。承認の操作の中で1回だけ呼ぶ。失敗時は入力内容を画面に戻す' },
+  },
+  {
+    operationId: 'common.chat-stage2-input',
+    screenIds: [],
+    label: '変更後の値',
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 419 },
+    purpose: 'AI経営コンサルタントからSTAGE2のSWOT、業績目標、12の問いの回答を入力・修正する。',
+    steps: [
+      'チャットで「SWOTの強みに保守の速さを追加して」「2030年度の売上目標を8,000万円に設定して」「第2章の第1問の回答を…と入力して」のように対象と内容を指定する',
+      '入力案で「現在の値」と「変更後の値」を確認し、「承認して保存」か「取り消す」を押す',
+    ],
+    conditions: '管理者のみ。STAGE1〜6の各画面から指定できる。目標値には単位を付け、同名目標がある場合は年度を指定する。別画面から回答する場合は章と問いの番号か質問IDを指定する。保存中・未保存の編集がある場合や対象が変わった場合は、内容を確認してから再度指示する。',
+    permission: {
+      minRole: 'admin',
+      enforcement: 'ui-and-api',
+      apiRoute: 'app/api/ai-operations/stage2/route.ts',
+      mfaRequired: false,
+      note: '承認時に認証・所属・管理者権限・戦略の版・変更前後の値を再確認する。',
+    },
+    save: { kind: 'api', target: 'strategy_data の該当列を承認時に更新し、保存結果をSTAGE2に表示する。' },
   },
   {
     operationId: 'stage3.ai-regenerate',
@@ -258,7 +278,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.web-company-profile',
     screenIds: ['stage1'],
     label: 'Webから会社情報を取得',
-    source: { file: 'components/CEOChatPanel.tsx', line: 232 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 233 },
     purpose:
       'AI経営コンサルタントのチャットに「〇〇株式会社の会社情報を調べて」と入力すると、会社名だけを使って公式サイトなどの公開情報を調べ、会社名・所在地・業種・従業員数・事業内容の候補を作る。候補は出典URLと確認日つきで、STAGE1の候補欄に渡される。入力欄は変わらない。',
     steps: [
@@ -281,7 +301,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.attach-documents',
     screenIds: ['stage1'],
     label: '資料を添付',
-    source: { file: 'components/CEOChatPanel.tsx', line: 2055 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 2105 },
     purpose:
       'AI経営コンサルタントのチャット欄の「資料を添付」から、会社案内や決算書（PDF・Excel・CSV）を読み込み、会社の基本情報・直近5期のPL/BS・事業別財務の候補を作る。金額は、単位（円・千円・百万円）が確認できたものだけ円に換算する。',
     steps: [
@@ -588,7 +608,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-adopt-plan',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4'],
     label: 'この計画を採用します',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 384 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 399 },
     purpose: '実行計画書を採用する。相談から「この計画を採用して」と頼むと、採用の案を作り、承認すると採用の記録を保存する。',
     steps: [
       'AI経営コンサルタントの入力欄に「この計画を採用して」と入れて送信する',
@@ -603,7 +623,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage5-kr',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5'],
     label: 'この実績の値だけを保存します',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 379 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 394 },
     purpose: 'STAGE5の「件」のKPIの実績を、相談から登録する。「この案件の○月のKPI実績を○件で登録して」と頼むと入力案を作り、承認すると、その実績の値だけを保存する。',
     steps: [
       'AI経営コンサルタントの入力欄に「この案件の3月のKPI実績を12件で登録して」と入れて送信する（STAGE5の画面に移る）',
@@ -1449,7 +1469,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.companion-toggle',
     screenIds: [],
     label: '積極支援モード',
-    source: { file: 'components/CEOChatPanel.tsx', line: 1889 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 1938 },
     purpose: 'AI経営コンサルタントから必要に応じて提案するか（積極支援モード）、相談や依頼にだけ応じるか（相談対応モード）を切り替える。相談対応モードでも、通常の相談や操作支援は使える。',
     steps: ['AI経営コンサルタントのパネル上部の「積極支援モード（オン）」を押す', 'もう一度押すと「相談対応モード（オフ）」になる。相談対応モードでは、提案は出ない'],
     conditions: '既定は積極支援モード（管理者・管理職・一般利用者）。全社向けの進行案内と節目の助言は管理者だけ。管理職と一般利用者への提案は担当の範囲（所属部門・担当プロジェクト）に限る。担当プロジェクトが無い一般利用者には、業務の相談を申し出る案内を1回だけ出す。設定はブラウザごとに記録され、利用者が選んだ設定は既定より優先する。提案は全種類を合わせて原則1日1件。同じ提案は状況が変わるまで出さない。相談の送信中や入力中、未保存の編集中は出さない',

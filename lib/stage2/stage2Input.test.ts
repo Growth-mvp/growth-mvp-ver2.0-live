@@ -174,3 +174,38 @@ describe('STAGE2の操作候補の許可', () => {
     expect(allowStage2Candidate({ lastUser: 'もし経営者の思いに追記するとしたらどうなりますか', role: 'admin', enabled: true })).toBe(false);
   });
 });
+
+describe('承認付き保存に渡すSTAGE2の指示', () => {
+  it.each(['STAGE2の第2章の第2問の回答を「定期的に保守する」と入力して', 'ch1-q2の回答は、定期的に保守するです'])(
+    '別画面から「%s」で問いを特定する', (text) => {
+      expect(resolveStage2Input(text, ctx({ focusQuestionId: null }))).toEqual({
+        kind: 'op', op: { kind: 'answer.set', questionId: 'ch1-q2', text: '定期的に保守する' },
+      });
+    },
+  );
+
+  it('問いの回答内容が省略された指示は確認を求める', () => {
+    expect(resolveStage2Input('ch1-q2の回答を入力して', ctx())?.kind).toBe('clarify');
+  });
+
+  it('対象年度を使い、同名目標の年度変更を解決する', () => {
+    const targets = [
+      { id: 'profit30', label: '営業利益', unit: '万円', base: 5000, dueYear: 2030 },
+      { id: 'profit31', label: '営業利益', unit: '万円', base: 6500, dueYear: 2031 },
+    ];
+    expect(resolveStage2Input('2031年度の営業利益目標の年度を2032年度に変更してください', ctx({ targets }))).toEqual({
+      kind: 'op', op: { kind: 'target.update', id: 'profit31', label: '営業利益', dueYear: 2032 },
+    });
+    expect(resolveStage2Input('営業利益目標の年度を2032年度に変更してください', ctx({ targets }))?.kind).toBe('clarify');
+  });
+
+  it.each([null, '', true])('目標値に %s が返ったときは0に変換しない', (base) => {
+    expect(parseStage2Candidate({ kind: 'target.add', label: '利益', unit: '万円', base }, ctx())).toBeNull();
+  });
+
+  it.each(['ch1-q2の回答は何ですか？', 'SWOTの強みをどう決めるべきですか？', 'STAGE4の案件の目標を40件に変更して'])(
+    '「%s」はSTAGE2の入力操作にならない', (text) => {
+      expect(resolveStage2Input(text, ctx())).toBeNull();
+    },
+  );
+});
