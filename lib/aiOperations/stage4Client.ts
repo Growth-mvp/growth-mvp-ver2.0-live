@@ -78,7 +78,10 @@ export function changesFor(
   const hit = matchAction(actions, intent.actionHint);
   if (!hit) return { message: '実施事項がまだありません。計画書の実施事項を作ってから、もう一度指示してください。' };
   if ('ambiguous' in hit) {
-    return { message: `どの実施事項の期限か教えてください：${hit.ambiguous.join('、')}` };
+    const field = intent.kind === 'action-field'
+      ? intent.field === 'owner' ? '担当' : intent.field === 'content' ? '主な内容' : intent.field === 'deliverable' ? '成果物' : '完了条件'
+      : intent.kind === 'action-title' ? '名称' : '期限';
+    return { message: `どの実施事項の${field}か教えてください：${hit.ambiguous.join('、')}` };
   }
   if (intent.kind === 'action-title') {
     const itemId = `action:${hit.order}:title`;

@@ -21,4 +21,16 @@ describe('STAGE4 施策詳細の入力案', () => {
       edits: { [itemId]: intent.value },
     });
   });
+
+  it('対象が曖昧なときは、変更しようとしている項目について聞き返す', () => {
+    const multi = {
+      ...record,
+      aiDraft: { plan: { section2: { actions: [
+        { order: 1, title: '配送ルートの見直し', ownerRole: '配送担当' },
+        { order: 2, title: '配送ルールの見直し', ownerRole: '営業担当' },
+      ] } } },
+    } as unknown as PlanDocRecord;
+    expect(changesFor({ kind: 'action-field', actionHint: '配送見直し', field: 'owner', value: '物流担当' }, multi, new Date()))
+      .toMatchObject({ message: 'どの実施事項の担当か教えてください：1. 配送ルートの見直し、2. 配送ルールの見直し' });
+  });
 });
