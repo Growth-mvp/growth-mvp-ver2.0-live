@@ -48,6 +48,13 @@ describe('parseStage4Intent', () => {
       .toEqual({ kind: 'action-field', actionHint: '配送ルートの見直し', field: 'exit', value: '実施記録で配送コストが基準内と確認できる' });
     expect(parseStage4Intent('担当を誰にすべきか相談したい')).toBeNull();
   });
+
+  it('KPI目標値の明示変更を解析し、相談文は操作にしない', () => {
+    expect(parseStage4Intent('KPI「顧客継続率」の目標を25％に変更して'))
+      .toEqual({ kind: 'kpi-target', kpiHint: '顧客継続率', target: '25%' });
+    expect(parseStage4Intent('顧客継続率の目標値を何％にすべきか相談したい')).toBeNull();
+    expect(parseStage4Intent('KPI「顧客継続率」の目標を-5％に変更して')).toBeNull();
+  });
 });
 
 describe('parseStage4Intent：日付のない期限変更と相談', () => {

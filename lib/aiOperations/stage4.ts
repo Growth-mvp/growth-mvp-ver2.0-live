@@ -7,6 +7,7 @@ export type Stage4Intent =
   | { kind: 'due'; actionHint: string; dueText: string }
   | { kind: 'action-title'; actionHint: string; title: string }
   | { kind: 'action-field'; actionHint: string; field: 'owner' | 'content' | 'deliverable' | 'exit'; value: string }
+  | { kind: 'kpi-target'; kpiHint: string; target: string }
   | { kind: 'action-add' }
   | { kind: 'save' }
   | { kind: 'adopt' };
@@ -16,6 +17,7 @@ export type Stage4Change = { itemId: string; label: string; before: string; afte
 export type Stage4Draft = {
   section1?: { goalState?: { text?: string } };
   section2?: { actions?: Array<{ order: number; title: string; dueYm?: string; ownerRole?: string; mechanism?: { stateChange?: string | null } | null; deliverable?: string | null; exitCondition?: string | null }> };
+  section3?: { kpis?: Array<{ key: string; label: string; target: number | string; unit?: string | null }> };
 };
 
 const DUE_CUE = /期限を(.+?)に(?:変更|変えて|して|修正)/;
@@ -27,13 +29,16 @@ const GENERATE_PATTERN = /実行計画書?を(?:作って|作成して|つくっ
 const ACTION_ADD_PATTERN = /実施事項に.+(?:追加|加え)/;
 const ACTION_TITLE_PATTERN = /(?:実施事項|行動)(?:の)?(.+?)を「?(.+?)」?(?:に変更|に修正|にして|へ変更)(?:して|してください)?$/;
 const ACTION_FIELD_PATTERN = /(?:実施事項|行動)[「『](.+?)[」』]の(担当者|担当|主な内容|内容|成果物名|成果物|完了の条件|完了条件|次に進める条件)を[「『](.+?)[」』](?:に変更|に修正|にして|へ変更)(?:して|してください)?$/;
+// KPI目標値の変更案を作成する。指示は対象名と具体的な値・単位がある時だけ受ける。
+const KPI_TARGET_PATTERN = /(?:KPI|指標)[「『](.+?)[」』]の(?:目標値|目標)を([0-9０-９][0-9０-９,，.]*(?:%|％|人|件|社|円|万円|倍|日|回|ポイント|pt)?)に(?:変更|修正|設定)(?:して|してください)?$/;
 const SAVE_PATTERN = /^(?:この内容で|この計画で|この内容を)?保存して$/;
 const ADOPT_PATTERN = /(?:計画|実行計画書?)を?採用(?:して|してください|する|します)?$/;
 
 export function normalizeDigits(text: string): string {
   return text
     .replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
-    .replace(/，/g, ',');
+    .replace(/，/g, ',')
+    .replace(/％/g, '%');
 }
 
 /** 「来年3月末」「2027年3月」「今年12月」などを、YYYY-MM に直す。読めなければ null */
@@ -75,6 +80,14 @@ export function parseStage4Intent(text: string): Stage4Intent | null {
     const max = mapped === 'owner' ? 40 : mapped === 'deliverable' ? 120 : mapped === 'exit' ? 160 : 1000;
     if (!actionHint || !value || value.length > max) return null;
     return { kind: 'action-field', actionHint, field: mapped, value };
+  }
+  const kpiTarget = trimmed.match(KPI_TARGET_PATTERN);
+  if (kpiTarget) {
+    const kpiHint = kpiTarget[1].trim();
+    const target = kpiTarget[2].replace(/，/g, ',');
+    const numeric = Number(target.replace(/[,%％人件社円万円倍日回ポイントpt]/g, '').replace(/,/g, ''));
+    if (!kpiHint || !Number.isFinite(numeric) || numeric < 0 || numeric > 1_000_000_000_000) return null;
+    return { kind: 'kpi-target', kpiHint, target };
   }
   const title = trimmed.match(ACTION_TITLE_PATTERN);
   if (title) {

@@ -95,7 +95,7 @@ export type OperationProposal =
       projectTitle: string;
       expectedVersion: number;
       changes: Array<{ itemId: string; label: string; before: string; after: string }>;
-      edits: Record<string, string>;
+      edits: Record<string, string | number>;
     }
   | {
       kind: 'stage4.adopt';

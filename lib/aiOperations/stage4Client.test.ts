@@ -2,10 +2,16 @@ import { changesFor } from './stage4Client';
 import type { PlanDocRecord } from '@/lib/stage4/plan/planDocumentStore';
 
 const record = {
-  aiDraft: { plan: { section2: { actions: [{
+  aiDraft: { plan: {
+    section2: { actions: [{
     order: 1, title: '配送ルートの見直し', dueYm: '2027-03', ownerRole: '配送担当',
     mechanism: { stateChange: '現在のルートを集計する' }, deliverable: '集計表', exitCondition: '集計表が完成している',
-  }] } } },
+    }] },
+    section3: { kpis: [
+      { key: 'renewal', label: '顧客継続率', target: 20, unit: '%' },
+      { key: 'orders', label: '月間受注数', target: 100, unit: '件' },
+    ] },
+  } },
   userEdits: {},
 } as unknown as PlanDocRecord;
 
@@ -32,5 +38,25 @@ describe('STAGE4 施策詳細の入力案', () => {
     } as unknown as PlanDocRecord;
     expect(changesFor({ kind: 'action-field', actionHint: '配送見直し', field: 'owner', value: '物流担当' }, multi, new Date()))
       .toMatchObject({ message: 'どの実施事項の担当か教えてください：1. 配送ルートの見直し、2. 配送ルールの見直し' });
+  });
+
+  it('KPIの目標値と単位を、対象KPIだけ変更する案にする', () => {
+    expect(changesFor({ kind: 'kpi-target', kpiHint: '顧客継続率', target: '25％' }, record, new Date()))
+      .toEqual({
+        changes: [{ itemId: 'kpi:renewal:target', label: 'KPI「顧客継続率」の目標値', before: '20%', after: '25%' }],
+        edits: { 'kpi:renewal:target': 25 },
+      });
+  });
+
+  it('KPIが曖昧な場合は保存案を作らない', () => {
+    const multi = {
+      ...record,
+      aiDraft: { plan: { ...((record.aiDraft as { plan: object }).plan), section3: { kpis: [
+        { key: 'renewal', label: '顧客継続率', target: 20, unit: '%' },
+        { key: 'renewal2', label: '顧客継続率改善率', target: 10, unit: '%' },
+      ] } } },
+    } as unknown as PlanDocRecord;
+    expect(changesFor({ kind: 'kpi-target', kpiHint: '顧客継続率', target: '25%' }, multi, new Date()))
+      .toMatchObject({ message: 'どのKPIの目標値か教えてください：1. 顧客継続率、2. 顧客継続率改善率' });
   });
 });

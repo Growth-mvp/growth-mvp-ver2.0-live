@@ -195,7 +195,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     label: '承認して保存',
     source: { file: 'components/CEOChatProposalCard.tsx', line: 476 },
     purpose:
-      'AI経営コンサルタントに「宅配事業の6つの問いの1番目に〇〇と入力して」（STAGE3）、「目的に〇〇を追加して」（STAGE4）と指示すると、入力案を作る。入力案は保存されず、確認して承認すると保存される。STAGE2の「経営者の思い」は、明示して頼むと承認なしで入力欄に入る（この操作の対象外）。保存後は、再読込しても残る。STAGE1の売上高の既存値の置き換えも、この欄で確認して承認する（空の年度への入力は、入力欄に直接反映される）。',
+      'AI経営コンサルタントに「宅配事業の6つの問いの1番目に〇〇と入力して」（STAGE3）、「目的に〇〇を追加して」「KPI『顧客継続率』の目標を25％に変更して」（STAGE4）と指示すると、入力案を作る。入力案は保存されず、確認して承認すると保存される。STAGE2の「経営者の思い」は、明示して頼むと承認なしで入力欄に入る（この操作の対象外）。保存後は、再読込しても残る。STAGE1の売上高の既存値の置き換えも、この欄で確認して承認する（空の年度への入力は、入力欄に直接反映される）。',
     steps: [
       'AI経営コンサルタントの入力欄に、指示を文字または音声で入れて送信する（例：「目的に、地域顧客の利便性向上を追加して」）',
       '表示された「入力案」の内容を確かめる（STAGE1の売上高は現在の値と入力案の値を比べる）',
@@ -604,6 +604,27 @@ export const OPERATIONS: readonly OperationEntry[] = [
   },
 
   // ---- STAGE4（/okr・新しい実行計画書の画面）----
+  {
+    operationId: 'common.chat-stage4-kpi-target',
+    screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
+    label: 'KPI目標値の変更案を作成する',
+    source: { file: 'lib/aiOperations/stage4.ts', line: 32 },
+    purpose: 'AI経営コンサルタントに「KPI『顧客継続率』の目標を25％に変更して」と頼むと、対象KPIの目標値の変更案を作る。承認後にSTAGE4の計画書へ保存する。',
+    steps: [
+      'AI経営コンサルタントの入力欄に、KPI名と変更後の目標値・単位を指定して送信する',
+      '変更前後と対象のKPIを確かめ、「承認して保存」を押す',
+      'STAGE4の計画書を再読み込みし、保存結果を確認する',
+    ],
+    conditions: '管理職以上。対象KPIを名前で特定できない場合は確認する。承認時に対象計画書の版を再確認し、更新があれば保存しない。',
+    permission: {
+      minRole: 'manager',
+      enforcement: 'ui-and-api',
+      apiRoute: 'app/api/stage4/plan-documents/route.ts',
+      mfaRequired: false,
+      note: '承認時に計画書APIが所属・保存権限・期待版を再確認する。',
+    },
+    save: { kind: 'api', target: '承認時に計画書の版付きuserEditsへ、対象KPIの目標値と必要な場合は単位だけを保存する。' },
+  },
   {
     operationId: 'common.chat-adopt-plan',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4'],

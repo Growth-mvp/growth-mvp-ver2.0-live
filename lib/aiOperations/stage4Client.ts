@@ -63,16 +63,43 @@ export function pickProject(
 }
 
 export function changesFor(
-  intent: Extract<Stage4Intent, { kind: 'goal' | 'due' | 'action-title' | 'action-field' }>,
+  intent: Extract<Stage4Intent, { kind: 'goal' | 'due' | 'action-title' | 'action-field' | 'kpi-target' }>,
   record: PlanDocRecord,
   now: Date,
-): { changes: Stage4Change[]; edits: Record<string, string> } | { message: string } {
+): { changes: Stage4Change[]; edits: Record<string, string | number> } | { message: string } {
   const draft = ((record.aiDraft as { plan?: unknown }).plan ?? record.aiDraft) as Stage4Draft;
   const edits = (record.userEdits ?? {}) as Record<string, unknown>;
   if (intent.kind === 'goal') {
     const before = currentValueOf(draft, edits, 'goal', goalOf(draft));
     const after = goalAfter(before, intent.addition);
     return { changes: [{ itemId: 'goal', label: '目的', before, after }], edits: { goal: after } };
+  }
+  if (intent.kind === 'kpi-target') {
+    const draft = ((record.aiDraft as { plan?: unknown }).plan ?? record.aiDraft) as Stage4Draft;
+    const kpis = draft.section3?.kpis ?? [];
+    const hit = matchAction(kpis.map((k, i) => ({ order: i + 1, title: k.label, kpi: k })), intent.kpiHint);
+    if (!hit) return { message: 'KPIがまだありません。計画書のKPIを作ってから、もう一度指示してください。' };
+    if ('ambiguous' in hit) return { message: `どのKPIの目標値か教えてください：${hit.ambiguous.join('、')}` };
+    const kpi = hit.kpi;
+    const itemId = `kpi:${kpi.key}:target`;
+    const unitId = `kpi:${kpi.key}:unit`;
+    const numericText = intent.target.replace(/[,%％人件社円万円倍日回ポイントpt]/g, '').replace(/,/g, '');
+    const target = Number(numericText);
+    const suffix = intent.target.replace(/％/g, '%').match(/(万円|ポイント|pt|%|人|件|社|円|倍|日|回)$/)?.[1] ?? null;
+    const currentUnitValue = Object.prototype.hasOwnProperty.call(edits, unitId) ? edits[unitId] : kpi.unit ?? null;
+    const unit = suffix ?? (typeof currentUnitValue === 'string' ? currentUnitValue : '');
+    const beforeTarget = currentValueOf(draft, edits, itemId, String(kpi.target));
+    const beforeUnit = typeof currentUnitValue === 'string' ? currentUnitValue : '';
+    const before = `${beforeTarget}${beforeUnit}`;
+    const after = `${target}${unit}`;
+    if (before === after) return { message: `KPI「${kpi.label}」の目標値は、すでに${after}です。` };
+    const nextEdits: Record<string, string | number> = { [itemId]: target };
+    const changes: Stage4Change[] = [{ itemId, label: `KPI「${kpi.label}」の目標値`, before, after }];
+    if (suffix && suffix !== beforeUnit) {
+      nextEdits[unitId] = suffix;
+      changes.push({ itemId: unitId, label: `KPI「${kpi.label}」の単位`, before: beforeUnit, after: suffix });
+    }
+    return { changes, edits: nextEdits };
   }
   const actions = actionsOf(draft);
   const hit = matchAction(actions, intent.actionHint);
