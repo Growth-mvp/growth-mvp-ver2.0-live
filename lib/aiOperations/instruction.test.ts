@@ -121,7 +121,9 @@ describe('resolveOperationInstruction：STAGE3 6つの問い', () => {
     ...BASE,
     departments: [
       {
+        id: 'dept-delivery',
         name: '宅配事業',
+        mission: '地域へ新聞を届ける',
         steps: [
           { stepNumber: 1, question: '地域の配送需要はどこにあるか', answer: '' },
           { stepNumber: 2, question: '競合と比べて何で選ばれるか', answer: '既存' },
@@ -182,6 +184,20 @@ describe('resolveOperationInstruction：STAGE3 6つの問い', () => {
 
   it('再生成で部門が特定できなければ質問する', () => {
     expect(resolveOperationInstruction('戦略書を再生成して', STAGE3_CTX)?.kind).toBe('clarify');
+  });
+
+  it('部門ミッションの変更は作業版の承認案にし、相談や曖昧な部門は確認する', () => {
+    const ctx = { ...STAGE3_CTX, revision: 7 };
+    expect(resolveOperationInstruction('宅配事業のミッションを「地域の生活インフラを支える」に変更して', ctx)).toEqual({
+      kind: 'proposal',
+      proposal: expect.objectContaining({
+        kind: 'stage3.mission', pathname: '/cascade', expectedRevision: 7,
+        departmentName: '宅配事業', departmentKey: 'id:dept-delivery',
+        before: '地域へ新聞を届ける', after: '地域の生活インフラを支える',
+      }),
+    });
+    expect(resolveOperationInstruction('宅配事業のミッションをどう考えればよいですか', ctx)).toBeNull();
+    expect(resolveOperationInstruction('ミッションを「顧客価値を高める」に変更して', ctx)?.kind).toBe('clarify');
   });
 
   it('6問の部門データが無ければ、6問の入力は対象外にする', () => {

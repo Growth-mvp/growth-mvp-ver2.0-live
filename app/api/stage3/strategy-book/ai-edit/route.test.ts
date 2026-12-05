@@ -1,0 +1,77 @@
+jest.mock('server-only', () => ({}));
+const mockLoadAccess = jest.fn();
+const mockLoadWorkspace = jest.fn();
+const mockSaveWorkspace = jest.fn();
+const mockAudit = jest.fn();
+jest.mock('@/lib/server/stage3Adjustment', () => ({ loadStrategyAccess: (...args: unknown[]) => mockLoadAccess(...args) }));
+jest.mock('@/lib/server/stage3StrategyBook', () => ({
+  loadWorkspace: (...args: unknown[]) => mockLoadWorkspace(...args),
+  saveWorkspace: (...args: unknown[]) => mockSaveWorkspace(...args),
+}));
+jest.mock('@/lib/supabaseAdmin', () => ({ getSupabaseAdmin: () => ({}) }));
+jest.mock('@/lib/server/auditLog', () => ({ logAuditEvent: (...args: unknown[]) => mockAudit(...args) }));
+
+import { POST } from './route';
+import { emptyWorkspaceState } from '@/lib/cascade/stage3StrategyBook';
+
+let storedWorkspace: { version: number; state: ReturnType<typeof emptyWorkspaceState> };
+
+const department = { id: 'd1', name: '宅配事業', mission: '地域へ新聞を届ける', projects: [] };
+const body = {
+  companyId: '11111111-1111-4111-8111-111111111111',
+  strategyId: '22222222-2222-4222-8222-222222222222',
+  expectedRevision: 8,
+  departmentName: '宅配事業',
+  departmentKey: 'id:d1',
+  before: '地域へ新聞を届ける',
+  after: '地域の生活インフラを支える',
+};
+const request = (value: unknown) => new Request('http://localhost/api/stage3/strategy-book/ai-edit', {
+  method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token' }, body: JSON.stringify(value),
+});
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockLoadAccess.mockResolvedValue({ ok: true, access: {
+    userId: 'u1', role: 'manager', companyId: body.companyId, strategyId: body.strategyId,
+    revision: 8, departments: [department],
+  } });
+  storedWorkspace = { version: 4, state: emptyWorkspaceState() };
+  mockLoadWorkspace.mockImplementation(async () => ({ ok: true, workspace: storedWorkspace }));
+  mockSaveWorkspace.mockImplementation(async (_admin: unknown, args: { expectedVersion: number; state: ReturnType<typeof emptyWorkspaceState> }) => {
+    storedWorkspace = { version: args.expectedVersion + 1, state: args.state };
+    return { ok: true, version: storedWorkspace.version };
+  });
+});
+
+describe('STAGE3 ミッション変更案の作業版保存', () => {
+  it('承認済み内容を作業版へ版付き保存し、正式データは書かない', async () => {
+    const res = await POST(request(body));
+    expect(res.status).toBe(200);
+    const sent = mockSaveWorkspace.mock.calls[0][1];
+    expect(sent).toMatchObject({ companyId: body.companyId, strategyId: body.strategyId, expectedVersion: 4, userId: 'u1' });
+    expect(sent.state.selections).toEqual([{
+      departmentKey: 'id:d1', departmentName: '宅配事業', item: 'mission',
+      base: { mission: '地域へ新聞を届ける' }, proposed: { mission: '地域の生活インフラを支える' }, decision: 'applied',
+    }]);
+    const reloaded = await mockLoadWorkspace({}, body.strategyId);
+    expect(reloaded.workspace).toEqual({ version: 5, state: sent.state });
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'stage3_ai_mission_draft_saved' }));
+  });
+
+  it('一般社員、戦略版の変更、変更前値の変更は保存しない', async () => {
+    mockLoadAccess.mockResolvedValueOnce({ ok: true, access: { userId: 'u1', role: 'member', revision: 8, departments: [department] } });
+    expect((await POST(request(body))).status).toBe(403);
+    mockLoadAccess.mockResolvedValueOnce({ ok: true, access: { userId: 'u1', role: 'manager', revision: 9, departments: [department] } });
+    expect((await POST(request(body))).status).toBe(409);
+    mockLoadAccess.mockResolvedValueOnce({ ok: true, access: { userId: 'u1', role: 'manager', revision: 8, departments: [{ ...department, mission: '更新済み' }] } });
+    expect((await POST(request(body))).status).toBe(409);
+    expect(mockSaveWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('作業版の保存競合を成功として返さない', async () => {
+    mockSaveWorkspace.mockResolvedValue({ ok: false, status: 409, error: 'version_conflict' });
+    expect((await POST(request(body))).status).toBe(409);
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+});

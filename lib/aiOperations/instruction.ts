@@ -1,11 +1,12 @@
 /* 音声・文字の指示から、既存の入力欄への「入力案」を作る（AIは呼ばない。保存もしない）。
- * 対象は STAGE2「経営者の思い」への追加、STAGE1 財務表の全社売上高、STAGE3 6つの問いの回答。
+ * 対象は STAGE2「経営者の思い」への追加、STAGE1 財務表の全社売上高、STAGE3 6つの問いの回答とミッション変更。
  * STAGE3 の戦略書の再生成は入力案ではなく、既存の生成処理を呼ぶ指示として扱う。 */
 import { ISSUE_DESCRIPTION_MAX, ISSUE_TITLE_MAX, isDeicticTitle, isNegatedOrDeferred } from './consultOperation';
 import type { StageOp } from './stage1Input';
 import type { Stage2Op } from '@/lib/stage2/stage2Input';
 import type { SavedStage2Op, Stage2InputPreview } from '@/lib/stage2/stage2InputChange';
 import type { Stage6InputField } from './stage6Input';
+import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 
 export type OperationProposal =
   | {
@@ -86,6 +87,17 @@ export type OperationProposal =
       answer: string;
     }
   | {
+      kind: 'stage3.mission';
+      pathname: '/cascade';
+      companyId: string;
+      strategyId: string;
+      expectedRevision: number;
+      departmentName: string;
+      departmentKey: string;
+      before: string;
+      after: string;
+    }
+  | {
       kind: 'stage4.plan';
       pathname: '/okr';
       companyId: string;
@@ -156,9 +168,12 @@ export type OperationContext = {
   strategyId: string;
   ceoIntent: string;
   revenueYenByYear: Record<number, number | null | undefined>;
+  revision?: number;
   stage1IssueTitles?: string[];
   departments?: ReadonlyArray<{
+    id?: string | number;
     name: string;
+    mission?: string;
     steps: ReadonlyArray<{ stepNumber: number; question?: string; answer?: string }>;
   }>;
 };
@@ -432,6 +447,31 @@ function resolveStage3(text: string, ctx: OperationContext): OperationInstructio
   };
 }
 
+// 部門ミッションの作業版変更案：名前を指定した明示的な変更指示だけを受ける。
+function resolveStage3Mission(text: string, ctx: OperationContext): OperationInstruction | null {
+  const match = text.trim().match(/^(?:(.+?)の)?ミッションを[「『](.+?)[」』](?:に変更|に修正|にして)(?:して|してください)?[。.]?$/);
+  if (!match) return null;
+  const after = match[2].trim();
+  if (!after || after.length > 1000) return { kind: 'clarify', message: 'ミッションの変更内容は1〜1000字で指定してください。' };
+  const departments = ctx.departments ?? [];
+  const named = mentionedDepartments(match[1] ?? '', departments);
+  if (named.length > 1) {
+    return { kind: 'clarify', message: `対象の部門が複数あります。どの部門のミッションか指定してください：${named.map((d) => `「${d.name}」`).join('、')}` };
+  }
+  const dept = named[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  if (!dept) return { kind: 'clarify', message: 'どの部門のミッションか教えてください。部門名を含めて指示してください。' };
+  const before = (dept.mission ?? '').trim();
+  if (before === after) return { kind: 'clarify', message: `${dept.name}のミッションは、すでに同じ内容です。` };
+  return {
+    kind: 'proposal',
+    proposal: {
+      kind: 'stage3.mission', pathname: '/cascade', companyId: ctx.companyId, strategyId: ctx.strategyId,
+      expectedRevision: ctx.revision ?? 0, departmentName: dept.name,
+      departmentKey: departmentKeyOf(dept as unknown as Record<string, unknown>), before, after,
+    },
+  };
+}
+
 function resolveRegenerate(text: string, ctx: OperationContext): OperationInstruction | null {
   if (!REGENERATE_CUE.test(text) || !STRATEGY_BOOK_CUE.test(text)) return null;
   const departments = ctx.departments ?? [];
@@ -452,6 +492,8 @@ export function resolveOperationInstruction(text: string, ctx: OperationContext)
   if (!trimmed) return null;
   if (CEO_INTENT_CUE.test(trimmed)) return resolveCeoIntent(trimmed, ctx);
   if (REGENERATE_CUE.test(trimmed)) return resolveRegenerate(trimmed, ctx);
+  const stage3Mission = resolveStage3Mission(trimmed, ctx);
+  if (stage3Mission) return stage3Mission;
   if (STAGE3_QUESTION_CUE.test(trimmed) && (ctx.departments?.length ?? 0) > 0) {
     const stage3 = resolveStage3(trimmed, ctx);
     if (stage3) return stage3;
@@ -479,13 +521,17 @@ export function stage3AnswerOf(
 
 type StoreDepartmentLike = {
   name?: string;
+  id?: string | number;
+  mission?: string;
   answers2?: ReadonlyArray<{ steps?: ReadonlyArray<{ stepNumber: number; question?: string; answer?: string }> }>;
 };
 
 /** 画面の部門データを、指示の解析に使う形にする（6問の回答は先頭の章の steps） */
 export function contextDepartments(departments: ReadonlyArray<StoreDepartmentLike> | undefined): NonNullable<OperationContext['departments']> {
   return (departments ?? []).map((d) => ({
+    id: d.id,
     name: d.name ?? '',
+    mission: d.mission ?? '',
     steps: (d.answers2?.[0]?.steps ?? []).map((s) => ({ stepNumber: s.stepNumber, question: s.question, answer: s.answer })),
   }));
 }

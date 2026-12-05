@@ -845,6 +845,14 @@ export function StrategyBookDesk({
     }
   };
 
+  useEffect(() => {
+    const refreshWorkspace = () => { void load(); };
+    window.addEventListener('growth:stage3-workspace-updated', refreshWorkspace);
+    return () => window.removeEventListener('growth:stage3-workspace-updated', refreshWorkspace);
+    // load reads the active company and strategy from this render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readCompanyId, readStrategyId]);
+
   const putWorkspace = async (g: { companyId: string; strategyId: string }, state: WorkspaceState, expectedVersion: number) => {
     const saved = await authFetchJson<SaveResponse>('/api/stage3/strategy-book', {
       method: 'PUT',

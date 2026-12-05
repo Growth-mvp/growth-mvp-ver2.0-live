@@ -370,6 +370,9 @@ function proposalIntroText(p: OperationProposal): string {
   if (p.kind === 'stage3.question') {
     return `${p.departmentName}の6つの問い${p.stepNumber}番目の入力案を作りました（まだ保存していません）。内容を確かめ、「承認して保存」を押すと保存されます。`;
   }
+  if (p.kind === 'stage3.mission') {
+    return `${p.departmentName}のミッション変更案を作りました（まだ保存していません）。承認するとSTAGE3の作業版に保存されます。正式な戦略への反映は、確定時に行われます。`;
+  }
   if (p.kind === 'stage2.ceoIntent') {
     return '「経営者の思い」への入力案を作りました（まだ保存していません）。内容を確かめ、「承認して保存」を押すと保存されます。';
   }
@@ -1211,6 +1214,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         const instruction = resolveOperationInstruction(trimmed, {
           companyId: requestCompanyId,
           strategyId: latestStrategyId,
+          revision: st.revision ?? 0,
           ceoIntent: st.ceoIntent ?? '',
           revenueYenByYear: revenueYenByYear(st.financePL as RevenueRow[] | undefined),
           stage1IssueTitles: ((st.stage1Issues ?? []) as Array<{ title?: string }>).map((i) => i.title ?? ''),

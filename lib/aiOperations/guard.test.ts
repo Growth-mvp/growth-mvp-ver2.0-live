@@ -101,6 +101,18 @@ describe('STAGE3 の6問の入力案', () => {
   });
 });
 
+describe('STAGE3 ミッションの作業版入力案', () => {
+  const MISSION: OperationProposal = {
+    kind: 'stage3.mission', pathname: '/cascade', companyId: 'company-1', strategyId: 'strategy-1',
+    expectedRevision: 3, departmentName: '宅配事業', departmentKey: 'id:d1',
+    before: '地域へ新聞を届ける', after: '地域の生活インフラを支える',
+  };
+  it('承認前に対象のミッションが変わっていれば破棄する', () => {
+    expect(proposalStaleReason(MISSION, { stage3Mission: '地域へ新聞を届ける' })).toBeNull();
+    expect(proposalStaleReason(MISSION, { stage3Mission: '別のミッション' })).toEqual(expect.objectContaining({ discard: true }));
+  });
+});
+
 describe('proposalStaleReason：STAGE1 経営課題の追加', () => {
   const ISSUE: OperationProposal = {
     kind: 'stage1.issue',
