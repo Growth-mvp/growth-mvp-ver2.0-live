@@ -107,6 +107,22 @@ WHERE schemaname = 'public' AND tablename = 'strategy_data' AND cmd = 'DELETE';
 
 ---
 
+## 変更 4: 個別依頼からの生成案を保存する関数の追加（migration 20261205000100）
+
+| 項目 | 内容 |
+|---|---|
+| 対象 | 関数 `public.org_alignment_store_generated_topic(uuid,uuid,uuid,integer,jsonb)` を追加。既存の表・行は変更しない |
+| 内容 | AI生成と個人情報照合に成功した依頼の論点案を、公開前の下書きとして依頼ごとに1件保存する。版の一致を確認し、公開済みの論点は更新しない |
+| 権限（定義） | `PUBLIC`・`anon`・`authenticated` の実行を取り消し、`service_role` にのみ付与 |
+| 実施日 | 2026-12-05（実施者の申告） |
+| 実施者 | 実施者の申告（SQL Editor で適用SQLを実行） |
+| 適用した SQL | `supabase/manual/20261205_org_alignment_store_generated_topic_apply.sql`（PR #32 のコミット 7d322c47）。本体は `supabase/migrations/20261205000100_org_alignment_store_generated_topic.sql` と同一 |
+| 確認 | 実施者の申告: SQL Editor の結果の1行 `20261205000100 / org_alignment_store_generated_topic` が返った（移行履歴への記録を確認）。適用SQL内の事後の権限検査が通った後に記録が残る構成のため、記録の1行が返ったことで適用の完了を判断（事後検査の結果表は未保存） |
+| 未確認事項 | (1) 適用SQLの実行ログ全体の保存は未確認。(2) 生成案の保存を本番の認証付き画面で実行する確認は未実施（本番での試験データ作成を伴うため承認が必要）。(3) 競合時の409の動作は未確認 |
+| ロールバック | 本件用の切り戻しSQLは作成していない。問題が出た場合は、関数の削除と移行履歴の取り消しを別途承認を得て作成する |
+
+---
+
 ## 記録の追加ルール
 
 - 変更を行うたびに、本ファイルに新しい項目を追記する（既存の項目は書き換えない）。
