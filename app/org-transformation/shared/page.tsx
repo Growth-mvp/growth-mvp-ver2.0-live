@@ -7,7 +7,8 @@ import { useUserStore } from "@/store/userStore";
 import { TopicHandoffs } from "@/components/org-alignment/StageHandoffs";
 
 // ===== 型定義 =====
-type TopicStatus = "すり合わせ予定" | "すり合わせ中" | "対応方針決定";
+type TopicStatus = "すり合わせ予定" | "すり合わせ中" | "対応方針決定" | "解決済み";
+type TopicLifecycle = "取り組み中" | "解決済み";
 type Level = "高" | "中" | "低";
 type ActionStatus = "未着手" | "対応中" | "完了";
 type Stage3Status = "未反映" | "反映候補" | "STAGE3確認済み";
@@ -19,6 +20,36 @@ type NextAction = {
   dueDate: string;
   status: ActionStatus;
 };
+
+type MeetingNotice = {
+  id: string;
+  starts_at: string;
+  location: string;
+  agenda: string;
+};
+
+type PublicTopicUpdate = {
+  id: string;
+  payload: { title: string; decision?: string; progress?: string; outcome?: string; unresolvedIssues?: string[]; nextSteps?: string[] };
+  published_at: string | null;
+};
+
+type TopicUpdatePayload = {
+  title: string;
+  decision: string;
+  unresolvedIssues: string[];
+  nextSteps: string[];
+  progress: string;
+  outcome: string;
+};
+
+type TopicUpdateRow = PublicTopicUpdate & {
+  approval_status: "draft" | "pending_approval" | "published" | "rejected";
+  revision: number;
+  created_at: string;
+};
+
+const emptyTopicUpdate = (): TopicUpdatePayload => ({ title: "", decision: "", unresolvedIssues: [], nextSteps: [], progress: "", outcome: "" });
 
 type TopicEditablePatch = Partial<
   Pick<
@@ -59,6 +90,7 @@ type SharedAlignmentTopic = {
   publishedAt?: string;
   title: string;
   status: TopicStatus;
+  lifecycle: TopicLifecycle;
   importance: Level;
   urgency: Level;
   category: string;
@@ -86,6 +118,8 @@ type SharedAlignmentTopic = {
   updatedAt: string;
   announcement_text?: string;
   announcement_updated_at?: string;
+  meetingNotices?: MeetingNotice[];
+  publicUpdates?: PublicTopicUpdate[];
 };
 
 // ===== ステータスマッピング（3状態に簡素化） =====
@@ -95,8 +129,10 @@ function mapDbStatusToUiStatus(dbStatus: string): TopicStatus {
     return 'すり合わせ予定';
   } else if (dbStatus === 'in_alignment') {
     return 'すり合わせ中';
-  } else if (['action_planned', 'reflected', 'closed', 'resolved'].includes(dbStatus)) {
+  } else if (['action_planned', 'reflected', 'reflected_to_strategy'].includes(dbStatus)) {
     return '対応方針決定';
+  } else if (['closed', 'resolved'].includes(dbStatus)) {
+    return '解決済み';
   }
   return 'すり合わせ予定';
 }
@@ -110,35 +146,36 @@ function mapUiStatusToDbStatus(uiStatus: TopicStatus): string {
       return "in_alignment";
     case "対応方針決定":
       return "action_planned";
+    case "解決済み":
+      return "closed";
     default:
       return "published";
   }
 }
 
-const filters: (TopicStatus | "すべて")[] = [
-  "すべて",
-  "すり合わせ予定",
-  "すり合わせ中",
-  "対応方針決定",
-];
+function mapDbStatusToLifecycle(dbStatus: string): TopicLifecycle {
+  return dbStatus === "closed" || dbStatus === "resolved" ? "解決済み" : "取り組み中";
+}
+
+const filters: TopicLifecycle[] = ["取り組み中", "解決済み"];
 
 // ===== ヘルパー関数 =====
-const getStatusColor = (status: TopicStatus | ActionStatus | Stage3Status | Stage4Status) => {
+const getStatusColor = (status: TopicStatus | TopicLifecycle | ActionStatus | Stage3Status | Stage4Status) => {
   switch (status) {
     case "すり合わせ予定":
     case "反映候補":
     case "実行計画への反映候補":
       return "bg-slate-100 text-slate-700 ring-1 ring-slate-200";
     case "すり合わせ中":
+    case "取り組み中":
     case "対応中":
       return "bg-bluegray-mist text-bluegray-deep ring-1 ring-bluegray-light";
     case "対応方針決定":
     case "STAGE3確認済み":
     case "STAGE4確認済み":
       return "bg-accent-soft text-accent-ink ring-1 ring-accent/20";
-    case "実行中":
-      return "bg-success-soft text-success ring-1 ring-success/20";
     case "完了":
+    case "解決済み":
       return "bg-slate-200 text-slate-700 ring-1 ring-slate-300";
     case "未反映":
     case "未着手":
@@ -235,102 +272,6 @@ const buildReflectionCandidate = (
 };
 
 // ===== 共通コンポーネント =====
-function MetricCard({ label, value, description }: { label: string; value: string; description: string }) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <p className="text-xs font-semibold tracking-wide text-slate-500">{label}</p>
-      <p className="mt-2 text-3xl font-bold text-slate-950">{value}</p>
-      <p className="mt-2 text-xs leading-5 text-slate-600">{description}</p>
-    </div>
-  );
-}
-
-function ProcessStep({ number, title, description }: { number: number; title: string; description: string }) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex items-center gap-3">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-action text-sm font-bold text-white">
-          {number}
-        </div>
-        <h3 className="text-sm font-bold text-slate-950">{title}</h3>
-      </div>
-      <p className="mt-3 text-xs leading-6 text-slate-600">{description}</p>
-    </div>
-  );
-}
-
-function PrincipleCard({ number, title, description }: { number: number; title: string; description: string }) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="flex items-start gap-3">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100">
-          <span className="text-sm font-bold text-slate-700">{number}</span>
-        </div>
-        <div>
-          <h4 className="font-semibold text-slate-950">{title}</h4>
-          <p className="mt-1 text-sm leading-6 text-slate-600">{description}</p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function TopicBarChart({ topics }: { topics: SharedAlignmentTopic[] }) {
-  const maxCount = Math.max(...topics.map((topic) => topic.relatedCaseCount));
-
-  return (
-    <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div className="flex flex-col gap-1 md:flex-row md:items-end md:justify-between">
-        <div>
-          <p className="text-xs font-semibold tracking-[0.22em] text-slate-500">VOICE DISTRIBUTION</p>
-          <h3 className="mt-2 text-xl font-bold text-slate-950">論点別・関連する声の分布</h3>
-        </div>
-        <p className="text-xs text-slate-500">件数が多い論点ほど、横棒が長く表示されます。</p>
-      </div>
-
-      <div className="mt-6 space-y-4">
-        {topics.map((topic) => {
-          const width = Math.max(12, Math.round((topic.relatedCaseCount / maxCount) * 100));
-          return (
-            <div key={topic.id}>
-              <div className="mb-2 flex items-center justify-between gap-4">
-                <p className="truncate text-sm font-semibold text-slate-800">{topic.title}</p>
-                <p className="shrink-0 text-sm font-bold text-slate-950">{topic.relatedCaseCount}件</p>
-              </div>
-              <div className="h-3 overflow-hidden rounded-full bg-slate-100">
-                <div className="h-full rounded-full bg-slate-800" style={{ width: `${width}%` }} />
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function StatusChart({ topics }: { topics: SharedAlignmentTopic[] }) {
-  const statuses: TopicStatus[] = ["すり合わせ予定", "すり合わせ中", "対応方針決定", "実行中", "完了"];
-
-  return (
-    <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-      <p className="text-xs font-semibold tracking-[0.22em] text-slate-500">STATUS SUMMARY</p>
-      <h3 className="mt-2 text-xl font-bold text-slate-950">対応状況の内訳</h3>
-      <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-5">
-        {statuses.map((status) => {
-          const count = topics.filter((topic) => topic.status === status).length;
-          return (
-            <div key={status} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-xs font-semibold text-slate-500">{status}</p>
-              <p className="mt-2 text-3xl font-bold text-slate-950">{count}</p>
-              <p className="mt-1 text-xs text-slate-500">件</p>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 function getStageDisplayName(status: string): string {
   switch (status) {
     case "反映候補":
@@ -873,6 +814,457 @@ function StrategyReflectionSection({
   );
 }
 
+function TopicOwnerAssignment({ companyId, topicId }: { companyId: string; topicId: string }) {
+  const [members, setMembers] = useState<Array<{ userId: string; role: string; name?: string | null; email?: string | null }>>([]);
+  const [ownerUserId, setOwnerUserId] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const { ok, data } = await safeGetSession();
+        const token = data?.session?.access_token;
+        if (!ok || !token) throw new Error("再ログインしてください。");
+        const headers = { Authorization: `Bearer ${token}` };
+        const [ownerRes, membersRes] = await Promise.all([
+          fetch(`/api/org-alignment/shared/topics/${topicId}/owner?companyId=${encodeURIComponent(companyId)}`, { headers }),
+          fetch(`/api/admin/members?companyId=${encodeURIComponent(companyId)}`, { headers }),
+        ]);
+        if (!ownerRes.ok || !membersRes.ok) throw new Error("責任者を読み込めませんでした。");
+        const [ownerData, memberData] = await Promise.all([ownerRes.json(), membersRes.json()]);
+        if (!cancelled) {
+          setOwnerUserId(ownerData.ownerUserId ?? "");
+          setMembers(memberData.members ?? []);
+        }
+      } catch (failure) {
+        if (!cancelled) setNotice(failure instanceof Error ? failure.message : "責任者を読み込めませんでした。");
+      } finally {
+        if (!cancelled) setBusy(false);
+      }
+    };
+    void load();
+    return () => { cancelled = true; };
+  }, [companyId, topicId]);
+
+  const save = async () => {
+    setBusy(true);
+    setNotice("");
+    try {
+      const { ok, data } = await safeGetSession();
+      const token = data?.session?.access_token;
+      if (!ok || !token) throw new Error("再ログインしてください。");
+      const response = await fetch(`/api/org-alignment/shared/topics/${topicId}/owner?companyId=${encodeURIComponent(companyId)}`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ ownerUserId: ownerUserId || null }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error === "mfa_required" ? "管理者の追加認証が必要です。" : result.error || "責任者を保存できませんでした。");
+      setNotice("テーマ責任者を保存しました。");
+    } catch (failure) {
+      setNotice(failure instanceof Error ? failure.message : "責任者を保存できませんでした。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+      <label className="block text-sm font-semibold text-slate-800" htmlFor={`topic-owner-${topicId}`}>テーマ責任者</label>
+      <p className="mt-1 text-xs text-slate-600">このテーマの進行を担当する社員を選べます。</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <select id={`topic-owner-${topicId}`} value={ownerUserId} disabled={busy} onChange={(event) => setOwnerUserId(event.target.value)} className="min-w-64 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+          <option value="">未設定</option>
+          {members.map((member) => <option key={member.userId} value={member.userId}>{member.name || member.email || member.userId}（{member.role}）</option>)}
+        </select>
+        <button type="button" onClick={() => void save()} disabled={busy} className="rounded-lg bg-accent-action px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">保存</button>
+      </div>
+      {notice && <p role="status" className="mt-2 text-xs text-slate-600">{notice}</p>}
+    </div>
+  );
+}
+
+type RoomMeeting = MeetingNotice & {
+  announced_at: string;
+  invitees?: Array<{ user_id: string; response: string; name: string | null; email: string | null }>;
+};
+
+function MeetingSection({ companyId, topicId }: { companyId: string; topicId: string }) {
+  const [meetings, setMeetings] = useState<RoomMeeting[]>([]);
+  const [members, setMembers] = useState<Array<{ userId: string; name: string | null; email: string | null }>>([]);
+  const [canManage, setCanManage] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [startsAt, setStartsAt] = useState("");
+  const [location, setLocation] = useState("");
+  const [agenda, setAgenda] = useState("");
+  const [inviteeUserIds, setInviteeUserIds] = useState<string[]>([]);
+  const [editingMeetingId, setEditingMeetingId] = useState<string | null>(null);
+  const [meetingFormOpen, setMeetingFormOpen] = useState(false);
+  const [openNotesId, setOpenNotesId] = useState<string | null>(null);
+  const [notes, setNotes] = useState("");
+
+  const load = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const { ok, data } = await safeGetSession();
+      const token = data?.session?.access_token;
+      if (!ok || !token) throw new Error("再ログインしてください。");
+      const response = await fetch(`/api/org-alignment/shared/topics/${topicId}/meetings?companyId=${encodeURIComponent(companyId)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "開催情報を取得できませんでした。");
+      setMeetings(result.meetings ?? []);
+      setMembers(result.members ?? []);
+      setCanManage(result.canManage === true);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "開催情報を取得できませんでした。");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { void load(); }, [companyId, topicId]);
+
+  const saveMeeting = async () => {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const { ok, data } = await safeGetSession();
+      const token = data?.session?.access_token;
+      if (!ok || !token) throw new Error("再ログインしてください。");
+      const response = await fetch(`/api/org-alignment/shared/topics/${topicId}/meetings?companyId=${encodeURIComponent(companyId)}`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ meetingId: editingMeetingId ?? undefined, startsAt: new Date(startsAt).toISOString(), location, agenda, inviteeUserIds }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "開催を登録できませんでした。");
+      setStartsAt(""); setLocation(""); setAgenda(""); setInviteeUserIds([]); setEditingMeetingId(null); setMeetingFormOpen(false);
+      setNotice(editingMeetingId ? "開催情報を更新しました。" : "開催を告知し、参加依頼を送りました。");
+      await load();
+      window.dispatchEvent(new Event("org-alignment-room-refresh"));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "開催を登録できませんでした。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelMeeting = async (meetingId: string) => {
+    setBusy(true);
+    try {
+      const { ok, data } = await safeGetSession();
+      const token = data?.session?.access_token;
+      if (!ok || !token) throw new Error("再ログインしてください。");
+      const response = await fetch(`/api/org-alignment/shared/topics/${topicId}/meetings?companyId=${encodeURIComponent(companyId)}`, {
+        method: "PATCH", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cancel", meetingId }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "開催を取り消せませんでした。");
+      setNotice("開催を取り消しました。");
+      await load();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "開催を取り消せませんでした。");
+    } finally { setBusy(false); }
+  };
+
+  const editMeeting = (meeting: RoomMeeting) => {
+    const date = new Date(meeting.starts_at);
+    const localDateTime = new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    setEditingMeetingId(meeting.id); setStartsAt(localDateTime); setLocation(meeting.location); setAgenda(meeting.agenda);
+    setInviteeUserIds(meeting.invitees?.map((invitee) => invitee.user_id) ?? []);
+    setMeetingFormOpen(true);
+  };
+
+  const openNotes = async (meetingId: string) => {
+    if (openNotesId === meetingId) { setOpenNotesId(null); return; }
+    setBusy(true);
+    try {
+      const { ok, data } = await safeGetSession();
+      const token = data?.session?.access_token;
+      if (!ok || !token) throw new Error("再ログインしてください。");
+      const response = await fetch(`/api/org-alignment/meetings/${meetingId}/private-notes?companyId=${encodeURIComponent(companyId)}`, { headers: { Authorization: `Bearer ${token}` } });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "議事録を取得できませんでした。");
+      setNotes(result.notes ?? ""); setOpenNotesId(meetingId);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "議事録を取得できませんでした。"); }
+    finally { setBusy(false); }
+  };
+
+  const saveNotes = async () => {
+    if (!openNotesId) return;
+    setBusy(true);
+    try {
+      const { ok, data } = await safeGetSession();
+      const token = data?.session?.access_token;
+      if (!ok || !token) throw new Error("再ログインしてください。");
+      const response = await fetch(`/api/org-alignment/meetings/${openNotesId}/private-notes?companyId=${encodeURIComponent(companyId)}`, {
+        method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ notes }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "議事録を保存できませんでした。");
+      setNotice("非公開の議事録を保存しました。");
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "議事録を保存できませんでした。"); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="space-y-4">
+      {loading && <p className="text-sm text-slate-600">開催情報を読み込んでいます…</p>}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
+      {!loading && meetings.length === 0 && <p className="text-sm text-slate-600">このテーマの開催情報はありません。</p>}
+      {meetings.map((meeting) => (
+        <article key={meeting.id} className="rounded-xl border border-slate-200 p-4">
+          <p className="font-semibold">{new Date(meeting.starts_at).toLocaleString("ja-JP")} {meeting.location && `／${meeting.location}`}</p>
+          {meeting.agenda && <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">議題：{meeting.agenda}</p>}
+          {canManage && meeting.invitees && <div className="mt-3 border-t border-slate-100 pt-3">
+            <p className="text-xs font-semibold text-slate-600">参加依頼・出欠</p>
+            {meeting.invitees.length === 0 ? <p className="mt-1 text-sm text-slate-500">参加者は指定されていません。</p> : (
+              <ul className="mt-2 flex flex-wrap gap-2">{meeting.invitees.map((invitee) => (
+                <li key={invitee.user_id} className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700">
+                  {invitee.name || invitee.email || "社員"} · {invitee.response === "accepted" ? "出席" : invitee.response === "declined" ? "欠席" : "未回答"}
+                </li>
+              ))}</ul>
+            )}
+          </div>}
+          {canManage && <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={() => void openNotes(meeting.id)} disabled={busy} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">非公開議事録</button>
+            <button type="button" onClick={() => editMeeting(meeting)} disabled={busy} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">開催情報を編集</button>
+            <button type="button" onClick={() => void cancelMeeting(meeting.id)} disabled={busy} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-600">開催を取り消す</button>
+          </div>}
+          {openNotesId === meeting.id && <div className="mt-3 space-y-2 rounded-lg bg-slate-50 p-3">
+            <label htmlFor={`meeting-notes-${meeting.id}`} className="text-xs font-semibold">非公開議事録</label>
+            <textarea id={`meeting-notes-${meeting.id}`} value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={50000} rows={5} className="w-full rounded-lg border border-slate-300 bg-white p-3 text-sm" placeholder="参加者と責任者だけが確認するメモ" />
+            <button type="button" onClick={() => void saveNotes()} disabled={busy} className="rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-white">議事録を保存</button>
+          </div>}
+        </article>
+      ))}
+      {canManage && <details open={meetingFormOpen} onToggle={(event) => setMeetingFormOpen(event.currentTarget.open)} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+        <summary className="cursor-pointer text-sm font-semibold">{editingMeetingId ? "開催情報を編集する" : "すり合わせを開催する"}</summary>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <label className="text-xs font-semibold">開催日時<input type="datetime-local" value={startsAt} onChange={(event) => setStartsAt(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>
+          <label className="text-xs font-semibold">場所<input value={location} onChange={(event) => setLocation(event.target.value)} maxLength={500} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" placeholder="会議室またはオンライン" /></label>
+          <label className="text-xs font-semibold sm:col-span-2">議題<textarea value={agenda} onChange={(event) => setAgenda(event.target.value)} maxLength={4000} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>
+          <fieldset className="sm:col-span-2">
+            <legend className="text-xs font-semibold">招集する社員</legend>
+            <div className="mt-2 grid max-h-48 gap-2 overflow-y-auto sm:grid-cols-2">{members.map((member) => (
+              <label key={member.userId} className="flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-xs text-slate-700">
+                <input type="checkbox" checked={inviteeUserIds.includes(member.userId)} onChange={(event) => setInviteeUserIds((current) => event.target.checked ? [...current, member.userId] : current.filter((id) => id !== member.userId))} />
+                {member.name || member.email || "社員"}
+              </label>
+            ))}</div>
+            <p className="mt-1 text-xs text-slate-500">匿名相談の情報から招集対象を自動選定しません。</p>
+          </fieldset>
+          <button type="button" disabled={busy || !startsAt} onClick={() => void saveMeeting()} className="rounded-lg bg-accent-action px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 sm:col-span-2">{editingMeetingId ? "開催情報を保存" : "開催を告知して参加依頼を送る"}</button>
+          {editingMeetingId && <button type="button" disabled={busy} onClick={() => { setEditingMeetingId(null); setStartsAt(""); setLocation(""); setAgenda(""); setInviteeUserIds([]); setMeetingFormOpen(false); }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold sm:col-span-2">編集をやめる</button>}
+        </div>
+      </details>}
+    </div>
+  );
+}
+
+function TopicUpdatesSection({ companyId, topicId }: { companyId: string; topicId: string }) {
+  const [updates, setUpdates] = useState<TopicUpdateRow[]>([]);
+  const [canManage, setCanManage] = useState(false);
+  const [canApprove, setCanApprove] = useState(false);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [payload, setPayload] = useState<TopicUpdatePayload>(emptyTopicUpdate);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const load = async () => {
+    setBusy(true); setError("");
+    try {
+      const { ok, data } = await safeGetSession();
+      const token = data?.session?.access_token;
+      if (!ok || !token) throw new Error("再ログインしてください。");
+      const response = await fetch(`/api/org-alignment/shared/topics/${topicId}/updates?companyId=${encodeURIComponent(companyId)}`, { headers: { Authorization: `Bearer ${token}` } });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "活動履歴を取得できませんでした。");
+      setUpdates(result.updates ?? []); setCanManage(result.canManage === true); setCanApprove(result.canApprove === true);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "活動履歴を取得できませんでした。"); }
+    finally { setBusy(false); }
+  };
+  useEffect(() => { void load(); }, [companyId, topicId]);
+
+  const edit = (update: TopicUpdateRow | null) => {
+    setActiveId(update?.id ?? null);
+    setPayload(update ? { ...emptyTopicUpdate(), ...update.payload } : emptyTopicUpdate());
+    setNotice(""); setError("");
+  };
+  const submit = async (action: "save" | "request_approval" | "publish", update = updates.find((item) => item.id === activeId)) => {
+    if (action === "publish" && !window.confirm("この内容を全社に公開しますか？")) return;
+    const submittedPayload = update && activeId !== update.id ? { ...emptyTopicUpdate(), ...update.payload } : payload;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const { ok, data } = await safeGetSession();
+      const token = data?.session?.access_token;
+      if (!ok || !token) throw new Error("再ログインしてください。");
+      const response = await fetch(`/api/org-alignment/shared/topics/${topicId}/updates?companyId=${encodeURIComponent(companyId)}`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ updateId: update?.id ?? null, revision: update?.revision ?? 0, action, payload: submittedPayload, reviewed: action === "publish" }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "活動を保存できませんでした。");
+      setNotice(action === "publish" ? "全社に公開しました。" : action === "request_approval" ? "公開承認を依頼しました。" : "下書きを保存しました。");
+      setActiveId(result.update?.id ?? update?.id ?? null);
+      await load();
+      window.dispatchEvent(new Event("org-alignment-room-refresh"));
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "活動を保存できませんでした。"); }
+    finally { setBusy(false); }
+  };
+  const textList = (value: string) => value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+  const published = updates.filter((item) => item.approval_status === "published");
+  const drafts = updates.filter((item) => item.approval_status !== "published");
+
+  return (
+    <div className="space-y-4">
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
+      {published.map((item) => (
+        <article key={item.id} className="rounded-xl border border-slate-200 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold">{item.payload.title}</h4><time className="text-xs text-slate-500">{item.published_at ? new Date(item.published_at).toLocaleString("ja-JP") : ""}</time></div>
+          {item.payload.decision && <p className="mt-3 whitespace-pre-wrap text-sm leading-6">決まったこと：{item.payload.decision}</p>}
+          {item.payload.progress && <p className="mt-2 whitespace-pre-wrap text-sm leading-6">進捗：{item.payload.progress}</p>}
+          {item.payload.outcome && <p className="mt-2 whitespace-pre-wrap text-sm leading-6">成果：{item.payload.outcome}</p>}
+          {!!item.payload.unresolvedIssues?.length && <p className="mt-2 text-sm">未解決事項：{item.payload.unresolvedIssues.join("、")}</p>}
+          {!!item.payload.nextSteps?.length && <p className="mt-2 text-sm">次の対応：{item.payload.nextSteps.join("、")}</p>}
+        </article>
+      ))}
+      {canManage && drafts.length > 0 && <div className="space-y-2 rounded-xl bg-slate-50 p-4"><p className="text-xs font-semibold text-slate-600">下書き・承認待ち</p>
+        {drafts.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-3 text-sm">
+          <span>{item.payload.title} · {item.approval_status === "pending_approval" ? "承認待ち" : item.approval_status === "rejected" ? "差し戻し" : "下書き"}</span>
+          <div className="flex gap-2"><button type="button" onClick={() => edit(item)} className="rounded border border-slate-300 px-2 py-1 text-xs">開く</button>
+            {canApprove && item.approval_status === "pending_approval" && <button type="button" disabled={busy} onClick={() => void submit("publish", item)} className="rounded bg-accent-action px-2 py-1 text-xs font-semibold text-white">確認して公開</button>}
+          </div>
+        </div>)}
+      </div>}
+      {canManage && <div className="rounded-xl border border-slate-200 p-4">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="text-xs font-semibold sm:col-span-2">見出し<input value={payload.title} onChange={(event) => setPayload((current) => ({ ...current, title: event.target.value }))} maxLength={160} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="例：部門横断会議を開始" /></label>
+          <label className="text-xs font-semibold sm:col-span-2">決まったこと<textarea value={payload.decision} onChange={(event) => setPayload((current) => ({ ...current, decision: event.target.value }))} maxLength={4000} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+          <label className="text-xs font-semibold">未解決事項（1行ずつ）<textarea value={payload.unresolvedIssues.join("\n")} onChange={(event) => setPayload((current) => ({ ...current, unresolvedIssues: textList(event.target.value) }))} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+          <label className="text-xs font-semibold">次の対応（1行ずつ）<textarea value={payload.nextSteps.join("\n")} onChange={(event) => setPayload((current) => ({ ...current, nextSteps: textList(event.target.value) }))} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+          <label className="text-xs font-semibold">進捗<textarea value={payload.progress} onChange={(event) => setPayload((current) => ({ ...current, progress: event.target.value }))} maxLength={4000} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+          <label className="text-xs font-semibold">成果<textarea value={payload.outcome} onChange={(event) => setPayload((current) => ({ ...current, outcome: event.target.value }))} maxLength={4000} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" disabled={busy || !payload.title.trim()} onClick={() => void submit("save")} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold">下書き保存</button>
+          <button type="button" disabled={busy || !payload.title.trim()} onClick={() => void submit("request_approval")} className="rounded-lg bg-accent-action px-3 py-2 text-xs font-semibold text-white">全社公開を依頼</button>
+          <button type="button" onClick={() => edit(null)} className="rounded-lg px-3 py-2 text-xs text-slate-600">新しい活動</button>
+        </div>
+      </div>}
+      {!busy && !published.length && !canManage && <p className="text-sm text-slate-600">公開された取り組み状況はありません。</p>}
+    </div>
+  );
+}
+
+type MeetingInvitation = { meetingId: string; topicId: string; topicTitle: string; startsAt: string; location: string; agenda: string };
+
+function MeetingInvitationList() {
+  const companyId = useUserStore((state) => state.companyId);
+  const [invitations, setInvitations] = useState<MeetingInvitation[]>([]);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const load = async () => {
+    if (!companyId) { setInvitations([]); setLoading(false); return; }
+    setLoading(true); setError("");
+    try {
+      const { ok, data } = await safeGetSession();
+      const token = data?.session?.access_token;
+      if (!ok || !token) throw new Error("再ログインしてください。");
+      const response = await fetch(`/api/org-alignment/meeting-invitations?companyId=${encodeURIComponent(companyId)}`, { headers: { Authorization: `Bearer ${token}` } });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "参加依頼を取得できませんでした。");
+      setInvitations(result.invitations ?? []);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "参加依頼を取得できませんでした。"); }
+    finally { setLoading(false); }
+  };
+  useEffect(() => { void load(); }, [companyId]);
+
+  const respond = async (invitation: MeetingInvitation, responseValue: "accepted" | "declined") => {
+    if (!companyId) return;
+    setBusyId(invitation.meetingId); setError(""); setNotice("");
+    try {
+      const { ok, data } = await safeGetSession();
+      const token = data?.session?.access_token;
+      if (!ok || !token) throw new Error("再ログインしてください。");
+      const response = await fetch(`/api/org-alignment/meetings/${invitation.meetingId}/rsvp`, {
+        method: "PATCH", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ companyId, response: responseValue }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "出欠を保存できませんでした。");
+      setInvitations((current) => current.filter((item) => item.meetingId !== invitation.meetingId));
+      setNotice(responseValue === "accepted" ? "出席で回答しました。" : "欠席で回答しました。");
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "出欠を保存できませんでした。"); }
+    finally { setBusyId(null); }
+  };
+
+  return (
+    <section aria-labelledby="meeting-invites-title" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="meeting-invites-title" className="font-bold text-slate-950">自分への参加依頼</h2>
+        <button type="button" onClick={() => void load()} disabled={loading} className="text-xs font-semibold text-slate-600 underline">更新</button>
+      </div>
+      {loading && <p className="mt-2 text-sm text-slate-500">確認しています…</p>}
+      {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+      {notice && <p role="status" className="mt-2 text-sm text-emerald-700">{notice}</p>}
+      {!loading && !error && invitations.length === 0 && <p className="mt-2 text-sm text-slate-500">参加依頼はありません。</p>}
+      {invitations.map((invitation) => (
+        <article key={invitation.meetingId} className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-4">
+          <div className="min-w-0 flex-1">
+            <Link href={`/org-transformation/shared?topicId=${encodeURIComponent(invitation.topicId)}`} className="font-semibold text-slate-900 underline">{invitation.topicTitle}</Link>
+            <p className="mt-1 text-sm text-slate-600">{new Date(invitation.startsAt).toLocaleString("ja-JP")} {invitation.location && `／${invitation.location}`}</p>
+            {invitation.agenda && <p className="mt-1 line-clamp-2 text-xs text-slate-500">議題：{invitation.agenda}</p>}
+          </div>
+          <div className="flex gap-2">
+            <button type="button" disabled={busyId === invitation.meetingId} onClick={() => void respond(invitation, "accepted")} className="rounded-lg bg-accent-action px-3 py-2 text-xs font-semibold text-white">出席</button>
+            <button type="button" disabled={busyId === invitation.meetingId} onClick={() => void respond(invitation, "declined")} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">欠席</button>
+          </div>
+        </article>
+      ))}
+    </section>
+  );
+}
+
+function TopicResolutionControl({ companyId, topicId, lifecycle, isAdmin }: { companyId: string; topicId: string; lifecycle: TopicLifecycle; isAdmin: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  if (!isAdmin || lifecycle === "解決済み") return null;
+  const closeTopic = async () => {
+    if (!window.confirm("このテーマを解決済みにしますか？")) return;
+    setBusy(true); setNotice("");
+    try {
+      const { ok, data } = await safeGetSession();
+      const token = data?.session?.access_token;
+      if (!ok || !token) throw new Error("再ログインしてください。");
+      const response = await fetch(`/api/org-alignment/shared/topics/${topicId}/resolution?companyId=${encodeURIComponent(companyId)}`, {
+        method: "PATCH", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ action: "close" }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "解決状態を保存できませんでした。");
+      setNotice("テーマを解決済みにしました。");
+      window.dispatchEvent(new Event("org-alignment-room-refresh"));
+    } catch (failure) { setNotice(failure instanceof Error ? failure.message : "解決状態を保存できませんでした。"); }
+    finally { setBusy(false); }
+  };
+  return <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-4"><button type="button" disabled={busy} onClick={() => void closeTopic()} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700">解決・終了を承認</button>{notice && <span role="status" className="text-xs text-slate-600">{notice}</span>}</div>;
+}
+
 function TopicCard({
   topic,
   onExpandClick,
@@ -894,100 +1286,111 @@ function TopicCard({
 }) {
   const updateTopic = (patch: TopicEditablePatch) => onUpdateTopic(topic.id, patch);
 
+  useEffect(() => {
+    if (!isExpanded) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onExpandClick();
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [isExpanded, onExpandClick]);
+
+  const nextMeeting = topic.meetingNotices?.find((meeting) => new Date(meeting.starts_at).getTime() >= Date.now());
+  const latestPublicUpdate = topic.publicUpdates?.[0]?.payload;
+  const latestUpdate = latestPublicUpdate?.progress || latestPublicUpdate?.decision || latestPublicUpdate?.outcome || topic.announcement_text || topic.alignmentResult || topic.summary;
+
   return (
-    <div id={`org-topic-${topic.id}`} className="scroll-mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <article id={`org-topic-${topic.id}`} className="scroll-mt-6 rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="p-6">
-        {/* ヘッダー：タイトル + 分類・重要度 */}
-        <div className="space-y-4">
-          <h3 className="text-xl font-bold text-slate-950">{topic.title}</h3>
-          {!topic.managedPublication && <div className="flex flex-wrap gap-2">
-            <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">{topic.category}</span>
-            {topic.importance && (
-              <span className={`rounded-full px-3 py-1 text-xs font-medium ${topic.importance === '高' ? 'bg-caution-soft text-caution' : topic.importance === '中' ? 'bg-bluegray-mist text-bluegray-deep' : 'bg-slate-100 text-slate-700'}`}>
-                重要度：{topic.importance}
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <h3 id={`org-topic-title-${topic.id}`} className="text-xl font-bold text-slate-950">{topic.title}</h3>
+              <span className={`rounded-full px-3 py-1 text-xs font-semibold ${getStatusColor(topic.lifecycle)}`}>
+                {topic.lifecycle}
               </span>
-            )}
-          </div>}
-
-          {/* 現在地 */}
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <p className="text-xs font-semibold text-slate-500 uppercase">現在地</p>
-            <div className="mt-2 flex items-center gap-2">
-              <span className={`rounded-full px-3 py-1 text-xs font-semibold ${getStatusColor(topic.status)}`}>
-                {topic.status}
-              </span>
-              {!topic.managedPublication && <span className="text-xs text-slate-600">関連する声：<strong>{topic.relatedCaseCount}件</strong></span>}
             </div>
+            <p className="mt-3 line-clamp-2 text-sm leading-6 text-slate-700">{topic.summary}</p>
+            <p className="mt-3 line-clamp-2 text-xs leading-5 text-slate-500">
+              {nextMeeting ? (
+                <><span className="font-semibold">次の予定：</span>{new Date(nextMeeting.starts_at).toLocaleString("ja-JP")} {nextMeeting.location && `／${nextMeeting.location}`}</>
+              ) : (
+                <><span className="font-semibold">{latestPublicUpdate || topic.announcement_text || topic.alignmentResult ? "最新の対応：" : "状況："}</span>{latestUpdate}</>
+              )}
+            </p>
           </div>
-
-          {/* 下流への反映状況 */}
-          {!topic.managedPublication && <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <p className="text-xs font-semibold text-slate-500 uppercase">下流への反映状況</p>
-            <div className="mt-2 grid gap-2 md:grid-cols-2">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-medium text-slate-600">STAGE3：</span>
-                <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${getStatusColor(topic.strategyReflection.stage3Status)}`}>
-                  {getStageDisplayName(topic.strategyReflection.stage3Status)}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-medium text-slate-600">STAGE4：</span>
-                <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${getStatusColor(topic.strategyReflection.stage4Status)}`}>
-                  {getStageDisplayName(topic.strategyReflection.stage4Status)}
-                </span>
-              </div>
-            </div>
-          </div>}
-
-          <p className="text-sm leading-7 text-slate-700">{topic.summary}</p>
-
-          {/* ズレの本質：1行程度 */}
-          {!topic.managedPublication && <div className="mt-2 rounded-xl bg-accent-soft border border-accent/20 p-2">
-            <p className="text-xs font-semibold text-zinc-900">ズレの本質</p>
-            <p className="mt-1 text-sm leading-6 text-zinc-800 line-clamp-2">{topic.recognitionGap.gapEssence}</p>
-          </div>}
+          <button
+            type="button"
+            onClick={onExpandClick}
+            className="shrink-0 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-50"
+            aria-haspopup="dialog"
+          >
+            詳細を見る
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onExpandClick}
-          className="mt-6 w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-50"
-        >
-          {isExpanded ? "詳細を閉じる ▲" : "詳細を見る ▼"}
-        </button>
       </div>
 
       {isExpanded && (
-        topic.managedPublication ? (
-          <div className="space-y-5 border-t border-slate-200 bg-white p-6 text-sm text-slate-800">
-            <section>
-              <h5 className="font-bold">会社としてそろえる判断基準</h5>
-              <p className="mt-2 whitespace-pre-wrap">{topic.companyAxis}</p>
-            </section>
-            <section>
-              <h5 className="font-bold">決まった対応</h5>
-              <p className="mt-2 whitespace-pre-wrap">{topic.alignmentResult}</p>
-            </section>
-            {topic.nextActions.length > 0 && (
-              <section>
-                <h5 className="font-bold">次に行うこと</h5>
-                <ul className="mt-2 space-y-2">
-                  {topic.nextActions.map((action, index) => (
-                    <li key={`${action.title}-${index}`}>
-                      <p className="whitespace-pre-wrap">{action.title}</p>
-                      <p className="mt-1 text-slate-600">担当 {action.owner} ／ 期限 {action.dueDate}</p>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            {topic.announcement_text && <p className="whitespace-pre-wrap">{topic.announcement_text}</p>}
-            {topic.companyId && topic.publishedAt && (
-              <TopicHandoffs companyId={topic.companyId} topicId={topic.id} publishedAt={topic.publishedAt} />
-            )}
-          </div>
-        ) : <div className="border-t border-slate-200 bg-white p-6">
-          <div className="space-y-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-6" onMouseDown={onExpandClick}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={`org-topic-dialog-title-${topic.id}`}
+            className="max-h-[92dvh] w-full max-w-6xl overflow-y-auto rounded-3xl bg-white shadow-2xl"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-6 py-4 backdrop-blur sm:px-8">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">全社すり合わせテーマ</p>
+                <h2 id={`org-topic-dialog-title-${topic.id}`} className="mt-1 truncate text-lg font-bold text-slate-950">{topic.title}</h2>
+              </div>
+              <button type="button" onClick={onExpandClick} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700" aria-label="詳細を閉じる">閉じる</button>
+            </div>
+            {topic.managedPublication ? (
+              <div className="space-y-8 p-6 text-sm text-slate-800 sm:p-8">
+                <section className="space-y-3">
+                  <h3 className="text-lg font-bold">1. すり合わせること</h3>
+                  <p className="font-semibold">会社としてそろえる判断基準</p>
+                  <p className="whitespace-pre-wrap leading-7">{topic.companyAxis || topic.summary}</p>
+                  {isAdmin && topic.companyId && <TopicOwnerAssignment companyId={topic.companyId} topicId={topic.id} />}
+                </section>
+                <section className="space-y-3 border-t border-slate-200 pt-6">
+                  <h3 className="text-lg font-bold">2. すり合わせの場</h3>
+                  {topic.companyId && <MeetingSection companyId={topic.companyId} topicId={topic.id} />}
+                </section>
+                <section className="space-y-4 border-t border-slate-200 pt-6">
+                  <h3 className="text-lg font-bold">3. 決まったこと・取り組み状況</h3>
+                  <div>
+                    <p className="font-semibold">決まった対応</p>
+                    <p className="mt-2 whitespace-pre-wrap leading-7">{topic.alignmentResult || "対応方針はまだ登録されていません。"}</p>
+                  </div>
+                  {topic.nextActions.length > 0 && (
+                    <div>
+                      <p className="font-semibold">次に行うこと</p>
+                      <ul className="mt-2 space-y-3">
+                        {topic.nextActions.map((action, index) => (
+                          <li key={`${action.title}-${index}`} className="rounded-xl bg-slate-50 p-4">
+                            <p className="whitespace-pre-wrap">{action.title}</p>
+                            <p className="mt-2 text-slate-600">担当 {action.owner} ／ 期限 {action.dueDate}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {topic.announcement_text && <p className="whitespace-pre-wrap rounded-xl bg-accent-soft p-4">{topic.announcement_text}</p>}
+                  {topic.companyId && <TopicUpdatesSection companyId={topic.companyId} topicId={topic.id} />}
+                  {topic.companyId && <TopicResolutionControl companyId={topic.companyId} topicId={topic.id} lifecycle={topic.lifecycle} isAdmin={isAdmin} />}
+                  {topic.companyId && topic.publishedAt && (
+                    <TopicHandoffs companyId={topic.companyId} topicId={topic.id} publishedAt={topic.publishedAt} />
+                  )}
+                </section>
+              </div>
+            ) : <div className="p-6 sm:p-8">
+          <div className="space-y-7">
+            <section className="space-y-5">
+              <h3 className="text-lg font-bold text-slate-950">1. すり合わせること</h3>
+              {isAdmin && topic.companyId && <TopicOwnerAssignment companyId={topic.companyId} topicId={topic.id} />}
             {/* ① 論点の概要 */}
             <section>
               <h5 className="font-bold text-slate-950 text-base">論点の概要</h5>
@@ -1045,6 +1448,16 @@ function TopicCard({
                 <p className="mt-3 text-sm leading-7 text-slate-700">{topic.background}</p>
               </section>
             )}
+
+            </section>
+
+            <section className="space-y-3 border-t border-slate-200 pt-6">
+              <h3 className="text-lg font-bold text-slate-950">2. すり合わせの場</h3>
+              {topic.companyId && <MeetingSection companyId={topic.companyId} topicId={topic.id} />}
+            </section>
+
+            <section className="space-y-5 border-t border-slate-200 pt-6">
+              <h3 className="text-lg font-bold text-slate-950">3. 決まったこと・取り組み状況</h3>
 
             {isAdmin && (
               <>
@@ -1133,21 +1546,26 @@ function TopicCard({
                 </div>
               </section>
             )}
+            {topic.companyId && <TopicUpdatesSection companyId={topic.companyId} topicId={topic.id} />}
+            {topic.companyId && <TopicResolutionControl companyId={topic.companyId} topicId={topic.id} lifecycle={topic.lifecycle} isAdmin={isAdmin} />}
 
             {!isAdmin && (
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-center">
                 <p className="text-sm text-slate-700">詳細の編集・確認は管理者のみです</p>
               </div>
             )}
+            </section>
+          </div>
+        </div>}
           </div>
         </div>
       )}
-    </div>
+    </article>
   );
 }
 
 export default function OrganizationSharedRoomPage() {
-  const [selectedFilter, setSelectedFilter] = useState<TopicStatus | "すべて">("すべて");
+  const [selectedFilter, setSelectedFilter] = useState<TopicLifecycle>("取り組み中");
   const [expandedTopicId, setExpandedTopicId] = useState<string | null>(null);
   const [linkedTopicId, setLinkedTopicId] = useState<string | null>(null);
   const [topics, setTopics] = useState<SharedAlignmentTopic[]>([]);
@@ -1155,7 +1573,14 @@ export default function OrganizationSharedRoomPage() {
   const [error, setError] = useState<string>("");
   const [saveNotice, setSaveNotice] = useState<string>("");
   const [isAdmin, setIsAdmin] = useState(false);
-  const [showHowToModal, setShowHowToModal] = useState(false);
+
+  const setActiveTopic = (topicId: string | null) => {
+    setExpandedTopicId(topicId);
+    const url = new URL(window.location.href);
+    if (topicId) url.searchParams.set('topicId', topicId);
+    else url.searchParams.delete('topicId');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  };
 
   // ===== データ取得 =====
   useEffect(() => {
@@ -1172,15 +1597,23 @@ export default function OrganizationSharedRoomPage() {
     }
   }, [linkedTopicId, topics]);
 
+  useEffect(() => {
+    const refreshTopics = () => { void fetchTopics(); };
+    window.addEventListener("org-alignment-room-refresh", refreshTopics);
+    return () => window.removeEventListener("org-alignment-room-refresh", refreshTopics);
+  }, []);
+
   const checkAdminRole = async () => {
     try {
+      const companyId = useUserStore.getState().companyId;
+      if (!companyId) { setIsAdmin(false); return; }
       const { ok, data: sessionData } = await safeGetSession();
       if (!ok || !sessionData?.session?.access_token) {
         setIsAdmin(false);
         return;
       }
 
-      const res = await fetch("/api/auth/me", {
+      const res = await fetch(`/api/org-alignment/shared/access?companyId=${encodeURIComponent(companyId)}`, {
         method: "GET",
         headers: {
           Authorization: `Bearer ${sessionData.session.access_token}`,
@@ -1193,7 +1626,7 @@ export default function OrganizationSharedRoomPage() {
       }
 
       const data = await res.json();
-      setIsAdmin(data.user?.role === "admin" || data.user?.memberships?.[0]?.role === "admin");
+      setIsAdmin(data.companyId === companyId && data.role === "admin");
     } catch (err) {
       console.error("checkAdminRole error:", err);
       setIsAdmin(false);
@@ -1245,6 +1678,9 @@ export default function OrganizationSharedRoomPage() {
           publishedAt: topic.published_at,
           title: topic.title,
           status: mapDbStatusToUiStatus(topic.status),
+          lifecycle: mapDbStatusToLifecycle(topic.status),
+          meetingNotices: topic.meeting_notices ?? [],
+          publicUpdates: topic.public_updates ?? [],
           importance: topic.importance || "中",
           urgency: topic.urgency || "中",
           category: topic.related_issue_types?.[0] || "組織課題",
@@ -1275,13 +1711,19 @@ export default function OrganizationSharedRoomPage() {
             generatedProjects: [],
             generatedOkrs: [],
           },
-          owner: topic.published_by || "",
-          nextReviewDate: topic.published_at?.split("T")[0] || "",
+          owner: "",
+          nextReviewDate: "",
           updatedAt: topic.updated_at?.split("T")[0] || "",
           announcement_text: topic.announcement_text,
           announcement_updated_at: topic.announcement_updated_at,
         }));
 
+        const requestedTopicId = new URLSearchParams(window.location.search).get("topicId");
+        const requestedTopic = convertedTopics.find((topic) => topic.id === requestedTopicId);
+        if (requestedTopic) {
+          setSelectedFilter(requestedTopic.lifecycle);
+          setActiveTopic(requestedTopic.id);
+        }
         setTopics(convertedTopics);
       } else {
         // データなしの場合
@@ -1526,127 +1968,31 @@ export default function OrganizationSharedRoomPage() {
   };
 
   const filteredTopics = useMemo(() => {
-    if (selectedFilter === "すべて") return topics;
-    return topics.filter((topic) => topic.status === selectedFilter);
+    return topics.filter((topic) => topic.lifecycle === selectedFilter);
   }, [selectedFilter, topics]);
 
-  const summaryData = useMemo(() => {
-    return {
-      aiTargetVoices: topics.reduce((sum, topic) => sum + topic.relatedCaseCount, 0),
-      topics: topics.length,
-      alignmentTargets: topics.filter((topic) => topic.status !== "対応方針決定").length,
-      explanationNeeded: 1,
-      inProgress: topics.filter((topic) => topic.status === "すり合わせ中").length,
-      decided: topics.filter((topic) => topic.status === "対応方針決定").length,
-      stage3Targets: topics.filter((topic) => topic.strategyReflection.stage3Status !== "未反映").length,
-      stage4Targets: topics.filter((topic) => topic.strategyReflection.stage4Status !== "未反映").length,
-    };
-  }, [topics]);
-
   return (
-    <main className="min-h-screen bg-slate-50 px-6 py-16 text-slate-950 md:px-10 lg:px-16">
-      <div className="mx-auto max-w-6xl space-y-12">
-        <header className="space-y-6">
-          <p className="text-xs font-semibold tracking-[0.35em] text-slate-500">ORGANIZATION SHARED ROOM</p>
-          <div className="space-y-4">
-            <h1 className="text-4xl font-bold tracking-tight text-slate-950 md:text-5xl">
-              組織変革・全社すり合わせルーム
-            </h1>
-            <p className="text-2xl font-bold text-slate-950">現場の違和感を、組織の課題解決につなぐ。</p>
+    <main className="min-h-screen bg-slate-50 px-4 py-8 text-slate-950 sm:px-6 md:py-12 lg:px-10">
+      <div className="mx-auto max-w-6xl space-y-8">
+        <header className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold tracking-[0.2em] text-slate-500">ORGANIZATION SHARED ROOM</p>
+            <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-950">全社すり合わせ</h1>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">会社として向き合うテーマと、決まったこと・取り組み状況を確認できます。</p>
           </div>
-          <div className="max-w-4xl space-y-4 text-sm leading-8 text-slate-700">
-            <p>
-              会社として向き合う認識のズレを全社論点として共有します。
-              管理者は個人が特定されないよう内容を確認し、会社としての判断基準や決まった対応を公開します。
-            </p>
-            <p>
-              目的は、誰かを責めることではありません。会社が目指す方向に向けて、認識のズレを整え、全社の行動につなげることです。
-              管理者は必要に応じて表現を編集し、対応方針を記録しますが、基本的には「隠すこと」ではなく「会社として扱える論点に整えること」に注力します。
-            </p>
-          </div>
-          <div className="max-w-4xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <p className="text-sm font-semibold leading-7 text-slate-900">
-              見えた組織課題は、共有して終わりではありません。必要に応じてSTAGE3の事業・部門別戦略やSTAGE4の実行計画へ還流し、具体的なプロジェクト・OKRとして推進します。
-            </p>
-          </div>
+          <Link href="/org-transformation" className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50">
+            違和感を相談する
+          </Link>
         </header>
 
-        <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
-          <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
-            <div className="max-w-3xl">
-              <p className="text-xs font-semibold tracking-[0.22em] text-slate-500">COMPANY TOPICS</p>
-              <h2 className="mt-2 text-2xl font-bold text-slate-950">全社論点サマリー</h2>
-              <p className="mt-4 text-sm leading-8 text-slate-700">
-                個人の投稿をそのまま公開するのではなく、管理者が会社として向き合う論点に整理し、内容を確認してから全社に公開します。
-              </p>
-              <p className="mt-3 text-sm leading-8 text-slate-700">
-                公開するのは認識のズレや会社の判断基準、決まった対応です。個人名や個別投稿本文は公開しません。
-              </p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 lg:w-72">
-              <p className="text-xs font-semibold tracking-wide text-slate-500">表示データ</p>
-              {error ? (
-                <>
-                  <p className="mt-2 font-bold text-slate-950">データ取得エラー</p>
-                  <p className="mt-2 text-xs leading-5 text-danger">{error}</p>
-                </>
-              ) : topics.length === 0 ? (
-                <>
-                  <p className="mt-2 font-bold text-slate-950">まだ全社論点は公開されていません</p>
-                  <p className="mt-2 text-xs leading-5 text-slate-600">
-                    個別依頼から作成した論点案を管理者が確認して公開すると、ここに表示されます。
-                  </p>
-                  {isAdmin && (
-                    <Link href="/admin/org-insights"
-                      className="mt-3 inline-flex rounded-lg bg-accent-action px-3 py-2 text-xs font-semibold text-white hover:bg-accent-hover">
-                      個別依頼からAI論点案を作成
-                    </Link>
-                  )}
-                </>
-              ) : (
-                <>
-                  <p className="mt-2 font-bold text-slate-950">公開中の論点</p>
-                  <p className="mt-2 text-xs leading-5 text-slate-600">全社に公開されている{topics.length}件の論点を表示しています。</p>
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-            <MetricCard label="関連する声" value={`${summaryData.aiTargetVoices}件`} description="論点に関連づけられた声（投稿本文は非公開）" />
-            <MetricCard label="共通論点" value={`${summaryData.topics}件`} description="全社で扱う認識のズレ" />
-            <MetricCard label="すり合わせ対象" value={`${summaryData.alignmentTargets}件`} description="関係者ですり合わせるべき論点" />
-            <MetricCard label="説明対応が必要な論点" value={`${summaryData.explanationNeeded}件`} description="会社方針や判断理由の説明が必要な論点" />
-          </div>
-        </section>
-
-        <section className="grid gap-6 lg:grid-cols-2">
-          <TopicBarChart topics={topics} />
-          <StatusChart topics={topics} />
-        </section>
-
-        <section className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <MetricCard label="共有された論点" value={`${summaryData.topics}件`} description="全社に公開されている組織論点" />
-          <MetricCard label="すり合わせ中" value={`${summaryData.inProgress}件`} description="現在話し合いが進行中" />
-          <MetricCard label="STAGE3反映候補" value={`${summaryData.stage3Targets}件`} description="事業・部門別戦略への反映対象" />
-          <MetricCard label="STAGE4反映候補" value={`${summaryData.stage4Targets}件`} description="実行計画への反映対象" />
-        </section>
+        <MeetingInvitationList />
 
         <section className="space-y-5">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-2xl font-bold text-slate-950">全社論点一覧</h2>
-              <p className="mt-2 text-slate-600">
-                公開された論点と、会社としての対応を確認できます。
-              </p>
+              <h2 className="text-xl font-bold text-slate-950">テーマ</h2>
+              <p className="mt-1 text-sm text-slate-600">公開されたテーマを選ぶと詳細を確認できます。</p>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowHowToModal(true)}
-              className="shrink-0 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-50"
-            >
-              このルームの使い方
-            </button>
           </div>
 
           {linkedTopicId && !loading && !error && !topics.some((topic) => topic.id === linkedTopicId) && (
@@ -1664,8 +2010,12 @@ export default function OrganizationSharedRoomPage() {
                     ? "bg-accent-action text-white shadow"
                     : "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
                 }`}
+                aria-pressed={selectedFilter === filter}
               >
                 {filter}
+                <span className={`ml-2 text-xs ${selectedFilter === filter ? "text-white/80" : "text-slate-500"}`}>
+                  {topics.filter((topic) => topic.lifecycle === filter).length}
+                </span>
               </button>
             ))}
           </div>
@@ -1679,14 +2029,17 @@ export default function OrganizationSharedRoomPage() {
           <div className="space-y-6">
             {filteredTopics.length === 0 ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-slate-600">
-                {topics.length === 0 ? 'まだ全社論点は公開されていません。管理者が内容を作成・確認して公開すると、ここに表示されます。' : 'この条件に該当する論点はありません。'}
+                {loading ? "テーマを読み込んでいます…" : error ? error : topics.length === 0 ? 'まだ全社テーマはありません。' : `「${selectedFilter}」のテーマはありません。`}
+                {topics.length === 0 && isAdmin && (
+                  <div><Link href="/admin/org-insights" className="mt-3 inline-flex rounded-lg bg-accent-action px-3 py-2 text-xs font-semibold text-white hover:bg-accent-hover">テーマを確認する</Link></div>
+                )}
               </div>
             ) : (
               filteredTopics.map((topic) => (
                 <TopicCard
                   key={topic.id}
                   topic={topic}
-                  onExpandClick={() => setExpandedTopicId(expandedTopicId === topic.id ? null : topic.id)}
+                  onExpandClick={() => setActiveTopic(expandedTopicId === topic.id ? null : topic.id)}
                   isExpanded={expandedTopicId === topic.id}
                   onUpdateTopic={handleUpdateTopic}
                   onCreateStage3Candidate={handleCreateStage3Candidate}
@@ -1698,111 +2051,7 @@ export default function OrganizationSharedRoomPage() {
             )}
           </div>
         </section>
-
-        <section className="py-8">
-          <div className="rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-            <p className="text-lg leading-8 text-slate-700">
-              あなたが感じている違和感も、会社を前に進める論点になるかもしれません。
-            </p>
-            <a
-              href="/org-transformation"
-              className="mt-6 inline-block rounded-xl border border-slate-300 bg-white px-6 py-3 text-base font-semibold text-slate-800 transition-colors hover:bg-slate-100"
-            >
-              違和感を整理する
-            </a>
-          </div>
-        </section>
       </div>
-
-      {/* このルームの使い方 モーダル */}
-      {showHowToModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3 sm:p-4">
-          <div className="w-[calc(100vw-1.5rem)] sm:w-full sm:max-w-2xl max-h-[90dvh] overflow-y-auto rounded-3xl bg-white shadow-2xl">
-            <div className="space-y-6 p-8">
-              <div className="flex items-center justify-between">
-                <h2 className="text-2xl font-bold text-slate-950">このルームの使い方</h2>
-                <button
-                  onClick={() => setShowHowToModal(false)}
-                  className="text-slate-500 hover:text-slate-700"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <div className="space-y-6">
-                <div>
-                  <h3 className="text-lg font-bold text-slate-950">声が論点になるまで</h3>
-                  <p className="mt-2 leading-7 text-slate-700">
-                    全社すり合わせルームでは、個別の声をそのまま並べるのではなく、AI集計によって会社として扱うべき共通論点に変換し、すり合わせと結果共有までつなげます。
-                  </p>
-                  <div className="mt-4 grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                    <div className="rounded-lg bg-slate-50 p-3">
-                      <div className="text-sm font-semibold text-slate-900">1. 社員が違和感を入力</div>
-                      <p className="mt-1 text-xs text-slate-600">日々のもやもやや違和感を、個人が特定されない形で蓄積します。</p>
-                    </div>
-                    <div className="rounded-lg bg-slate-50 p-3">
-                      <div className="text-sm font-semibold text-slate-900">2. AIが認識のズレを整理</div>
-                      <p className="mt-1 text-xs text-slate-600">感情や不満を、判断基準・役割・優先順位のズレとして構造化します。</p>
-                    </div>
-                    <div className="rounded-lg bg-slate-50 p-3">
-                      <div className="text-sm font-semibold text-slate-900">3. 共通論点へ集約</div>
-                      <p className="mt-1 text-xs text-slate-600">類似する声を束ね、会社として扱うべき論点に変換します。</p>
-                    </div>
-                    <div className="rounded-lg bg-slate-50 p-3">
-                      <div className="text-sm font-semibold text-slate-900">4. 優先順位を判定</div>
-                      <p className="mt-1 text-xs text-slate-600">件数、影響範囲、緊急性、顧客影響、離職リスクなどで整理します。</p>
-                    </div>
-                    <div className="rounded-lg bg-slate-50 p-3">
-                      <div className="text-sm font-semibold text-slate-900">5. 関係者ですり合わせ</div>
-                      <p className="mt-1 text-xs text-slate-600">論点に応じて、個別・部門内・部門横断・経営対話の場を設定します。</p>
-                    </div>
-                    <div className="rounded-lg bg-slate-50 p-3">
-                      <div className="text-sm font-semibold text-slate-900">6. 結果を全社共有</div>
-                      <p className="mt-1 text-xs text-slate-600">会社としての判断、変えること、変えないこと、次の対応を共有します。</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="border-t border-slate-200 pt-6">
-                  <h3 className="text-lg font-bold text-slate-950">すり合わせの5原則</h3>
-                  <p className="mt-2 leading-7 text-slate-700">
-                    全社すり合わせルームでは、個人や部門を責めるのではなく、会社が目指す方向に向けて認識のズレを整えることを目的とします。
-                  </p>
-                  <div className="mt-4 space-y-3">
-                    <div className="rounded-xl bg-accent-soft p-3">
-                      <div className="text-sm font-semibold text-accent-ink">1. 人や組織を悪者にしない</div>
-                      <p className="mt-1 text-[13px] text-zinc-700">個人や部門を責めず、判断基準・役割・優先順位のズレとして扱う。</p>
-                    </div>
-                    <div className="rounded-xl bg-accent-soft p-3">
-                      <div className="text-sm font-semibold text-accent-ink">2. 認識のズレをすり合わせる</div>
-                      <p className="mt-1 text-[13px] text-zinc-700">それぞれの立場で見えている事実、前提、期待値を確認する。</p>
-                    </div>
-                    <div className="rounded-xl bg-accent-soft p-3">
-                      <div className="text-sm font-semibold text-accent-ink">3. 会社の目指す方向性に沿う結論にする</div>
-                      <p className="mt-1 text-[13px] text-zinc-700">最終判断は、会社の戦略・顧客価値・業績改善・組織のあるべき姿に照らして行う。</p>
-                    </div>
-                    <div className="rounded-xl bg-accent-soft p-3">
-                      <div className="text-sm font-semibold text-accent-ink">4. 変えること・変えないことを明確にする</div>
-                      <p className="mt-1 text-[13px] text-zinc-700">改善すること、説明すること、今は変えないことを分ける。</p>
-                    </div>
-                    <div className="rounded-xl bg-accent-soft p-3">
-                      <div className="text-sm font-semibold text-accent-ink">5. 結果を共有し、次の行動につなげる</div>
-                      <p className="mt-1 text-[13px] text-zinc-700">会社としての判断、次アクション、担当、期限を残す。</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                onClick={() => setShowHowToModal(false)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-800 transition hover:bg-slate-50"
-              >
-                閉じる
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </main>
   );
 }

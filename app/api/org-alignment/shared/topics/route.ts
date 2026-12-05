@@ -55,10 +55,32 @@ export async function GET(req: NextRequest) {
 
     // ===== 公開済み論点を取得 =====
     const topics = await getPublishedSharedTopics(admin, companyId);
+    const topicIds = topics.map((topic) => topic.id);
+    let topicsWithActivity = topics;
+    if (topicIds.length > 0) {
+      const [{ data: meetings, error: meetingsError }, { data: updates, error: updatesError }] = await Promise.all([
+        admin.from('org_alignment_topic_meetings')
+          .select('id, topic_id, starts_at, location, agenda, announced_at')
+          .eq('company_id', companyId).eq('status', 'announced').in('topic_id', topicIds)
+          .order('starts_at', { ascending: true }),
+        admin.from('org_alignment_topic_updates')
+          .select('id, topic_id, payload, published_at')
+          .eq('company_id', companyId).eq('approval_status', 'published').in('topic_id', topicIds)
+          .order('published_at', { ascending: false }),
+      ]);
+      if (meetingsError || updatesError) return json({ error: 'activity_unavailable' }, 503);
+      topicsWithActivity = topics.map((topic) => ({
+        ...topic,
+        meeting_notices: (meetings ?? []).filter((meeting) => meeting.topic_id === topic.id)
+          .map(({ id, starts_at, location, agenda, announced_at }) => ({ id, starts_at, location, agenda, announced_at })),
+        public_updates: (updates ?? []).filter((update) => update.topic_id === topic.id)
+          .map(({ id, payload, published_at }) => ({ id, payload, published_at })),
+      }));
+    }
 
-    console.log(`[${ROUTE_TAG}] Retrieved ${topics.length} published topics for company ${companyId}`);
+    console.log(`[${ROUTE_TAG}] Retrieved ${topicsWithActivity.length} published topics for company ${companyId}`);
 
-    return json({ topics }, 200);
+    return json({ topics: topicsWithActivity }, 200);
   } catch (err: any) {
     console.error(`[ERROR] ${ROUTE_TAG}:`, err);
     const message = err?.message || String(err);

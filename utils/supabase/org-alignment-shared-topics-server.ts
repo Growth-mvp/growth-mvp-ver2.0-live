@@ -149,38 +149,24 @@ export async function createSharedTopicDraft(
 /**
  * Get all shared topics for a company visible to members
  * Returns public statuses: published, in_alignment, action_planned, reflected, closed
- * 既存論点は従来どおり最新バッチに限定し、明示的に公開した論点は別に取得する。
+ * 旧方式で公開された論点は、元となった集計バッチが最新でなくなっても公開を維持する。
  */
 export async function getPublishedSharedTopics(
   client: SupabaseClient,
   companyId: string
 ): Promise<OrgAlignmentSharedTopic[]> {
-  const publicStatuses = ['published', 'in_alignment', 'action_planned', 'reflected', 'closed'];
-
-  // First, get the latest org_alignment_insights for this company
-  const { data: latestInsight, error: insightError } = await client
-    .from('org_alignment_insights')
-    .select('id')
-    .eq('company_id', companyId)
-    .order('generated_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (insightError) {
-    console.error('Failed to fetch latest insight:', insightError);
-    return [];
-  }
+  const publicStatuses = ['published', 'in_alignment', 'action_planned', 'reflected', 'reflected_to_strategy', 'closed', 'resolved'];
 
   const readableTopics = () => client
     .from('org_alignment_shared_topics')
     .select('id, company_id, title, summary, status, publication_state, source_alignment_insight_id, priority_score, importance, urgency, impact_scope, affected_departments, related_issue_types, recognition_gap, company_axis, session_type, next_actions, strategy_reflection, related_case_count, published_by, published_at, created_at, updated_at, announcement_text, announcement_updated_at, alignment_result, changed_things, unchanged_things')
     .eq('company_id', companyId)
+    .eq('visibility', 'company')
     .in('status', publicStatuses)
     .order('published_at', { ascending: false });
 
   const [legacy, published] = await Promise.all([
-    latestInsight ? readableTopics().is('publication_state', null)
-      .eq('source_alignment_insight_id', latestInsight.id) : { data: [], error: null },
+    readableTopics().is('publication_state', null),
     readableTopics().eq('publication_state', 'published'),
   ]);
   if (legacy.error || published.error) {
