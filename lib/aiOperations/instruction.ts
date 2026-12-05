@@ -199,6 +199,7 @@ export type OperationProposal =
       label: string;
       beforeValue: number | null;
       value: number;
+      year?: number;
     };
 
 export type OperationContext = {

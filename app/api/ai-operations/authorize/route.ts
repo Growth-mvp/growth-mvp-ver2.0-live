@@ -7,12 +7,14 @@ import { logAuditEvent } from '@/lib/server/auditLog';
 import { authorizeKrActual } from '@/lib/stage5/krActualAuthorize';
 import { authorizeFinanceActual } from '@/lib/stage5/financeActualAuthorize';
 import { actionKeysFor, progressOf } from '@/lib/stage5/actionProgress';
+import { stage6RawValue, type Stage6InputField } from '@/lib/aiOperations/stage6Input';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
 const ID_MAX = 100;
+const STAGE6_FIELDS = ['targetRevenueYen', 'targetOperatingIncomeYen', 'targetYear', 'minCashYen', 'taxRate', 'depreciationYen', 'arRatio', 'inventoryRatio', 'apRatio', 'scenarioRevenueYen', 'scenarioOperatingIncomeYen'] as const satisfies readonly Stage6InputField[];
 
 const bodySchema = z.object({
   companyId: z.string().trim().min(1).max(ID_MAX),
@@ -26,6 +28,8 @@ const bodySchema = z.object({
   expectedBeforeKey: z.string().max(1000).optional(),
   actionKey: z.string().min(1).max(300).optional(),
   expectedBeforeComment: z.string().max(500).optional(),
+  stage6Field: z.enum(STAGE6_FIELDS).optional(),
+  expectedBeforeValue: z.number().finite().nullable().optional(),
 });
 
 const REQUIRED_ROLE = {
@@ -134,9 +138,18 @@ export async function POST(req: Request) {
       if (existing !== body.expectedBeforeComment) return NextResponse.json({ error: 'progress_changed' }, { status: 409 });
     }
 
+    if (body.operation === 'stage6.input') {
+      if (!body.stage6Field || body.expectedBeforeValue === undefined) {
+        return NextResponse.json({ error: 'invalid_payload' }, { status: 400 });
+      }
+      if ((body.stage6Field === 'scenarioRevenueYen' || body.stage6Field === 'scenarioOperatingIncomeYen') !== (body.year !== undefined)) {
+        return NextResponse.json({ error: 'invalid_payload' }, { status: 400 });
+      }
+    }
+
     const { data: row } = await admin
       .from('strategy_data')
-      .select('revision')
+      .select('*')
       .eq('id', body.strategyId)
       .eq('company_id', body.companyId)
       .maybeSingle();
@@ -145,6 +158,10 @@ export async function POST(req: Request) {
     }
     if ((body.operation === 'stage3.mission' || body.operation === 'stage3.workField' || body.operation === 'stage3.keyIssueAdd') && row.revision !== body.expectedRevision) {
       return NextResponse.json({ error: 'revision_changed' }, { status: 409 });
+    }
+    if (body.operation === 'stage6.input') {
+      const beforeValue = stage6RawValue(row.csv_finance_data, body.stage6Field!, body.companyId, body.year);
+      if (beforeValue !== body.expectedBeforeValue) return NextResponse.json({ error: 'condition_changed' }, { status: 409 });
     }
 
     await logAuditEvent({
@@ -160,6 +177,7 @@ export async function POST(req: Request) {
         ...(body.projectId ? { projectId: body.projectId } : {}),
         ...(body.asOf ? { asOf: body.asOf } : {}),
         ...(body.itemKey ? { itemKey: body.itemKey } : {}),
+        ...(body.stage6Field ? { stage6Field: body.stage6Field, expectedBeforeValue: body.expectedBeforeValue } : {}),
       },
     });
 

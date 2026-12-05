@@ -7,6 +7,7 @@ export type Stage6InputCommand = {
   companyId: string;
   strategyId: string;
   field: Stage6InputField;
+  year?: number;
   beforeValue: number | null;
   value: number;
 };

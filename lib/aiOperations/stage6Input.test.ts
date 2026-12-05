@@ -29,12 +29,25 @@ describe('STAGE6の試算条件入力', () => {
     expect(parseStage6Input(text)).toMatchObject({ field, value });
   });
 
+  it('年度と指標を明示した既存事業シナリオの増減を読む', () => {
+    expect(parseStage6Input('STAGE6の2027年度の既存事業の売上増減を▲500万円に設定して')).toEqual({
+      field: 'scenarioRevenueYen', year: 2027, value: -5_000_000, label: '2027年度の既存事業の売上増減',
+    });
+    expect(parseStage6Input('試算の2028年度の営業利益増減を1,200万円に変更して')).toEqual({
+      field: 'scenarioOperatingIncomeYen', year: 2028, value: 12_000_000, label: '2028年度の既存事業の営業利益増減',
+    });
+    expect(parseStage6Input('STAGE6の売上増減を500万円に設定して')).toBeNull();
+  });
+
   it('現在値を安全に読み、未設定を混同しない', () => {
-    const csv = { financePlanAssumptions: { companyId: 'c1', cashFlow: { targetYear: 2030, targetRevenueYen: 120_000_000 } } };
+    const csv = { financePlanAssumptions: { companyId: 'c1', cashFlow: { targetYear: 2030, targetRevenueYen: 120_000_000, baseScenario: { 2027: { revenueYen: -5_000_000, operatingIncomeYen: null } } } } };
     expect(stage6RawValue(csv, 'targetRevenueYen', 'c1')).toBe(120_000_000);
+    expect(stage6RawValue(csv, 'scenarioRevenueYen', 'c1', 2027)).toBe(-5_000_000);
+    expect(stage6RawValue(csv, 'scenarioOperatingIncomeYen', 'c1', 2027)).toBeNull();
     expect(stage6RawValue(csv, 'targetRevenueYen', 'c2')).toBeNull();
     expect(stage6RawValue({}, 'targetRevenueYen')).toBeNull();
     expect(stage6DisplayValue('targetRevenueYen', null)).toBe('未設定');
     expect(stage6DisplayValue('targetYear', 2030)).toBe('2030年度');
+    expect(stage6DisplayValue('scenarioRevenueYen', -5_000_000)).toBe('▲5,000,000円（直近実績からの増減）');
   });
 });

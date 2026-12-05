@@ -1101,7 +1101,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           return true;
         }
         const st = useStrategyStore.getState();
-        const beforeValue = stage6RawValue(st.csvFinanceData, stage6Intent.field, requestCompanyId);
+        const beforeValue = stage6RawValue(st.csvFinanceData, stage6Intent.field, requestCompanyId, stage6Intent.year);
         if (beforeValue === stage6Intent.value) {
           updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: `${stage6Intent.label}は、すでに同じ値です。` }]);
           return true;
@@ -1115,6 +1115,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           label: stage6Intent.label,
           beforeValue,
           value: stage6Intent.value,
+          ...(stage6Intent.year !== undefined ? { year: stage6Intent.year } : {}),
         };
         useOperationProposalStore.getState().setPending(proposal);
         if (window.location.pathname !== '/stage6') router.push('/stage6');

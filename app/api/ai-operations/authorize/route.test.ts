@@ -60,7 +60,7 @@ beforeEach(() => {
       maybeSingle: async () => {
         if (table === 'stage4_plan_documents') return { data: { status: 'DRAFT', start_info: { at: '2026-01-01T00:00:00.000Z' }, ai_draft: { plan: { section2: { actions: [{ order: 1, title: 'Action' }] } } } }, error: null };
         if (table === 'strategy_data' && columns === 'departments') return { data: { departments: [{ projects: [{ id: 'p1', executionProgress: { [ACTION_KEY]: { status: 'IN_PROGRESS', result: 'before' } } }] }] }, error: null };
-        return { data: { revision: 7 }, error: null };
+        return { data: { revision: 7, csv_finance_data: { financePlanAssumptions: { companyId: 'c1', cashFlow: { baseScenario: { 2027: { revenueYen: -5_000_000, operatingIncomeYen: null } } } } } }, error: null };
       },
     };
     return query;
@@ -117,7 +117,11 @@ describe('AI操作の承認API：操作ごとの役割', () => {
     ['member', 'stage5.progressComment', 403],
   ])('役割 %s が %s を承認すると %d', async (role, operation, status) => {
     mockRequireMembership.mockResolvedValue({ companyId: 'c1', role });
-    const res = await POST(request({ ...IDS, operation, year: 2025, ...(['stage3.mission', 'stage3.workField', 'stage3.keyIssueAdd'].includes(String(operation)) ? { expectedRevision: 7 } : {}) }));
+    const res = await POST(request({
+      ...IDS, operation, year: 2025,
+      ...(['stage3.mission', 'stage3.workField', 'stage3.keyIssueAdd'].includes(String(operation)) ? { expectedRevision: 7 } : {}),
+      ...(operation === 'stage6.input' ? { stage6Field: 'targetYear', expectedBeforeValue: null, year: undefined } : {}),
+    }));
     expect(res.status).toBe(status);
     if (status === 200) {
       expect(await res.json()).toEqual({ ok: true, revision: 7 });
@@ -125,6 +129,24 @@ describe('AI操作の承認API：操作ごとの役割', () => {
     } else {
       expect(mockAudit).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe('AI操作の承認API：STAGE6条件の再確認', () => {
+  const scenario = { ...IDS, operation: 'stage6.input', stage6Field: 'scenarioRevenueYen', year: 2027, expectedBeforeValue: -5_000_000 };
+
+  it('承認時に保存済みの年度別シナリオ値を確認する', async () => {
+    mockRequireMembership.mockResolvedValue({ companyId: 'c1', role: 'manager' });
+    expect((await POST(request(scenario))).status).toBe(200);
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ stage6Field: 'scenarioRevenueYen', expectedBeforeValue: -5_000_000 }) }));
+  });
+
+  it('変更前の年度別シナリオ値が変わっていれば承認を拒否する', async () => {
+    mockRequireMembership.mockResolvedValue({ companyId: 'c1', role: 'manager' });
+    const res = await POST(request({ ...scenario, expectedBeforeValue: 0 }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'condition_changed' });
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 });
 

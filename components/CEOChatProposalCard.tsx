@@ -187,7 +187,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
               : proposal.kind === 'stage5.progressComment'
                 ? { stage5ProgressComment: stage5ProgressCommentOf(st.departments, proposal.projectId, proposal.actionKey) }
               : proposal.kind === 'stage6.input'
-                ? { stage6InputValue: stage6RawValue(st.csvFinanceData, proposal.field, proposal.companyId) }
+                ? { stage6InputValue: stage6RawValue(st.csvFinanceData, proposal.field, proposal.companyId, proposal.year) }
               : { revenueYen: revenueOf(st.financePL as Row[] | undefined, proposal.year) };
     const stale = proposalStaleReason(proposal, current);
     if (stale) {
@@ -233,6 +233,9 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
               } : {}),
               ...(proposal.kind === 'stage5.progressComment' ? {
                 projectId: proposal.projectId, actionKey: proposal.actionKey, expectedBeforeComment: proposal.beforeComment,
+              } : {}),
+              ...(proposal.kind === 'stage6.input' ? {
+                stage6Field: proposal.field, year: proposal.year, expectedBeforeValue: proposal.beforeValue,
               } : {}),
             }),
           })
@@ -400,7 +403,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
         const { revision: serverRevision } = (await res.json()) as { revision?: number };
         const latest = useStrategyStore.getState();
         if (typeof serverRevision !== 'number' || latest.revision !== serverRevision || latest.companyId !== proposal.companyId || latest.strategyId !== proposal.strategyId ||
-            stage6RawValue(latest.csvFinanceData, proposal.field, latest.companyId) !== proposal.beforeValue) {
+            stage6RawValue(latest.csvFinanceData, proposal.field, latest.companyId, proposal.year) !== proposal.beforeValue) {
           discard('入力案を作った後に会社・データ版・STAGE6の条件が変わったため、反映しませんでした。もう一度指示してください。');
           return;
         }
@@ -408,6 +411,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
           companyId: proposal.companyId,
           strategyId: proposal.strategyId,
           field: proposal.field,
+          ...(proposal.year !== undefined ? { year: proposal.year } : {}),
           beforeValue: proposal.beforeValue,
           value: proposal.value,
         });
@@ -653,6 +657,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
       ) : proposal.kind === 'stage6.input' ? (
         <>
           <p className="text-zinc-700">対象：STAGE6「経営計画の実現見通し」の{proposal.label}</p>
+          {proposal.year !== undefined ? <p className="text-zinc-700">対象：STAGE6の既存事業の年度別シナリオ条件（{proposal.label}）</p> : null}
           <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">
             {stage6DisplayValue(proposal.field, proposal.beforeValue)} → <span className="font-medium">{stage6DisplayValue(proposal.field, proposal.value)}</span>
           </p>

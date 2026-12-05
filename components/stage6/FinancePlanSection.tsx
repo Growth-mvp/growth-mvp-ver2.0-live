@@ -64,6 +64,7 @@ import {
 import { buildCashSummary, buildFundingStatus, buildTargetSummary, type FundingStatus } from './financeSummaryModel';
 import {
   baseScenarioFormFrom,
+  applyBaseScenarioInput,
   cashFlowFormFrom,
   debtFormFrom,
   toBaseScenario,
@@ -245,8 +246,29 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
       clearStage6Command();
       return;
     }
-    if (currentDomain.assumptions[stage6Command.field] !== stage6Command.beforeValue) {
+    const scenarioField = stage6Command.field === 'scenarioRevenueYen' || stage6Command.field === 'scenarioOperatingIncomeYen';
+    const scenarioValue = scenarioField && stage6Command.year !== undefined
+      ? currentDomain.assumptions.baseScenario?.[stage6Command.year]?.[stage6Command.field === 'scenarioRevenueYen' ? 'revenueYen' : 'operatingIncomeYen'] ?? null
+      : null;
+    const currentValue = scenarioField
+      ? scenarioValue
+      : currentDomain.assumptions[stage6Command.field as keyof typeof currentDomain.assumptions];
+    if (currentValue !== stage6Command.beforeValue) {
       setSaveMessage('画面の試算条件が入力案を作った後に変わったため、反映しませんでした。条件を確認してもう一度指示してください。');
+      clearStage6Command();
+      return;
+    }
+    if (scenarioField) {
+      if (stage6Command.year === undefined) {
+        setSaveMessage('シナリオの対象年度を確認できないため、反映しませんでした。');
+        clearStage6Command();
+        return;
+      }
+      const year = stage6Command.year;
+      const metric = stage6Command.field === 'scenarioRevenueYen' ? 'revenue' : 'operatingIncome';
+      setScenarioFormByUser((previous) => applyBaseScenarioInput(previous, year, metric, stage6Command.value));
+      setTab('target');
+      setSaveMessage('承認した年度別シナリオを入力欄に反映しました。試算結果を確認し、保存する場合は「財務計画を保存」を押してください。');
       clearStage6Command();
       return;
     }
@@ -255,7 +277,7 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
       minCashYen: 'minCash', taxRate: 'taxRate', depreciationYen: 'depreciation',
       arRatio: 'ar', inventoryRatio: 'inventory', apRatio: 'ap',
     } as const;
-    const key = fieldKeys[stage6Command.field];
+    const key = fieldKeys[stage6Command.field as keyof typeof fieldKeys];
     const percentField = ['taxRate', 'arRatio', 'inventoryRatio', 'apRatio'].includes(stage6Command.field);
     const value = key === 'targetYear' ? String(stage6Command.value)
       : percentField ? String(stage6Command.value * 100)
