@@ -66,8 +66,8 @@ describe('resolveOperationInstruction：STAGE3 全社戦略における役割', 
     ...BASE,
     revision: 12,
     departments: [
-      { id: 'd1', name: '宅配事業', strategicRole: '地域の情報を届ける', missionDescription: '地域の生活を支える配送網を整える', currentPosition: '地域の配送網を構築中', steps: [] },
-      { id: 'd2', name: '印刷事業', strategicRole: '地域の声を形にする', steps: [] },
+      { id: 'd1', name: '宅配事業', strategicRole: '地域の情報を届ける', missionDescription: '地域の生活を支える配送網を整える', currentPosition: '地域の配送網を構築中', keyIssues: ['顧客の小口需要に応える'], steps: [] },
+      { id: 'd2', name: '印刷事業', strategicRole: '地域の声を形にする', keyIssues: ['短納期の要望に応える'], steps: [] },
     ],
   };
 
@@ -111,6 +111,20 @@ describe('resolveOperationInstruction：STAGE3 全社戦略における役割', 
       },
     });
     expect(resolveOperationInstruction('戦略書の現在の位置づけを「地域を支える」に変更して', context)?.kind).toBe('clarify');
+  });
+
+  it('主要課題の明示的な1件追加だけを提案し、重複・曖昧な依頼は確認する', () => {
+    expect(resolveOperationInstruction('宅配事業の重点課題と勝ち筋に「配送時間を選べるサービスを提供する」を追加して', context)).toEqual({
+      kind: 'proposal',
+      proposal: {
+        kind: 'stage3.keyIssueAdd', pathname: '/cascade', companyId: 'company-1', strategyId: 'strategy-1',
+        expectedRevision: 12, departmentName: '宅配事業', departmentKey: 'id:d1',
+        before: ['顧客の小口需要に応える'], addition: '配送時間を選べるサービスを提供する',
+      },
+    });
+    expect(resolveOperationInstruction('重点課題と勝ち筋に「販路を拡大する」を追加して', context)?.kind).toBe('clarify');
+    expect(resolveOperationInstruction('宅配事業の重点課題と勝ち筋に「顧客の小口需要に応える」を追加して', context)?.kind).toBe('clarify');
+    expect(resolveOperationInstruction('重点課題をどうやって整理しますか', context)).toBeNull();
   });
 });
 
@@ -261,12 +275,13 @@ describe('resolveOperationInstruction：STAGE3 6つの問い', () => {
 describe('contextDepartments と stage3AnswerOf', () => {
   it('章の先頭の steps を、6問の回答として取り出す', () => {
     const ctx = contextDepartments([
-      { name: '宅配事業', missionDescription: '概要文', currentPosition: '検討中', answers2: [{ steps: [{ stepNumber: 1, question: 'q', answer: 'a' }] }] },
+      { name: '宅配事業', missionDescription: '概要文', currentPosition: '検討中', keyIssues: ['重点課題'], answers2: [{ steps: [{ stepNumber: 1, question: 'q', answer: 'a' }] }] },
       { name: '新聞販売' },
     ]);
     expect(stage3AnswerOf(ctx, '宅配事業', 1)).toBe('a');
     expect(ctx.find((d) => d.name === '宅配事業')?.missionDescription).toBe('概要文');
     expect(ctx.find((d) => d.name === '宅配事業')?.currentPosition).toBe('検討中');
+    expect(ctx.find((d) => d.name === '宅配事業')?.keyIssues).toEqual(['重点課題']);
     expect(stage3AnswerOf(ctx, '新聞販売', 1)).toBe('');
   });
 });

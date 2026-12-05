@@ -127,6 +127,20 @@ describe('STAGE3 全社戦略における役割の作業版入力案', () => {
   });
 });
 
+describe('STAGE3 重点課題の作業版追加案', () => {
+  const ISSUE_ADD: OperationProposal = {
+    kind: 'stage3.keyIssueAdd', pathname: '/cascade', companyId: 'company-1', strategyId: 'strategy-1',
+    expectedRevision: 3, departmentName: '宅配事業', departmentKey: 'id:d1',
+    before: ['顧客の小口需要に応える'], addition: '配送時間を選べるサービスを提供する',
+  };
+  it('管理職以上に限定し、承認時に既存リストを再確認する', () => {
+    expect(proposalRequiredRole(ISSUE_ADD)).toBe('manager');
+    expect(proposalStaleReason(ISSUE_ADD, { stage3KeyIssues: ['顧客の小口需要に応える'] })).toBeNull();
+    expect(proposalStaleReason(ISSUE_ADD, { stage3KeyIssues: ['別の課題'] })?.discard).toBe(true);
+    expect(proposalBlockReason(ISSUE_ADD, { ...SAME, pathname: '/stage1' })?.discard).toBe(true);
+  });
+});
+
 describe('proposalStaleReason：STAGE1 経営課題の追加', () => {
   const ISSUE: OperationProposal = {
     kind: 'stage1.issue',

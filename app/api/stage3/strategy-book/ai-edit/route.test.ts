@@ -16,7 +16,7 @@ import { emptyWorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 
 let storedWorkspace: { version: number; state: ReturnType<typeof emptyWorkspaceState> };
 
-const department = { id: 'd1', name: '宅配事業', mission: '地域へ新聞を届ける', strategicRole: '地域の情報を届ける', missionDescription: '地域の生活を支える配送網を整える', currentPosition: '地域の配送網を構築中', projects: [] };
+const department = { id: 'd1', name: '宅配事業', mission: '地域へ新聞を届ける', strategicRole: '地域の情報を届ける', missionDescription: '地域の生活を支える配送網を整える', currentPosition: '地域の配送網を構築中', keyIssues: ['顧客の小口需要に応える'], projects: [] };
 const body = {
   companyId: '11111111-1111-4111-8111-111111111111',
   strategyId: '22222222-2222-4222-8222-222222222222',
@@ -115,6 +115,31 @@ describe('STAGE3 ミッション変更案の作業版保存', () => {
       base: { currentPosition: '地域の配送網を構築中' }, proposed: { currentPosition: '地域の小口配送を担う段階' }, decision: 'applied',
     }]);
     expect(department.currentPosition).toBe('地域の配送網を構築中');
+  });
+
+  it('重点課題を既存リストを保持したまま1件追加する', async () => {
+    const issueBody = { ...body, item: 'keyIssues', before: ['顧客の小口需要に応える'], after: '配送時間を選べるサービスを提供する' };
+    const res = await POST(request(issueBody));
+    expect(res.status).toBe(200);
+    const sent = mockSaveWorkspace.mock.calls[0][1];
+    expect(sent.state.selections).toEqual([{
+      departmentKey: 'id:d1', departmentName: '宅配事業', item: 'keyIssues',
+      base: { keyIssues: ['顧客の小口需要に応える'] },
+      proposed: { keyIssues: ['顧客の小口需要に応える', '配送時間を選べるサービスを提供する'] }, decision: 'applied',
+    }]);
+    expect(department.keyIssues).toEqual(['顧客の小口需要に応える']);
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'stage3_ai_work_field_draft_saved' }));
+  });
+
+  it('重点課題の重複、変更前配列の競合、一般社員は保存しない', async () => {
+    const issueBody = { ...body, item: 'keyIssues', before: ['顧客の小口需要に応える'], after: '配送時間を選べるサービスを提供する' };
+    mockLoadAccess.mockResolvedValueOnce({ ok: true, access: { userId: 'u1', role: 'manager', revision: 8, departments: [{ ...department, keyIssues: ['変更済み'] }] } });
+    expect((await POST(request(issueBody))).status).toBe(409);
+    mockLoadAccess.mockResolvedValueOnce({ ok: true, access: { userId: 'u1', role: 'manager', revision: 8, departments: [department] } });
+    expect((await POST(request({ ...issueBody, after: '顧客の小口需要に応える' }))).status).toBe(400);
+    mockLoadAccess.mockResolvedValueOnce({ ok: true, access: { userId: 'u1', role: 'member', revision: 8, departments: [department] } });
+    expect((await POST(request(issueBody))).status).toBe(403);
+    expect(mockSaveWorkspace).not.toHaveBeenCalled();
   });
 
   it('役割変更も権限・戦略版・変更前の値を再確認する', async () => {

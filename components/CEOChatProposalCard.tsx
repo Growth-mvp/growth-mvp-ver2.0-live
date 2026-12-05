@@ -60,6 +60,11 @@ function stage3WorkFieldOf(departments: unknown, departmentName: string, item: '
   return typeof value === 'string' ? value.trim() : '';
 }
 
+function stage3KeyIssuesOf(departments: unknown, departmentName: string): string[] {
+  const dept = ((Array.isArray(departments) ? departments : []) as Array<Record<string, unknown>>).find((d) => d.name === departmentName);
+  return Array.isArray(dept?.keyIssues) ? dept.keyIssues.filter((item): item is string => typeof item === 'string').map((item) => item.trim()).filter(Boolean) : [];
+}
+
 /** 入力案の確認と承認。承認するまで保存しない。承認後は、会社・画面・revision を確かめ直してから既存の保存処理で保存する */
 export default function CEOChatProposalCard({ proposal, pathname, onResult, onStage2Saved }: Props) {
   const [addition, setAddition] = useState(
@@ -71,11 +76,13 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
           ? proposal.after
         : proposal.kind === 'stage3.workField'
           ? proposal.after
+        : proposal.kind === 'stage3.keyIssueAdd'
+          ? proposal.addition
         : proposal.kind === 'stage1.issue'
           ? proposal.title
           : '',
   );
-  const needsText = proposal.kind === 'stage2.ceoIntent' || proposal.kind === 'stage3.question' || proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField' || proposal.kind === 'stage1.issue';
+  const needsText = proposal.kind === 'stage2.ceoIntent' || proposal.kind === 'stage3.question' || proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField' || proposal.kind === 'stage3.keyIssueAdd' || proposal.kind === 'stage1.issue';
   const applyVerb =
     proposal.kind === 'stage1.revenue' || proposal.kind === 'stage1.op' ? '反映' : proposal.kind === 'stage1.remove' ? '削除' : '保存';
   const [issueDescription, setIssueDescription] = useState(proposal.kind === 'stage1.issue' ? proposal.description : '');
@@ -169,6 +176,8 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
               ? { stage3Mission: stage3MissionOf(st.departments, proposal.departmentName) }
             : proposal.kind === 'stage3.workField'
               ? { stage3WorkField: stage3WorkFieldOf(st.departments, proposal.departmentName, proposal.item) }
+            : proposal.kind === 'stage3.keyIssueAdd'
+              ? { stage3KeyIssues: stage3KeyIssuesOf(st.departments, proposal.departmentName) }
             : proposal.kind === 'stage4.plan' || proposal.kind === 'stage4.adopt'
               ? { stage4Version: proposal.expectedVersion }
               : proposal.kind === 'stage5.kr'
@@ -216,7 +225,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
               companyId: proposal.companyId,
               strategyId: proposal.strategyId,
               operation: proposal.kind,
-              ...((proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField') ? { expectedRevision: proposal.expectedRevision } : {}),
+              ...((proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField' || proposal.kind === 'stage3.keyIssueAdd') ? { expectedRevision: proposal.expectedRevision } : {}),
               ...(proposal.kind === 'stage1.revenue' ? { year: proposal.year } : {}),
               ...(proposal.kind === 'stage5.kr' ? { projectId: proposal.projectId, asOf: proposal.asOf } : {}),
               ...(proposal.kind === 'stage5.financeActual' ? {
@@ -231,7 +240,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
       if (!res || !res.ok) {
         // 施策の条件（担当者・開始・中止）で止めた理由は、そのまま示す
         const denied = res ? ((await res.json().catch(() => null)) as { reason?: string } | null) : null;
-        if ((proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField') && res?.status === 409) {
+        if ((proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField' || proposal.kind === 'stage3.keyIssueAdd') && res?.status === 409) {
           discard('入力案を作った後に戦略データが更新されたため、保存しませんでした。再読み込みしてもう一度指示してください。');
           return;
         }
@@ -256,6 +265,42 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
           return;
         }
         setError('承認の確認ができませんでした。所属と権限を確認して、もう一度お試しください。');
+        return;
+      }
+      if (proposal.kind === 'stage3.keyIssueAdd') {
+        const { revision: serverRevision } = (await res.json()) as { revision?: number };
+        const latest = useStrategyStore.getState();
+        const currentIssues = stage3KeyIssuesOf(latest.departments, proposal.departmentName);
+        const unchanged = currentIssues.length === proposal.before.length && currentIssues.every((item, index) => item === proposal.before[index]);
+        if (typeof serverRevision !== 'number' || latest.revision !== serverRevision || latest.companyId !== proposal.companyId || latest.strategyId !== proposal.strategyId || !unchanged) {
+          discard('入力案を作った後に会社・データ版・重点課題が変わったため、保存しませんでした。もう一度指示してください。');
+          return;
+        }
+        const saved = await fetch('/api/stage3/strategy-book/ai-edit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            companyId: proposal.companyId,
+            strategyId: proposal.strategyId,
+            expectedRevision: proposal.expectedRevision,
+            departmentName: proposal.departmentName,
+            departmentKey: proposal.departmentKey,
+            item: 'keyIssues',
+            before: proposal.before,
+            after: addition.trim(),
+          }),
+        });
+        if (!saved.ok) {
+          const failure = (await saved.json().catch(() => null)) as { error?: string } | null;
+          if (failure?.error === 'revision_changed' || failure?.error === 'target_changed' || failure?.error === 'version_conflict') {
+            discard('対象部門の重点課題または作業版が更新されていたため、保存しませんでした。再読み込みしてもう一度指示してください。');
+          } else if (failure?.error === 'list_full') {
+            discard('重点課題が上限の50件に達しているため、追加しませんでした。既存の項目を確認してください。');
+          } else setError(SAVE_FAILED_MESSAGE);
+          return;
+        }
+        window.dispatchEvent(new Event('growth:stage3-workspace-updated'));
+        discard(`「${proposal.departmentName}」の重点課題を1件、STAGE3の作業版に追加しました。既存の項目は維持し、正式データはまだ変更していません。確定前に内容を確認してください。`);
         return;
       }
       if (proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField') {
@@ -530,6 +575,19 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
           </label>
           <p className="text-[12px] text-zinc-600">現在の回答：{proposal.before || '（未回答）'}</p>
           {isConflict ? <p className="text-rose-700">登録済みの回答を、入力案の内容に置き換えます。内容を確かめてから承認してください。</p> : null}
+        </>
+      ) : proposal.kind === 'stage3.keyIssueAdd' ? (
+        <>
+          <p className="text-zinc-700">対象：STAGE3「{proposal.departmentName}」の重点課題・勝ち筋（作業版）</p>
+          <div className="rounded-md bg-white p-2 text-[12px] text-zinc-700">
+            <p className="mb-1 font-medium">現在の項目（{proposal.before.length}件）</p>
+            {proposal.before.length ? <ul className="list-inside list-disc space-y-1">{proposal.before.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul> : <p>（未登録）</p>}
+          </div>
+          <label className="block text-[12px] text-zinc-700">
+            追加する項目（編集できます・1000字以内）
+            <textarea value={addition} onChange={(e) => setAddition(e.target.value)} rows={2} maxLength={1000} className="mt-1 w-full rounded-md border border-zinc-300 bg-white p-2 text-[13px] text-zinc-900" disabled={busy} />
+          </label>
+          <p className="text-[12px] text-zinc-600">承認すると既存項目を残して1件追加します。正式データへの反映は、戦略書の確定後です。</p>
         </>
       ) : proposal.kind === 'stage3.mission' || proposal.kind === 'stage3.workField' ? (
         <>
