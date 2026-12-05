@@ -193,7 +193,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.ai-input-approve',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4'],
     label: '承認して保存',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 805 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 804 },
     purpose:
       'AI経営コンサルタントに「宅配事業の6つの問いの1番目に〇〇と入力して」（STAGE3）、「目的に〇〇を追加して」「KPI『顧客継続率』の目標を25％に変更して」「KPI『顧客継続率』の判定時期を『来年3月末』に変更して」（STAGE4）と指示すると、入力案を作る。入力案は保存されず、確認して承認すると保存される。STAGE2の「経営者の思い」は、明示して頼むと承認なしで入力欄に入る（この操作の対象外）。保存後は、再読込しても残る。STAGE1の売上高の既存値の置き換えも、この欄で確認して承認する（空の年度への入力は、入力欄に直接反映される）。',
     steps: [
@@ -216,7 +216,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage2-input',
     screenIds: [],
     label: '変更後の値',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 742 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 741 },
     purpose: 'AI経営コンサルタントからSTAGE2のSWOT、業績目標、12の問いの回答を入力・修正する。',
     steps: [
       'チャットで「SWOTの強みに保守の速さを追加して」「2030年度の売上目標を8,000万円に設定して」「第2章の第1問の回答を…と入力して」のように対象と内容を指定する',
@@ -320,7 +320,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage3-key-issue-add',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
     label: '重点課題・勝ち筋（作業版）',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 631 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 630 },
     purpose: 'AI経営コンサルタントに「宅配事業の重点課題と勝ち筋に『配送時間を選べるサービスを提供する』を追加して」と頼むと、既存項目を残したまま1件追加する案を作る。承認後もSTAGE3の作業版だけが変わり、正式データは戦略書確定まで変わらない。',
     steps: [
       'AI経営コンサルタントに、部門名と追加する項目を明示して送信する',
@@ -359,7 +359,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage6-base-scenario-input',
     screenIds: ['stage6'],
     label: '既存事業の年度別シナリオ条件',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 713 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 712 },
     purpose: 'STAGE6の年度別シナリオで、既存事業の売上または営業利益の増減額を、年度を指定して入力する案を作る。金額の増減を入力欄へ反映し、計算結果は利用者が確認してから財務計画を保存する。',
     steps: [
       'AI経営コンサルタントに対象年度・売上または営業利益・増減額を明示して指示する',
@@ -773,7 +773,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-adopt-plan',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4'],
     label: 'この計画を採用します',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 722 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 721 },
     purpose: '実行計画書を採用する。相談から「この計画を採用して」と頼むと、採用の案を作り、承認すると採用の記録を保存する。',
     steps: [
       'AI経営コンサルタントの入力欄に「この計画を採用して」と入れて送信する',
@@ -788,7 +788,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage5-kr',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5'],
     label: 'この実績の値だけを保存します',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 685 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 684 },
     purpose: 'STAGE5のKPI実績を、相談から登録する。「この案件の○月のKPI実績を○件で登録して」と頼むと入力案を作り、承認すると、その実績の値だけを保存する。',
     steps: [
       'AI経営コンサルタントの入力欄に「この案件の3月のKPI実績を12件で登録して」と入れて送信する（STAGE5の画面に移る）',
@@ -1197,7 +1197,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage5.ai-edit-progress-comment',
     screenIds: ['stage5'],
     label: 'この実施事項の進捗メモだけを保存します',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 701 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 700 },
     purpose: '実行開始済みの計画にある実施事項を指定し、進捗メモを変更する。',
     steps: ['チャットで施策名・実施事項名・変更後の進捗メモを明示して依頼する', '管理職以上が変更前後を確認し、「承認して保存」を押す'],
     conditions: '実行開始済みの計画が必要。実施事項名が一意に一致すること。承認時に権限・計画・変更前メモを再確認する',
@@ -2090,7 +2090,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
   },
   {
     operationId: 'common.ai-append-action', screenIds: ['stage4'], label: '実施事項の追加',
-    source: { file: 'lib/aiOperations/stage4Client.ts', line: 75 },
+    source: { file: 'lib/aiOperations/stage4Client.ts', line: 80 },
     purpose: '未採用・未開始の実行計画書へ実施事項を1件追加する。',
     steps: ['実施事項に「顧客ヒアリング」を担当「営業部長」期限「2027-03」で追加して、と依頼する', '対象と内容を確認し承認して保存する'],
     conditions: '管理職以上。最大8件、計画期間内。版が変わった場合は保存しない。',

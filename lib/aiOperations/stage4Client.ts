@@ -72,6 +72,11 @@ export function changesFor(
   if (intent.kind === 'action-add') {
     if (!intent.title || !intent.ownerRole || !intent.dueYm) return { message: '追加する実施事項名・担当・期限を指定してください。例：実施事項に「顧客ヒアリング」を担当「営業部長」期限「2027-03」で追加して' };
     if (record.adopted || record.adoption || record.startInfo) return { message: '採用・実行開始済みの計画への実施事項追加はできません。画面で計画の状態を確認してください。' };
+    const period = (draft as unknown as { period?: { startYm: string; endYm: string } }).period;
+    const actions = ((draft as unknown as { section2?: { actions?: Array<{ title?: string }> } }).section2?.actions) ?? [];
+    if (period && (intent.dueYm < period.startYm || intent.dueYm > period.endYm)) return { message: `期限は計画期間（${period.startYm}〜${period.endYm}）の中で指定してください。` };
+    if (actions.length >= 8) return { message: '実施事項は8件までです。既存の実施事項を見直してから追加してください。' };
+    if (actions.some((x) => (x.title ?? '').trim() === intent.title)) return { message: '同じ名称の実施事項がすでにあります。別の名称を指定してください。' };
     return { changes: [{ itemId: '__aiAppendAction', label: '実施事項の追加', before: '追加なし', after: `${intent.title}／担当：${intent.ownerRole}／期限：${intent.dueYm}` }], edits: { __aiAppendAction: JSON.stringify({ title: intent.title, ownerRole: intent.ownerRole, dueYm: intent.dueYm }) } };
   }
   if (intent.kind === 'finance-amount') {

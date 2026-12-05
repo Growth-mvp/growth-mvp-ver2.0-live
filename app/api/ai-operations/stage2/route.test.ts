@@ -3,6 +3,13 @@ import { extractConsultOperation } from '@/lib/aiOperations/consultOperation';
 import { buildStage2OperationBlock, matchesStage2Request, stage2ExtraParser, stage2RequestArea, type Stage2InputContext } from '@/lib/stage2/stage2Input';
 import { isSavedStage2Op, planStage2Input, type Stage2InputPreview } from '@/lib/stage2/stage2InputChange';
 import { POST } from './route';
+import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
+
+function twelveAnswerSlots() {
+  return STAGE2_QUESTIONS_12.map((q) => (q.id === 'ch0-q1'
+    ? { id: q.id, answer: '既存の回答', deepDive: { question: '補助質問', sourceAnswerSnapshot: '既存の回答' } }
+    : { id: q.id, answer: '' }));
+}
 
 const COMPANY = '10000000-0000-4000-8000-000000000001';
 const STRATEGY = '20000000-0000-4000-8000-000000000001';
@@ -69,6 +76,7 @@ async function reread() {
   return rows[0];
 }
 
+// PGlite（テスト専用のインメモリDB、本番DBには接続しない）を使う。実行：DB_MIGRATION_TEST=1 node --experimental-vm-modules node_modules/jest/bin/jest.js app/api/ai-operations/stage2/route.test.ts
 const describeDb = process.env.DB_MIGRATION_TEST === '1' ? describe : describe.skip;
 
 describeDb('STAGE2承認APIと隔離データベース', () => {
@@ -99,7 +107,7 @@ describeDb('STAGE2承認APIと隔離データベース', () => {
       VALUES ($1, $2, 4, '既存の技術', '成長市場', '{"midtermStrategy":{"goal":"優先施策"}}', $3, $4, '[{"name":"開発"}]')`,
     [STRATEGY, COMPANY,
       JSON.stringify([{ id: 'profit', label: '営業利益', base: 50, unit: '万円', dueYear: 2030, linkedIssueIds: ['issue1'] }]),
-      JSON.stringify([{ id: 'ch0-q1', answer: '既存の回答', deepDive: { question: '補助質問', sourceAnswerSnapshot: '既存の回答' } }]),
+      JSON.stringify(twelveAnswerSlots()),
     ]);
   });
 
@@ -165,15 +173,16 @@ describeDb('STAGE2承認APIと隔離データベース', () => {
     expect(await reread()).toMatchObject({ company_targets: [{ id: 'profit', base: 90, dueYear: 2032, linkedIssueIds: ['issue1'] }] });
   });
 
-  it('既存の回答のない問いにも保存でき、他の回答と深掘りを保持する', async () => {
+  it('既存の回答のない問いにも、12の枠のまま保存でき、他の回答と深掘りを保持する', async () => {
     const preview: Stage2InputPreview = {
       target: '12の問い（ch0-q2） その危機を放置した場合、今後、自社が失うものは何でしょうか？',
       before: '', after: '顧客の信頼',
     };
     expect((await POST(request({ op: { kind: 'answer.set', questionId: 'ch0-q2', text: preview.after }, preview }))).status).toBe(200);
-    expect(await reread()).toMatchObject({
-      answers12: [{ id: 'ch0-q1', answer: '既存の回答', deepDive: { question: '補助質問' } }, { id: 'ch0-q2', answer: '顧客の信頼' }],
-    });
+    const answers = (await reread()).answers12 as Array<{ id: string; answer?: string }>;
+    expect(answers).toHaveLength(12);
+    expect(answers[0]).toMatchObject({ id: 'ch0-q1', answer: '既存の回答', deepDive: { question: '補助質問' } });
+    expect(answers[1]).toMatchObject({ id: 'ch0-q2', answer: '顧客の信頼' });
   });
 
   it('機会を削除してもSWOTの候補に保存済みの中計は保持する', async () => {
