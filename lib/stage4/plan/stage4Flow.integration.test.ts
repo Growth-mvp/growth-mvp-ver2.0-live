@@ -14,7 +14,7 @@ const ST = '00000000-0000-4000-8000-0000000057a1';
 const RENEWAL = 'fict-proj-renewal';
 const USER = 'user-manager';
 const NOW = '2026-11-10T00:00:00.000Z';
-const ACTOR: PlanDocActor = { userId: USER, memberships: [{ companyId: CO, role: 'member' }] };
+const ACTOR: PlanDocActor = { userId: USER, memberships: [{ companyId: CO, role: 'manager' }] };
 const KEY: PlanDocKey = { companyId: CO, strategyId: ST, projectId: RENEWAL };
 
 const ok = <T,>(value: T): GatewayResult<T> => ({ ok: true, value });
@@ -28,7 +28,7 @@ function world() {
   let strategy = formalStrategy();
 
   const gateway = {
-    membershipRole: async (_u: string, companyId: string) => ok(companyId === CO ? 'member' : null),
+    membershipRole: async (_u: string, companyId: string) => ok(companyId === CO ? 'manager' : null),
     findPlan: async () => ok(record),
     listEvents: async () => ok([]),
     readStrategyRow: async () => ok(strategy),

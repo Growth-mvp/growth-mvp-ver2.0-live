@@ -17,7 +17,7 @@ const RENEWAL = 'fict-proj-renewal';
 const OTHER_PROJECT = 'fict-proj-referral-sales';
 const USER = 'user-manager';
 const NOW = '2026-11-10T00:00:00.000Z';
-const ACTOR: PlanDocActor = { userId: USER, memberships: [{ companyId: CO, role: 'member' }] };
+const ACTOR: PlanDocActor = { userId: USER, memberships: [{ companyId: CO, role: 'manager' }] };
 const KEY: PlanDocKey = { companyId: CO, strategyId: ST, projectId: RENEWAL };
 
 const ok = <T,>(value: T): GatewayResult<T> => ({ ok: true, value });
@@ -63,7 +63,7 @@ function world(bundle: Bundle) {
   let strategy: Record<string, unknown> = JSON.parse(JSON.stringify(formalStrategy));
 
   const gateway = {
-    membershipRole: async (_userId: string, companyId: string) => ok(companyId === CO ? 'member' : null),
+    membershipRole: async (_userId: string, companyId: string) => ok(companyId === CO ? 'manager' : null),
     findPlan: async (key: PlanDocKey) =>
       ok(key.companyId === record.key.companyId && key.strategyId === record.key.strategyId && key.projectId === record.key.projectId ? record : null),
     listEvents: async () => ok([]),

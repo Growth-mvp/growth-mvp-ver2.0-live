@@ -159,6 +159,9 @@ export function createPlanApi(deps: PlanApiDeps) {
           return out.status === 'OK' ? json(200, { status: 'SAVED', record: out.record }) : transitionResponse(out);
         } catch { return json(400, { status: 'INVALID', message: '実施事項の内容・件数・計画期間を確認してください' }); }
       }
+      const role = await ctx.gateway.membershipRole(ctx.userId, companyId);
+      if (!role.ok) return json(500, { status: 'FAILED' });
+      if (!['admin', 'manager'].includes(role.value ?? '')) return json(403, { status: 'DENIED' });
       const out = await saveEdits(ctx, { companyId, strategyId, projectId }, expectedVersion, userEdits);
       if (out.status === 'SAVED') return json(200, { status: 'SAVED', record: out.record });
       if (out.status === 'CONFLICT') return json(409, { status: 'CONFLICT', current: out.current });

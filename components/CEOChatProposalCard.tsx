@@ -679,7 +679,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
         <>
           <p className="text-zinc-700">対象：STAGE5「{proposal.projectTitle}」の{proposal.krLabel}（{proposal.departmentName}）</p>
           <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">
-            {monthLabelOf(proposal.asOf)} の実績：{proposal.beforeValue === null ? '（未登録）' : `${proposal.beforeValue}${proposal.unit}`} → <span className="font-medium">{proposal.value}{proposal.unit}</span>
+            {monthLabelOf(proposal.asOf)} の実績：{proposal.beforeValue === null ? '（未登録）' : `${proposal.beforeAsOf ? monthLabelOf(proposal.beforeAsOf) + ' ' : ''}${proposal.beforeValue}${proposal.unit}`} → <span className="font-medium">{proposal.value}{proposal.unit}</span>
           </p>
           <p className="text-[12px] text-zinc-600">承認すると、この実績の値だけを保存します。計画の目標や他の項目は変わりません。</p>
         </>
