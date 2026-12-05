@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import OpenAI from 'openai';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGuard';
 import { requireAdminMfa } from '@/lib/server/mfaGuard';
@@ -45,6 +46,55 @@ export async function POST(req: NextRequest) {
   const { admin, companyId, userId } = access;
   const body = await req.json().catch(() => null);
   if (!body) return json({ error: '入力を確認してください。' }, 400);
+
+  if (body.action === 'generate_from_request') {
+    const requestId = typeof body.requestId === 'string' && UUID.test(body.requestId) ? body.requestId : null;
+    const sourceText = typeof body.sourceText === 'string' ? body.sourceText.trim() : '';
+    if (!requestId || !sourceText || sourceText.length > 2000 || body.sanitizedConfirmed !== true) return json({ error: '依頼と匿名化済みの内容を確認してください。' }, 400);
+    const { data: request, error: requestError } = await admin.from('org_alignment_requests').select('id, status, requester_display_name, requester_department').eq('company_id', companyId).eq('id', requestId).maybeSingle();
+    if (requestError || !request || request.status !== 'resolved') return json({ error: '対応完了した依頼が見つかりません。' }, 404);
+    let sourceIds: string[];
+    try {
+      sourceIds = await requestPublicationIds(admin, companyId, requestId);
+      await checkPublicationText(admin, sourceText, sourceIds);
+      const department = request.requester_department?.trim();
+      const displayName = request.requester_display_name?.trim();
+      const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
+      if ([department, displayName].some((value) => value && normalize(sourceText).includes(normalize(value)))) return json({ error: '氏名または所属部署が残っています。匿名化してから再度お試しください。' }, 400);
+    } catch (failure) {
+      if (failure instanceof PublicationPrivacyError) return json({ error: failure.message }, 400);
+      return json({ error: '依頼者情報を照合できないため、AI生成を停止しました。' }, 503);
+    }
+    const apiKey = (process.env.OPENAI_API_KEY ?? '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+    if (!apiKey) return json({ error: 'AI設定を確認できません。' }, 503);
+    try {
+      const openai = new OpenAI({ apiKey });
+      const completion = await openai.chat.completions.create({ model: process.env.OPENAI_MODEL || 'gpt-4o', temperature: 0.2, response_format: { type: 'json_object' }, messages: [
+        { role: 'system', content: 'あなたは組織課題を全社論点の下書きに整理する編集者です。入力は管理者が個人を推測できる情報を除いたと確認済みです。投稿の表現を転載せず、単一依頼の場合は繰り返しと断定しないでください。事実と仮説を分け、会社の決定を捏造しないでください。JSONのみで title, summary, companyAxis, decision, actionTitle, actionOwner, actionDueDate を返してください。決まっていない内容はdecisionに「未決定」とし、行動が決まっていない場合はaction系を空文字にしてください。' },
+        { role: 'user', content: sourceText },
+      ] });
+      const parsed = JSON.parse(completion.choices?.[0]?.message?.content ?? '{}');
+      const content = readTopicContent(parsed);
+      if (!content || !content.title || !content.summary || !content.companyAxis || !content.decision) return json({ error: 'AIの論点案を確認できませんでした。手動で作成してください。' }, 502);
+      try {
+        await checkPublicationText(admin, Object.values(content).join('\n'), sourceIds);
+        const department = request.requester_department?.trim();
+        const displayName = request.requester_display_name?.trim();
+        const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
+        if ([department, displayName].some((value) => value && normalize(Object.values(content).join('\n')).includes(normalize(value)))) return json({ error: 'AI案に氏名または所属部署が含まれています。AI生成をやり直すか手動で編集してください。' }, 422);
+      } catch (failure) {
+        if (failure instanceof PublicationPrivacyError) return json({ error: failure.message }, 422);
+        return json({ error: 'AI案の個人情報照合に失敗しました。' }, 503);
+      }
+      const { data: topicId, error: createError } = await admin.rpc('org_alignment_create_topic_draft', { p_company: companyId, p_actor: userId, p_request: requestId });
+      if (createError) return json({ error: '全社論点の下書きを作成できませんでした。' }, 500);
+      const { data: currentDraft, error: revisionError } = await admin.from('org_alignment_topic_drafts').select('revision').eq('company_id', companyId).eq('topic_id', topicId).maybeSingle();
+      if (revisionError || !currentDraft) return json({ error: '下書きの版を確認できませんでした。' }, 503);
+      const { data: revision, error: saveError } = await admin.rpc('org_alignment_save_topic_draft', { p_company: companyId, p_actor: userId, p_topic: topicId, p_revision: currentDraft.revision, p_action: 'save', p_content: content });
+      if (saveError) return json({ error: 'AI案を下書きに保存できませんでした。' }, 500);
+      return json({ topicId, content, revision });
+    } catch { return json({ error: 'AI論点案を作成できませんでした。下書きは公開されていません。' }, 502); }
+  }
 
   if (body.action === 'create') {
     if (body.requestId !== null && (typeof body.requestId !== 'string' || !UUID.test(body.requestId))) {

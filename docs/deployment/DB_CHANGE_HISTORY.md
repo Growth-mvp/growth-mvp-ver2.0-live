@@ -91,6 +91,22 @@ WHERE schemaname = 'public' AND tablename = 'strategy_data' AND cmd = 'DELETE';
 
 ---
 
+## 変更 3: `org_alignment_requests` への依頼者表示情報の追加（migration 20261205000000）
+
+| 項目 | 内容 |
+|---|---|
+| 対象 | `public.org_alignment_requests` に列 `requester_display_name`・`requester_department` を追加。関数 `public.org_alignment_create_request` の8引数版を追加（6引数の旧版は残す） |
+| 内容 | 氏名付き個別依頼の申告情報を依頼単位で保存する。匿名依頼には保存しない（NULL）。氏名は空・空白を拒否する（列の CHECK と関数の両方で検査） |
+| 権限（定義） | 8引数関数は `PUBLIC`・`anon`・`authenticated` の実行を取り消し、`service_role` にのみ付与。新しい列は利用者（authenticated）の SELECT に含めない |
+| 実施日 | 2026-12-05（実施者の申告） |
+| 実施者 | 実施者の申告（SQL Editor で適用SQLを実行） |
+| 適用した SQL | `supabase/manual/20261205_org_alignment_request_identity_apply.sql`（コミット bff53286）。本体は `supabase/migrations/20261205000000_org_alignment_request_identity.sql` と同一（末尾のコメントと空行の位置のみ異なる） |
+| 確認（SQL Editor、事後確認SQLの結果） | 移行履歴に 20261205000000 が1件、前提の記録 4 件あり。列 2 件と CHECK（空白の拒否、120文字上限）あり。8引数関数あり、氏名必須の検査あり、SECURITY DEFINER。旧6引数関数は残存。権限：anon・authenticated は実行不可、service_role は実行可。authenticated は両列の SELECT 不可。匿名依頼で氏名・部署が入っている行 0 件、名前付き依頼で空白の氏名 0 件。件数：依頼 5 件、名前付き依頼で氏名列が NULL のまま 3 件（適用前に作られた依頼。管理者画面はアカウントの氏名を表示） |
+| 未確認事項 | (1) 適用前の読み取り確認SQLの結果は本記録に含まれていない。(2) 適用SQLの実行ログ（SQL Editor の結果表示）の保存は未確認。(3) 本番アプリの認証付き画面での動作確認は未実施。(4) 名前付き依頼の新規作成で氏名を空にした場合の拒否は、本番での試験データ作成を伴うため未確認（承認が必要） |
+| ロールバック | `supabase/manual/20261205_org_alignment_request_identity_rollback.sql`（承認後のみ実行。アプリを先に戻すこと。氏名・部署の値が残っていれば中止する） |
+
+---
+
 ## 記録の追加ルール
 
 - 変更を行うたびに、本ファイルに新しい項目を追記する（既存の項目は書き換えない）。
