@@ -1,5 +1,6 @@
 // /components/CEOChatPanel.tsx
 'use client';
+import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { on } from '@/utils/actionBus';
@@ -65,6 +66,9 @@ import { monthLabelOf, requestStage5Kr } from '@/lib/aiOperations/stage5Client';
 import { parseStage5ProgressCommentIntent, requestStage5ProgressComment } from '@/lib/aiOperations/stage5ProgressComment';
 import { requestStage4, stage4ExcludedTitles, stage4PlanHref, stage4ProjectRefs } from '@/lib/aiOperations/stage4Client';
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
+import { parseScenarioComparison, compareStage6Scenarios } from '@/lib/aiOperations/stage6Compare';
+import { parseLogEdit, type LogEditCommand } from '@/lib/aiOperations/stage5LogEdit';
+import CEOChatLogEditCard from '@/components/CEOChatLogEditCard';
 import CEOChatProposalCard from '@/components/CEOChatProposalCard';
 import {
   isVoiceDisabledFor,
@@ -412,6 +416,7 @@ const COMPACT_HEADER_CONTENT_WIDTH = 300;
 
 export default function CEOChatPanel({ embedded = true }: Props) {
   const { user } = useUserStore();
+  const [pendingLogEdit, setPendingLogEdit] = useState<{ command: LogEditCommand; companyId: string; strategyId: string } | null>(null);
   // 生成・確定の結果を、チャットに正確に伝える（画面の処理が結果を報告したとき）
   const stage2Report = useStage2CommandStore((s) => s.lastReport);
   const stage2ReportSince = useRef(Date.now());
@@ -1097,7 +1102,16 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       }
 
       // 試算条件（STAGE6）：目標値の変更案を承認後に画面へ反映する（DB保存は本人が行う）
-      const stage6Intent = parseStage6Input(trimmed);
+      const comparison = parseScenarioComparison(trimmed);
+      if (comparison && requestCompanyId) {
+        const current = useStrategyStore.getState();
+        try {
+          const content = compareStage6Scenarios({ financePL: current.financePL ?? [], financeBS: current.financeBS ?? [], departments: current.departments ?? [], fiscalYearEnd: current.fiscalYearEnd, companyTargets: current.companyTargets ?? [], currentYear: new Date().getFullYear() }, current.csvFinanceData, requestCompanyId, comparison);
+          updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content }]);
+        } catch { updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: '試算条件を検証できず比較に失敗しました。条件は保存していません。' }]); }
+        return true;
+      }
+      const stage6Intent = parseStage6Input(trimmed, useStrategyStore.getState().csvFinanceData);
       if (stage6Intent && requestCompanyId && latestStrategyId) {
         if (!roleMeetsRequirement(useUserStore.getState().role ?? null, 'manager')) {
           updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: OPERATION_ROLE_DENIED }]);
@@ -1243,17 +1257,40 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         return true;
       }
 
+      const logEdit = parseLogEdit(trimmed);
+      if (logEdit && requestCompanyId && latestStrategyId) {
+        setPendingLogEdit({ command: logEdit, companyId: requestCompanyId, strategyId: latestStrategyId });
+        updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: '履歴の変更案を確認してください。本人の記録だけ編集でき、管理者フィードバックには管理者権限が必要です。' }]);
+        return true;
+      }
       // 音声・文字の指示から入力案を作る（保存はしない。承認は入力案のカードで行う）
       if (latestStrategyId && requestCompanyId) {
         const st = useStrategyStore.getState();
+        let operationDepartments = contextDepartments(st.departments as unknown as Parameters<typeof contextDepartments>[0]);
+        let candidateVersion: number | undefined;
+        if (/候補施策/.test(trimmed)) {
+          const session = await supabase.auth.getSession();
+          const token = session.data.session?.access_token;
+          const response = await fetch(`/api/stage3/strategy-book?companyId=${encodeURIComponent(requestCompanyId)}&strategyId=${encodeURIComponent(latestStrategyId)}`, { headers: { Authorization: `Bearer ${token ?? ''}` } });
+          if (!response.ok) {
+            updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: '候補施策を読み込めませんでした。保存せずに終了しました。再度お試しください。' }]);
+            return true;
+          }
+          const workspace = await response.json();
+          const drafts = workspace.state?.drafts ?? [];
+          const candidates = [...drafts].sort((a, b) => b.version - a.version)[0]?.newProjects ?? [];
+          candidateVersion = workspace.version;
+          operationDepartments = operationDepartments.map((dept) => ({ ...dept, projects: candidates.filter((c: { departmentKey: string }) => c.departmentKey === departmentKeyOf(dept as unknown as Record<string, unknown>)).map((c: { candidateId: string; project: Record<string, unknown> }) => ({ ...c.project, id: c.candidateId, title: String(c.project.title ?? '') })) }));
+        }
         const instruction = resolveOperationInstruction(trimmed, {
+          candidateVersion,
           companyId: requestCompanyId,
           strategyId: latestStrategyId,
           revision: st.revision ?? 0,
           ceoIntent: st.ceoIntent ?? '',
           revenueYenByYear: revenueYenByYear(st.financePL as RevenueRow[] | undefined),
           stage1IssueTitles: ((st.stage1Issues ?? []) as Array<{ title?: string }>).map((i) => i.title ?? ''),
-          departments: contextDepartments(st.departments as unknown as Parameters<typeof contextDepartments>[0]),
+          departments: operationDepartments,
         });
         if (instruction) {
           if (instruction.kind !== 'clarify') {
@@ -2138,6 +2175,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
             ))}
           </div>
         )}
+        {pendingLogEdit && pendingLogEdit.companyId === companyId && pendingLogEdit.strategyId === strategyId && <CEOChatLogEditCard key={`${pendingLogEdit.companyId}:${pendingLogEdit.strategyId}:${pendingLogEdit.command.logId}:${pendingLogEdit.command.text}`} {...pendingLogEdit} onDone={(message) => { setPendingLogEdit(null); postProposalResult(message); }} />}
         {pendingProposal && companyId && pendingProposal.companyId === companyId && pendingProposal.pathname === (pathname ?? '') ? (
           <CEOChatProposalCard proposal={pendingProposal} pathname={pathname ?? ''} onResult={postProposalResult}
             onStage2Saved={() => { if (pathname !== '/stage2') router.push('/stage2'); }} />

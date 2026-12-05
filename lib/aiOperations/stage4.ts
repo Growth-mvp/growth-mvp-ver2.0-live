@@ -9,7 +9,8 @@ export type Stage4Intent =
   | { kind: 'action-field'; actionHint: string; field: 'owner' | 'content' | 'deliverable' | 'exit'; value: string }
   | { kind: 'kpi-target'; kpiHint: string; target: string }
   | { kind: 'kpi-field'; kpiHint: string; field: 'due' | 'owner'; value: string }
-  | { kind: 'action-add' }
+  | { kind: 'finance-amount'; label: string; amountYen: number }
+  | { kind: 'action-add'; title?: string; ownerRole?: string; dueYm?: string }
   | { kind: 'save' }
   | { kind: 'adopt' };
 
@@ -18,6 +19,7 @@ export type Stage4Change = { itemId: string; label: string; before: string; afte
 export type Stage4Draft = {
   section1?: { goalState?: { text?: string } };
   section2?: { actions?: Array<{ order: number; title: string; dueYm?: string; ownerRole?: string; mechanism?: { stateChange?: string | null } | null; deliverable?: string | null; exitCondition?: string | null }> };
+  section4?: { financeItems?: Array<{ key: string; label: string }> };
   section3?: { kpis?: Array<{ key: string; label: string; target: number | string; unit?: string | null; due?: string | null; owner?: string | null }> };
 };
 
@@ -59,6 +61,14 @@ export function dueYmFrom(text: string, now: Date): string | null {
 export function parseStage4Intent(text: string): Stage4Intent | null {
   const trimmed = normalizeDigits(text.trim().replace(/[。.]$/, ''));
   if (!trimmed) return null;
+  const finance = trimmed.match(/(?:投資|財務効果)項目「([^」]+)」の金額を(\d[\d,]*)(円|万円|百万円)に変更して$/);
+  if (finance) {
+    const amountYen = Number(finance[2].replace(/,/g, '')) * (finance[3] === '円' ? 1 : finance[3] === '万円' ? 10000 : 1000000);
+    if (Number.isSafeInteger(amountYen) && amountYen >= 0 && amountYen <= 1e15) return { kind: 'finance-amount', label: finance[1], amountYen };
+    return null;
+  }
+  const actionAdd = trimmed.match(/実施事項に「([^」]{1,80})」を担当「([^」]{1,40})」期限「(20\d{2}-(?:0[1-9]|1[0-2]))」で追加して$/);
+  if (actionAdd) return { kind: 'action-add', title: actionAdd[1], ownerRole: actionAdd[2], dueYm: actionAdd[3] };
   if (ACTION_ADD_PATTERN.test(trimmed)) return { kind: 'action-add' };
   if (SAVE_PATTERN.test(trimmed)) return { kind: 'save' };
   if (ADOPT_PATTERN.test(trimmed)) return { kind: 'adopt' };

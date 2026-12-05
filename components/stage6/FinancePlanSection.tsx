@@ -34,6 +34,7 @@ import { FinanceSummary } from './FinanceSummary';
 import { FinanceOutlookCharts } from './FinanceOutlookCharts';
 import { FinanceEffectProjectList } from './FinanceEffectProjectList';
 import { useConsultFocus } from '@/hooks/useConsultFocus';
+import { loanFieldOf } from '@/lib/aiOperations/stage6Input';
 import { useStage6CommandStore } from '@/lib/aiOperations/stage6Command';
 import { FINANCE_CONSULT_OWNER, buildFinanceConsultFocus } from './financeConsultFocus';
 import Stage4ScenarioPanel from './Stage4ScenarioPanel';
@@ -250,11 +251,26 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
     const scenarioValue = scenarioField && stage6Command.year !== undefined
       ? currentDomain.assumptions.baseScenario?.[stage6Command.year]?.[stage6Command.field === 'scenarioRevenueYen' ? 'revenueYen' : 'operatingIncomeYen'] ?? null
       : null;
-    const currentValue = scenarioField
+    const loan = loanFieldOf(stage6Command.field);
+    const loans = loan?.bucket === 'new' ? currentDomain.newLoans : currentDomain.existingLoans;
+    const loanTarget = loan ? loans.find((l) => l.id === loan.id) : undefined;
+    const currentValue = loan ? (loanTarget as unknown as Record<string, unknown> | undefined)?.[loan.key] ?? null : scenarioField
       ? scenarioValue
       : currentDomain.assumptions[stage6Command.field as keyof typeof currentDomain.assumptions];
     if (currentValue !== stage6Command.beforeValue) {
       setSaveMessage('画面の試算条件が入力案を作った後に変わったため、反映しませんでした。条件を確認してもう一度指示してください。');
+      clearStage6Command();
+      return;
+    }
+    if (loan) {
+      if (!loanTarget) { setSaveMessage('対象の借入が見つかりません。反映しませんでした。'); clearStage6Command(); return; }
+      const keys: Record<string, string> = { annualRate: 'rate', amountYen: 'amount', balanceYen: 'balance', termYears: 'term', graceYears: 'grace', drawYear: 'drawYear', drawMonth: 'drawMonth' };
+      const value = String(loan.key === 'annualRate' ? stage6Command.value * 100 : ['amountYen', 'balanceYen'].includes(loan.key) ? stage6Command.value / MILLION : stage6Command.value);
+      setDebtFormByUser((previous) => loan.bucket === 'new'
+        ? { ...previous, newLoans: previous.newLoans.map((row) => row.id === loan.id ? { ...row, [keys[loan.key]]: value } : row) }
+        : { ...previous, existing: previous.existing.map((row) => row.id === loan.id ? { ...row, [keys[loan.key]]: value } : row) });
+      setTab('debt');
+      setSaveMessage('承認した借入条件を入力欄に反映しました。返済試算を確認し、「財務計画を保存」を押してください。');
       clearStage6Command();
       return;
     }

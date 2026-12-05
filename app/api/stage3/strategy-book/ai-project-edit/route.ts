@@ -11,6 +11,8 @@ import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 import { projectTextOf } from '@/lib/cascade/stage3Confirm';
 import { markAnalysisOutdatedIfPlanChanged } from '@/lib/cascade/stage3Judgments';
 import { stableIdText, verifyWorkspaceState, type ProjectTextFields } from '@/lib/cascade/stage3StrategyBook';
+import { editCandidateProject } from '@/lib/cascade/departmentManagement';
+import { latestDraft } from '@/lib/cascade/stage3StrategyBook';
 import { titleKey } from '@/lib/cascade/stage3Draft';
 import { logAuditEvent } from '@/lib/server/auditLog';
 
@@ -18,6 +20,7 @@ const Body = z.object({
   companyId: z.string().uuid(), strategyId: z.string().uuid(), expectedRevision: z.number().int().min(0),
   departmentName: z.string().trim().min(1).max(200), departmentKey: z.string().min(1).max(200),
   projectId: z.string().min(1).max(200), field: z.enum(['title', 'reason', 'hypothesis', 'description']),
+  candidateVersion: z.number().int().min(0).optional(),
   before: z.string().max(2000), after: z.string().trim().min(1).max(2000),
 });
 
@@ -42,6 +45,30 @@ export async function POST(req: Request) {
     if (deptHits.length !== 1) return error(409, 'department_changed');
     const dept = deptHits[0];
     const projects = Array.isArray(dept.projects) ? dept.projects as Array<Record<string, unknown>> : [];
+    if (body.candidateVersion !== undefined) {
+      const loaded = await loadWorkspace(admin, body.strategyId);
+      if (!loaded.ok) return error(loaded.status, loaded.error);
+      if (loaded.workspace.version !== body.candidateVersion) return error(409, 'version_conflict');
+      const state = loaded.workspace.state;
+      const draft = latestDraft(state);
+      const candidates = draft?.newProjects.filter((c) => c.candidateId === body.projectId && c.departmentKey === body.departmentKey) ?? [];
+      if (candidates.length !== 1) return error(409, 'project_changed');
+      const candidate = candidates[0];
+      if (String(candidate.project[body.field] ?? '').trim() !== body.before) return error(409, 'target_changed');
+      if (body.before === body.after) return error(400, 'no_change');
+      if (body.field === 'title') {
+        const occupied = [...projects.map((p) => state.projectEdits.find((e) => e.projectId === stableIdText(p.id) && e.departmentKey === body.departmentKey)?.fields.title ?? String(p.title ?? '')),
+          ...(draft?.newProjects.filter((c) => c.departmentKey === body.departmentKey && c.candidateId !== body.projectId).map((c) => String(c.project.title ?? '')) ?? [])];
+        if (occupied.some((t) => titleKey(t) === titleKey(body.after))) return error(409, 'duplicate_title');
+      }
+      const updated = markAnalysisOutdatedIfPlanChanged(state, { ...editCandidateProject(state, body.projectId, { [body.field]: body.after }), status: 'draft', confirmed: null });
+      const verified = verifyWorkspaceState(updated, departments);
+      if (!verified.ok) return error(400, verified.error);
+      const saved = await saveWorkspace(admin, { companyId: body.companyId, strategyId: body.strategyId, userId: access.access.userId, expectedVersion: body.candidateVersion, state: verified.state });
+      if (!saved.ok) return error(saved.status, saved.error);
+      await logAuditEvent({ companyId: body.companyId, actorUserId: access.access.userId, action: 'stage3_ai_candidate_work_draft_saved', targetType: 'strategy', targetId: body.strategyId, metadata: { candidateId: body.projectId, field: body.field, version: saved.version } });
+      return NextResponse.json({ ok: true, version: saved.version, state: verified.state });
+    }
     const hits = projects.filter((p) => stableIdText(p.id) === body.projectId);
     if (hits.length !== 1) return error(409, 'project_changed');
     const official = hits[0];

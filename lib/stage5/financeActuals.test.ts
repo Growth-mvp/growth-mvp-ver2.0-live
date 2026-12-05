@@ -25,12 +25,13 @@ const project = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('財務項目の一覧', () => {
-  it('STAGE4の財務効果とOPEX明細を、安定キーつきで並べる（CAPEXは対象外）', () => {
+  it('STAGE4の財務効果とOPEX明細を、安定キーつきで並べるとCAPEXを含む', () => {
     const items = financeActualItemsOf(project({ financeEffects: [revenue] }) as never);
     expect(items.map((i) => [i.itemKey, i.kind, i.recordable])).toEqual([
       ['EFFECT:REVENUE_UP', 'REVENUE_UP', true],
       ['EFFECT:COST_REDUCTION', 'COST_REDUCTION', true],
       ['OPEX:ac16', 'OPEX', true],
+      ['CAPEX:cap1', 'CAPEX', true],
     ]);
     const cost = items.find((i) => i.kind === 'COST_REDUCTION');
     expect(cost).toMatchObject({ planText: '年額 5,000,000円', periodText: '2026-04 〜 終了未設定' });

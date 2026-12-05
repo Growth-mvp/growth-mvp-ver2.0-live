@@ -123,6 +123,7 @@ export type OperationProposal =
     }
   | {
       kind: 'stage3.projectField';
+      candidateVersion?: number;
       pathname: '/cascade';
       companyId: string;
       strategyId: string;
@@ -218,6 +219,7 @@ export type OperationProposal =
     };
 
 export type OperationContext = {
+  candidateVersion?: number;
   companyId: string;
   strategyId: string;
   ceoIntent: string;
@@ -618,7 +620,7 @@ function resolveStage3KeyIssueAdd(text: string, ctx: OperationContext): Operatio
 // 操作登録簿ラベル: STAGE3施策本文（名称・目的・仮説・説明）
 /** 既存施策の文章項目をSTAGE3作業版へ変更する明示指示。正式データは戦略書確定まで変更しない。 */
 function resolveStage3ProjectField(text: string, ctx: OperationContext): OperationInstruction | null {
-  const match = text.trim().match(/^(?:(.+?)の)?施策[「『](.+?)[」』]の(名称|目的|仮説|説明|取り組み内容)を[「『](.+?)[」』](?:に変更|に修正|にして)(?:して|してください)?[。.]?$/);
+  const match = text.trim().match(/^(?:(.+?)の)?(?:新規候補施策|候補施策|施策)[「『](.+?)[」』]の(名称|目的|仮説|説明|取り組み内容)を[「『](.+?)[」』](?:に変更|に修正|にして)(?:して|してください)?[。.]?$/);
   if (!match) return null;
   const field = match[3] === '名称' ? 'title' : match[3] === '目的' ? 'reason' : match[3] === '仮説' ? 'hypothesis' : 'description';
   const fieldLabel = match[3];
@@ -643,6 +645,7 @@ function resolveStage3ProjectField(text: string, ctx: OperationContext): Operati
     kind: 'stage3.projectField', pathname: '/cascade', companyId: ctx.companyId, strategyId: ctx.strategyId,
     expectedRevision: ctx.revision ?? 0, departmentName: dept.name, departmentKey: departmentKeyOf(dept as unknown as Record<string, unknown>),
     projectId: String(project.id), projectTitle: project.title, field, fieldLabel, before, after,
+    ...(String(project.id).startsWith('np-') ? { candidateVersion: ctx.candidateVersion } : {}),
   } };
 }
 

@@ -63,12 +63,25 @@ export function pickProject(
 }
 
 export function changesFor(
-  intent: Extract<Stage4Intent, { kind: 'goal' | 'due' | 'action-title' | 'action-field' | 'kpi-target' | 'kpi-field' }>,
+  intent: Extract<Stage4Intent, { kind: 'goal' | 'due' | 'action-title' | 'action-field' | 'kpi-target' | 'kpi-field' | 'finance-amount' | 'action-add' }>,
   record: PlanDocRecord,
   now: Date,
 ): { changes: Stage4Change[]; edits: Record<string, string | number> } | { message: string } {
   const draft = ((record.aiDraft as { plan?: unknown }).plan ?? record.aiDraft) as Stage4Draft;
   const edits = (record.userEdits ?? {}) as Record<string, unknown>;
+  if (intent.kind === 'action-add') {
+    if (!intent.title || !intent.ownerRole || !intent.dueYm) return { message: '追加する実施事項名・担当・期限を指定してください。例：実施事項に「顧客ヒアリング」を担当「営業部長」期限「2027-03」で追加して' };
+    if (record.adopted || record.adoption || record.startInfo) return { message: '採用・実行開始済みの計画への実施事項追加はできません。画面で計画の状態を確認してください。' };
+    return { changes: [{ itemId: '__aiAppendAction', label: '実施事項の追加', before: '追加なし', after: `${intent.title}／担当：${intent.ownerRole}／期限：${intent.dueYm}` }], edits: { __aiAppendAction: JSON.stringify({ title: intent.title, ownerRole: intent.ownerRole, dueYm: intent.dueYm }) } };
+  }
+  if (intent.kind === 'finance-amount') {
+    const hits = (draft.section4?.financeItems ?? []).filter((f) => f.label === intent.label);
+    if (hits.length !== 1) return { message: '投資・財務効果の項目名を一意に確認できません。計画書にある項目名を指定してください。' };
+    const itemId = `finance:${hits[0].key}:amountYen`;
+    if (edits[`finance:${hits[0].key}:confirmed`] === true) return { message: 'この財務項目は確認済みです。画面で確認状態を見直してから金額を変更してください。' };
+    const before = typeof edits[itemId] === 'number' ? `${edits[itemId]}円` : '未設定';
+    return { changes: [{ itemId, label: `未確認の財務項目「${intent.label}」の金額`, before, after: `${intent.amountYen}円（未確認）` }], edits: { [itemId]: intent.amountYen } };
+  }
   if (intent.kind === 'goal') {
     const before = currentValueOf(draft, edits, 'goal', goalOf(draft));
     const after = goalAfter(before, intent.addition);
@@ -184,9 +197,6 @@ export async function requestStage4(args: {
   hasPendingStage4: boolean;
 }): Promise<Stage4Result> {
   const { intent } = args;
-  if (intent.kind === 'action-add') {
-    return { kind: 'message', text: '実施事項の追加は原案の構造を変更するため、AI操作では扱えません。計画書の画面から追加してください。既存の実施事項の名称・期限や目的の変更は、承認案を作れます。' };
-  }
   if (intent.kind === 'save') {
     return {
       kind: 'message',

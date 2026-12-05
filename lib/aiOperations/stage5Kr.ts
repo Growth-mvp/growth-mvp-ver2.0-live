@@ -7,7 +7,7 @@ export type Stage5KrYearRef = { absolute: number } | { offset: number } | null;
 
 export type Stage5KrIntent = { kind: 'kr-actual'; year: Stage5KrYearRef; month: number; value: number; unit: string; krLabel?: string };
 
-const KR_ACTUAL_PATTERN = /(?:「([^」]{1,80})」の?)?(?:((?:19|20)\d{2})年|(再来年|来年|今年)の?)?(\d{1,2})月の?KPI実績を(\d+(?:\.\d{1,4})?)\s*(百万円|千万円|億円|万円|千円|ポイント|時間|件|社|人|名|回|％|%|pt|日|円)で登録して$/;
+const KR_ACTUAL_PATTERN = /(?:「([^」]{1,80})」の?)?(?:((?:19|20)\d{2})年|(再来年|来年|今年)の?)?(\d{1,2})月の?KPI実績を(\d+(?:\.\d{1,4})?)\s*(百万円|千万円|億円|万円|千円|ポイント|時間|件|社|人|名|回|％|%|pt|日|円|台|枚|個|本|点|kg|km|m|t)で登録して$/;
 const RELATIVE_OFFSET: Record<string, number> = { 今年: 0, 来年: 1, 再来年: 2 };
 
 export function parseStage5KrIntent(text: string): Stage5KrIntent | null {

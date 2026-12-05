@@ -62,3 +62,10 @@ it('KPI名と単位を併せて照合し、同じ単位の別KPIを候補から�
   expect(matchingKrsOf(krs, '%').map((k) => k.id)).toEqual(['a', 'b']);
   expect(matchingKrsOf(krs, '%', '継続率').map((k) => k.id)).toEqual(['a']);
 });
+
+describe('製造・物流などのKPI単位', () => {
+  it.each(['台', '枚', '個', '本', '点', 'kg', 'km', 'm', 't'])('%sを名称・単位に一致するKRへ登録できる', (unit) => {
+    expect(parseStage5KrIntent(`2027年3月のKPI実績を12${unit}で登録して`)).toMatchObject({ value: 12, unit });
+    expect(matchingKrsOf([{ id: 'a', label: '生産量', unit }, { id: 'b', label: '他', unit: '件' }], unit, '生産量')).toHaveLength(1);
+  });
+});

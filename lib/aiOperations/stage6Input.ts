@@ -3,7 +3,8 @@ import { parseYenAmounts } from './instruction';
 export type Stage6InputField =
   | 'targetRevenueYen' | 'targetOperatingIncomeYen' | 'targetYear'
   | 'minCashYen' | 'taxRate' | 'depreciationYen' | 'arRatio' | 'inventoryRatio' | 'apRatio'
-  | 'scenarioRevenueYen' | 'scenarioOperatingIncomeYen';
+  | 'scenarioRevenueYen' | 'scenarioOperatingIncomeYen'
+  | `loan:${'existing' | 'new'}:${string}:${'annualRate' | 'amountYen' | 'balanceYen' | 'termYears' | 'graceYears' | 'drawYear' | 'drawMonth'}`;
 export type Stage6Input = { field: Stage6InputField; value: number; label: string; year?: number };
 
 const TARGET_LABEL: Record<Stage6InputField, string> = {
@@ -29,10 +30,36 @@ function scenarioAmount(text: string): number | null {
 }
 
 /** STAGE6の明示された数値条件だけを読む。相談・曖昧な条件は操作にしない。 */
-export function parseStage6Input(text: string): Stage6Input | null {
+export function parseStage6Input(text: string, csvFinanceData?: unknown): Stage6Input | null {
   const t = text.normalize('NFKC').trim().replace(/[。.]$/, '');
   if (/[?？]|たい|考え|検討|かな|でしょう/.test(t) || !/(?:STAGE6|ステージ6|試算|シミュレーション)/i.test(t)) return null;
   if (!/(?:設定|変更|修正|にして)(?:して|してください)?$/.test(t)) return null;
+
+  const loan = t.match(/(新規借入|既存借入)[「『]([^」』]+)[」』]の(金利|借入額|残高|返済期間|据置期間|借入年|借入月)を(.+?)(?:に|へ)(?:設定|変更|修正)(?:して|してください)?$/);
+  if (loan) {
+    const bucket = loan[1] === '新規借入' ? 'new' : 'existing';
+    const snapshot = (csvFinanceData as { financePlanAssumptions?: Record<string, unknown> } | undefined)?.financePlanAssumptions;
+    const list = snapshot?.[bucket === 'new' ? 'newLoans' : 'existingLoans'];
+    const hits = Array.isArray(list) ? list.filter((l) => l.name === loan[2]) : [];
+    if (hits.length !== 1 || !/^[A-Za-z0-9_-]{1,100}$/.test(hits[0].id)) return null;
+    const keys = { 金利: 'annualRate', 借入額: 'amountYen', 残高: 'balanceYen', 返済期間: 'termYears', 据置期間: 'graceYears', 借入年: 'drawYear', 借入月: 'drawMonth' } as const;
+    const key = keys[loan[3] as keyof typeof keys];
+    if (bucket === 'existing' && !['annualRate', 'balanceYen'].includes(key) || bucket === 'new' && key === 'balanceYen') return null;
+    let value: number;
+    if (key === 'amountYen' || key === 'balanceYen') {
+      const amounts = parseYenAmounts(loan[4]);
+      if (amounts.length !== 1) return null;
+      value = amounts[0];
+    } else if (key === 'annualRate') {
+      if (!/^\d+(?:\.\d+)?%$/.test(loan[4])) return null;
+      value = Number(loan[4].slice(0, -1)) / 100;
+    } else {
+      if (!/^\d+(?:年|月)?$/.test(loan[4])) return null;
+      value = Number(loan[4].replace(/[年月]/g, ''));
+    }
+    if (!validLoanValue(key, value)) return null;
+    return { field: `loan:${bucket}:${hits[0].id}:${key}`, value, label: `${loan[1]}「${loan[2]}」の${loan[3]}` };
+  }
 
   const scenario = t.match(/(?:(?:既存事業の)?)(20\d{2})年度の(?:既存事業の)?(売上(?:高)?(?:の)?増減|営業利益(?:の)?増減|売上増減|営業利益増減)(?:を|は)(.+?)(?:に|へ)(?:設定|変更|修正)(?:して|してください)?$/);
   if (scenario) {
@@ -90,6 +117,13 @@ export function stage6RawValue(csvFinanceData: unknown, field: Stage6InputField,
   const snapshot = (csvFinanceData as Record<string, unknown>).financePlanAssumptions;
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return null;
   if (currentCompanyId && (snapshot as Record<string, unknown>).companyId !== currentCompanyId) return null;
+  const loan = loanFieldOf(field);
+  if (loan) {
+    const list = (snapshot as Record<string, unknown>)[loan.bucket === 'new' ? 'newLoans' : 'existingLoans'];
+    const hits = Array.isArray(list) ? list.filter((l) => l.id === loan.id) : [];
+    const value = hits.length === 1 ? hits[0][loan.key] : null;
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  }
   const cashFlow = (snapshot as Record<string, unknown>).cashFlow;
   if (!cashFlow || typeof cashFlow !== 'object' || Array.isArray(cashFlow)) return null;
   let value: unknown;
@@ -106,9 +140,27 @@ export function stage6RawValue(csvFinanceData: unknown, field: Stage6InputField,
 
 export function stage6DisplayValue(field: Stage6InputField, value: number | null): string {
   if (value === null) return '未設定';
+  const loan = loanFieldOf(field);
+  if (loan?.key === 'annualRate') return `${value * 100}%`;
+  if (loan && ['termYears', 'graceYears', 'drawYear'].includes(loan.key)) return `${value}年`;
+  if (loan?.key === 'drawMonth') return `${value}月`;
   if (field === 'targetYear') return `${value}年度`;
   if (field === 'taxRate' || field === 'arRatio' || field === 'inventoryRatio' || field === 'apRatio') return `${(value * 100).toLocaleString('ja-JP')}%`;
   const yen = `${Math.abs(Math.round(value)).toLocaleString('ja-JP')}円`;
   if (field === 'scenarioRevenueYen' || field === 'scenarioOperatingIncomeYen') return `${value < 0 ? '▲' : value > 0 ? '+' : ''}${yen}（直近実績からの増減）`;
   return `${Math.round(value).toLocaleString('ja-JP')}円`;
+}
+
+export function loanFieldOf(field: string): { bucket: 'new' | 'existing'; id: string; key: string } | null {
+  const m = field.match(/^loan:(new|existing):([A-Za-z0-9_-]{1,100}):(annualRate|amountYen|balanceYen|termYears|graceYears|drawYear|drawMonth)$/);
+  return m ? { bucket: m[1] as 'new' | 'existing', id: m[2], key: m[3] } : null;
+}
+export function validLoanValue(key: string, value: number): boolean {
+  if (!Number.isFinite(value) || value < 0) return false;
+  if (key === 'annualRate') return value <= 1;
+  if (key === 'amountYen' || key === 'balanceYen') return Number.isSafeInteger(value) && value <= 1e15;
+  if (!Number.isInteger(value)) return false;
+  if (key === 'drawYear') return value >= 2000 && value <= 2100;
+  if (key === 'drawMonth') return value >= 1 && value <= 12;
+  return key === 'termYears' ? value >= 1 && value <= 50 : key === 'graceYears' && value <= 50;
 }

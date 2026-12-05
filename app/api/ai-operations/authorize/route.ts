@@ -7,7 +7,7 @@ import { logAuditEvent } from '@/lib/server/auditLog';
 import { authorizeKrActual } from '@/lib/stage5/krActualAuthorize';
 import { authorizeFinanceActual } from '@/lib/stage5/financeActualAuthorize';
 import { actionKeysFor, progressOf } from '@/lib/stage5/actionProgress';
-import { stage6RawValue, type Stage6InputField } from '@/lib/aiOperations/stage6Input';
+import { loanFieldOf, stage6RawValue, type Stage6InputField } from '@/lib/aiOperations/stage6Input';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -28,7 +28,7 @@ const bodySchema = z.object({
   expectedBeforeKey: z.string().max(1000).optional(),
   actionKey: z.string().min(1).max(300).optional(),
   expectedBeforeComment: z.string().max(500).optional(),
-  stage6Field: z.enum(STAGE6_FIELDS).optional(),
+  stage6Field: z.string().refine((v) => (STAGE6_FIELDS as readonly string[]).includes(v) || loanFieldOf(v) !== null).transform((v) => v as Stage6InputField).optional(),
   expectedBeforeValue: z.number().finite().nullable().optional(),
 });
 

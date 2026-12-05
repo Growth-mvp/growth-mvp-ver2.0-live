@@ -91,3 +91,30 @@ describe('STAGE3施策のAI作業版編集', () => {
     expect(mockSaveWorkspace).not.toHaveBeenCalled();
   });
 });
+
+describe('新規候補施策', () => {
+  const candidateId = 'np-12345678';
+  const setup = () => {
+    const state = emptyWorkspaceState();
+    state.drafts = [{ draftId: 'draft-test', kind: 'initial', version: 1, createdAt: '2026-12-05', departments: [{ id: 'd1', name: department.name, projects: [{ id: 'candidate-p1', title: '新候補', reason: '旧目的' }] }], newProjects: [{ candidateId, departmentKey: 'id:d1', project: { id: 'candidate-p1', title: '新候補', reason: '旧目的' } }] }];
+    state.projectSelections = [{ candidateId, departmentKey: 'id:d1', departmentName: department.name, title: '新候補', decision: 'pending' }];
+    stored = { version: 4, state };
+  };
+  const candidateBody = () => ({ ...body, projectId: candidateId, candidateVersion: 4, before: '旧目的', after: '新目的' });
+  it('候補だけを編集し、IDと未判断の採否を維持して保存する', async () => {
+    setup();
+    expect((await POST(request(candidateBody()))).status).toBe(200);
+    expect(stored.state.drafts[0].newProjects[0]).toMatchObject({ candidateId, userEdited: true, project: { id: 'candidate-p1', reason: '新目的' } });
+    expect(stored.state.projectSelections[0].decision).toBe('pending');
+    expect(stored.state.projectEdits).toEqual([]);
+  });
+  it('古い版、変更前値違い、名称重複、保存失敗を拒否する', async () => {
+    setup();
+    for (const patch of [{ candidateVersion: 3 }, { before: '別' }, { field: 'title', before: '新候補', after: department.projects[0].title }]) {
+      expect((await POST(request({ ...candidateBody(), ...patch }))).status).toBe(409);
+    }
+    expect(mockSaveWorkspace).not.toHaveBeenCalled();
+    mockSaveWorkspace.mockResolvedValue({ ok: false, status: 500, error: 'save_failed' });
+    expect((await POST(request(candidateBody()))).status).toBe(500);
+  });
+});

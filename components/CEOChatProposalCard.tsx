@@ -189,7 +189,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
             : proposal.kind === 'stage3.keyIssueAdd'
               ? { stage3KeyIssues: stage3KeyIssuesOf(st.departments, proposal.departmentName) }
             : proposal.kind === 'stage3.projectField'
-              ? { stage3ProjectField: stage3ProjectFieldOf(st.departments, proposal.projectId, proposal.field) }
+              ? { stage3ProjectField: proposal.candidateVersion !== undefined ? proposal.before : stage3ProjectFieldOf(st.departments, proposal.projectId, proposal.field) }
             : proposal.kind === 'stage4.plan' || proposal.kind === 'stage4.adopt'
               ? { stage4Version: proposal.expectedVersion }
               : proposal.kind === 'stage5.kr'
@@ -322,7 +322,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
         const { revision: serverRevision } = (await res.json()) as { revision?: number };
         const latest = useStrategyStore.getState();
         if (typeof serverRevision !== 'number' || latest.revision !== serverRevision || latest.companyId !== proposal.companyId || latest.strategyId !== proposal.strategyId ||
-            stage3ProjectFieldOf(latest.departments, proposal.projectId, proposal.field) !== proposal.before) {
+            (proposal.candidateVersion === undefined && stage3ProjectFieldOf(latest.departments, proposal.projectId, proposal.field) !== proposal.before)) {
           discard(`入力案を作った後に会社・データ版・施策の${proposal.fieldLabel}が変わったため、保存しませんでした。もう一度指示してください。`);
           return;
         }
@@ -330,7 +330,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
           method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({ companyId: proposal.companyId, strategyId: proposal.strategyId, expectedRevision: proposal.expectedRevision,
             departmentName: proposal.departmentName, departmentKey: proposal.departmentKey, projectId: proposal.projectId,
-            field: proposal.field, before: proposal.before, after: addition.trim() }),
+            field: proposal.field, before: proposal.before, after: addition.trim(), candidateVersion: proposal.candidateVersion }),
         });
         if (!saved.ok) {
           const failure = (await saved.json().catch(() => null)) as { error?: string } | null;
