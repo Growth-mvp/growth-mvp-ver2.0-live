@@ -128,3 +128,17 @@ WHERE schemaname = 'public' AND tablename = 'strategy_data' AND cmd = 'DELETE';
 - 変更を行うたびに、本ファイルに新しい項目を追記する（既存の項目は書き換えない）。
 - 申告の内容は「実施者の申告」と明記する。確認した内容は、確認の方法（SQL Editor、カタログ、ログ等）を明記する。
 - 適用した SQL の全文と、ロールバック SQL を必ず残す。
+
+---
+
+## 変更 5: 全社すり合わせルームの活動データ構造（未適用）
+
+| 項目 | 内容 |
+|---|---|
+| 対象 | テーマ責任者、複数回の開催、招集・出欠、非公開議事録、承認済み活動履歴を保存する5表と、共有テーマ表の終了記録列 |
+| 内容 | 公開テーマ本体から会議・参加者・非公開議事録・活動履歴を分離する。活動の更新では共有テーマの `published_at` を更新せず、STAGE3/4候補の版判定を維持する。旧公開形式（`publication_state IS NULL`、`visibility = 'company'`）のテーマも対象にする |
+| 権限（定義） | 各表のRLSを有効化し、`PUBLIC`・`anon`・`authenticated` の直接権限を取り消す。API専用の `service_role` 操作は会社所属・テーマ責任者・管理者を関数内で再確認する |
+| 実施状態 | **未適用**。この作業では本番DB・隔離DBのいずれにも書き込んでいない |
+| 変更 SQL | [supabase/migrations/20261205000200_org_alignment_room_activity.sql](../../supabase/migrations/20261205000200_org_alignment_room_activity.sql)（適用候補の全文。デプロイ前に隔離環境で検証する） |
+| ロールバック SQL | [supabase/manual/20261205_org_alignment_room_activity_rollback.sql](../../supabase/manual/20261205_org_alignment_room_activity_rollback.sql)。新規データまたは終了記録が存在すれば例外で停止する。実行前にデータ退避が必要 |
+| 未確認事項 | (1) まだ隔離DBでの適用・権限・RPC動作を検証していない。(2) 対象アプリのTypeScript依存物がこのcheckoutになく型チェック未実施。(3) 本番への適用・デプロイは承認後の別作業 |

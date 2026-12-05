@@ -1161,6 +1161,9 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       }
 
       const screenId = screenIdForPathname(pathname ?? '');
+      const activeTopicId = screenId === 'org-shared' && typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('topicId')
+        : null;
       const consult = consultPayloadFor(useConsultFocusStore.getState().entries, pathname ?? '', latestStrategyId ?? null);
 
       const declinedKeys = declinedProposalKeysOf(current, execKey);
@@ -1180,6 +1183,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
               }
             : {}),
           ...(screenId ? { screen: { screenId } } : {}),
+          ...(activeTopicId && /^[0-9a-f-]{36}$/i.test(activeTopicId) ? { topicId: activeTopicId } : {}),
           ...(consult ? { consult } : {}),
           ...(execKey && selNow && selNow.strategyId === latestStrategyId
             ? { execution: { companyId: selNow.companyId, strategyId: selNow.strategyId, departmentId: selNow.departmentId, projectId: selNow.projectId } }
