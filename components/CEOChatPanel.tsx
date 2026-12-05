@@ -775,7 +775,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         ? focus.question?.id ?? null : null);
       const replyToOperation = (content: string) =>
         updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content }]);
-      const presentStage2Input = (op: SavedStage2Op) => {
+      const presentStage2Input = (op: SavedStage2Op, announce = true) => {
         if (useUserStore.getState().role !== 'admin' || !user?.id) {
           replyToOperation('この操作は管理者が行えます。内容は管理者に依頼してください。');
           return;
@@ -790,6 +790,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           return;
         }
         useOperationProposalStore.getState().setPending(result.proposal);
+        if (announce) replyToOperation(proposalIntroText(result.proposal));
       };
 
       if (useOperationProposalStore.getState().pending?.kind === 'stage2.input' &&
@@ -1301,7 +1302,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       const stage2Op = parseStage2Candidate(data?.stage2Operation, stage2Context);
       if (stage2Op && requestCompanyId && latestStrategyId) {
         if (isSavedStage2Op(stage2Op)) {
-          presentStage2Input(stage2Op);
+          presentStage2Input(stage2Op, false);
         } else if (useUserStore.getState().role !== 'admin') {
           replyToOperation('この操作は管理者が行えます。内容は管理者に依頼してください。');
         } else if (stage2Op.kind !== 'target.remove') {
