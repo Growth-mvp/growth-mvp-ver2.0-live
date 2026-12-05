@@ -142,3 +142,20 @@ WHERE schemaname = 'public' AND tablename = 'strategy_data' AND cmd = 'DELETE';
 | 変更 SQL | [supabase/migrations/20261205000200_org_alignment_room_activity.sql](../../supabase/migrations/20261205000200_org_alignment_room_activity.sql)（適用候補の全文。デプロイ前に隔離環境で検証する） |
 | ロールバック SQL | [supabase/manual/20261205_org_alignment_room_activity_rollback.sql](../../supabase/manual/20261205_org_alignment_room_activity_rollback.sql)。新規データまたは終了記録が存在すれば例外で停止する。実行前にデータ退避が必要 |
 | 未確認事項 | (1) まだ隔離DBでの適用・権限・RPC動作を検証していない。(2) 対象アプリのTypeScript依存物がこのcheckoutになく型チェック未実施。(3) 本番への適用・デプロイは承認後の別作業 |
+
+---
+
+## 変更 6: 全社すり合わせルームの活動データ構造（migration 20261205000200）
+
+| 項目 | 内容 |
+|---|---|
+| 対象 | テーマ責任者、複数回の開催、招集・出欠、非公開議事録、承認済み活動履歴を保存する5表と、共有テーマ表の終了記録列 |
+| 内容 | 変更5のSQLを適用。公開テーマ本体の `published_at` や既存テーマ行は更新しない。会議等の活動データは空の状態で作成 |
+| 実施日 | 2026-12-05（実施者の申告） |
+| 実施者 | 実施者の申告（Supabase SQL Editorで適用SQLを実行） |
+| 適用先 | Supabase project `yuerkbxpivdhaikrnsar`、`main / PRODUCTION` branch（デモ用DBとの実施者申告） |
+| 適用した SQL | [supabase/manual/20261205_org_alignment_room_activity_apply.sql](../../supabase/manual/20261205_org_alignment_room_activity_apply.sql)。migration本文、前提確認、事後条件、migration履歴への記録を1トランザクションに含む |
+| 確認（SQL Editor） | 適用SQLが返した履歴1行 `20261205000200 / org_alignment_room_activity` を確認。事後確認SQLでは5表すべて存在しRLS有効、anon/authenticated の直接SELECT不可、service_role のSELECT可、終了記録列2件、RPC 8件、migration記録1件を確認。会議・招集・非公開メモ・活動行は各0件。旧形式を含む公開テーマ65件が残存 |
+| 事後確認 SQL | [supabase/manual/20261205_org_alignment_room_activity_postcheck.sql](../../supabase/manual/20261205_org_alignment_room_activity_postcheck.sql)（読み取り専用） |
+| ロールバック | [supabase/manual/20261205_org_alignment_room_activity_rollback.sql](../../supabase/manual/20261205_org_alignment_room_activity_rollback.sql)。活動データや終了記録があれば停止し、実行前の退避が必要 |
+| 未確認事項 | (1) DBへの適用は完了したが、アプリは未デプロイのため、認証付きUI/APIと通知の本番相当動作は未確認。(2) STAGE3/4候補は活動データ0件のため実利用フローで未確認。migration本文は共有テーマの `published_at` を更新しない。 |
