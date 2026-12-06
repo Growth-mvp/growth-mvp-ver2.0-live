@@ -134,7 +134,7 @@ async function main() {
   const badDraft = await asUser(db, ALICE, "update stage4_plan_documents set ai_draft = '{\"x\":1}'::jsonb, updated_by = auth.uid() where project_id = $1", [RENEWAL]);
   check('AI草案：作った後は、利用者も変えられない（42501）', 'error' in badDraft && badDraft.error === '42501');
   const skip = await asUser(db, ALICE, 'update stage4_plan_documents set version = version + 2, updated_by = auth.uid() where project_id = $1', [RENEWAL]);
-  check('版番号：1つずつしか進まない（40001）', 'error' in skip && skip.error === '40001');
+  check('版番号：1つずつしか進まない（PT409）', 'error' in skip && skip.error === 'PT409');
   const reopen = await asUser(db, ALICE, "update stage4_plan_documents set status = 'GENERATING', updated_by = auth.uid() where project_id = $1", [RENEWAL]);
   check('状態：草案からは生成中に戻せない（42501）', 'error' in reopen && reopen.error === '42501');
 

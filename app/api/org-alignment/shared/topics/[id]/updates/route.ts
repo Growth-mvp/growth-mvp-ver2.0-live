@@ -74,7 +74,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     p_reviewed: parsed.data.reviewed === true,
   });
   if (error?.code === '42501') return json({ error: 'forbidden' }, 403);
-  if (error?.code === '40001') return json({ error: 'update_changed' }, 409);
+  if (error?.code === 'PT409' || error?.code === '40001') return json({ error: 'update_changed' }, 409);
   if (error?.code === 'P0002') return json({ error: 'topic_unavailable' }, 404);
   if (error?.code === '22023') return json({ error: error.message === 'review_required' ? 'review_required' : 'invalid_update' }, 400);
   if (error) return json({ error: 'update_save_failed' }, 503);
