@@ -13,7 +13,7 @@ FROM (VALUES
 LEFT JOIN pg_proc p ON p.oid = to_regprocedure(sig);
 
 SELECT 'トリガー' AS 項目, tgname AS 対象,
-       CASE WHEN tgenabled = 'O' THEN '有効' ELSE '無効（要確認：' || tgenabled || '）' END AS 状態
+       CASE WHEN tgenabled = 'O' THEN '有効' ELSE '無効（要確認：' || tgenabled::text || '）' END AS 状態
 FROM pg_trigger
 WHERE tgrelid = 'public.strategy_data'::regclass AND tgname = 'stage5_finance_actual_entries_guard' AND NOT tgisinternal;
 

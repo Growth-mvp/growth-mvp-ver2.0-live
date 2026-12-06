@@ -31,10 +31,10 @@ FROM supabase_migrations.schema_migrations
 WHERE version IN ('20261206000000', '20261206000100')
 ORDER BY version;
 
-SELECT '財務実績のある施策（適用前の基準値）' AS 項目,
-       count(*) AS 戦略の件数,
-       sum((SELECT count(*) FROM jsonb_array_elements(COALESCE(d -> 'projects', '[]'::jsonb)) p
-            WHERE jsonb_typeof(p -> 'financeActuals') = 'array' AND jsonb_array_length(p -> 'financeActuals') > 0))
-         AS 実績ありの施策数
-FROM public.strategy_data s
-LEFT JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.departments) = 'array' THEN s.departments ELSE '[]'::jsonb END) d ON true;
+SELECT '戦略の件数（strategy_data の行数）' AS 項目, count(*) AS 件数 FROM public.strategy_data;
+
+SELECT '財務実績のある施策数（適用前の基準値）' AS 項目, count(*) AS 件数
+FROM public.strategy_data s,
+     jsonb_array_elements(CASE WHEN jsonb_typeof(s.departments) = 'array' THEN s.departments ELSE '[]'::jsonb END) d,
+     jsonb_array_elements(CASE WHEN jsonb_typeof(d -> 'projects') = 'array' THEN d -> 'projects' ELSE '[]'::jsonb END) p
+WHERE jsonb_typeof(p -> 'financeActuals') = 'array' AND jsonb_array_length(p -> 'financeActuals') > 0;
