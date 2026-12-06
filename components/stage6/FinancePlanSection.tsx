@@ -643,7 +643,7 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
           />
           <div className="space-y-4">
             {perfTable.groups.map((group) => (
-              <div key={group.deptName} className="min-w-0 overflow-x-auto">
+              <div key={group.deptIndex} className="min-w-0 overflow-x-auto">
                 <div className="text-sm font-semibold text-slate-900">{group.deptName}</div>
                 <table className="mt-2 w-full table-fixed text-sm">
                   <PerformanceColumns />
@@ -656,8 +656,8 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {group.rows.map((row, index) => (
-                      <PerformanceRow key={index} name={row.projectTitle} row={row} />
+                    {group.rows.map((row) => (
+                      <PerformanceRow key={row.projectIndex} name={row.projectTitle} row={row} />
                     ))}
                     {group.rows.length > 1 && <PerformanceRow name="部門小計" row={group.subtotal} total />}
                   </tbody>

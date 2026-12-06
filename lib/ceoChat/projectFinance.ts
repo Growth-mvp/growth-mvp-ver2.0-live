@@ -59,7 +59,7 @@ export function buildProjectFinanceBlock(input: {
     }
     if (selectedYear !== null && endMonth !== null) {
       for (const { metric, table } of tables) {
-        const row = table.groups.find((g) => g.deptName === p.deptName)?.rows.find((r) => r.projectTitle === p.projectTitle);
+        const row = table.groups.find((g) => g.deptIndex === p.deptIndex)?.rows.find((r) => r.projectIndex === p.projectIndex);
         if (!row) continue;
         const achievement = row.achievement.pct === null ? row.achievement.text : `${row.achievement.pct.toFixed(1)}%${row.achievement.reference ? '（参考）' : ''}`;
         lines.push(`  ・${fiscalPeriodLabel(selectedYear, endMonth)} ${metric === 'REVENUE' ? '売上' : '営業利益貢献額'}｜年度計画 ${row.targetYen === null ? row.targetLabel : yen(row.targetYen)}｜実績累計 ${row.actualYen === null ? row.actualLabel : yen(row.actualYen)}${row.actualNote ? `（${row.actualNote}）` : ''}｜達成率 ${achievement}`);

@@ -58,6 +58,8 @@ export type PerformanceView = {
 export type TargetKind = 'VALUE' | 'OUT_OF_PERIOD' | 'NONE' | 'UNKNOWN';
 
 export type ProjectPerformanceRow = {
+  deptIndex: number;
+  projectIndex: number;
   deptName: string;
   projectTitle: string;
   targetKind: TargetKind;
@@ -71,7 +73,7 @@ export type ProjectPerformanceRow = {
 };
 
 export type ProjectPerformanceTable = {
-  groups: { deptName: string; rows: ProjectPerformanceRow[]; subtotal: PerformanceTotals }[];
+  groups: { deptIndex: number; deptName: string; rows: ProjectPerformanceRow[]; subtotal: PerformanceTotals }[];
   total: PerformanceTotals;
 };
 
@@ -389,8 +391,8 @@ export function projectPerformanceTableOf(args: {
   });
 
   const sorted = [...names.values()].sort((a, b) => a.deptIndex - b.deptIndex || a.projectIndex - b.projectIndex);
-  const byDept = new Map<string, ProjectPerformanceRow[]>();
-  const all: { deptName: string; target: TargetKind; targetYen: number | null; actual: MetricActual }[] = [];
+  const byDept = new Map<number, ProjectPerformanceRow[]>();
+  const all: { deptIndex: number; target: TargetKind; targetYen: number | null; actual: MetricActual }[] = [];
 
   for (const n of sorted) {
     const rows = args.trialProjects.filter((r) => r.deptIndex === n.deptIndex && r.projectIndex === n.projectIndex);
@@ -398,6 +400,8 @@ export function projectPerformanceTableOf(args: {
     const planProject = args.projects.find((p) => p.deptIndex === n.deptIndex && p.projectIndex === n.projectIndex);
     const actual = planProject && fy !== null && endMonth !== null ? projectActualOf([planProject], args.metric, fy, endMonth) : EMPTY_ACTUAL;
     const row: ProjectPerformanceRow = {
+      deptIndex: n.deptIndex,
+      projectIndex: n.projectIndex,
       deptName: n.deptName,
       projectTitle: n.projectTitle,
       targetKind: target.kind,
@@ -410,10 +414,10 @@ export function projectPerformanceTableOf(args: {
         ? { pct: null, text: '確定実績が未算定', caption: `${period}の計画に対する実績`, reference: false }
         : rowAchievementOf({ targetYen: target.yen, targetLabel: target.label, actualYen: actual.yen, actualStatus: actual.status, periodLabel: period }),
     };
-    const list = byDept.get(n.deptName) ?? [];
+    const list = byDept.get(n.deptIndex) ?? [];
     list.push(row);
-    byDept.set(n.deptName, list);
-    all.push({ deptName: n.deptName, target: target.kind, targetYen: target.yen, actual });
+    byDept.set(n.deptIndex, list);
+    all.push({ deptIndex: n.deptIndex, target: target.kind, targetYen: target.yen, actual });
   }
 
   const summarize = (scope: typeof all): PerformanceTotals => {
@@ -433,8 +437,8 @@ export function projectPerformanceTableOf(args: {
     return { targetYen, targetLabel, actualYen, actualLabel, actualNote: actualYen !== null && partial ? '一部登録' : null, achievement };
   };
   return {
-    groups: [...byDept.entries()].map(([deptName, rows]) => ({
-      deptName, rows, subtotal: summarize(all.filter((a) => a.deptName === deptName)),
+    groups: [...byDept.entries()].map(([deptIndex, rows]) => ({
+      deptIndex, deptName: rows[0].deptName, rows, subtotal: summarize(all.filter((a) => a.deptIndex === deptIndex)),
     })),
     total: summarize(all),
   };

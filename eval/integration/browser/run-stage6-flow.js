@@ -8,7 +8,10 @@ const { chromium } = require('playwright');
 const { pathToFileURL } = require('url');
 
 const outDir = path.join(__dirname, '..', 'results-browser');
-const PAGE_URL = pathToFileURL(path.join(outDir, 'stage6-flow.html')).href;
+const webRoot = process.env.STAGE6_BROWSER_TEST_URL;
+const PAGE_URL = webRoot
+  ? new URL('stage6-flow.html', webRoot).href
+  : pathToFileURL(path.join(outDir, 'stage6-flow.html')).href;
 const KEY = 'flow:FICTIONAL-CO';
 
 const results = [];
@@ -35,7 +38,7 @@ async function newContext(browser) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
   await ctx.route('**/*', (route) => {
     const u = route.request().url();
-    if (u.startsWith('file:')) return route.continue();
+    if (webRoot ? u.startsWith(webRoot) : u.startsWith('file:')) return route.continue();
     external.push(u.slice(0, 140));
     return route.abort();
   });
@@ -53,7 +56,11 @@ async function openPage(ctx) {
 
 const bodyText = (page) => page.evaluate(() => document.body.innerText);
 const stored = (page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) || 'null'), KEY);
-const tab = (page, re) => page.getByRole('tab', { name: re }).click();
+const tab = async (page, re) => {
+  const settings = page.locator('summary', { hasText: '財務計画の詳細・設定' });
+  if (!(await settings.evaluate((node) => node.parentElement.open))) await settings.click();
+  await page.getByRole('tab', { name: re }).click();
+};
 
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
@@ -132,7 +139,7 @@ const tab = (page, re) => page.getByRole('tab', { name: re }).click();
   await sleep(200);
   await page.getByRole('button', { name: '借入を追加' }).first().click();
   await sleep(200);
-  const row = page.locator('table').first().locator('tbody tr').last();
+  const row = page.getByRole('tabpanel').locator('table').first().locator('tbody tr').last();
   await row.locator('input').nth(0).fill('検証用借入');
   await row.locator('input').nth(1).fill('100');
   await row.locator('input').nth(2).fill('1');
@@ -142,6 +149,8 @@ const tab = (page, re) => page.getByRole('tab', { name: re }).click();
   await sleep(200);
 
   await check('8', '借入（2030年度の返済を含む）と財務前提を入力し、財務計画を保存できる', async () => {
+    const unsaved = await page.evaluate(() => window.__getStrategyState().csvFinanceData?.financePlanAssumptions);
+    if (unsaved) throw new Error('保存前の入力が保存済み計画に反映されている');
     await page.getByRole('button', { name: '財務計画を保存' }).click();
     await sleep(1200);
     const data = await stored(page);
@@ -160,7 +169,7 @@ const tab = (page, re) => page.getByRole('tab', { name: re }).click();
   await check('9', '再読込後も、借入・財務前提の値が残る（予測期間4年に延びても入力は消えない）', async () => {
     await tab(page2, /4\. 借入・返済/);
     await sleep(300);
-    const r = page2.locator('table').first().locator('tbody tr').last();
+    const r = page2.getByRole('tabpanel').locator('table').first().locator('tbody tr').last();
     const balance = await r.locator('input').nth(1).inputValue();
     const y2030 = await r.locator('input').nth(7).inputValue();
     if (balance !== '100') throw new Error(`借入残高が ${balance}`);
@@ -201,7 +210,7 @@ const tab = (page, re) => page.getByRole('tab', { name: re }).click();
     if (pageErrors.length) throw new Error(pageErrors.slice(0, 2).join(' | '));
     return '未処理の例外 0件';
   });
-  await check('E2', '外部への通信はすべて遮断（file:// 以外は abort）', async () => {
+  await check('E2', '検証ページ以外への通信を遮断する', async () => {
     if (external.length) throw new Error('遮断した外部通信: ' + external.length + '件（例: ' + external[0] + '）');
     return '外部への通信 0件（遮断）';
   });
