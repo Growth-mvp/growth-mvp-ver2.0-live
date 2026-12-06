@@ -42,19 +42,32 @@ $$;
 create or replace function public.stage5_guard_finance_actual_entries()
 returns trigger
 language plpgsql
+security definer
 set search_path = pg_catalog
 as $$
 declare
   previous jsonb := '[]'::jsonb;
+  previous_all jsonb := '[]'::jsonb;
+  actor_id uuid;
 begin
+  actor_id := auth.uid();
   -- 認証済みのUIとAIの保存は、所属・管理職以上の権限・版を検証する共通APIを経由する。
-  if auth.uid() is null then
+  if actor_id is null then
     return new;
   end if;
   if tg_op = 'UPDATE' then
-    -- UIでの施策・部門削除は許可する。保持される施策の実績だけを比較し、
-    -- 通常保存・STAGE3/4編集・所属部門変更による実績の改変/消去は引き続き拒否する。
+    -- 保持される施策の実績だけを比較する。移動・名称変更は通し、削除は管理者/管理職に限る。
+    previous_all := public.stage5_finance_actual_entries(old.departments);
     previous := public.stage5_finance_actual_entries(old.departments, new.departments);
+    if previous_all is distinct from previous and not exists (
+      select 1
+      from public.company_members as member
+      where member.company_id = new.company_id
+        and member.user_id = actor_id
+        and member.role in ('admin', 'manager')
+    ) then
+      raise exception 'stage5_finance_actuals_delete_requires_manager' using errcode = '42501';
+    end if;
   end if;
   if public.stage5_finance_actual_entries(new.departments) is distinct from previous then
     raise exception 'stage5_finance_actuals_require_api' using errcode = '42501';
