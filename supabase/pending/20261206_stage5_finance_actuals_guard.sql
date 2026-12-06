@@ -2,7 +2,7 @@
 -- 戦略の一般編集と、認証済みAPIでの財務実績・変更履歴の更新を区別する。
 begin;
 
-create or replace function public.stage5_finance_actual_entries(departments jsonb)
+create or replace function public.stage5_finance_actual_entries(departments jsonb, retained_departments jsonb default null)
 returns jsonb
 language sql
 immutable
@@ -22,7 +22,21 @@ as $$
         coalesce(nullif(p.value -> 'financeActualHistory', 'null'::jsonb), '[]'::jsonb)
       ) as entry
     ) as fact
-    where (fact.entry -> 1) <> '[]'::jsonb or (fact.entry -> 2) <> '[]'::jsonb;
+    where ((fact.entry -> 1) <> '[]'::jsonb or (fact.entry -> 2) <> '[]'::jsonb)
+      and (
+        retained_departments is null
+        or exists (
+          select 1
+          from jsonb_array_elements(
+            case when jsonb_typeof(retained_departments) = 'array' then retained_departments else '[]'::jsonb end
+          ) as rd(value)
+          cross join lateral jsonb_array_elements(
+            case when jsonb_typeof(rd.value -> 'projects') = 'array' then rd.value -> 'projects' else '[]'::jsonb end
+          ) as rp(value)
+          where nullif(p.value ->> 'id', '') is not null
+            and rp.value ->> 'id' = p.value ->> 'id'
+        )
+      );
 $$;
 
 create or replace function public.stage5_guard_finance_actual_entries()
@@ -38,7 +52,9 @@ begin
     return new;
   end if;
   if tg_op = 'UPDATE' then
-    previous := public.stage5_finance_actual_entries(old.departments);
+    -- UIでの施策・部門削除は許可する。保持される施策の実績だけを比較し、
+    -- 通常保存・STAGE3/4編集・所属部門変更による実績の改変/消去は引き続き拒否する。
+    previous := public.stage5_finance_actual_entries(old.departments, new.departments);
   end if;
   if public.stage5_finance_actual_entries(new.departments) is distinct from previous then
     raise exception 'stage5_finance_actuals_require_api' using errcode = '42501';
