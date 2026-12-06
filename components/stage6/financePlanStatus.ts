@@ -254,7 +254,7 @@ export const SAVE_STATUS_LABEL: Record<SaveStatus, string> = {
   SAVING: '保存中',
   FAILED: '保存失敗',
   UNSAVED: '未保存の変更あり',
-  STALE: '保存後に計算の前提が変わった状態',
+  STALE: '最新の計画内容を反映しています（未保存）',
   SAVED: '保存済み',
   NOT_SAVED: '保存済みの計画はありません',
 };

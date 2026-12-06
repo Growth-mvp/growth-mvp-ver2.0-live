@@ -74,6 +74,7 @@ export function addCostViewOf(drafts: FinanceEffectDraft[], saved: FinanceEffect
   const candidate = applyFinanceAnswers(draft, answers.COST_INCREASE ?? initialFinanceAnswers(draft, savedOne));
   const entered = candidate.directAmountYen !== undefined;
   const oneTime = candidate.amountBasis === 'TOTAL';
+  if (candidate.costIncludedInGrossProfit) return { entered: false, oneTime };
   return { entered, oneTime, annualYen: entered && !oneTime ? computeFinanceEffect(candidate).annualYen : undefined };
 }
 
@@ -371,9 +372,9 @@ function DraftCard({
             valueYen={candidate.sgaCostYen}
             onChangeYen={(yen) => set({ sgaCostYen: yen })}
           />
-          {ctx.hasCostEffect && candidate.sgaCostYen !== undefined && (
+          {(ctx.hasCostEffect || addCost.entered) && candidate.sgaCostYen !== 0 && (
             <label className="plan-fin-field">
-              同じ案件の追加費用と同じ費用ですか
+              追加販売管理費等と追加費用の関係
               <select
                 aria-label={`${draft.label}の追加販売管理費等と追加費用`}
                 value={candidate.sgaSameAsAddCost === undefined ? '' : candidate.sgaSameAsAddCost ? 'same' : 'different'}
@@ -381,8 +382,8 @@ function DraftCard({
                 onChange={(e) => set({ sgaSameAsAddCost: e.target.value === '' ? undefined : e.target.value === 'same' })}
               >
                 <option value="">未回答</option>
-                <option value="same">同じ費用（追加費用の効果で差し引く。二重に差し引かない）</option>
-                <option value="different">別の費用（追加販売管理費等として別に差し引く）</option>
+                <option value="same">②の追加費用にすべて含まれる</option>
+                <option value="different">②の追加費用とは別に発生する</option>
               </select>
             </label>
           )}
@@ -640,6 +641,18 @@ export function Stage4AddCostInput({
           onChange={(e) => set({ endYm: e.target.value })}
         />
       </label>
+      <details className="plan-fin-more">
+        <summary>費用の計上方法</summary>
+        <label className="plan-fin-choice">
+          <input
+            type="checkbox"
+            checked={candidate.costIncludedInGrossProfit === true}
+            disabled={disabled}
+            onChange={(e) => set({ costIncludedInGrossProfit: e.target.checked ? true : undefined })}
+          />
+          粗利率の算定に使った売上原価に含まれる
+        </label>
+      </details>
       {periodNote && (
         <p role="note" className="plan-fin-note">
           {periodNote}

@@ -1,7 +1,8 @@
 import { nextRecord, progressOf, sameProgress, type ActionProgressPatch } from '@/lib/stage5/actionProgress';
 import { recordKrActual } from '@/lib/stage5/krActual';
-import { financeActualKeyOf, upsertFinanceActual } from '@/lib/stage5/financeActuals';
-import type { FinanceActualEntry, KrActual } from '@/types/strategy';
+import { canChangeFinanceActual, financeActualItemsOf, financeActualKeyOf, isValidFinanceActualChange, upsertFinanceActual, type FinanceActualChange, type FinanceActualProject } from '@/lib/stage5/financeActuals';
+import { actualMonthRefusal, isListedOnExecution } from '@/lib/stage5/stoppedActuals';
+import type { FinanceActualEntry, FinanceActualRevision, KrActual } from '@/types/strategy';
 
 export type StoredRow = { id: string; revision: number; departments: unknown[] };
 
@@ -144,11 +145,47 @@ export function applyFinanceActualToDepartments(
   };
 }
 
+export function applyFinanceActualBatch(
+  departments: unknown[],
+  input: { projectId: string; changes: readonly FinanceActualChange[]; nowIso: string; actorId: string },
+): ApplyResult {
+  const loc = locateProject(departments, input.projectId);
+  if (!loc.ok) return loc;
+  const project = projectsOf(departments[loc.di])[loc.pi] as FinanceActualProject;
+  if (!isListedOnExecution(project)) return { ok: false, reason: 'project-excluded' };
+  const items = financeActualItemsOf(project);
+  let actuals = project.financeActuals ?? [];
+  const history: FinanceActualRevision[] = [...(project.financeActualHistory ?? [])];
+  const seen = new Set<string>();
+  for (const change of input.changes) {
+    const key = JSON.stringify([change.itemKey, change.ym]);
+    if (seen.has(key)) return { ok: false, reason: 'invalid-value' };
+    seen.add(key);
+    if (!isValidFinanceActualChange(change)) return { ok: false, reason: 'invalid-value' };
+    const item = items.find((i) => i.itemKey === change.itemKey);
+    if (!item || (change.amountYen !== null && !canChangeFinanceActual(item, change.ym))) return { ok: false, reason: 'item-missing' };
+    if (change.amountYen !== null && actualMonthRefusal(project, change.ym)) return { ok: false, reason: 'month-refused' };
+    const matches = actuals.filter((a) => a.itemKey === change.itemKey && a.ym === change.ym);
+    if (financeActualKeyOf(matches[0]) !== change.expectedBeforeKey) return { ok: false, reason: 'actual-conflict' };
+    for (const previous of matches) {
+      history.push({ previous, changedBy: input.actorId, changedAt: input.nowIso, action: change.amountYen === null ? 'DELETE' : 'UPDATE' });
+    }
+    actuals = change.amountYen === null
+      ? actuals.filter((a) => !matches.includes(a))
+      : upsertFinanceActual(actuals, { ...change, amountYen: change.amountYen, nowIso: input.nowIso, actorId: input.actorId });
+  }
+  return {
+    ok: true,
+    departments: replaceProject(departments, loc.di, loc.pi, (p) => ({ ...p, financeActuals: actuals, financeActualHistory: history })),
+  };
+}
+
 export async function patchStrategyDepartments(
   io: StrategyIo,
   input: {
     companyId: string;
     actorId: string;
+    rowId?: string;
     /* 版番号の競合で再試行するたびに、再取得した内容で呼ばれる（判定は毎回やり直す） */
     apply: (departments: unknown[]) => ApplyResult | Promise<ApplyResult>;
     maxAttempts?: number;
@@ -160,7 +197,7 @@ export async function patchStrategyDepartments(
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const read = await io.read(input.companyId);
     if (read.error) return { ok: false, reason: 'read_failed' };
-    if (!read.row) return { ok: false, reason: 'row_not_found' };
+    if (!read.row || (input.rowId && read.row.id !== input.rowId)) return { ok: false, reason: 'row_not_found' };
 
     const applied = await input.apply(read.row.departments);
     if (!applied.ok) return { ok: false, reason: applied.reason };

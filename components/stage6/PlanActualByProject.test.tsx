@@ -50,7 +50,7 @@ describe('PlanActualByProject（STAGE6のプロジェクト別 計画と実績�
     expect(within(table).getByText('2027年3月期')).toBeTruthy();
     expect(within(table).getByText('+400,000円')).toBeTruthy();
     expect(within(table).getAllByText('計画期間内は未登録')).toHaveLength(2);
-    expect(within(table).getByText('計画期間外の実績（達成状況には含めていません）')).toBeTruthy();
+    expect(within(table).getByText('財務効果の計上期間外の実績')).toBeTruthy();
     expect(within(table).getByText('+5,000,000円')).toBeTruthy();
   });
 

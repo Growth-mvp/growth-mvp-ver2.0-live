@@ -16,21 +16,9 @@ const BAR_COLOR: Record<PerformanceBarId, string> = {
   PROJECT_ACTUAL: CHART_COLORS.actual,
 };
 
-const SHORT_LABEL: Record<PerformanceBarId, string> = {
-  COMPANY_CURRENT: '現状',
-  COMPANY_TARGET: '目標',
-  PROJECT_TARGET: '目標',
-  PROJECT_ACTUAL: '実績',
-};
-
-/** 百万円表示。小額は丸めで消えないよう、1桁で0になる場合だけ小数2桁にする */
 export function formatBarMillion(yen: number): string {
   const m = yen / 1_000_000;
-  const one = m.toLocaleString('ja-JP', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  if (Number(one.replace(/,/g, '')) === 0 && m !== 0) {
-    return m.toLocaleString('ja-JP', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  }
-  return one;
+  return m.toLocaleString('ja-JP', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
 }
 
 const signedText = (yen: number) => (yen < 0 ? `−${formatBarMillion(Math.abs(yen))}` : formatBarMillion(yen));
@@ -95,7 +83,7 @@ function BarPlot({ bars, compact }: { bars: PerformanceBar[]; compact: boolean }
                   </div>
                 )}
                 <div className="absolute inset-x-0 px-0.5 text-center" style={{ top: height - LABEL_BOTTOM + 8 }}>
-                  <div className="text-[12px] font-medium leading-4 text-slate-800">{SHORT_LABEL[bar.id]}</div>
+                  <div className="text-[12px] font-medium leading-4 text-slate-800">{bar.label}</div>
                   <div className="mt-0.5 whitespace-nowrap text-[10px] leading-4 text-slate-500">{bar.periodLabel}</div>
                 </div>
               </div>
@@ -124,11 +112,15 @@ export function PerformanceBarChart({
   view,
   onMetricChange,
   compact = false,
+  projectPeriods,
+  onPeriodChange,
 }: {
   view: PerformanceView;
   onMetricChange: (metric: PerformanceMetric) => void;
   /** トップ画面用：余白と文字を詰める */
   compact?: boolean;
+  projectPeriods?: { year: number; label: string }[];
+  onPeriodChange?: (year: number) => void;
 }) {
   const cur = view.current;
   const yenText = (yen: number | null, unknown: string | null) =>
@@ -153,16 +145,26 @@ export function PerformanceBarChart({
             </button>
           ))}
         </div>
+        {projectPeriods && (projectPeriods.length ? (
+          <select
+            value={view.currentFiscalYear ?? ''}
+            aria-label="対象年度"
+            onChange={(e) => onPeriodChange?.(Number(e.target.value))}
+            className="w-auto rounded-lg border border-slate-200 bg-white pl-2 pr-8 py-1 text-xs text-slate-700"
+          >
+            {projectPeriods.map(({ year, label }) => <option value={year} key={year}>{label}</option>)}
+          </select>
+        ) : <span className="text-xs text-slate-500">決算月未設定</span>)}
         <span className="text-[11px] text-slate-500">単位：百万円</span>
       </div>
 
-      <div role="img" aria-label={`${METRIC_LABEL[view.metric]}の全社とプロジェクトの成果`} className="min-w-0 overflow-x-auto">
+      <div role="img" aria-label={`${METRIC_LABEL[view.metric]}の${projectPeriods ? 'プロジェクト増分' : '全社とプロジェクトの成果'}`} className="min-w-0 overflow-x-auto">
         <div className="min-w-[300px]">
           <BarPlot bars={view.bars} compact={compact} />
         </div>
       </div>
 
-      {!compact && (
+      {!compact && !projectPeriods && (
         <div className="rounded-xl bg-white/70 px-3 py-2.5 ring-1 ring-slate-200/70">
           <div className="mb-1.5 text-[11px] text-slate-500">
             当会計年度（{cur.periodLabel}）のプロジェクト　単位：百万円

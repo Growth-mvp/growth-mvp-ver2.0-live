@@ -94,7 +94,7 @@ describe('当会計年度に統一した一覧（目標・実績・達成率・�
     const row = find(t, '継続接点');
     expect(row.targetYen).toBe(2 * M);
     expect(row.actualYen).toBe(100_000);
-    expect(row.actualNote).toBe('登録途中（参考値）・費用削減分');
+    expect(row.actualNote).toBe('一部登録');
     expect(row.achievement.pct).toBeCloseTo(5, 6);
     expect(row.achievement.reference).toBe(true);
   });
@@ -124,7 +124,7 @@ describe('当会計年度に統一した一覧（目標・実績・達成率・�
     });
     expect(t.total.targetYen).toBeCloseTo(1.8 * M, 0);
     expect(t.total.actualYen).toBe(100_000);
-    expect(t.total.actualNote).toBe('登録途中（参考値）');
+    expect(t.total.actualNote).toBe('一部登録');
     expect(t.total.achievement.pct).toBeCloseTo((0.1 / 1.8) * 100, 6);
     expect(t.total.achievement.reference).toBe(true);
   });

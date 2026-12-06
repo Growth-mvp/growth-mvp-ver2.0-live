@@ -1,89 +1,58 @@
-import { findProjectPositionById } from '@/lib/stage4/planView/financeBridgeStore';
-import { applyFinanceActualToDepartments, patchStrategyDepartments } from '@/lib/stage5/partialStrategyWrite';
-import { financeActualKeyOf, upsertFinanceActual } from '@/lib/stage5/financeActuals';
-import { actualMonthRefusal } from '@/lib/stage5/stoppedActuals';
+import { locateProject } from '@/lib/stage5/partialStrategyWrite';
+import { financeActualKeyOf, type FinanceActualChange, type FinanceActualProject } from '@/lib/stage5/financeActuals';
 import { useStrategyStore } from '@/store/strategyStore';
-import { strategyPartialIo } from '@/utils/supabase/strategyPartial';
+import { useUserStore } from '@/store/userStore';
+import { supabase } from '@/utils/supabase/client';
 
 export type FinanceActualWriteResult = { ok: true } | { ok: false; message: string };
 
 const CHANGED = '会社または戦略が切り替わったため、保存されませんでした。画面を読み込み直してから、もう一度お試しください。';
 
-/**
- * 財務項目の月次実績を、対象の案件の financeActuals だけを部分更新で書く（計画・KR・STAGE6の値は送らない）。
- * 会社・戦略・案件が一致し、対象の財務項目が画面の一覧にある場合だけ書く。保存に失敗したら画面を元に戻す。
- */
-export async function writeFinanceActual(args: {
-  companyId: string;
-  strategyId: string;
-  projectId: string;
-  allowedItemKeys: string[];
-  itemKey: string;
-  ym: string;
-  amountYen: number;
-  note?: string;
-  userId: string;
-  /** Supplied by approved chat proposals; the screen form may omit it. */
-  expectedBeforeKey?: string;
-}): Promise<FinanceActualWriteResult> {
-  const before = useStrategyStore.getState() as any;
-  if (before.pendingCompanyId || before.companyId !== args.companyId || before.strategyId !== args.strategyId) {
+type FinanceScope = { companyId: string; strategyId: string; projectId: string; userId: string };
+
+/** 一回の保存で同じ案件の月次実績を更新する。競合時は最新版に対して項目ごとの変更前の値も照合する。 */
+export async function writeFinanceActualBatch(scope: FinanceScope, changes: readonly FinanceActualChange[]): Promise<FinanceActualWriteResult> {
+  const before = useStrategyStore.getState();
+  if (before.pendingCompanyId || before.companyId !== scope.companyId || before.strategyId !== scope.strategyId) {
     return { ok: false, message: CHANGED };
   }
-  const found = findProjectPositionById(before.departments, args.projectId);
-  if (!found) return { ok: false, message: '対象の施策を特定できないため、保存しませんでした。一覧を読み直してください。' };
-  const monthRefusal = actualMonthRefusal(found.project, args.ym);
-  if (monthRefusal) return { ok: false, message: monthRefusal };
-  if (!args.allowedItemKeys.includes(args.itemKey)) {
-    return { ok: false, message: '対象の財務項目を特定できないため、保存しませんでした。画面を読み直してください。' };
+  const who = useUserStore.getState();
+  if (!scope.userId || who.user?.id !== scope.userId || (who.role !== 'manager' && who.role !== 'admin')) {
+    return { ok: false, message: '財務実績の編集には管理者または管理職の権限が必要です。' };
   }
-  if (args.expectedBeforeKey !== undefined) {
-    const current = (found.project as { financeActuals?: Parameters<typeof upsertFinanceActual>[0] }).financeActuals ?? [];
-    const existing = current.find((a) => a.itemKey === args.itemKey && a.ym === args.ym);
-    if (financeActualKeyOf(existing) !== args.expectedBeforeKey) {
-      return { ok: false, message: '入力案を作った後に、この財務実績が変わったため保存しませんでした。もう一度指示してください。' };
+  const departments = before.departments as Array<{ projects?: FinanceActualProject[] }>;
+  const loc = locateProject(departments, scope.projectId);
+  if (!loc.ok) return { ok: false, message: '対象の施策を特定できませんでした。' };
+  const actuals = departments[loc.di].projects?.[loc.pi]?.financeActuals ?? [];
+  const checked = changes.map((change) => ({
+    ...change,
+    expectedBeforeKey: change.expectedBeforeKey ?? financeActualKeyOf(actuals.find((a) => a.itemKey === change.itemKey && a.ym === change.ym)),
+  }));
+  let saved: { ok?: boolean; revision?: number; departments?: unknown[]; error?: string };
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) return { ok: false, message: 'ログイン状態を確認してください。' };
+    const response = await fetch('/api/stage5/finance-actuals', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ companyId: scope.companyId, strategyId: scope.strategyId, projectId: scope.projectId, changes: checked }),
+    });
+    saved = await response.json();
+  } catch {
+    return { ok: false, message: '実績を保存できませんでした。もう一度お試しください。' };
+  }
+  if (saved.ok && typeof saved.revision === 'number' && Array.isArray(saved.departments)) {
+    const now = useStrategyStore.getState();
+    if (now.companyId === scope.companyId && now.strategyId === scope.strategyId && !now.pendingCompanyId &&
+        (now.revision == null || now.revision <= saved.revision)) {
+      now.syncPartialSave({ departments: saved.departments, revision: saved.revision });
     }
-  }
-
-  const nowIso = new Date().toISOString();
-  const prevDepartments = before.departments;
-  const nextProject = {
-    ...found.project,
-    financeActuals: upsertFinanceActual(
-      (found.project as { financeActuals?: Parameters<typeof upsertFinanceActual>[0] }).financeActuals,
-      { itemKey: args.itemKey, ym: args.ym, amountYen: args.amountYen, note: args.note, nowIso },
-    ),
-  };
-  const nextDepartments = (prevDepartments as any[]).map((d, dIdx) =>
-    dIdx !== found.dIdx ? d : { ...d, projects: d.projects.map((p: unknown, pIdx: number) => (pIdx === found.pIdx ? nextProject : p)) },
-  );
-  useStrategyStore.setState({ departments: nextDepartments } as never);
-
-  const saved = await patchStrategyDepartments(strategyPartialIo, {
-    companyId: args.companyId,
-    actorId: args.userId,
-    apply: (departments) =>
-      applyFinanceActualToDepartments(departments, {
-        projectId: args.projectId,
-        itemKey: args.itemKey,
-        ym: args.ym,
-        amountYen: args.amountYen,
-        note: args.note,
-        nowIso,
-        expectedBeforeKey: args.expectedBeforeKey,
-      }),
-  });
-  if (saved.ok) {
-    useStrategyStore.getState().syncPartialSave({ departments: saved.departments as unknown[], revision: saved.revision });
     return { ok: true };
   }
-
-  const now = useStrategyStore.getState() as any;
-  if (now.companyId === args.companyId && now.strategyId === args.strategyId) {
-    useStrategyStore.setState({ departments: prevDepartments } as never);
+  if (saved.error === 'revision_conflict' || saved.error === 'actual-conflict') {
+    return { ok: false, message: '他の更新と競合しました。画面を再読み込みしてから、もう一度お試しください。' };
   }
-  if (saved.reason === 'revision_conflict' || saved.reason === 'actual-conflict') {
-    return { ok: false, message: '他の更新と競合したため、保存されませんでした。画面を再読み込みしてから、もう一度お試しください。' };
-  }
-  return { ok: false, message: '実績を保存できませんでした。もう一度お試しください。' };
+  if (saved.error === 'month-refused') return { ok: false, message: '中止した月より後の実績は登録できません。' };
+  return { ok: false, message: '実績を保存できませんでした。対象年月、金額、編集権限を確認してください。' };
 }

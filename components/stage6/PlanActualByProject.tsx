@@ -3,7 +3,8 @@
 import { useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { Department } from '@/types/strategy';
-import { parseFiscalYearEndMonth } from '@/utils/stage6/investmentDemand';
+import { fiscalYearOf, parseFiscalYearEndMonth } from '@/utils/stage6/investmentDemand';
+import { financeActualMonthsOf } from '@/lib/stage5/financeActualResults';
 import { CHART_COLORS } from '@/lib/ui/tokens';
 import {
   planActualItemsForMode,
@@ -26,7 +27,7 @@ const STATUS_TEXT: Record<PlanActualYearStatus, string> = {
   COMPLETE: '登録済み（計画期間の全月）',
   PARTIAL: '登録済み実績（途中）・差額は算出していません',
   NO_ACTUAL: '実績未登録',
-  OUT_OF_PERIOD: '計画期間外の実績（達成状況には含めていません）',
+  OUT_OF_PERIOD: '財務効果の計上期間外の実績',
   NOT_COMPARABLE: '比較できません',
 };
 
@@ -34,7 +35,7 @@ const MILLION = 1_000_000;
 
 const keyOf = (p: PlanActualProject) => `${p.deptIndex}:${p.projectIndex}`;
 
-const yenText = (yen: number) => `${yen > 0 ? '+' : yen < 0 ? '−' : ''}${Math.abs(yen).toLocaleString('ja-JP')}円`;
+const yenText = (yen: number) => `${yen > 0 ? '+' : yen < 0 ? '−' : ''}${Math.round(Math.abs(yen)).toLocaleString('ja-JP')}円`;
 
 /** 計画額が無いときの理由。0円とはしない */
 function planMissingText(item: PlanActualItem): string {
@@ -58,7 +59,11 @@ function RowAmounts({ row, item }: { row: PlanActualYearRow; item: PlanActualIte
   );
 }
 
-export function PlanActualByProject({ departments, fiscalYearEnd }: { departments: Department[]; fiscalYearEnd: string | undefined }) {
+export function PlanActualByProject({ departments, fiscalYearEnd, selectedFiscalYear }: {
+  departments: Department[];
+  fiscalYearEnd: string | undefined;
+  selectedFiscalYear?: number | null;
+}) {
   const projects = useMemo(() => planActualProjectsOf(departments, fiscalYearEnd), [departments, fiscalYearEnd]);
   const endMonth = parseFiscalYearEndMonth(fiscalYearEnd);
   const [projectKey, setProjectKey] = useState<string | null>(null);
@@ -70,6 +75,10 @@ export function PlanActualByProject({ departments, fiscalYearEnd }: { department
   const itemsForMode = project ? planActualItemsForMode(project.items, mode) : [];
   const item = itemsForMode.find((i) => i.itemKey === itemKey) ?? itemsForMode[0];
   const rows = item && endMonth !== null ? planActualYearRowsOf(item, mode, endMonth) : [];
+  const selectedPlan = item?.plan.find((year) => year.fiscalYear === selectedFiscalYear);
+  const actualMonths = project && endMonth !== null ? financeActualMonthsOf(project.items).filter((month) =>
+    selectedFiscalYear == null || fiscalYearOf(month.ym, endMonth) === selectedFiscalYear,
+  ) : [];
 
   return (
     <section aria-label="プロジェクト別 財務効果の計画と実績" className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
@@ -141,13 +150,36 @@ export function PlanActualByProject({ departments, fiscalYearEnd }: { department
             )}
           </div>
 
+          {actualMonths.length > 0 && (
+            <details className="text-xs text-slate-700">
+              <summary className="cursor-pointer font-medium">月次実績（売上・営業利益貢献額）</summary>
+              <table className="mt-2 w-full text-left">
+                <thead><tr><th>対象月</th><th>売上</th><th>営業利益貢献額</th></tr></thead>
+                <tbody>{actualMonths.map((month) => (
+                  <tr key={month.ym} className="border-t border-slate-100">
+                    <td className="py-1">{month.ym}</td>
+                    <td>{month.revenueYen === null ? '—' : yenText(month.revenueYen)}</td>
+                    <td>{month.operatingIncomeYen !== null ? yenText(month.operatingIncomeYen) + (month.operatingIncomplete ? '（一部）' : '')
+                      : month.referenceOperatingIncomeYen !== null ? `${yenText(month.referenceOperatingIncomeYen)}（参考）`
+                        : month.operatingIncomplete ? '未算定' : '—'}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </details>
+          )}
           {!item ? (
             <p className="text-xs text-slate-600">この表示対象の財務項目はありません。</p>
           ) : (
             <div className="space-y-3">
               <div className="space-y-0.5 text-xs text-slate-700">
                 <div>計画：{item.planStateText}</div>
-                <div>対象期間：{item.periodText}</div>
+                <div>効果発生期間：{item.periodText}</div>
+                {item.originalAmountYen !== undefined && item.amountBasis && (
+                  <div>{item.amountBasis === 'ANNUAL' ? '年額計画' : item.basisLabel}：{yenText(item.originalAmountYen)}</div>
+                )}
+                {selectedPlan && (
+                  <div>対象年度の計画：{yenText(selectedPlan.amountYen)}{selectedPlan.months.length ? `（${selectedPlan.months.length}か月分）` : ''}</div>
+                )}
                 {item.operatingNote && <div className="text-caution">{item.operatingNote}</div>}
               </div>
 

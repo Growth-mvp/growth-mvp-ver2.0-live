@@ -68,6 +68,7 @@ export type FinanceEffectResult = {
   referenceCostYen?: number;
   /** 売上増加の粗利益（年額。原価率が入力されたときだけ）。営業利益には、追加販売管理費等を引いたものだけを使う */
   annualGrossProfitYen?: number;
+  totalGrossProfitYen?: number;
   formula?: string;
 };
 
@@ -162,6 +163,9 @@ export function computeFinanceEffect(
 
   if (amountBasis === 'TOTAL') {
     result.totalYen = perPeriod;
+    if (effect.kind === 'REVENUE_UP' && effect.costRatePct !== undefined) {
+      result.totalGrossProfitYen = perPeriod * (1 - effect.costRatePct / 100);
+    }
     if (operatingPerPeriod !== undefined) result.oneTimeOperatingEffectYen = operatingPerPeriod;
     return result;
   }
@@ -206,7 +210,8 @@ export function addCostConfirmedOf(project: object): boolean {
 /* 追加販売管理費等を、粗利益から差し引くか。同じ案件の追加費用（別の効果）と同じ費用なら、その効果で一度だけ差し引く。
  * 同じかどうか未回答で、同じ案件に追加費用があれば、二重に差し引くおそれがあるため判定しない（未算定）。 */
 export function revenueSgaRuleOf(effect: FinanceEffect, projectHasCostIncrease: boolean): 'NONE' | 'DEDUCT' | 'UNKNOWN' {
-  if (effect.sgaSameAsAddCost === true) return 'NONE';
+  if (effect.sgaSameAsAddCost === true) return projectHasCostIncrease ? 'NONE' : 'UNKNOWN';
+  if (effect.sgaCostYen === 0) return 'NONE';
   if (effect.sgaSameAsAddCost === false) return 'DEDUCT';
   return projectHasCostIncrease ? 'UNKNOWN' : 'DEDUCT';
 }
@@ -222,12 +227,13 @@ export function revenueOperatingPerPeriodOf(
   const gross = revenuePerPeriod * (1 - effect.costRatePct / 100);
   const rule = revenueSgaRuleOf(effect, projectHasCostIncrease);
   if (rule === 'NONE') return gross;
-  if (rule === 'DEDUCT' && isFiniteNumber(effect.sgaCostYen)) return gross - effect.sgaCostYen;
+  if (rule === 'DEDUCT' && isFiniteNumber(effect.sgaCostYen) && effect.sgaCostYen >= 0) return gross - effect.sgaCostYen;
   return undefined;
 }
 
 /** 営業利益への効果（期間あたり・符号つき） */
 function operatingPerPeriodOf(effect: FinanceEffect, costEffectPerPeriod: number, projectHasCostIncrease: boolean): number | undefined {
+  if (effect.kind === 'COST_INCREASE' && effect.costIncludedInGrossProfit === true) return 0;
   if (effect.kind !== 'REVENUE_UP') return costEffectPerPeriod;
   return revenueOperatingPerPeriodOf(effect, costEffectPerPeriod, projectHasCostIncrease);
 }
@@ -346,7 +352,7 @@ export function normalizeFinanceEffect(raw: unknown): FinanceEffect | undefined 
   for (const key of ['scopeNote', 'sourceNote', 'overlapNote', 'confirmedAt'] as const) {
     if (typeof r[key] === 'string') out[key] = r[key] as string;
   }
-  for (const key of ['isIncremental', 'meetingBasisConfirmed', 'opIncomeIncludesAddCost', 'reductionConfirmed', 'sgaSameAsAddCost'] as const) {
+  for (const key of ['isIncremental', 'meetingBasisConfirmed', 'opIncomeIncludesAddCost', 'reductionConfirmed', 'sgaSameAsAddCost', 'costIncludedInGrossProfit'] as const) {
     if (typeof r[key] === 'boolean') out[key] = r[key] as boolean;
   }
   if (r.revenueKind === 'PAID_DEVELOPMENT' || r.revenueKind === 'MASS_PRODUCTION' || r.revenueKind === 'SERVICE') {
@@ -431,6 +437,7 @@ const CONFIRMATION_MATERIAL_KEYS = [
   'meetingBasisConfirmed',
   'opIncomeIncludesAddCost',
   'sgaSameAsAddCost',
+  'costIncludedInGrossProfit',
   'revenueKind',
   'reductionConfirmed',
   'reductionBaseYen',

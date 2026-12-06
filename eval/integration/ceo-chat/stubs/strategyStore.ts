@@ -47,3 +47,11 @@ export const useStrategyStore = create<any>((set, get) => ({
 
 /* 検証用：テストから店舗の状態を読むための参照（本番の画面では使われない） */
 if (typeof window !== "undefined") (window as any).__harnessStore = useStrategyStore;
+
+let saveQueue: Promise<unknown> = Promise.resolve();
+
+export function enqueueStrategySave<T>(save: () => Promise<T>): Promise<T> {
+  const next = saveQueue.then(save);
+  saveQueue = next.catch(() => undefined);
+  return next;
+}

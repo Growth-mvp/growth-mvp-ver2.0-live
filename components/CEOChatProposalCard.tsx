@@ -18,13 +18,13 @@ import { planOps, planStore, stage4ViewNote } from '@/lib/aiOperations/stage4Cli
 import { currentKrKey, monthLabelOf } from '@/lib/aiOperations/stage5Client';
 import { currentStage5FinanceKey } from '@/lib/aiOperations/stage5FinanceActual';
 import { krSaveDenialMessage, saveKrActualAt } from '@/lib/stage5/krActualSave';
-import { financeActualItemsOf } from '@/lib/stage5/financeActuals';
-import { writeFinanceActual } from '@/lib/stage5/financeActualStore';
+import { effectItemKey, type FinanceActualChange } from '@/lib/stage5/financeActuals';
+import { writeFinanceActualBatch } from '@/lib/stage5/financeActualStore';
 import { writeActionProgress } from '@/lib/stage5/actionProgressStore';
 import { progressOf } from '@/lib/stage5/actionProgress';
 import { locateProject } from '@/lib/stage5/partialStrategyWrite';
 import { actualMonthRefusal } from '@/lib/stage5/stoppedActuals';
-import { useStage6CommandStore } from '@/lib/aiOperations/stage6Command';
+import { stage6InputSource, useStage6CommandStore } from '@/lib/aiOperations/stage6Command';
 import { stage6DisplayValue, stage6RawValue } from '@/lib/aiOperations/stage6Input';
 import { useUserStore } from '@/store/userStore';
 
@@ -201,7 +201,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
               : proposal.kind === 'stage5.progressComment'
                 ? { stage5ProgressComment: stage5ProgressCommentOf(st.departments, proposal.projectId, proposal.actionKey) }
               : proposal.kind === 'stage6.input'
-                ? { stage6InputValue: stage6RawValue(st.csvFinanceData, proposal.field, proposal.companyId, proposal.year) }
+                ? { stage6InputValue: stage6RawValue(stage6InputSource(st.csvFinanceData, proposal.companyId, proposal.strategyId), proposal.field, proposal.companyId, proposal.year) }
               : { revenueYen: revenueOf(st.financePL as Row[] | undefined, proposal.year) };
     const stale = proposalStaleReason(proposal, current);
     if (stale) {
@@ -244,12 +244,13 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
               ...(proposal.kind === 'stage5.kr' ? { projectId: proposal.projectId, asOf: proposal.asOf } : {}),
               ...(proposal.kind === 'stage5.financeActual' ? {
                 projectId: proposal.projectId, asOf: proposal.ym, itemKey: proposal.itemKey, expectedBeforeKey: proposal.beforeKey,
+                additionalCostBeforeKey: proposal.additionalCost?.beforeKey,
               } : {}),
               ...(proposal.kind === 'stage5.progressComment' ? {
                 projectId: proposal.projectId, actionKey: proposal.actionKey, expectedBeforeComment: proposal.beforeComment,
               } : {}),
               ...(proposal.kind === 'stage6.input' ? {
-                stage6Field: proposal.field, year: proposal.year, expectedBeforeValue: proposal.beforeValue,
+                stage6Field: proposal.field, year: proposal.year, expectedBeforeValue: proposal.savedBeforeValue === undefined ? proposal.beforeValue : proposal.savedBeforeValue,
               } : {}),
             }),
           })
@@ -400,27 +401,25 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
           discard('入力案を作った後に会社・データ版・財務実績が変わったため、保存しませんでした。もう一度指示してください。');
           return;
         }
-        const loc = locateProject(latest.departments, proposal.projectId);
-        if (!loc.ok) {
-          discard('対象施策を確認できなかったため、保存しませんでした。再読み込みしてください。');
-          return;
-        }
-        const project = ((latest.departments as Array<{ projects?: unknown[] }>)[loc.di]?.projects ?? [])[loc.pi];
         const who = useUserStore.getState();
-        const saved = await writeFinanceActual({
+        const changes: FinanceActualChange[] = [{
+          itemKey: proposal.itemKey, ym: proposal.ym, amountYen: proposal.amountYen, note: proposal.note,
+          expectedBeforeKey: proposal.beforeKey, grossMarginPct: proposal.grossMarginPct, additionalSgaYen: proposal.additionalSgaYen,
+        }];
+        if (proposal.additionalCost) {
+          changes.push({
+            itemKey: effectItemKey('COST_INCREASE'), ym: proposal.ym, amountYen: proposal.additionalCost.amountYen,
+            expectedBeforeKey: proposal.additionalCost.beforeKey, note: proposal.additionalCost.note,
+          });
+        }
+        const saved = await writeFinanceActualBatch({
           companyId: proposal.companyId,
           strategyId: proposal.strategyId,
           projectId: proposal.projectId,
-          allowedItemKeys: financeActualItemsOf(project as Parameters<typeof financeActualItemsOf>[0]).filter((item) => item.recordable).map((item) => item.itemKey),
-          itemKey: proposal.itemKey,
-          ym: proposal.ym,
-          amountYen: proposal.amountYen,
-          note: proposal.note,
-          expectedBeforeKey: proposal.beforeKey,
           userId: who.user?.id ?? '',
-        });
+        }, changes);
         if (saved.ok) {
-          discard(`「${proposal.projectTitle}」の${proposal.itemLabel}、${monthLabelOf(proposal.ym)}の財務実績を${proposal.amountYen.toLocaleString('ja-JP')}円で保存しました。`);
+          discard(`「${proposal.projectTitle}」の${monthLabelOf(proposal.ym)}の財務実績を保存しました。`);
         } else {
           discard(saved.message);
         }
@@ -448,7 +447,7 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
         const { revision: serverRevision } = (await res.json()) as { revision?: number };
         const latest = useStrategyStore.getState();
         if (typeof serverRevision !== 'number' || latest.revision !== serverRevision || latest.companyId !== proposal.companyId || latest.strategyId !== proposal.strategyId ||
-            stage6RawValue(latest.csvFinanceData, proposal.field, latest.companyId, proposal.year) !== proposal.beforeValue) {
+            stage6RawValue(stage6InputSource(latest.csvFinanceData, latest.companyId, latest.strategyId), proposal.field, latest.companyId, proposal.year) !== proposal.beforeValue) {
           discard('入力案を作った後に会社・データ版・STAGE6の条件が変わったため、反映しませんでした。もう一度指示してください。');
           return;
         }
@@ -689,8 +688,11 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
           <p className="rounded-md bg-white p-2 text-[12px] text-zinc-800">
             {monthLabelOf(proposal.ym)} の実績：{proposal.beforeAmountYen === null ? '（未登録）' : `${proposal.beforeAmountYen.toLocaleString('ja-JP')}円`} → <span className="font-medium">{proposal.amountYen.toLocaleString('ja-JP')}円</span>
           </p>
+          {proposal.grossMarginPct !== undefined && <p>実績粗利率：{proposal.beforeGrossMarginPct == null ? '未登録' : `${proposal.beforeGrossMarginPct}%`} → {proposal.grossMarginPct}%</p>}
+          {proposal.additionalSgaYen !== undefined && <p>追加販管費：{proposal.beforeAdditionalSgaYen == null ? '未登録' : `${proposal.beforeAdditionalSgaYen.toLocaleString('ja-JP')}円`} → {proposal.additionalSgaYen.toLocaleString('ja-JP')}円</p>}
+          {proposal.additionalCost && <p>追加費用：{proposal.additionalCost.beforeAmountYen === null ? '未登録' : `${proposal.additionalCost.beforeAmountYen.toLocaleString('ja-JP')}円`} → {proposal.additionalCost.amountYen.toLocaleString('ja-JP')}円</p>}
           {proposal.note ? <p className="text-[12px] text-zinc-600">既存の根拠メモを保持します。</p> : null}
-          <p className="text-[12px] text-zinc-600">承認すると、この財務項目・年月の実績だけを部分保存します。計画値やほかの月の実績は変わりません。</p>
+          <p className="text-[12px] text-zinc-600">承認すると、表示された項目の月次実績を保存します。</p>
         </>
       ) : proposal.kind === 'stage5.progressComment' ? (
         <>

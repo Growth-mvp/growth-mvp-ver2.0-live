@@ -655,6 +655,8 @@ export type FinanceEffect = {
   servicePerCustomerCount?: number;
   /** 追加販売管理費等が、同じ案件の追加費用（別の効果）と同じ費用か。true なら二重に差し引かない、false なら別の費用として差し引く */
   sgaSameAsAddCost?: boolean;
+  /** 追加費用は売上原価に含まれ、粗利益から再控除しない */
+  costIncludedInGrossProfit?: boolean;
   /** AIの質問への回答（未回答と「まだ分からない」を区別する）。未設定の項目は既存フィールドから推定する */
   questionAnswers?: FinanceEffectQuestionAnswers;
 };
@@ -667,10 +669,21 @@ export type FinanceActualEntry = {
   /** 実績金額（円）。0は「0円の実績」として記録する（未登録とは区別する） */
   amountYen: number;
   note?: string;
+  grossMarginPct?: number;
+  additionalSgaYen?: number;
+  recordedBy?: string;
+  updatedBy?: string;
   /** 登録・更新日時（ISO） */
   recordedAt: string;
   /** 初回登録日時（ISO） */
   createdAt: string;
+};
+
+export type FinanceActualRevision = {
+  previous: FinanceActualEntry;
+  changedBy: string;
+  changedAt: string;
+  action: 'UPDATE' | 'DELETE';
 };
 
 export type FinanceEffectQuestionAnswers = {
@@ -858,6 +871,7 @@ export type Project = {
 
   /** STAGE5：財務効果・OPEXの月次実績（計画とは別に保持する）。同じ財務項目・同じ年月は1件 */
   financeActuals?: FinanceActualEntry[];
+  financeActualHistory?: FinanceActualRevision[];
 
   /** ★STAGE4 実行計画：スキルプラン（プロジェクト単位） */
   skillPlans?: SkillPlan[];

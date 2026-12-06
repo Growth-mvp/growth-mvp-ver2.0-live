@@ -263,6 +263,7 @@ export function hashOf(value: unknown): string {
 }
 
 export type SourceSummary = {
+  projectPlanInputs?: unknown;
   financePL: FinancePLRow[];
   financeBS: FinanceBSRow[];
   investment: {
@@ -298,7 +299,7 @@ export function sourceHashOf(src: SourceSummary): string {
     ap: r.ap,
     interestBearingDebt: r.interestBearingDebt,
   }));
-  return hashOf({ pl, bs, investment: src.investment, fiscalYearEnd: src.fiscalYearEnd || undefined });
+  return hashOf({ pl, bs, investment: src.investment, projectPlanInputs: src.projectPlanInputs, fiscalYearEnd: src.fiscalYearEnd || undefined });
 }
 
 export type CalcSnapshotMeta = {

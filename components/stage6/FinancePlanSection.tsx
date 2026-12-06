@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from
 import { stage6PlanDepartments } from '@/lib/cascade/projectLifecycle';
 import type { Department, FinanceBSRow, FinancePLRow } from '@/types/strategy';
 import { COMPANY_SWITCH_SAVE_MESSAGE, useStrategyStore, type StrategyState } from '@/store/strategyStore';
-import { buildInvestmentDemandSummary, parseFiscalYearEndMonth } from '@/utils/stage6/investmentDemand';
-import { opexHashInputFor } from '@/utils/stage6/financeEffectPlan';
+import { buildInvestmentDemandSummary, fiscalYearOf, parseFiscalYearEndMonth } from '@/utils/stage6/investmentDemand';
+import { buildFinanceEffectTrial, financeEffectPlanSource, opexHashInputFor } from '@/utils/stage6/financeEffectPlan';
 import { buildCashFlowPlan } from '@/utils/stage6/cashflow';
 import { buildDebtSchedule, type DebtSchedule } from '@/utils/stage6/debt';
 import { buildFinanceOutlook, forecastHorizonOf } from '@/utils/stage6/financeOutlook';
@@ -14,6 +14,7 @@ import { UnifiedPlPanel } from './UnifiedPlPanel';
 import { ConditionalCfPanel } from './ConditionalCfPanel';
 import {
   FINANCE_PLAN_CALC_VERSION,
+  applyWorkingSnapshot,
   buildStoredFinancePlan,
   describeSaveError,
   financePlanUnsaved,
@@ -46,7 +47,10 @@ import { PerformanceBarChart, formatBarMillion } from './PerformanceBarChart';
 import { CashBalanceChart } from './CashBalanceChart';
 import { planActualProjectsOf } from '@/utils/stage6/planActualComparison';
 import {
-  performanceViewOf,
+  currentFiscalYearOf,
+  fiscalPeriodLabel,
+  type PerformanceView,
+  type ProjectPerformanceRow,
   projectPerformanceTableOf,
   type PerformanceMetric,
 } from '@/utils/stage6/performanceView';
@@ -104,6 +108,43 @@ export function FinancePlanSection() {
   return <FinancePlanContent key={companyId ?? 'no-company'} companyId={companyId} />;
 }
 
+function PerformanceColumns() {
+  return <colgroup><col /><col className="w-[22%]" /><col className="w-[22%]" /><col className="w-[18%]" /></colgroup>;
+}
+
+function PerformanceRow({
+  name, row, total,
+}: {
+  name: string;
+  row: Pick<ProjectPerformanceRow, 'targetYen' | 'targetLabel' | 'actualYen' | 'actualLabel' | 'actualNote' | 'achievement'>;
+  total?: boolean;
+}) {
+  return (
+    <tr className="border-t border-slate-100 align-top text-slate-900">
+      <th scope="row" className={`py-3 pr-3 text-left leading-snug ${total ? 'font-semibold' : 'font-normal'}`}>{name}</th>
+      <td className="py-3 px-2 text-right tabular-nums">
+        {row.targetYen === null
+          ? <span className="text-xs text-slate-500">{row.targetLabel ?? '未算定'}</span>
+          : <span className="text-base font-semibold">{formatBarMillion(row.targetYen)}</span>}
+      </td>
+      <td className="py-3 px-2 text-right tabular-nums">
+        {row.actualYen === null
+          ? <span className="text-xs text-slate-500">{row.actualLabel ?? '未登録'}</span>
+          : <span className="text-base font-semibold">{formatBarMillion(row.actualYen)}</span>}
+        {row.actualNote && <div className="text-[11px] text-bluegray-deep">{row.actualNote}</div>}
+      </td>
+      <td className="py-3 pl-2 text-right tabular-nums">
+        {row.achievement.pct === null
+          ? <span className="text-[11px] leading-snug text-slate-500">{row.achievement.text}</span>
+          : <span className="text-base font-semibold">
+              {row.achievement.pct.toLocaleString('ja-JP', { maximumFractionDigits: 1 })}%
+              {row.achievement.reference && <span className="ml-1 text-[10px] text-slate-500">参考</span>}
+            </span>}
+      </td>
+    </tr>
+  );
+}
+
 function FinancePlanContent({ companyId }: { companyId: string | null }) {
   const storedDepartments = useStrategyStore((s: StrategyState) =>
     Array.isArray(s.departments) ? s.departments : EMPTY_DEPARTMENTS,
@@ -119,7 +160,6 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
   );
   const csvFinanceData = useStrategyStore((s: StrategyState) => s.csvFinanceData);
   const savedHash = useStrategyStore((s: StrategyState) => s.financePlanSavedHash);
-  const setFinancePlanAssumptions = useStrategyStore((s: StrategyState) => s.setFinancePlanAssumptions);
   const saveStrategyData = useStrategyStore((s: StrategyState) => s.saveStrategyData);
   const storeDirty = useStrategyStore((s: StrategyState) => s.dirty);
   const stage6Command = useStage6CommandStore((s) => s.pending);
@@ -324,37 +364,53 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
 
   const [perfMetric, setPerfMetric] = useState<PerformanceMetric>('REVENUE');
   const planActualProjects = useMemo(() => planActualProjectsOf(departments, fiscalYearEnd), [departments, fiscalYearEnd]);
-  const perfCurrent = useMemo(() => {
-    const actual = baselinePlan.years.find((y) => y.kind === 'ACTUAL');
-    return actual
-      ? { fiscalYear: actual.year, revenueYen: actual.revenue.value, operatingIncomeYen: actual.operatingIncome.value }
-      : null;
-  }, [baselinePlan]);
-  const perfView = useMemo(
-    () =>
-      performanceViewOf({
-        metric: perfMetric,
-        now: new Date(),
-        fiscalYearEnd,
-        current: perfCurrent,
-        target: unifiedTarget,
-        trialYears: effectTrial.years,
-        projects: planActualProjects,
-      }),
-    [perfMetric, fiscalYearEnd, perfCurrent, unifiedTarget, effectTrial, planActualProjects],
-  );
-  const perfTable = useMemo(
-    () =>
-      projectPerformanceTableOf({
-        metric: perfMetric,
-        currentFiscalYear: perfView.currentFiscalYear,
-        fiscalYearEnd,
-        trialProjects: effectTrial.projects,
-        projects: planActualProjects,
-        departments,
-      }),
-    [perfMetric, perfView, fiscalYearEnd, effectTrial, planActualProjects, departments],
-  );
+  const [selectedFiscalYear, setSelectedFiscalYear] = useState<number | null>(null);
+  const endMonth = parseFiscalYearEndMonth(fiscalYearEnd);
+  const currentFiscalYear = currentFiscalYearOf(new Date(), endMonth);
+  const fiscalYears = useMemo(() => {
+    if (endMonth === null || currentFiscalYear === null) return [];
+    const years = new Set([currentFiscalYear, ...effectTrial.years.map((year) => year.fiscalYear)]);
+    for (const project of planActualProjects) {
+      for (const item of project.items) {
+        item.plan.forEach((p) => years.add(p.fiscalYear));
+        item.actuals.forEach((a) => years.add(fiscalYearOf(a.ym, endMonth)));
+      }
+    }
+    return [...years].sort((a, b) => a - b);
+  }, [endMonth, currentFiscalYear, planActualProjects, effectTrial.years]);
+  const perfYear = selectedFiscalYear !== null && fiscalYears.includes(selectedFiscalYear) ? selectedFiscalYear : currentFiscalYear;
+  const performanceTrial = useMemo(() => buildFinanceEffectTrial({
+    departments, fiscalYearEnd, fiscalYears: perfYear === null ? [] : [perfYear],
+  }), [departments, fiscalYearEnd, perfYear]);
+  const perfTable = useMemo(() => projectPerformanceTableOf({
+    metric: perfMetric,
+    currentFiscalYear: perfYear,
+    fiscalYearEnd,
+    trialProjects: performanceTrial.projects,
+    projects: planActualProjects,
+    departments,
+  }), [perfMetric, perfYear, fiscalYearEnd, performanceTrial.projects, planActualProjects, departments]);
+  const periodLabel = perfYear === null ? '決算月未設定' : fiscalPeriodLabel(perfYear, endMonth);
+  const total = perfTable.total;
+  const perfView: PerformanceView = {
+    metric: perfMetric,
+    endMonth,
+    targetFiscalYear: perfYear,
+    currentFiscalYear: perfYear,
+    bars: [
+      { id: 'PROJECT_TARGET', group: 'PROJECT', label: '計画', periodLabel: '', yen: total.targetYen, unknownText: total.targetLabel, note: null },
+      { id: 'PROJECT_ACTUAL', group: 'PROJECT', label: '実績', periodLabel: '', yen: total.actualYen, unknownText: total.actualLabel, note: total.actualNote },
+    ],
+    current: {
+      periodLabel,
+      targetYen: total.targetYen,
+      targetUnknownText: total.targetLabel,
+      actualYen: total.actualYen,
+      actualUnknownText: total.actualLabel,
+      actualNote: total.actualNote,
+      achievement: total.achievement,
+    },
+  };
 
   const currentMeta: CalcSnapshotMeta = useMemo(
     () => ({
@@ -377,6 +433,7 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
           opexNotInPlanYearly,
         },
         fiscalYearEnd: fiscalYearEnd || undefined,
+        projectPlanInputs: financeEffectPlanSource(departments),
       }),
       unconfirmed: {
         unapprovedReadyYen: investment.unapprovedReadyYen,
@@ -387,16 +444,20 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
       },
       computedAt,
     }),
-    [companyId, basePlan.baseYear, basePlan.bsBaseYear, currentDomain, financePL, financeBS, investment, opexNotInPlanYearly, fiscalYearEnd, computedAt],
+    [companyId, basePlan.baseYear, basePlan.bsBaseYear, currentDomain, financePL, financeBS, investment, opexNotInPlanYearly, fiscalYearEnd, departments, computedAt],
   );
 
   useEffect(() => {
-    if (editVersion === 0 || !companyId) return;
-    setFinancePlanAssumptions(
-      buildStoredFinancePlan({ domain: currentDomain, companyId, meta: currentMeta, savedAt: new Date().toISOString() }),
-      { markDirty: false },
-    );
-  }, [editVersion, companyId, currentDomain, currentMeta, setFinancePlanAssumptions]);
+    if (editVersion === 0 || !companyId || !strategyId) return;
+    const savedAt = new Date().toISOString();
+    const plan = {
+      companyId, strategyId,
+      snapshot: buildStoredFinancePlan({ domain: currentDomain, companyId, meta: currentMeta, savedAt }),
+    };
+    const state = useStage6CommandStore.getState();
+    state.setWorkingPlan(plan);
+    return () => state.clearWorkingPlan(plan);
+  }, [editVersion, companyId, strategyId, currentDomain, currentMeta]);
 
   const hasInput =
     Object.values(cfForm).some((v) => v.trim() !== '') ||
@@ -440,8 +501,8 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
       setSaveMessage('会社が特定できないため保存しません。');
       return;
     }
-    const storeCompany = useStrategyStore.getState().companyId ?? null;
-    if (storeCompany !== companyId) {
+    const latest = useStrategyStore.getState();
+    if (latest.companyId !== companyId || latest.strategyId !== strategyId || latest.pendingCompanyId) {
       setSaveMessage('会社の切り替え中のため保存しませんでした。画面を再読み込みしてください。');
       return;
     }
@@ -450,11 +511,13 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
     setSaveFailed(false);
     const savedAt = new Date().toISOString();
     const meta: CalcSnapshotMeta = { ...currentMeta, computedAt: savedAt };
-    setFinancePlanAssumptions(
-      buildStoredFinancePlan({ domain: currentDomain, companyId, meta, savedAt }),
-    );
+    const snapshot = buildStoredFinancePlan({ domain: currentDomain, companyId, meta, savedAt });
     try {
-      const res = (await saveStrategyData({ reason: 'manual', force: true })) as {
+      const res = (await saveStrategyData({
+        reason: 'manual', force: true, conflictRetry: false,
+        expectedScope: { companyId, strategyId, revision: latest.revision },
+        patch: { csvFinanceData: applyWorkingSnapshot(latest.csvFinanceData, snapshot) as StrategyState['csvFinanceData'] },
+      })) as {
         ok?: boolean;
         skipped?: boolean;
         reason?: string;
@@ -482,9 +545,9 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
     }
   };
 
-  const saveNeedsAction = saveStatus === 'FAILED' || saveStatus === 'STALE';
+  const saveNeedsAction = saveStatus === 'FAILED' || saveStatus === 'STALE' || saveStatus === 'UNSAVED';
   const saveDetail =
-    saveStatus === 'FAILED' ? '入力内容は画面に残っています。もう一度保存してください。' : freshnessLabel(freshness);
+    saveStatus === 'FAILED' ? '入力内容は画面に残っています。もう一度保存してください。' : saveStatus === 'STALE' || saveStatus === 'UNSAVED' ? '' : freshnessLabel(freshness);
 
   const targetSummary = buildTargetSummary({ unifiedPl, target: unifiedTarget });
   const outlookCharts = buildOutlookCharts(financeOutlook, targetSummary);
@@ -555,7 +618,7 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
                 <span className={`rounded-full px-2 py-0.5 font-semibold ${SAVE_STATUS_CLASS[saveStatus]}`}>
                   {SAVE_STATUS_LABEL[saveStatus]}
                 </span>
-                <span className="ml-2 text-slate-600">{saveDetail}</span>
+                {saveDetail && <span className="ml-2 text-slate-600">{saveDetail}</span>}
               </p>
             )}
             {saveMessage && (
@@ -572,107 +635,45 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
 
         <div className="space-y-6">
           <h3 className="text-base font-semibold tracking-tight text-slate-900">① 現場はどれだけ成果を上げているか</h3>
-          <PerformanceBarChart view={perfView} onMetricChange={setPerfMetric} />
+          <PerformanceBarChart
+            view={perfView}
+            onMetricChange={setPerfMetric}
+            projectPeriods={fiscalYears.map((year) => ({ year, label: fiscalPeriodLabel(year, endMonth) }))}
+            onPeriodChange={setSelectedFiscalYear}
+          />
           <div className="space-y-4">
             {perfTable.groups.map((group) => (
               <div key={group.deptName} className="min-w-0 overflow-x-auto">
                 <div className="text-sm font-semibold text-slate-900">{group.deptName}</div>
                 <table className="mt-2 w-full table-fixed text-sm">
-                  <colgroup>
-                    <col />
-                    <col className="w-[22%]" />
-                    <col className="w-[22%]" />
-                    <col className="w-[18%]" />
-                  </colgroup>
+                  <PerformanceColumns />
                   <thead>
                     <tr className="text-[11px] text-slate-500">
-                      <th className="py-1 pr-2 text-left font-medium">プロジェクト名</th>
-                      <th className="py-1 px-2 text-right font-medium whitespace-nowrap">目標</th>
-                      <th className="py-1 px-2 text-right font-medium whitespace-nowrap">実績</th>
+                      <th className="py-1 pr-2 text-left font-medium">プロジェクト</th>
+                      <th className="py-1 px-2 text-right font-medium whitespace-nowrap">年度計画</th>
+                      <th className="py-1 px-2 text-right font-medium whitespace-nowrap">実績累計</th>
                       <th className="py-1 pl-2 text-right font-medium whitespace-nowrap">達成率</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {group.rows.map((r) => (
-                      <tr key={`${group.deptName}-${r.projectTitle}`} className="border-t border-slate-100 align-top">
-                        <td className="py-3 pr-3 leading-snug text-slate-900">{r.projectTitle}</td>
-                        <td className="py-3 px-2 text-right tabular-nums text-slate-900">
-                          {r.targetYen !== null ? (
-                            <span className="text-base font-semibold">{formatBarMillion(r.targetYen)}</span>
-                          ) : (
-                            <span className="whitespace-nowrap text-xs font-medium text-slate-500">{r.targetLabel ?? '未算定'}</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-2 text-right tabular-nums text-slate-900">
-                          {r.actualYen !== null ? (
-                            <span className="text-base font-semibold">{formatBarMillion(r.actualYen)}</span>
-                          ) : (
-                            <span className="whitespace-nowrap text-xs font-medium text-slate-500">{r.actualLabel ?? '未登録'}</span>
-                          )}
-                          {r.actualNote && <div className="text-[11px] text-bluegray-deep">{r.actualNote}</div>}
-                        </td>
-                        <td className="py-3 pl-2 text-right tabular-nums text-slate-900">
-                          {r.achievement.pct !== null ? (
-                            <span className="text-base font-semibold">
-                              {r.achievement.pct.toLocaleString('ja-JP', { maximumFractionDigits: 1 })}
-                              <span className="text-xs font-medium text-slate-500">%</span>
-                              {r.achievement.reference && <span className="ml-1 rounded-full bg-bluegray-mist px-1.5 py-0.5 align-middle text-[10px] font-medium text-bluegray-deep">参考</span>}
-                            </span>
-                          ) : (
-                            <span className="text-[11px] leading-snug text-slate-500">{r.achievement.text}</span>
-                          )}
-                        </td>
-                      </tr>
+                    {group.rows.map((row, index) => (
+                      <PerformanceRow key={index} name={row.projectTitle} row={row} />
                     ))}
+                    {group.rows.length > 1 && <PerformanceRow name="部門小計" row={group.subtotal} total />}
                   </tbody>
                 </table>
               </div>
             ))}
-            <table className="w-full table-fixed border-t-2 border-slate-900 text-sm">
-              <colgroup>
-                <col />
-                <col className="w-[22%]" />
-                <col className="w-[22%]" />
-                <col className="w-[18%]" />
-              </colgroup>
-              <tbody>
-                <tr className="align-top">
-                  <td className="py-3 pr-3 font-semibold text-slate-900">全社合計</td>
-                  <td className="py-3 px-2 text-right tabular-nums text-slate-900">
-                    {perfTable.total.targetYen !== null ? (
-                      <span className="text-base font-semibold">{formatBarMillion(perfTable.total.targetYen)}</span>
-                    ) : (
-                      <span className="text-[11px] font-medium text-slate-500">{perfTable.total.targetLabel ?? '未算定'}</span>
-                    )}
-                  </td>
-                  <td className="py-3 px-2 text-right tabular-nums text-slate-900">
-                    {perfTable.total.actualYen !== null ? (
-                      <span className="text-base font-semibold">{formatBarMillion(perfTable.total.actualYen)}</span>
-                    ) : (
-                      <span className="whitespace-nowrap text-xs font-medium text-slate-500">{perfTable.total.actualLabel ?? '未登録'}</span>
-                    )}
-                    {perfTable.total.actualNote && <div className="text-[11px] text-bluegray-deep">{perfTable.total.actualNote}</div>}
-                  </td>
-                  <td className="py-3 pl-2 text-right tabular-nums text-slate-900">
-                    {perfTable.total.achievement.pct !== null ? (
-                      <span className="text-base font-semibold">
-                        {perfTable.total.achievement.pct.toLocaleString('ja-JP', { maximumFractionDigits: 1 })}
-                        <span className="text-xs font-medium text-slate-500">%</span>
-                        {perfTable.total.achievement.reference && <span className="ml-1 rounded-full bg-bluegray-mist px-1.5 py-0.5 align-middle text-[10px] font-medium text-bluegray-deep">参考</span>}
-                      </span>
-                    ) : (
-                      <span className="text-[11px] leading-snug text-slate-500">{perfTable.total.achievement.text}</span>
-                    )}
-                  </td>
-                </tr>
-              </tbody>
+            <table aria-label="全社のプロジェクト増分合計" className="w-full table-fixed border-t-2 border-slate-900 text-sm">
+              <PerformanceColumns />
+              <tbody><PerformanceRow name="全社合計（増分）" row={total} total /></tbody>
             </table>
           </div>
           <details className="rounded-lg bg-slate-50 px-3 py-2">
             <summary className="cursor-pointer text-xs font-semibold text-slate-800">プロジェクト別の財務効果・登録状況・月次実績</summary>
             <div className="mt-3 space-y-3">
               <FinanceEffectProjectList projects={effectTrial.projects} years={effectTrial.years} />
-              <PlanActualByProject departments={departments} fiscalYearEnd={fiscalYearEnd} />
+              <PlanActualByProject departments={departments} fiscalYearEnd={fiscalYearEnd} selectedFiscalYear={perfYear} />
             </div>
           </details>
         </div>

@@ -12,7 +12,7 @@ import {
   toSavedFinancePlan,
   type FinancePlanDomain,
 } from './financePlanSnapshot';
-import { opexHashInputFor } from './financeEffectPlan';
+import { financeEffectPlanSource, opexHashInputFor } from './financeEffectPlan';
 
 export type Stage6ComputeInput = {
   financePL: FinancePLRow[];
@@ -142,6 +142,7 @@ export function computeStage6FinancePlan(input: Stage6ComputeInput): Stage6Compu
         opexNotInPlanYearly: opexHashInputFor(input.departments, input.fiscalYearEnd),
       },
       fiscalYearEnd: input.fiscalYearEnd || undefined,
+      projectPlanInputs: financeEffectPlanSource(input.departments),
     }),
     assumptionsHash: hashOf(toSavedFinancePlan(domain)),
   };

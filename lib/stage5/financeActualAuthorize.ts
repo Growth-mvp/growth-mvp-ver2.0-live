@@ -1,5 +1,5 @@
 import 'server-only';
-import { financeActualItemsOf, financeActualKeyOf } from './financeActuals';
+import { canChangeFinanceActual, effectItemKey, financeActualItemsOf, financeActualKeyOf } from './financeActuals';
 import { actualMonthRefusal, isListedOnExecution } from './stoppedActuals';
 
 type Query = {
@@ -12,7 +12,7 @@ export type FinanceActualAuthorizeResult = { ok: true } | { ok: false; reason: '
 
 export async function authorizeFinanceActual(
   admin: { from(table: string): unknown },
-  args: { companyId: string; strategyId: string; projectId: string; itemKey: string; ym: string; expectedBeforeKey: string },
+  args: { companyId: string; strategyId: string; projectId: string; itemKey: string; ym: string; expectedBeforeKey: string; additionalCostBeforeKey?: string },
 ): Promise<FinanceActualAuthorizeResult> {
   const result = await (admin.from('strategy_data') as Query)
     .select('departments')
@@ -31,9 +31,13 @@ export async function authorizeFinanceActual(
   if (!isListedOnExecution(project)) return { ok: false, reason: 'project-missing' };
   const refusal = actualMonthRefusal(project, args.ym);
   if (refusal) return { ok: false, reason: 'month-refused' };
-  const item = financeActualItemsOf(project).find((i) => i.itemKey === args.itemKey && i.recordable);
-  if (!item) return { ok: false, reason: 'item-missing' };
-  const actual = item.actuals.find((a) => a.ym === args.ym) ?? null;
-  if (financeActualKeyOf(actual) !== args.expectedBeforeKey) return { ok: false, reason: 'actual-changed' };
+  const items = financeActualItemsOf(project);
+  const keys = [[args.itemKey, args.expectedBeforeKey]];
+  if (args.additionalCostBeforeKey !== undefined) keys.push([effectItemKey('COST_INCREASE'), args.additionalCostBeforeKey]);
+  for (const [itemKey, expectedKey] of keys) {
+    const item = items.find((i) => i.itemKey === itemKey && canChangeFinanceActual(i, args.ym));
+    if (!item) return { ok: false, reason: 'item-missing' };
+    if (financeActualKeyOf(item.actuals.find((a) => a.ym === args.ym)) !== expectedKey) return { ok: false, reason: 'actual-changed' };
+  }
   return { ok: true };
 }

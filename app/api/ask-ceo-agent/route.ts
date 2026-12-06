@@ -19,7 +19,7 @@ import { stage6PlanDepartments } from '@/lib/cascade/projectLifecycle';
 import { attributableOkrs } from '@/lib/cascade/okrAttribution';
 import { resolveScreenContext } from '@/lib/screens/screenContext';
 import { getPublishedSharedTopics } from '@/utils/supabase/org-alignment-shared-topics-server';
-import { consultBlockFor } from '@/lib/consult/consultFocus';
+import { ConsultFocusSchema, consultBlockFor } from '@/lib/consult/consultFocus';
 import { loadExecutionScope, parseExecutionInput } from '@/lib/ceoChat/executionScope';
 import { buildOperationGuidance } from '@/lib/operationKnowledge/guidance';
 import { getFullStrategyDataByStrategyId } from '@/utils/supabase/strategy';
@@ -82,6 +82,7 @@ import {
   isStage3WorkspaceQuestion,
   isStage4StatusQuestion,
 } from '@/lib/ceoChat/contextSelection';
+import { buildProjectFinanceBlock, isProjectFinanceQuestion } from '@/lib/ceoChat/projectFinance';
 import { buildStage5RegistrationBlock } from '@/lib/ceoChat/stage5Registration';
 import { buildStage3QuestionStatusBlock } from '@/lib/ceoChat/stage3QuestionStatus';
 import { buildStage1IssuesBlock } from '@/lib/ceoChat/stage1Issues';
@@ -1102,6 +1103,18 @@ export async function POST(req: Request) {
     });
     if (personalContext) {
       systemBase += '\n\n' + personalContext;
+    }
+
+    if (strategy && isProjectFinanceQuestion(lastUser)) {
+      const focus = ConsultFocusSchema.safeParse(body.consult);
+      const projectFinance = buildProjectFinanceBlock({
+        departments: Array.isArray(strategy.departments) ? strategy.departments : [],
+        fiscalYearEnd: (strategy as { fiscalYearEnd?: string }).fiscalYearEnd,
+        question: lastUser,
+        focusedProjectId: focus.success ? focus.data.projectId : undefined,
+        now: new Date(),
+      });
+      if (projectFinance) systemBase += '\n\n' + projectFinance;
     }
 
     // 登録状況の質問は、相談の経路（モード）に関係なく、保存済みの値の集計を根拠に答える

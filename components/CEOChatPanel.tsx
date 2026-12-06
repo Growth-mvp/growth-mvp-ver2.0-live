@@ -62,6 +62,7 @@ import { useStage3CommandStore } from '@/lib/aiOperations/stage3Command';
 import { parseStage4Intent } from '@/lib/aiOperations/stage4';
 import { parseStage5KrIntent } from '@/lib/aiOperations/stage5Kr';
 import { parseStage5FinanceActualIntent, requestStage5FinanceActual } from '@/lib/aiOperations/stage5FinanceActual';
+import { stage6InputSource } from '@/lib/aiOperations/stage6Command';
 import { parseStage6Input, stage6DisplayValue, stage6RawValue } from '@/lib/aiOperations/stage6Input';
 import { monthLabelOf, requestStage5Kr } from '@/lib/aiOperations/stage5Client';
 import { parseStage5ProgressCommentIntent, requestStage5ProgressComment } from '@/lib/aiOperations/stage5ProgressComment';
@@ -1112,14 +1113,16 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         } catch { updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: '試算条件を検証できず比較に失敗しました。条件は保存していません。' }]); }
         return true;
       }
-      const stage6Intent = parseStage6Input(trimmed, useStrategyStore.getState().csvFinanceData);
+      const stage6Csv = useStrategyStore.getState().csvFinanceData;
+      const stage6Working = stage6InputSource(stage6Csv, requestCompanyId, latestStrategyId);
+      const stage6Intent = parseStage6Input(trimmed, stage6Working);
       if (stage6Intent && requestCompanyId && latestStrategyId) {
         if (!roleMeetsRequirement(useUserStore.getState().role ?? null, 'manager')) {
           updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: OPERATION_ROLE_DENIED }]);
           return true;
         }
-        const st = useStrategyStore.getState();
-        const beforeValue = stage6RawValue(st.csvFinanceData, stage6Intent.field, requestCompanyId, stage6Intent.year);
+        const beforeValue = stage6RawValue(stage6Working, stage6Intent.field, requestCompanyId, stage6Intent.year);
+        const savedBeforeValue = stage6RawValue(stage6Csv, stage6Intent.field, requestCompanyId, stage6Intent.year);
         if (beforeValue === stage6Intent.value) {
           updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: `${stage6Intent.label}は、すでに同じ値です。` }]);
           return true;
@@ -1132,6 +1135,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           field: stage6Intent.field,
           label: stage6Intent.label,
           beforeValue,
+          savedBeforeValue,
           value: stage6Intent.value,
           ...(stage6Intent.year !== undefined ? { year: stage6Intent.year } : {}),
         };

@@ -3,7 +3,8 @@ import {
   addCostConfirmedOf,
   computeFinanceEffect,
   financeEffectsOf,
-  revenueSgaRuleOf,
+  FINANCE_EFFECT_BASIS_LABEL,
+  revenueOperatingPerPeriodOf,
   type FinanceEffectResult,
 } from '@/lib/financeEffect';
 import { fiscalYearOf, parseFiscalYearEndMonth } from './investmentDemand';
@@ -35,12 +36,24 @@ export type EffectFact = {
   startYm: string | null;
   endYm: string | null;
   totalAmount: boolean;
+  amountBasis?: FinanceEffect['amountBasis'];
+  basisLabel?: string;
+  amountYen?: number;
+  planGrossMarginPct?: number;
+  separateSgaRequired?: boolean;
+  costIncludedInGrossProfit?: boolean;
 };
 
 const isYmText = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}$/.test(v);
 
 export function effectFactsOf(project: object): EffectFact[] {
   return financeEffectsOf(project).map((effect, index) => ({
+    amountBasis: effect.amountBasis,
+    basisLabel: effect.amountBasis ? FINANCE_EFFECT_BASIS_LABEL[effect.amountBasis] : undefined,
+    amountYen: computeFinanceEffect(effect).amountYen,
+    planGrossMarginPct: effect.costRatePct === undefined ? undefined : 100 - effect.costRatePct,
+    separateSgaRequired: effect.sgaSameAsAddCost !== true && (effect.sgaCostYen ?? 0) > 0,
+    costIncludedInGrossProfit: effect.costIncludedInGrossProfit,
     index,
     kind: effect.kind,
     startYm: isYmText(effect.startYm) ? effect.startYm : null,
@@ -74,6 +87,7 @@ export type FinanceEffectProjectStatus = 'REFLECTED' | 'DRAFT' | 'HELD' | 'INCOM
 
 /** 施策ごとの年度別金額。null は未算定（0ではない） */
 export type FinanceEffectProjectYear = {
+  enteredCostIncreaseYen?: number;
   fiscalYear: number;
   revenueYen: number | null;
   costReductionYen: number | null;
@@ -134,49 +148,31 @@ type Flow = {
   opPerMonthYen: number | null;
   /** 売上増加の施策のみ：粗利益（月あたり、参考）。原価率が未入力なら null */
   grossPerMonthYen: number | null;
+  deductCost: boolean;
 };
 
 const monthIndexOf = (ym: string) => Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)) - 1;
-
-/* 売上増加の営業利益（月あたり）。直接入力の増分があればそれ、無ければ粗利益から追加販売管理費等を引く。どちらも無ければ null */
-function revenueOperatingPerMonthOf(
-  effect: FinanceEffect,
-  startIdx: number,
-  endIdx: number | null,
-  revenuePerMonth: number,
-  projectHasCostIncrease: boolean,
-): number | null {
-  const monthly = (value: number) =>
-    effect.amountBasis === 'TOTAL' ? value / (endIdx === null ? 1 : endIdx - startIdx + 1) : effect.amountBasis === 'MONTHLY' ? value : value / 12;
-  const value = effect.operatingIncomeEffectYen;
-  if (typeof value === 'number' && Number.isFinite(value)) return monthly(value);
-  const rate = effect.costRatePct;
-  if (typeof rate !== 'number' || !Number.isFinite(rate)) return null;
-  const gross = revenuePerMonth * (1 - rate / 100);
-  const rule = revenueSgaRuleOf(effect, projectHasCostIncrease);
-  if (rule === 'NONE') return gross;
-  const sga = effect.sgaCostYen;
-  if (rule === 'DEDUCT' && typeof sga === 'number' && Number.isFinite(sga)) return gross - monthly(sga);
-  return null;
-}
 
 function revenueGrossPerMonthOf(effect: FinanceEffect, revenuePerMonth: number): number | null {
   const rate = effect.costRatePct;
   return typeof rate === 'number' && Number.isFinite(rate) ? revenuePerMonth * (1 - rate / 100) : null;
 }
 
-function flowOf(effect: FinanceEffect, result: FinanceEffectResult, projectHasCostIncrease: boolean): Flow {
+function flowOf(effect: FinanceEffect, result: FinanceEffectResult, projectHasCostIncrease: boolean, directOperatingIncludesCost = false): Flow {
   const kind = effect.kind as Flow['kind'];
   const startIdx = monthIndexOf(effect.startYm!);
   const endIdx = effect.endYm ? monthIndexOf(effect.endYm) : null;
-  const perMonthYen =
-    effect.amountBasis === 'TOTAL'
-      ? result.totalYen! / (endIdx === null ? 1 : endIdx - startIdx + 1)
-      : result.monthlyYen!;
+  const months = effect.amountBasis === 'TOTAL' ? (endIdx === null ? 1 : endIdx - startIdx + 1)
+    : effect.amountBasis === 'ANNUAL' ? 12 : 1;
+  const perMonthYen = result.amountYen! / months;
   const flowEnd = effect.amountBasis === 'TOTAL' && endIdx === null ? startIdx : endIdx;
-  const opPerMonthYen = kind === 'REVENUE_UP' ? revenueOperatingPerMonthOf(effect, startIdx, endIdx, perMonthYen, projectHasCostIncrease) : 0;
+  const operating = kind === 'REVENUE_UP' ? revenueOperatingPerPeriodOf(effect, result.amountYen!, projectHasCostIncrease) : 0;
+  const opPerMonthYen = operating === undefined ? null : operating / months;
   const grossPerMonthYen = kind === 'REVENUE_UP' ? revenueGrossPerMonthOf(effect, perMonthYen) : null;
-  return { kind, startIdx, endIdx: flowEnd, perMonthYen, opPerMonthYen, grossPerMonthYen };
+  return {
+    kind, startIdx, endIdx: flowEnd, perMonthYen, opPerMonthYen, grossPerMonthYen,
+    deductCost: effect.costIncludedInGrossProfit !== true && !directOperatingIncludesCost,
+  };
 }
 
 const REASON: Record<Exclude<FinanceEffectProjectStatus, 'REFLECTED' | 'NOT_SET' | 'HELD'>, string> = {
@@ -253,13 +249,18 @@ export function buildFinanceEffectTrial(args: {
       }
 
       const projectHasCostIncrease = effects.some((e) => e.kind === 'COST_INCREASE' && computeFinanceEffect(e).status === 'CONFIRMED');
+      const directOperatingIncludesCost = effects.some((e) =>
+        e.kind === 'REVENUE_UP' && e.opIncomeIncludesAddCost === true &&
+        Number.isFinite(e.operatingIncomeEffectYen) && computeFinanceEffect(e).status === 'CONFIRMED',
+      );
       effects.forEach((effect, effectIndex) => {
         const effectBase = { ...base, effectIndex };
         const key = `${deptIndex}:${projectIndex}:${effectIndex}`;
         const result = computeFinanceEffect(effect, { projectHasCostIncrease });
         const kind = (effect.kind ?? null) as FinanceEffectKind | null;
         const startFy = effect.startYm ? fiscalYearOf(effect.startYm, endMonth) : null;
-        const endFy = effect.endYm ? fiscalYearOf(effect.endYm, endMonth) : null;
+        const endFy = effect.amountBasis === 'TOTAL' && !effect.endYm
+          ? startFy : effect.endYm ? fiscalYearOf(effect.endYm, endMonth) : null;
         const notReflected = (status: Exclude<FinanceEffectProjectStatus, 'REFLECTED' | 'NOT_SET'>, reason: string) => {
           rows.push({ ...effectBase, status, kind, startFiscalYear: startFy, endFiscalYear: endFy, reason, years: [] });
           trial.excluded.push({ ...target, reason });
@@ -269,15 +270,15 @@ export function buildFinanceEffectTrial(args: {
           return notReflected('INCOMPLETE', `${REASON.INCOMPLETE}：${result.missing.join('、')}`);
         }
         if (result.status === 'DRAFT') {
-          draftFlowsOf.set(key, flowOf(effect, result, projectHasCostIncrease));
+          draftFlowsOf.set(key, flowOf(effect, result, projectHasCostIncrease, directOperatingIncludesCost));
           return notReflected('DRAFT', REASON.DRAFT);
         }
 
-        const flow = flowOf(effect, result, projectHasCostIncrease);
+        const flow = flowOf(effect, result, projectHasCostIncrease, directOperatingIncludesCost);
         flowsOf.set(key, [flow]);
         rows.push({ ...effectBase, status: 'REFLECTED', kind, startFiscalYear: startFy, endFiscalYear: endFy, reason: null, years: [] });
         trial.included.push({ ...target, kind: flow.kind });
-        if (flow.kind === 'REVENUE_UP') trial.revenueCostUnknown.push(target);
+        if (flow.kind === 'REVENUE_UP' && flow.opPerMonthYen === null) trial.revenueCostUnknown.push(target);
         if (project.impactRevenueMJPY !== undefined || project.impactOpIncomeMJPY !== undefined) {
           trial.legacyReferenced.push(target);
         }
@@ -291,6 +292,7 @@ export function buildFinanceEffectTrial(args: {
     let revenueYen = 0;
     let costReductionYen = 0;
     let costIncreaseYen = 0;
+    let enteredCostIncreaseYen = 0;
     let revenueOperatingIncomeYen: number | null = 0;
     let grossProfitYen: number | null = 0;
     for (const flow of flows) {
@@ -306,10 +308,14 @@ export function buildFinanceEffectTrial(args: {
         if (flow.grossPerMonthYen === null) grossProfitYen = null;
         else if (grossProfitYen !== null) grossProfitYen += months * flow.grossPerMonthYen;
       } else if (flow.kind === 'COST_REDUCTION') costReductionYen += amount;
-      else costIncreaseYen += amount;
+      else {
+        enteredCostIncreaseYen += amount;
+        if (flow.deductCost) costIncreaseYen += amount;
+      }
     }
     return {
       fiscalYear,
+      ...(enteredCostIncreaseYen === costIncreaseYen ? {} : { enteredCostIncreaseYen }),
       revenueYen,
       costReductionYen,
       costIncreaseYen,
@@ -408,3 +414,30 @@ const STATUS_ORDER: Record<FinanceEffectProjectStatus, number> = {
   NOT_FINANCIAL: 4,
   NOT_SET: 5,
 };
+
+
+/** 保存済みの試算の照合に使う、確認済み財務効果の計算条件。月次実績や更新日時は参照しない。 */
+export function financeEffectPlanSource(departments: Department[]) {
+  const effects = departments.flatMap((dept) => (dept.projects ?? []).flatMap((project) =>
+    financeEffectsOf(project).flatMap((effect) => {
+      const result = computeFinanceEffect(effect);
+      if (result.status !== 'CONFIRMED') return [];
+      return [{
+        department: dept.id ?? dept.name,
+        project: project.id ?? project.title,
+        kind: effect.kind,
+        basis: effect.amountBasis,
+        start: effect.startYm,
+        end: effect.endYm,
+        amount: result.amountYen,
+        costRate: effect.costRatePct,
+        operatingIncome: effect.operatingIncomeEffectYen,
+        sgaCost: effect.sgaCostYen,
+        sgaSameAsAddCost: effect.sgaSameAsAddCost,
+        opIncomeIncludesAddCost: effect.opIncomeIncludesAddCost,
+        costIncludedInGrossProfit: effect.costIncludedInGrossProfit,
+      }];
+    }),
+  ));
+  return effects.length ? effects : undefined;
+}
