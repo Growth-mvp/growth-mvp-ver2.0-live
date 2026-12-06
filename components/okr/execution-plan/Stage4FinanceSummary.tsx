@@ -1,4 +1,4 @@
-import type { FinanceEffectResult } from '@/lib/financeEffect';
+import { computeFinanceEffect, type FinanceEffectResult } from '@/lib/financeEffect';
 import {
   financeItemsOf,
   visibleEffectKindsOf,
@@ -128,10 +128,25 @@ export function Stage4FinanceSummary({
     );
   }
 
+  const revenueResult = revenue?.effect && computeFinanceEffect(revenue.effect, {
+    projectHasCostIncrease: projectHasCostIncrease || (addCostEntered && addCost?.reasons.length === 0),
+  });
+  const costAlreadyIncluded = revenue?.effect?.opIncomeIncludesAddCost === true &&
+    revenue.effect.operatingIncomeEffectYen !== undefined;
+  const annualOperating = revenueResult?.annualOperatingEffectYen;
+  const oneTimeOperating = costAlreadyIncluded ? undefined : addCost?.result?.oneTimeOperatingEffectYen;
+  const start = revenue?.effect?.startYm;
+  const costMonth = addCost?.effect?.startYm;
+  const monthIndex = (ym: string) => Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5));
+  const costInFirstYear = start && costMonth && costMonth >= start && monthIndex(costMonth) - monthIndex(start) < 12;
+  const twelveMonths = start && revenue?.effect?.endYm && monthIndex(revenue.effect.endYm) - monthIndex(start) >= 11;
+  const firstYearContribution = annualOperating !== undefined && oneTimeOperating !== undefined && costInFirstYear && twelveMonths
+    ? annualOperating + oneTimeOperating : null;
+
   const opLines: { label: string; text: string }[] = [];
-  if (showRevenue && revenue) opLines.push({ label: '売上増加', text: operatingText(revenue, revenue.result) });
+  if (showRevenue && revenue) opLines.push({ label: '売上増加', text: operatingText(revenue, revenueResult) });
   if (showCost && cost) opLines.push({ label: 'コスト削減', text: operatingText(cost, cost.result) });
-  if (addCostEntered && addCost) opLines.push({ label: '追加費用', text: operatingText(addCost, addCost.result) });
+  if (addCostEntered && addCost && !costAlreadyIncluded) opLines.push({ label: '追加費用', text: operatingText(addCost, addCost.result) });
 
   return (
     <section aria-labelledby="stage4-finance-result" className="plan-impact-estimate plan-fin-section">
@@ -148,7 +163,7 @@ export function Stage4FinanceSummary({
         {showRevenue && revenue && (
           <div className="plan-fin-metric">
             <dt>粗利益増加額</dt>
-            <dd aria-label="粗利益増加額">{valueOf(revenue, revenue.result?.annualGrossProfitYen, undefined)}</dd>
+            <dd aria-label="粗利益増加額">{valueOf(revenue, revenue.result?.annualGrossProfitYen, revenue.result?.totalGrossProfitYen)}</dd>
           </div>
         )}
         {showCost && cost && (
@@ -167,6 +182,9 @@ export function Stage4FinanceSummary({
           <div className="plan-fin-metric plan-fin-metric-wide">
             <dt>営業利益への効果</dt>
             <dd aria-label="営業利益への効果">
+              {firstYearContribution !== null && (
+                <p>最初の12か月の営業利益貢献額 {formatManYen(firstYearContribution)}（売上増加と一回限りの費用）</p>
+              )}
               <ul className="plan-fin-op">
                 {opLines.map((l) => (
                   <li key={l.label}>

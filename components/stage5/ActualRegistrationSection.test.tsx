@@ -24,9 +24,9 @@ const kr = (id: string, label: string, actual?: KRStructured['actual']): KRStruc
 const NOW = '2026-11-17T00:00:00.000Z';
 
 describe('実績の登録（ActualRegistrationSection）', () => {
-  it('対象年月を選ぶまでは、登録済みの実績や入力欄の値を出さない。計画は読み取り専用', () => {
+  it('対象年月を選ぶまでは実績入力が無効。月次履歴を折りたたんで表示する', () => {
     render(<ActualRegistrationSection items={[opexItem]} krs={[]} onRecordFinance={jest.fn()} onRecordKr={jest.fn()} />);
-    expect(screen.getByText(/計画：一時支出 1,000,000円/)).toBeTruthy();
+    expect(screen.getByText('月次実績を確認').closest('details')?.open).toBe(false);
     expect((screen.getByLabelText('外注費（検証用）の実績金額') as HTMLInputElement).disabled).toBe(true);
     expect(screen.queryByText(/登録済み：900,000円/)).toBeNull();
   });
@@ -35,7 +35,7 @@ describe('実績の登録（ActualRegistrationSection）', () => {
     render(<ActualRegistrationSection items={[opexItem]} krs={[]} onRecordFinance={jest.fn()} onRecordKr={jest.fn()} />);
     fireEvent.change(screen.getByLabelText('対象年月'), { target: { value: '2026-10' } });
     expect((screen.getByLabelText('外注費（検証用）の実績金額') as HTMLInputElement).value).toBe('900000');
-    expect(screen.getByText('登録済み：900,000円')).toBeTruthy();
+    expect(screen.getByText('登録詳細・変更履歴')).toBeTruthy();
   });
 
   it('空欄は保存せず、0 は 0円として保存する（0円と未入力を区別する）', async () => {
@@ -48,7 +48,7 @@ describe('実績の登録（ActualRegistrationSection）', () => {
 
     fireEvent.change(screen.getByLabelText('外注費（検証用）の実績金額'), { target: { value: '0' } });
     fireEvent.click(screen.getByRole('button', { name: '実績を保存' }));
-    await waitFor(() => expect(onRecordFinance).toHaveBeenCalledWith({ itemKey: 'OPEX:ac16', ym: '2026-11', amountYen: 0 }));
+    await waitFor(() => expect(onRecordFinance).toHaveBeenCalledWith({ itemKey: 'OPEX:ac16', ym: '2026-11', amountYen: 0, expectedBeforeKey: 'null' }));
     expect((await screen.findByRole('status')).textContent).toContain('1件保存しました');
   });
 

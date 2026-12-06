@@ -163,7 +163,7 @@ state.syncPartialSave = ({ departments, revision, preserveUnsaved }: { departmen
 
 /* 保存：呼び出し時点の departments を写しとり、遅延の後で会社が変わっていなければ呼び出し時の会社のキーへ書く。
  * 実ストアも、保存のペイロードは API 呼び出しの前に作る。 */
-state.saveStrategyData = async (opts?: { reason?: string; force?: boolean }) => {
+state.saveStrategyData = async (opts?: { reason?: string; force?: boolean; patch?: { csvFinanceData?: unknown } }) => {
   const startCompany: string = state.companyId;
   const flow = w.__flow;
   const rec: any = { reason: opts?.reason ?? 'manual', force: !!opts?.force, company: startCompany, result: 'pending' };

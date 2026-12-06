@@ -36,11 +36,12 @@ import { debugLog } from '@/utils/debug';
 import { useAutoSave } from '@/hooks/useAutoSave';
 import type { Department, Project as ProjectStrict, OKR as OKRStrict } from '@/types/strategy';
 import { AutoResizeTextarea } from '@/components/ui/AutoResizeTextarea';
-import { ActualRegistrationSection, type FinanceActualRecordArgs, type FinanceActualRecordResult, type KrRecordResult, type RegistrationConsultView } from '@/components/stage5/ActualRegistrationSection';
+import { ActualRegistrationSection, type FinanceActualRecordResult, type KrRecordResult, type RegistrationConsultView } from '@/components/stage5/ActualRegistrationSection';
 import { useConsultFocus } from '@/hooks/useConsultFocus';
 import { CONSULT_DRAFT_MAX, consultExecItems, consultText, type ConsultActionRow } from '@/lib/stage5/consultFocusItems';
-import { financeActualItemsOf, type FinanceActualItem } from '@/lib/stage5/financeActuals';
-import { writeFinanceActual } from '@/lib/stage5/financeActualStore';
+import { financeActualItemsOf, type FinanceActualChange, type FinanceActualItem } from '@/lib/stage5/financeActuals';
+import { writeFinanceActualBatch } from '@/lib/stage5/financeActualStore';
+import { planActualProjectsOf, type PlanActualItem } from '@/utils/stage6/planActualComparison';
 import { saveKrActualAt } from '@/lib/stage5/krActualSave';
 import type { KRStructured, KrActual } from '@/types/strategy';
 import { stage5NextActionLine } from '@/lib/nextAction';
@@ -360,7 +361,10 @@ function ExecPanel(props: {
   financeActualItems?: FinanceActualItem[];
   /** 中止した施策の、実績を登録できる最後の年月（YYYY-MM）。中止していなければ null */
   financeActualMaxYm?: string | null;
-  onRecordFinanceActual?: (args: FinanceActualRecordArgs) => Promise<FinanceActualRecordResult> | FinanceActualRecordResult;
+  financeComparison?: PlanActualItem[];
+  fiscalYearEnd?: string;
+  financeReadOnly?: boolean;
+  onRecordFinanceActual?: (changes: FinanceActualChange[]) => Promise<FinanceActualRecordResult>;
 }) {
   const {
     open,
@@ -1585,7 +1589,12 @@ function ExecPanel(props: {
                 items={props.financeActualItems ?? []}
                 maxYm={props.financeActualMaxYm}
                 krs={props.krs}
-                onRecordFinance={props.onRecordFinanceActual}
+                key={projectId}
+                onRecordFinanceBatch={props.onRecordFinanceActual}
+                comparison={props.financeComparison}
+                fiscalYearEnd={props.fiscalYearEnd}
+                projectStartYm={startedPlan?.startedAt.slice(0, 7)}
+                financeReadOnly={props.financeReadOnly}
                 onRecordKr={props.onRecordKrActual}
                 onDraftChange={setRegistrationConsult}
               />
@@ -2387,26 +2396,28 @@ function ExecutionPageContent() {
   const selectedFinanceActualItems = useMemo(() => financeActualItemsOf(selectedFinanceProject), [selectedFinanceProject]);
   const selectedFinanceActualMaxYm = useMemo(() => actualMaxYmOf(selectedFinanceProject), [selectedFinanceProject]);
 
+  const fiscalYearEnd = useStrategyStore((state) => state.fiscalYearEnd);
+  const financeRole = useUserStore((state) => state.role);
+  const selectedFinanceComparison = useMemo(() => {
+    if (!selectedFinanceProject) return [];
+    const department = { projects: [selectedFinanceProject] } as Department;
+    return planActualProjectsOf([department], fiscalYearEnd || '12')[0]?.items ?? [];
+  }, [selectedFinanceProject, fiscalYearEnd]);
+  const selectedFinanceProjectId = String(selectedFinanceProject?.id ?? '').trim();
+
   const recordFinanceActualFor = useCallback(
-    async (args: { itemKey: string; ym: string; amountYen: number; note?: string }): Promise<FinanceActualRecordResult> => {
-      const store = useStrategyStore.getState() as any;
-      const project =
-        typeof selectedDi === 'number' && typeof selectedPi === 'number' ? store.departments?.[selectedDi]?.projects?.[selectedPi] : undefined;
-      if (!project) return { ok: false, error: '施策が選択されていません。' };
-      const result = await writeFinanceActual({
-        companyId: String(store.companyId ?? ''),
-        strategyId: String(store.strategyId ?? ''),
-        projectId: String(project.id ?? '').trim(),
-        allowedItemKeys: financeActualItemsOf(project).filter((i) => i.recordable).map((i) => i.itemKey),
-        itemKey: args.itemKey,
-        ym: args.ym,
-        amountYen: args.amountYen,
-        note: args.note,
-        userId: String(useUserStore.getState().user?.id ?? ''),
-      });
+    async (changes: FinanceActualChange[]): Promise<FinanceActualRecordResult> => {
+      const store = useStrategyStore.getState();
+      if (!selectedFinanceProjectId) return { ok: false, error: '施策が選択されていません。' };
+      const result = await writeFinanceActualBatch({
+        companyId: store.companyId ?? '',
+        strategyId: store.strategyId ?? '',
+        projectId: selectedFinanceProjectId,
+        userId: useUserStore.getState().user?.id ?? '',
+      }, changes);
       return result.ok ? { ok: true } : { ok: false, error: result.message };
     },
-    [selectedDi, selectedPi],
+    [selectedFinanceProjectId],
   );
 
   const queryOkrId = (searchParams.get('okrId') ?? '').trim();
@@ -3051,6 +3062,9 @@ function ExecutionPageContent() {
         onRecordKrActual={recordKrActualFor}
         financeActualItems={selectedFinanceActualItems}
         financeActualMaxYm={selectedFinanceActualMaxYm}
+        financeComparison={selectedFinanceComparison}
+        fiscalYearEnd={fiscalYearEnd}
+        financeReadOnly={financeRole !== 'admin' && financeRole !== 'manager'}
         onRecordFinanceActual={recordFinanceActualFor}
         onActivitySaved={({ okrId, at }) => {
           setProjectActivityMap((prev) => {

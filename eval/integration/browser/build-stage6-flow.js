@@ -24,7 +24,7 @@ const STUB_MAP = {
   '@/utils/supabase/strategy': S('supabaseStrategyFlow.ts'),
   '@/utils/supabase/strategyPartial': S('strategyPartialFlow.ts'),
   '@/components/okr/execution-plan/planStores': S('stage6PlanOps.ts'),
-  'next/navigation': S('misc.ts'),
+  'next/navigation': S('shell-navigation.ts'),
 };
 
 function stubPlugin(map) {

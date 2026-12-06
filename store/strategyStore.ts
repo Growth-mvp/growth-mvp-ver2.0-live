@@ -666,7 +666,13 @@ export type StrategyState = {
 
   buildPayload: () => any;
 
-  saveStrategyData: (opts?: { reason?: string; force?: boolean; conflictRetry?: boolean; patch?: Partial<StrategyState> }) => Promise<SaveResult>;
+  saveStrategyData: (opts?: {
+    reason?: string;
+    force?: boolean;
+    conflictRetry?: boolean;
+    patch?: Partial<StrategyState>;
+    expectedScope?: Pick<StrategyState, 'companyId' | 'strategyId' | 'revision'>;
+  }) => Promise<SaveResult>;
   refetchFromServer: (options?: { discardLocal?: boolean }) => Promise<void>;
   /** 会社データの読込を手動で再試行する（失敗・タイムアウト後の復旧用） */
   retryScopeLoad: () => void;
@@ -3763,6 +3769,13 @@ export const useStrategyStore = create<StrategyState>()(
           const reason = opts?.reason ?? 'manual';
           const force = opts?.force ?? false;
           const state0 = get();
+          const expected = opts?.expectedScope;
+          if (expected && (state0.pendingCompanyId || state0.companyId !== expected.companyId || state0.strategyId !== expected.strategyId)) {
+            return { ok: false, skipped: true, reason: 'company_switching' };
+          }
+          if (expected && state0.revision !== expected.revision) {
+            return { ok: false, code: 'REVISION_CONFLICT', reason: 'revision_changed' };
+          }
 
           // ★ FIX: source ログを記録（保存経路の一本化を確認）
           let source: 'autosave' | 'manual-save' | 'pending' | 'other' = 'other';

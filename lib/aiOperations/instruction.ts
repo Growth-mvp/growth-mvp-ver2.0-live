@@ -190,6 +190,11 @@ export type OperationProposal =
       amountYen: number;
       beforeKey: string;
       beforeAmountYen: number | null;
+      grossMarginPct?: number;
+      beforeGrossMarginPct?: number | null;
+      additionalSgaYen?: number;
+      beforeAdditionalSgaYen?: number | null;
+      additionalCost?: { amountYen: number; beforeAmountYen: number | null; beforeKey: string; note?: string };
       note?: string;
     }
   | {
@@ -213,6 +218,7 @@ export type OperationProposal =
       strategyId: string;
       field: Stage6InputField;
       label: string;
+      savedBeforeValue?: number | null;
       beforeValue: number | null;
       value: number;
       year?: number;

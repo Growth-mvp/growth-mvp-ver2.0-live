@@ -26,6 +26,7 @@ const bodySchema = z.object({
   asOf: z.string().regex(/^\d{4}-\d{2}$/).optional(),
   itemKey: z.string().trim().min(1).max(200).optional(),
   expectedBeforeKey: z.string().max(1000).optional(),
+  additionalCostBeforeKey: z.string().max(1000).optional(),
   actionKey: z.string().min(1).max(300).optional(),
   expectedBeforeComment: z.string().max(500).optional(),
   stage6Field: z.string().refine((v) => (STAGE6_FIELDS as readonly string[]).includes(v) || loanFieldOf(v) !== null).transform((v) => v as Stage6InputField).optional(),
@@ -109,6 +110,7 @@ export async function POST(req: Request) {
         itemKey: body.itemKey,
         ym: body.asOf,
         expectedBeforeKey: body.expectedBeforeKey,
+        ...(body.additionalCostBeforeKey !== undefined ? { additionalCostBeforeKey: body.additionalCostBeforeKey } : {}),
       });
       if (!check.ok) return NextResponse.json({ error: 'forbidden', reason: check.reason }, { status: 403 });
     }

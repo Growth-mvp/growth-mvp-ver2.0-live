@@ -1,3 +1,4 @@
+import { financeEffectPlanSource } from './financeEffectPlan';
 import type { DebtForm } from '@/components/stage6/DebtPanel';
 import {
   cashFlowFormFrom,
@@ -211,6 +212,7 @@ function browserSequence(s: Scenario) {
       yearlyByCategory: investment.yearlyByCategory,
     },
     fiscalYearEnd: s.fiscalYearEnd || undefined,
+    projectPlanInputs: financeEffectPlanSource(s.departments),
   });
   return {
     investment,

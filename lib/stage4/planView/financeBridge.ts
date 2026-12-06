@@ -75,6 +75,7 @@ export type FinanceAnswers = {
   sgaCostYen?: number;
   /** 追加販売管理費等が、同じ案件の追加費用と同じ費用か（未回答は undefined） */
   sgaSameAsAddCost?: boolean;
+  costIncludedInGrossProfit?: boolean;
   /** サービス提供型：顧客数・1社当たり月間件数・1件当たり単価（円） */
   serviceCustomers?: number;
   servicePerCustomerCount?: number;
@@ -262,7 +263,7 @@ export function applyFinanceAnswers(draft: FinanceEffectDraft, answers: FinanceA
   }
   e.startYm = answers.startYm || draft.base.startYm;
   if (e.startYm === undefined) delete e.startYm;
-  e.endYm = answers.endYm || draft.base.endYm;
+  e.endYm = answers.endYm === undefined ? draft.base.endYm : answers.endYm || undefined;
   if (e.endYm === undefined) delete e.endYm;
   if (draft.kind === 'REVENUE_UP') {
     if (answers.meetingBasisConfirmed !== undefined) e.meetingBasisConfirmed = answers.meetingBasisConfirmed;
@@ -299,6 +300,10 @@ export function applyFinanceAnswers(draft: FinanceEffectDraft, answers: FinanceA
         }
       }
     }
+  }
+  if (draft.kind === 'COST_INCREASE' && hasAnswer(answers, 'costIncludedInGrossProfit')) {
+    if (answers.costIncludedInGrossProfit === undefined) delete e.costIncludedInGrossProfit;
+    else e.costIncludedInGrossProfit = answers.costIncludedInGrossProfit;
   }
   if (draft.kind === 'COST_REDUCTION') {
     const mode = answers.costInputMode ?? (draft.base.reductionBaseYen !== undefined ? 'RATE' : 'DIRECT');
@@ -541,6 +546,7 @@ export function initialFinanceAnswers(draft: FinanceEffectDraft, saved: FinanceE
     costRatePct: saved.costRatePct,
     sgaCostYen: saved.sgaCostYen,
     sgaSameAsAddCost: saved.sgaSameAsAddCost,
+    costIncludedInGrossProfit: saved.costIncludedInGrossProfit,
     serviceCustomers: saved.serviceCustomers,
     servicePerCustomerCount: saved.servicePerCustomerCount,
     unitPriceYen: saved.unitPriceYen,

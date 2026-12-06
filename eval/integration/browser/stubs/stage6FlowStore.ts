@@ -158,13 +158,13 @@ state.syncPartialSave = ({ departments, revision, preserveUnsaved }: { departmen
 };
 
 /* 保存：呼び出し時点の内容を写しとり、遅延の後で会社が変わっていなければ呼び出し時の会社のキーへ書く */
-state.saveStrategyData = async (opts?: { reason?: string; force?: boolean }) => {
+state.saveStrategyData = async (opts?: { reason?: string; force?: boolean; patch?: { csvFinanceData?: unknown } }) => {
   const startCompany: string = state.companyId;
   const flow = w.__flow;
   const rec: any = { reason: opts?.reason ?? 'manual', force: !!opts?.force, company: startCompany, result: 'pending' };
   w.__saveLog.push(rec);
   const snapshot = clone(state.departments);
-  const csvSnapshot = clone(state.csvFinanceData ?? {});
+  const csvSnapshot = clone(opts?.patch?.csvFinanceData ?? state.csvFinanceData ?? {});
 
   if (flow.failSave) {
     rec.result = 'api_error';
@@ -177,7 +177,7 @@ state.saveStrategyData = async (opts?: { reason?: string; force?: boolean }) => 
   }
   const revision = (state.revision ?? 0) + 1;
   localStorage.setItem(storageKey(startCompany), JSON.stringify({ departments: snapshot, revision, csvFinanceData: csvSnapshot }));
-  setState({ revision, financePlanSavedHash: workingHashOf(csvSnapshot), dirty: false });
+  setState({ revision, csvFinanceData: csvSnapshot, financePlanSavedHash: workingHashOf(csvSnapshot), dirty: false });
   rec.result = 'ok';
   rec.revision = revision;
   return { ok: true, revision };

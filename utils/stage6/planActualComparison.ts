@@ -26,6 +26,14 @@ export type PlanActualItem = {
   /** 計画期間が確定し、期間内の登録月と照合できるか */
   comparable: boolean;
   periodText: string;
+  startYm?: string | null;
+  endYm?: string | null;
+  amountBasis?: EffectFact['amountBasis'];
+  basisLabel?: string;
+  originalAmountYen?: number;
+  planGrossMarginPct?: number;
+  separateSgaRequired?: boolean;
+  opexRelationUnknown?: boolean;
   /** 計画の金額（正の値・総額の年度配分）。計画がない年度は含めない */
   plan: PlanActualPlanYear[];
   operatingState: PlanActualOperatingState | null;
@@ -81,7 +89,7 @@ const monthsBetween = (startYm: string, endYm: string): string[] => {
   return out;
 };
 
-const isYmText = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}$/.test(v);
+const isYmText = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 
 /** 計画と実績の両方を含む会計年度の範囲（最大 MAX_YEARS 年）。範囲の外は計画・実績とも扱わない */
 function fiscalYearRangeOf(departments: Department[] | null | undefined, endMonth: number): number[] {
@@ -190,8 +198,8 @@ export function planActualProjectsOf(departments: Department[] | null | undefine
         const oneTime = fact.totalAmount && !endYm;
         const comparable = planState === 'PLANNED' && startYm !== null && (endYm !== null ? endYm >= startYm : oneTime);
         const months = startYm === null ? [] : oneTime ? [startYm] : endYm !== null && endYm >= startYm ? monthsBetween(startYm, endYm) : [];
-        const amountOf = (y: { revenueYen: number | null; costReductionYen: number | null; costIncreaseYen: number | null }) =>
-          (kind === 'REVENUE_UP' ? y.revenueYen : kind === 'COST_REDUCTION' ? y.costReductionYen : y.costIncreaseYen) ?? 0;
+        const amountOf = (y: { revenueYen: number | null; costReductionYen: number | null; costIncreaseYen: number | null; enteredCostIncreaseYen?: number }) =>
+          (kind === 'REVENUE_UP' ? y.revenueYen : kind === 'COST_REDUCTION' ? y.costReductionYen : y.enteredCostIncreaseYen ?? y.costIncreaseYen) ?? 0;
         const plan: PlanActualPlanYear[] =
           planState === 'PLANNED' && row
             ? row.years
@@ -199,7 +207,9 @@ export function planActualProjectsOf(departments: Department[] | null | undefine
                 .filter((p) => p.amountYen !== 0 || p.months.length > 0)
             : [];
         const operatingState: PlanActualOperatingState | null =
-          planState !== 'PLANNED' ? null : kind === 'COST_REDUCTION' ? 'ADDS' : kind === 'COST_INCREASE' ? 'SUBTRACTS' : null;
+          kind === 'COST_REDUCTION' ? 'ADDS' : kind === 'COST_INCREASE'
+            ? fact.costIncludedInGrossProfit ? 'NOT_DEDUCTED' : 'SUBTRACTS'
+            : null;
         items.push({
           ...base,
           itemKey,
@@ -208,10 +218,17 @@ export function planActualProjectsOf(departments: Department[] | null | undefine
           planState,
           planStateText: planState === 'PLANNED' && !comparable ? '計画あり（期間の終了が未設定のため、差額は算出しません）' : PLAN_STATE_TEXT[planState],
           comparable,
+          startYm,
+          endYm: oneTime ? startYm : endYm,
+          amountBasis: fact.amountBasis,
+          basisLabel: fact.basisLabel,
+          originalAmountYen: fact.amountYen,
+          planGrossMarginPct: planState === 'PLANNED' ? fact.planGrossMarginPct : undefined,
+          separateSgaRequired: fact.separateSgaRequired,
           periodText: startYm === null ? '開始時期 未設定' : `${startYm} 〜 ${endYm ?? (oneTime ? startYm : '終了未設定')}`,
           plan,
           operatingState,
-          operatingNote: operatingState === null && kind !== 'REVENUE_UP' ? PLAN_STATE_TEXT[planState] : null,
+          operatingNote: fact.costIncludedInGrossProfit ? '売上原価に計上済み' : null,
           actuals: own,
         });
       }
@@ -242,6 +259,7 @@ export function planActualProjectsOf(departments: Department[] | null | undefine
           periodText: periodYms.length === 0 ? '支出時期 未設定' : periodYms.length === 1 ? `支出年月 ${periodYms[0]}` : `${periodYms[0]} 〜 ${periodYms[periodYms.length - 1]}`,
           plan,
           operatingState: opexState(d.status),
+          opexRelationUnknown: d.status === 'HELD' || d.relation === undefined,
           operatingNote: d.status === 'DEDUCTED' || !ready ? null : d.reason,
           actuals: own,
         });
@@ -274,7 +292,7 @@ function signOf(item: PlanActualItem, mode: PlanActualMode): 1 | -1 | null {
   if (mode === 'REVENUE') return item.kind === 'REVENUE_UP' ? 1 : null;
   if (mode === 'COST') return item.kind === 'REVENUE_UP' ? null : 1;
   if (item.kind === 'COST_REDUCTION') return 1;
-  if (item.kind === 'COST_INCREASE') return -1;
+  if (item.kind === 'COST_INCREASE') return item.operatingState === 'NOT_DEDUCTED' ? null : -1;
   if (item.kind === 'OPEX') return item.operatingState === 'SUBTRACTS' ? -1 : null;
   return null;
 }

@@ -5,11 +5,17 @@
  * KPI・KR実績から財務実績への換算は行わない。 */
 import { useEffect, useRef, useState } from 'react';
 import type { KRStructured, KrActual } from '@/types/strategy';
-import { FINANCE_ACTUAL_NOTE_MAX, parseFinanceActualInput, type FinanceActualItem } from '@/lib/stage5/financeActuals';
+import { canChangeFinanceActual, FINANCE_ACTUAL_NOTE_MAX, financeActualKeyOf, isValidFinanceActualChange, parseFinanceActualInput, type FinanceActualChange, type FinanceActualItem } from '@/lib/stage5/financeActuals';
 import { krActualView, parseKrActualInput } from '@/lib/stage5/krActual';
 import { monthAfterLimit } from '@/lib/stage5/stoppedActuals';
 
-export type FinanceActualRecordArgs = { itemKey: string; ym: string; amountYen: number; note?: string };
+import { financeActualMonthsOf, financeActualTotalsOf } from '@/lib/stage5/financeActualResults';
+import { formatManYen } from '@/lib/stage4/planView/moneyInput';
+import { currentFiscalYearOf, fiscalPeriodLabel } from '@/utils/stage6/performanceView';
+import { parseFiscalYearEndMonth } from '@/utils/stage6/investmentDemand';
+import type { PlanActualItem } from '@/utils/stage6/planActualComparison';
+
+export type FinanceActualRecordArgs = FinanceActualChange & { amountYen: number };
 export type FinanceActualRecordResult = { ok: true } | { ok: false; error: string };
 export type KrRecordResult = { ok: true } | { ok: false; error: string };
 
@@ -32,6 +38,9 @@ export type RegistrationDraft = {
   finance: Record<string, string>;
   kr: Record<string, { value: string; asOf: string }>;
   note: string;
+  grossMargin?: string;
+  additionalSga?: string;
+  beforeKeys?: Record<string, string>;
 };
 
 /* 対象年月を選んだときの入力欄：その年月に登録済みの実績があれば、その値（KRは基準日も保つ）を入れる */
@@ -71,20 +80,35 @@ export function planRegistration(
   let filled = 0;
 
   for (const item of items) {
-    if (!item.recordable) continue;
+    if (!canChangeFinanceActual(item, draft.ym)) continue;
     const amount = draft.finance[item.itemKey] ?? '';
     if (amount.trim() === '') continue;
     filled += 1;
     const parsed = parseFinanceActualInput({ ym: draft.ym, amount, note: draft.note });
     if (!parsed.ok) return { ok: false, error: `${item.label}：${parsed.error}` };
     const existing = item.actuals.find((a) => a.ym === draft.ym);
-    if (existing && existing.amountYen === parsed.amountYen) continue;
+    const grossMarginPct = item.kind === 'REVENUE_UP' && draft.grossMargin !== undefined
+      ? (draft.grossMargin.trim() === '' ? null : /^\d+(?:\.\d+)?$/.test(draft.grossMargin.trim()) ? Number(draft.grossMargin) : NaN) : undefined;
+    const sgaText = draft.additionalSga?.replace(/[,，\s]/g, '');
+    const additionalSgaYen = item.kind === 'REVENUE_UP' && sgaText !== undefined
+      ? (sgaText === '' ? null : /^\d+$/.test(sgaText) ? Number(sgaText) : NaN) : undefined;
     const note = parsed.note ?? existing?.note;
+    const args = {
+      itemKey: item.itemKey, ym: parsed.ym, amountYen: parsed.amountYen, ...(note ? { note } : {}),
+      ...(grossMarginPct === undefined ? {} : { grossMarginPct }),
+      ...(additionalSgaYen === undefined ? {} : { additionalSgaYen }),
+      ...(draft.beforeKeys ? { expectedBeforeKey: draft.beforeKeys[item.itemKey] ?? financeActualKeyOf(null) } : {}),
+    };
+    if (!isValidFinanceActualChange(args)) return { ok: false, error: '粗利率は0〜100%、追加費用は0円以上の整数で入力してください。' };
+    if (existing && existing.amountYen === parsed.amountYen &&
+      (grossMarginPct === undefined || (existing.grossMarginPct ?? null) === grossMarginPct) &&
+      (additionalSgaYen === undefined || (existing.additionalSgaYen ?? null) === additionalSgaYen) &&
+      note === existing.note) continue;
     steps.push({
       kind: 'FINANCE',
       key: item.itemKey,
       label: item.label,
-      args: { itemKey: item.itemKey, ym: parsed.ym, amountYen: parsed.amountYen, ...(note ? { note } : {}) },
+      args,
     });
   }
 
@@ -115,11 +139,32 @@ export function planRegistration(
   return { ok: true, steps };
 }
 
+function formatActualYen(value: number | null): string {
+  return value === null ? '—' : formatManYen(value);
+}
+
+function formatOperatingActual(result: { operatingIncomeYen: number | null; referenceOperatingIncomeYen: number | null; operatingIncomplete: boolean }): string {
+  const confirmed = result.operatingIncomeYen;
+  const reference = result.referenceOperatingIncomeYen;
+  if (confirmed !== null) return formatManYen(confirmed) + (result.operatingIncomplete ? '（一部）' : '');
+  if (reference !== null) return `${formatManYen(reference)}（参考）`;
+  return result.operatingIncomplete ? '未算定' : '—';
+}
+
+function financeTotalsText(total: ReturnType<typeof financeActualTotalsOf>): string {
+  return `売上 ${formatActualYen(total.revenueYen)} ｜ 営業利益貢献額 ${formatOperatingActual(total)}`;
+}
+
 export function ActualRegistrationSection({
   items,
   krs,
   maxYm,
   onRecordFinance,
+  onRecordFinanceBatch,
+  comparison = [],
+  fiscalYearEnd,
+  projectStartYm,
+  financeReadOnly = false,
   onRecordKr,
   onDraftChange,
 }: {
@@ -127,7 +172,12 @@ export function ActualRegistrationSection({
   krs?: KRStructured[];
   /** 中止した施策の、登録できる最後の年月（YYYY-MM）。中止していなければ未指定 */
   maxYm?: string | null;
-  onRecordFinance: (args: FinanceActualRecordArgs) => Promise<FinanceActualRecordResult> | FinanceActualRecordResult;
+  comparison?: readonly PlanActualItem[];
+  fiscalYearEnd?: string;
+  projectStartYm?: string | null;
+  financeReadOnly?: boolean;
+  onRecordFinanceBatch?: (changes: FinanceActualChange[]) => Promise<FinanceActualRecordResult>;
+  onRecordFinance?: (args: FinanceActualRecordArgs) => Promise<FinanceActualRecordResult> | FinanceActualRecordResult;
   onRecordKr: (krId: string, actual: KrActual) => Promise<KrRecordResult> | KrRecordResult;
   /** 表示中の入力状態を、親に知らせる（相談の文脈用。画面の動きは変えない） */
   onDraftChange?: (view: RegistrationConsultView | null) => void;
@@ -135,9 +185,18 @@ export function ActualRegistrationSection({
   const krList = krs ?? [];
   const [ym, setYm] = useState('');
   const [finance, setFinance] = useState<Record<string, string>>({});
+  const [grossMargin, setGrossMargin] = useState('');
+  const [additionalSga, setAdditionalSga] = useState('');
+  const [beforeKeys, setBeforeKeys] = useState<Record<string, string>>({});
   const [kr, setKr] = useState<Record<string, { value: string; asOf: string }>>({});
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [refreshFinance, setRefreshFinance] = useState(false);
+  useEffect(() => {
+    if (!refreshFinance) return;
+    setBeforeKeys(Object.fromEntries(items.map((item) => [item.itemKey, financeActualKeyOf(item.actuals.find((a) => a.ym === ym))])));
+    setRefreshFinance(false);
+  }, [items, refreshFinance, ym]);
   const [result, setResult] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
   const onDraftChangeRef = useRef(onDraftChange);
@@ -150,24 +209,76 @@ export function ActualRegistrationSection({
     return () => latest.current?.(null);
   }, []);
 
-  const chooseYm = (next: string) => {
+  const chooseYm = (next: string, fromHistory = false) => {
     const afterLimit = monthAfterLimit(next, maxYm);
     if (afterLimit) {
       setResult({ tone: 'error', text: afterLimit });
-      return;
+      if (!fromHistory) return;
+    } else {
+      setResult(null);
     }
     setYm(next);
     const p = next && YM_PATTERN.test(next) ? prefillFor(next, items, krList) : { finance: {}, kr: {} };
     setFinance(p.finance);
+    setBeforeKeys(Object.fromEntries(items.map((item) => [item.itemKey, financeActualKeyOf(item.actuals.find((a) => a.ym === next))])));
+    const sale = items.find((i) => i.kind === 'REVENUE_UP')?.actuals.find((a) => a.ym === next);
+    setGrossMargin(sale?.grossMarginPct?.toString() ?? '');
+    setAdditionalSga(sale?.additionalSgaYen?.toString() ?? '');
     setKr(p.kr);
     setResult(null);
   };
 
+  const additionalCost = comparison.find((item) => item.kind === 'COST_INCREASE' && item.planState !== 'AMBIGUOUS');
+  const showSga = !additionalCost || comparison.some((i) => i.kind === 'REVENUE_UP' && i.separateSgaRequired);
+  const financeDraft = { ym, finance, kr, note, grossMargin, ...(showSga ? { additionalSga } : {}), beforeKeys };
+  const months = financeActualMonthsOf(comparison);
+  const availableMonths = [...new Set([...months.map((m) => m.ym), ...items.flatMap((i) => i.actuals.map((a) => a.ym))])].sort().reverse();
+  const endMonth = parseFiscalYearEndMonth(fiscalYearEnd);
+  const currentYear = currentFiscalYearOf(new Date(), endMonth);
+  const annual = currentYear !== null && endMonth !== null ? financeActualTotalsOf(months, endMonth, currentYear) : null;
+  const cumulative = financeActualTotalsOf(projectStartYm ? months.filter((m) => m.ym >= projectStartYm) : months);
+  const draftItems = comparison.map((item) => {
+    const amount = finance[item.itemKey]?.trim();
+    if (!amount || !/^\d+$/.test(amount.replace(/[,，\s]/g, ''))) return item;
+    const existing = item.actuals.find((a) => a.ym === ym);
+    const entry = {
+      ...existing, itemKey: item.itemKey, ym, amountYen: Number(amount.replace(/[,，\s]/g, '')), createdAt: '', recordedAt: '',
+      ...(item.kind === 'REVENUE_UP' ? {
+        grossMarginPct: grossMargin.trim() === '' ? undefined : Number(grossMargin),
+        ...(showSga ? { additionalSgaYen: additionalSga.trim() === '' ? undefined : Number(additionalSga.replace(/[,，\s]/g, '')) } : {}),
+      } : {}),
+    };
+    if (!isValidFinanceActualChange(entry)) return item;
+    return { ...item, actuals: [...item.actuals.filter((a) => a.ym !== ym), entry] };
+  });
+  const monthPreview = financeActualMonthsOf(draftItems).find((m) => m.ym === ym);
+  const annualRevenue = comparison.find((i) => i.kind === 'REVENUE_UP' && i.amountBasis === 'ANNUAL')?.originalAmountYen;
+  const [acknowledgedAmount, setAcknowledgedAmount] = useState('');
+  const recordFinanceDelete = async (item: FinanceActualItem) => {
+    if (!onRecordFinanceBatch || !window.confirm(`${ym}の「${item.label}」の実績を削除しますか？`)) return;
+    setBusy(true);
+    const outcome = await onRecordFinanceBatch([{ itemKey: item.itemKey, ym, amountYen: null, expectedBeforeKey: beforeKeys[item.itemKey] }]);
+    if (outcome.ok) {
+      setFinance((old) => ({ ...old, [item.itemKey]: '' }));
+      setBeforeKeys((old) => ({ ...old, [item.itemKey]: financeActualKeyOf(null) }));
+      if (item.kind === 'REVENUE_UP') { setGrossMargin(''); setAdditionalSga(''); }
+    }
+    setResult(outcome.ok ? { tone: 'ok', text: '実績を削除しました。' } : { tone: 'error', text: outcome.error });
+    setBusy(false);
+  };
+
   const save = async () => {
     if (busy) return;
-    const plan = planRegistration({ ym, finance, kr, note }, items, krList, new Date().toISOString(), maxYm);
+    const plan = planRegistration(financeDraft, financeReadOnly ? [] : items, krList, new Date().toISOString(), maxYm);
     if (!plan.ok) {
       setResult({ tone: 'error', text: plan.error });
+      return;
+    }
+    const sale = plan.steps.find((step) => step.kind === 'FINANCE' && step.key === 'EFFECT:REVENUE_UP');
+    const warningKey = sale?.kind === 'FINANCE' ? `${ym}:${sale.args.amountYen}` : '';
+    if (sale?.kind === 'FINANCE' && annualRevenue && sale.args.amountYen >= annualRevenue && acknowledgedAmount !== warningKey) {
+      setAcknowledgedAmount(warningKey);
+      setResult({ tone: 'error', text: '売上実績が年額計画以上です。対象月だけの金額であれば、もう一度「実績を保存」を押してください。' });
       return;
     }
     setBusy(true);
@@ -175,9 +286,14 @@ export function ActualRegistrationSection({
     const saved: string[] = [];
     const savedKeys: Array<{ kind: 'FINANCE' | 'KR'; key: string }> = [];
     const failed: Array<{ label: string; error: string }> = [];
+    const financeSteps = plan.steps.filter((step) => step.kind === 'FINANCE');
+    const financeResult = financeSteps.length && onRecordFinanceBatch
+      ? await onRecordFinanceBatch(financeSteps.map((step) => step.args))
+      : null;
     for (const step of plan.steps) {
-      const r =
-        step.kind === 'FINANCE' ? await onRecordFinance(step.args) : await onRecordKr(step.krId, step.actual);
+      const r = step.kind === 'FINANCE'
+        ? financeResult ?? await onRecordFinance?.(step.args) ?? { ok: false as const, error: '財務実績を保存できません。' }
+        : await onRecordKr(step.krId, step.actual);
       if (r.ok) {
         saved.push(step.label);
         savedKeys.push({ kind: step.kind, key: step.key });
@@ -185,11 +301,17 @@ export function ActualRegistrationSection({
         failed.push({ label: step.label, error: r.error });
       }
     }
+    if (financeResult?.ok) setRefreshFinance(true);
     setFinance((prev) => {
+      if (financeResult?.ok) return prev;
       const next = { ...prev };
       for (const s of savedKeys) if (s.kind === 'FINANCE') next[s.key] = '';
       return next;
     });
+    if (!financeResult?.ok && savedKeys.some((s) => s.kind === 'FINANCE' && s.key === 'EFFECT:REVENUE_UP')) {
+      setGrossMargin('');
+      setAdditionalSga('');
+    }
     setKr((prev) => {
       const next = { ...prev };
       for (const s of savedKeys) if (s.kind === 'KR' && next[s.key]) next[s.key] = { ...next[s.key], value: '' };
@@ -214,9 +336,7 @@ export function ActualRegistrationSection({
   return (
     <section className="rounded-3xl border border-black/10 bg-white p-5 shadow-sm" aria-label="実績の登録">
       <div className="mb-1 text-xs font-medium tracking-wide text-gray-500">実績の登録</div>
-      <p className="mb-3 text-xs leading-5 text-gray-600">
-        実績は計画とは別に保存します。計画額・STAGE6の確定業績は変わりません。KPI・KR達成率から財務実績への換算はしません。
-      </p>
+
       {krs === undefined && items.length === 0 ? (
         <p className="text-xs text-gray-500">施策を特定できないため、実績を登録できません。</p>
       ) : !hasAnything ? (
@@ -229,6 +349,7 @@ export function ActualRegistrationSection({
               type="month"
               aria-label="対象年月"
               max={maxYm ?? undefined}
+              disabled={busy}
               value={ym}
               onChange={(e) => chooseYm(e.target.value)}
               className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm"
@@ -239,19 +360,44 @@ export function ActualRegistrationSection({
 
           {items.length > 0 && (
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-gray-700">財務実績（STAGE6連動）</div>
+              <div className="text-xs font-semibold text-gray-700">財務実績</div>
+              {annual && (
+                <p className="text-xs text-gray-700">
+                  当年度実績累計（{fiscalPeriodLabel(currentYear!, endMonth)}） {financeTotalsText(annual)}
+                </p>
+              )}
+              <details className="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-700">
+                <summary className="cursor-pointer font-medium">月次実績を確認</summary>
+                {availableMonths.length === 0 ? <p className="mt-2">実績未登録</p> : (
+                  <div className="overflow-x-auto">
+                    <table className="mt-2 w-full text-left">
+                      <thead><tr><th>対象月</th><th>売上</th><th>営業利益貢献額</th></tr></thead>
+                      <tbody>
+                        {availableMonths.map((month) => {
+                          const actual = months.find((entry) => entry.ym === month);
+                          return (
+                            <tr key={month} className="border-t border-gray-200">
+                              <td className="py-1"><button type="button" className="underline" disabled={busy} onClick={() => chooseYm(month, true)}>{month}</button></td>
+                              <td>{formatActualYen(actual?.revenueYen ?? null)}</td>
+                              <td>{actual ? formatOperatingActual(actual) : '—'}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                    <p className="mt-2">プロジェクト累計{projectStartYm ? `（${projectStartYm}以降）` : ''} {financeTotalsText(cumulative)}</p>
+                  </div>
+                )}
+              </details>
               {items.map((item) => {
                 const registered = ym ? item.actuals.find((a) => a.ym === ym) : undefined;
                 return (
                   <div key={item.itemKey || item.label} className="rounded-2xl bg-gray-50 p-3 text-xs text-gray-700" data-testid="finance-actual-item">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <div className="text-sm font-semibold text-gray-900">{item.label}</div>
-                      <div>計画：{item.planText}</div>
+
                     </div>
-                    <div className="mt-0.5 text-gray-500">
-                      対象期間：{item.periodText}　状態：{item.statusText}
-                    </div>
-                    {!item.recordable ? (
+                    {!canChangeFinanceActual(item, ym) ? (
                       <p role="note" className="mt-2 text-amber-800">
                         {item.unrecordableReason}
                       </p>
@@ -263,19 +409,55 @@ export function ActualRegistrationSection({
                             inputMode="numeric"
                             aria-label={`${item.label}の実績金額`}
                             value={finance[item.itemKey] ?? ''}
-                            disabled={busy || ym === ''}
+                            disabled={financeReadOnly || busy || ym === ''}
                             onChange={(e) => setFinance((prev) => ({ ...prev, [item.itemKey]: e.target.value }))}
                             className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm"
                           />
                         </label>
-                        <span className="pb-1.5 text-gray-600">
-                          {ym === '' ? '' : registered ? `登録済み：${registered.amountYen.toLocaleString('ja-JP')}円` : '未登録'}
-                        </span>
+                        {item.kind === 'REVENUE_UP' && (
+                          <>
+                            <label className="block">
+                              実績粗利率（%）
+                              <input
+                                inputMode="decimal"
+                                value={grossMargin}
+                                disabled={financeReadOnly || busy || ym === ''}
+                                onChange={(e) => setGrossMargin(e.target.value)}
+                                className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm"
+                              />
+                            </label>
+                            {showSga && (
+                              <label className="block">
+                                {additionalCost ? '別途の追加販管費（円）' : '追加販管費（円）'}
+                                <input
+                                  inputMode="numeric"
+                                  value={additionalSga}
+                                  disabled={financeReadOnly || busy || ym === ''}
+                                  onChange={(e) => setAdditionalSga(e.target.value)}
+                                  className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm"
+                                />
+                              </label>
+                            )}
+                          </>
+                        )}
                       </div>
+                    )}
+                    {(registered || item.history?.some((entry) => entry.previous.ym === ym)) && (
+                      <details className="mt-2 text-gray-600">
+                        <summary className="cursor-pointer">登録詳細・変更履歴</summary>
+                        {registered && <p>登録 {registered.createdAt}（{registered.recordedBy ?? '登録者の記録なし'}）<br />最終更新 {registered.recordedAt}（{registered.updatedBy ?? '更新者の記録なし'}）{registered.note && <><br />{registered.note}</>}</p>}
+                        {item.history?.filter((entry) => entry.previous.ym === ym).slice().reverse().map((entry, index) => (
+                          <p key={index}>{entry.changedAt}（{entry.changedBy}） {entry.action === 'DELETE' ? '削除' : '更新前'} {formatManYen(entry.previous.amountYen)}{entry.previous.grossMarginPct !== undefined ? `・粗利率 ${entry.previous.grossMarginPct}%` : ''}{entry.previous.additionalSgaYen !== undefined ? `・追加販管費 ${formatManYen(entry.previous.additionalSgaYen)}` : ''}{entry.previous.note ? `・${entry.previous.note}` : ''}</p>
+                        ))}
+                        {registered && !financeReadOnly && onRecordFinanceBatch && (
+                          <button type="button" className="mt-1 text-danger underline" disabled={busy} onClick={() => void recordFinanceDelete(item)}>実績を削除</button>
+                        )}
+                      </details>
                     )}
                   </div>
                 );
               })}
+              {monthPreview && <p className="text-xs text-gray-700">営業利益貢献額 {formatOperatingActual(monthPreview)}</p>}
             </div>
           )}
 
