@@ -151,8 +151,8 @@ export async function saveEdits(
   if (access === 'DENIED') return { status: 'DENIED' };
   if (access === 'FAILED') return { status: 'FAILED', message: SAVE_FAILED };
   const r = await ctx.gateway.updatePlan(key, expectedVersion, { userEdits }, ctx.userId);
-  if (!r.ok) return r.code === 'FORBIDDEN' ? { status: 'DENIED' } : { status: 'FAILED', message: SAVE_FAILED };
-  if (r.value) return { status: 'SAVED', record: await displayedRecord(ctx, r.value) };
+  if (!r.ok && r.code !== 'CONFLICT') return r.code === 'FORBIDDEN' ? { status: 'DENIED' } : { status: 'FAILED', message: SAVE_FAILED };
+  if (r.ok && r.value) return { status: 'SAVED', record: await displayedRecord(ctx, r.value) };
   const current = await ctx.gateway.findPlan(key);
   if (!current.ok) return { status: 'FAILED', message: SAVE_FAILED };
   if (!current.value) return { status: 'NOT_FOUND' };

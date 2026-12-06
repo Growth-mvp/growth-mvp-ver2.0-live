@@ -16,7 +16,7 @@ export function failureOf(err: unknown): GatewayFailure {
   const code = typeof err === 'object' && err !== null ? String((err as { code?: unknown }).code ?? '') : '';
   if (code === '23505') return 'DUPLICATE';
   if (code === '42501') return 'FORBIDDEN';
-  if (code === '40001') return 'CONFLICT';
+  if (code === 'PT409' || code === '40001') return 'CONFLICT';
   return 'ERROR';
 }
 

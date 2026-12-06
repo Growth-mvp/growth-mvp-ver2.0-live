@@ -136,7 +136,7 @@ begin
     raise exception 'strategy_mismatch' using errcode = '42501';
   end if;
   if v_revision <> p_expected_revision then
-    raise exception 'revision_changed' using errcode = '40001';
+    raise exception 'revision_changed' using errcode = 'PT409';
   end if;
 
   select b.version into v_version
@@ -144,7 +144,7 @@ begin
   where b.strategy_id = p_strategy_id and b.company_id = p_company_id
   for update;
   if not found or v_version <> p_expected_version then
-    raise exception 'version_conflict' using errcode = '40001';
+    raise exception 'version_conflict' using errcode = 'PT409';
   end if;
 
   -- trg_strategy_data_bump_revision が revision を上げる（適用前の確認で存在を保証）

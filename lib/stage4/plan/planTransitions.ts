@@ -177,8 +177,8 @@ async function transitionStored(
   }
 
   const updated = await ctx.gateway.updatePlan(key, expectedVersion, patch, ctx.userId);
-  if (!updated.ok) return { status: 'FAILED', message: FAILED };
-  if (updated.value) return { status: 'OK', record: updated.value };
+  if (!updated.ok && updated.code !== 'CONFLICT') return { status: 'FAILED', message: FAILED };
+  if (updated.ok && updated.value) return { status: 'OK', record: updated.value };
   const current = await ctx.gateway.findPlan(key);
   if (!current.ok || !current.value) return { status: 'FAILED', message: FAILED };
   return { status: 'CONFLICT', current: current.value };

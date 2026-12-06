@@ -61,7 +61,7 @@ test('管理職は採用先を記録でき、社員は記録できない。未�
   expect((await post(adopt)).status).toBe(403);
   expect(rpc).not.toHaveBeenCalled();
   (requireMembership as jest.Mock).mockResolvedValueOnce({ role: 'manager' });
-  rpc.mockResolvedValueOnce({ error: { code: '40001', message: 'plan_not_saved' } });
+  rpc.mockResolvedValueOnce({ error: { code: 'PT409', message: 'plan_not_saved' } });
   const response = await post(adopt);
   expect(response.status).toBe(409);
   expect((await response.json()).error).toContain('実行計画を保存');

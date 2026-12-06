@@ -102,7 +102,7 @@ export async function POST(req: NextRequest) {
       const { data, error } = await admin.rpc('org_alignment_store_generated_topic', {
         p_company: companyId, p_actor: userId, p_request: requestId, p_expected_revision: expectedRevision, p_content: content,
       });
-      if (error?.code === '40001') return json({ error: 'この依頼の論点は別の操作で更新されました。個別依頼から開き直してください。' }, 409);
+      if (error?.code === 'PT409' || error?.code === '40001') return json({ error: 'この依頼の論点は別の操作で更新されました。個別依頼から開き直してください。' }, 409);
       if (error?.code === 'P0002') return json({ error: '依頼が見つかりません。' }, 404);
       if (error?.code === '42501') return json({ error: '操作する権限がありません。' }, 403);
       if (error || !data) return json({ error: 'AI案を下書きに保存できませんでした。' }, 500);
@@ -162,7 +162,7 @@ export async function POST(req: NextRequest) {
     p_company: companyId, p_actor: userId, p_topic: topicId,
     p_revision: revision, p_action: action, p_content: content,
   });
-  if (error?.code === '40001') return json({ error: '別の操作で論点が更新されました。再読み込みしてください。' }, 409);
+  if (error?.code === 'PT409' || error?.code === '40001') return json({ error: '別の操作で論点が更新されました。再読み込みしてください。' }, 409);
   if (error?.code === 'P0002') return json({ error: '元の依頼が残っていないため、この下書きは公開できません。' }, 409);
   if (error?.code === '42501') return json({ error: '操作する権限がありません。' }, 403);
   if (error) return json({ error: '全社論点を更新できませんでした。' }, 500);

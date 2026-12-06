@@ -88,11 +88,11 @@ begin
   if new.status is distinct from old.status then
     if new.version <> old.version then
       raise exception 'stage4_plan_documents: a status change keeps the version'
-        using errcode = '40001';
+        using errcode = 'PT409';
     end if;
   elsif new.version <> old.version + 1 then
     raise exception 'stage4_plan_documents: version must advance by one'
-      using errcode = '40001';
+      using errcode = 'PT409';
   end if;
 
   -- 利用者の修正が変わったら、採用・実行開始・規制の判断を解除する（修正版は改めて確認する）。解除前の記録は履歴に残る

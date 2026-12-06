@@ -11,7 +11,7 @@ type DbError = { code?: string };
 const failure = (err: DbError): GatewayFailure => {
   if (err.code === '23505') return 'DUPLICATE';
   if (err.code === '42501') return 'FORBIDDEN';
-  if (err.code === '40001') return 'CONFLICT';
+  if (err.code === 'PT409' || err.code === '40001') return 'CONFLICT';
   return 'ERROR';
 };
 

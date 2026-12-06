@@ -78,7 +78,7 @@ test('未対応の依頼も生成でき、AI失敗時・匿名化未確認時は
     expect(rpc).toHaveBeenCalledWith('org_alignment_store_generated_topic', {
       p_company: companyId, p_actor: 'actor', p_request: topicId, p_expected_revision: null, p_content: original,
     });
-    rpc.mockResolvedValueOnce({ error: { code: '40001' } });
+    rpc.mockResolvedValueOnce({ error: { code: 'PT409' } });
     expect((await publish(body)).status).toBe(409);
   } finally {
     if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
@@ -124,7 +124,7 @@ test('確認した版を保存し、競合した場合は再読み込みを案�
   expect(rpc).toHaveBeenCalledWith('org_alignment_save_topic_draft', {
     p_company: companyId, p_actor: 'actor', p_topic: topicId, p_revision: 0, p_action: 'publish', p_content: original,
   });
-  rpc.mockResolvedValueOnce({ error: { code: '40001' } });
+  rpc.mockResolvedValueOnce({ error: { code: 'PT409' } });
   expect((await publish()).status).toBe(409);
 });
 

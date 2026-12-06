@@ -118,7 +118,7 @@ export async function POST(req: NextRequest) {
       p_source_published_at: body.publishedAt });
   if (error?.code === '42501') return json({ error: 'この操作を行う権限がありません。' }, 403);
   if (error?.code === 'P0002') return json({ error: '公開論点または保存先を確認できません。再読み込みしてください。' }, 404);
-  if (error?.code === '40001') {
+  if (error?.code === 'PT409' || error?.code === '40001') {
     const message = error.message === 'plan_not_saved' ? 'STAGE4で実行計画を保存してから、もう一度お試しください。'
       : error.message === 'already_linked' ? 'この候補の採用先はすでに記録されています。'
       : '公開内容が更新されました。管理者が最新版を送ってから、もう一度お試しください。';

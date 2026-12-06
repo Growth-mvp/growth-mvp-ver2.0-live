@@ -1,0 +1,51 @@
+# PostgREST 無限再試行と CPU 高負荷の修正報告（PT409）
+
+## 1. 事象
+
+本番 Supabase で、CPU 使用率が約 79.78% で継続した。`service_role` の `set_config` が累計約 13 億回、ロールバックが累計約 13 億回に達していた。`stage4_plan_documents` の UPDATE で接続が aborted 状態になっていた。
+
+## 2. 原因
+
+- 業務上の版番号不一致・状態不一致を、関数が SQLSTATE 40001（serialization_failure）で通知していた。
+- PostgREST は 40001 を一時的な障害とみなして再試行する。1回の API 要求が多数のトランザクションに分かれ、CPU とロールバックを消費した。
+- 対象は、stage4 の保存先ガードのほか、stage3 の確定と組織変革の 5 関数で、計 12 か所。
+- Supabase KB（high-cpu-and-infinite-transaction-retries-when-using-custom-error-codes-in-rpc-functions）の記述と一致する。
+
+## 3. 修正
+
+- DB：`supabase/migrations/20261206000000_pt409_business_conflict_codes.sql`
+  - 業務上の競合 12 か所を `PT409` に変更した（PostgREST は HTTP 409 として返し、再試行しない）。
+  - 関数本文のエラーコード以外は変更していない。権限・所有者・SECURITY DEFINER・search_path も変えていない。
+  - 元の定義（HEAD の pending / migrations）と、エラーコードを除いて 7/7 関数が一致することを機械的に確認した。
+- PostgreSQL 自身の serialization_failure は変更していない。
+- アプリ：`PT409` と `40001` の両方を 409 の競合として扱う（移行前後どちらでも動く）。
+  - `lib/stage4/plan/planGatewaySupabase.ts`、`eval/db/pgliteGateway.ts`
+  - `app/api/org-alignment/` の 3 ルート
+- 競合時の応答：`planService.saveUserEdits`、`planTransitions` は、gateway が競合を返したとき保存失敗ではなく最新状態を読み直して競合として返す。
+- pending SQL（20261110、20261112、20261113）も同じく PT409 に変更した。後日適用しても 40001 は復活しない（テストで確認）。
+- 旧 rollback 2 本に、40001 を含むことと適用禁止の警告を付けた。
+
+## 4. 検証
+
+- jest：関連スイート 93 件、1086 件合格（migration の静的テストを追加）。
+- PGlite：org-topic-publication 118/118、plan-db-check 84/84、stage3-db-check 23/23。migration 適用後に PT409 を確認する項目を追加した。
+- 型チェック：変更ファイルに新規エラーなし（既存の型エラーは別件）。
+
+## 5. 本番適用
+
+手順は `supabase/manual/20261206_pt409_precheck.sql` から順に実施する。
+
+1. 事前確認 SQL を実行し、現行定義の全文を保存する。
+2. 保存した全文の `PT409` を `40001` に読み替えた本文が、`20261206_pt409_rollback.sql` の本文と一致することを確認する。不一致なら適用せず報告する。
+3. migration SQL を SQL Editor で実行する（BEGIN/COMMIT 付き、履歴登録を含む）。
+4. 事後確認 SQL を実行する。
+5. `20261206_pt409_cpu_check.sql` を適用前後で同じ条件で実行し、set_config の秒間回数、rollback の秒間増加、接続状態、メモリを比較する。
+6. 停止しない場合のみ、特定の aborted 接続の pid を指定して終了する（石原の承認を得る）。接続の一括終了やプロジェクト全体の再起動は行わない。
+
+## 6. 残課題・未検証事項
+
+- PostgREST 12.2.3 での PT409 の HTTP 409 変換は、KB の記述と PGlite の確認のみで、実 PostgREST では未検証。
+- 本番関数の現行定義が GitHub 版と一致するかは、本番 DB に接続できないため未確認（事前確認 SQL で確認する）。
+- 直接の発生源となった API 要求は未特定（API Gateway のログで確認が必要）。
+- 旧 rollback（40001 を含むもの）は残存。実行しないことを運用で担保する。
+- PR #35 の財務実績 DB ガードは CPU 改善の確認まで保留。

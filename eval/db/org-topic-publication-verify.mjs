@@ -256,6 +256,13 @@ try {
   await rejects(asRole('service_role', member, storeSql, [company, member, unresolved, null, JSON.stringify(firstVersion)]), '42501');
   await rejects(asRole('authenticated', admin, storeSql, [company, admin, unresolved, null, JSON.stringify(firstVersion)]), '42501');
   verify(await inventory(), beforeFailures);
+
+  const conflictCodeMigration = readFileSync(new URL('../../supabase/migrations/20261206000000_pt409_business_conflict_codes.sql', import.meta.url), 'utf8');
+  await db.exec(conflictCodeMigration);
+  await rejects(asRole('service_role', admin, 'SELECT public.org_alignment_save_topic_draft($1, $2, $3, $4, $5, $6) AS revision',
+    [company, admin, manualId, 0, 'publish', firstVersion]), 'PT409');
+  await rejects(store(legacyRequest, 2), 'PT409');
+  verify((await db.query("SELECT count(*)::int AS n FROM supabase_migrations.schema_migrations WHERE version = '20261206000000'")).rows, [{ n: 1 }]);
   console.log(`全社論点の公開・権限・STAGE3/4への反映 ${checks}/${checks} 件が合格`);
 } finally {
   await db.close();
