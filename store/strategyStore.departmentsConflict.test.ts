@@ -233,7 +233,7 @@ describe('1〜5. STAGE3 の採用と STAGE4 の古い画面の保存（トリガ
     expect(db.row.departments[0].projects[0].planStatus).toBe('review');
     expect(humanIds(storeDepts())).toEqual(['h1', 'h2']);
     expect(get().dirty).toBe(true);
-    expect(String(get().saveError)).toContain('未保存の変更は画面に残しています');
+    expect(String(get().saveError)).toContain('他のユーザーが同じ項目を更新しました。最新の内容を確認してから、もう一度保存してください。');
   });
 });
 

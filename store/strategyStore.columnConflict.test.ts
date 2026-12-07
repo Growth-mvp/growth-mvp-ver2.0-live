@@ -266,7 +266,7 @@ describe('同じ項目を両方が変えた場合は保存を止める', () => {
     expect(JSON.stringify(get().financeSummary)).toContain('6000');
     expect(get().dirty).toBe(true);
     expect(String(get().saveError)).toContain('財務・会社情報（STAGE1）');
-    expect(String(get().saveError)).toContain('未保存の変更は画面に残しています');
+    expect(String(get().saveError)).toContain('他のユーザーが同じ項目を更新しました。最新の内容を確認してから、もう一度保存してください。');
   });
 
   it('STAGE2 の回答を両方が違う内容に変えたら、保存を止める', async () => {

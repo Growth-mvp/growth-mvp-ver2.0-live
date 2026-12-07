@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useStrategyStore, type StrategyState } from '@/store/strategyStore';
+import { SAME_ITEM_CONFLICT_MESSAGE, useStrategyStore, type StrategyState } from '@/store/strategyStore';
 import { saveStatusTypeOf, type SaveStatusType } from '@/lib/strategy/saveStatus';
 import { REVISION_UNKNOWN_SAVE_MESSAGE } from '@/lib/strategy/revisionUnknown';
 
@@ -43,6 +43,15 @@ export function useSaveStatus(): SaveStatusInfo {
     const minutes = String(date.getMinutes()).padStart(2, '0');
     setDisplayTime(`${hours}:${minutes}`);
   }, [lastSavedAt]);
+
+  if (status === 'error' && saveError === SAME_ITEM_CONFLICT_MESSAGE) {
+    return {
+      status: 'error',
+      message: SAME_ITEM_CONFLICT_MESSAGE,
+      helpText: '',
+      buttonDisabled: false,
+    };
+  }
 
   if (status === 'error') {
     return {

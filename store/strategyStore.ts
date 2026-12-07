@@ -387,6 +387,8 @@ export type StrategyState = {
   hydrated: boolean;
   loaded: boolean;
   dirty: boolean;
+  /* 利用者が明示的に空欄にした項目（保存時のみ空値として送る） */
+  explicitlyClearedKeys: string[];
 
   boot: BootState;
 
@@ -697,6 +699,20 @@ export type StrategyState = {
 };
 
 /* ===== ユーティリティ群 ===== */
+export const SAME_ITEM_CONFLICT_MESSAGE = '他のユーザーが同じ項目を更新しました。最新の内容を確認してから、もう一度保存してください。';
+
+const CLEARABLE_TEXT_KEYS = ['mission', 'vision', 'value', 'thought', 'ceoIntent'] as const;
+
+function withClearedKeys(current: string[] | undefined, patch: Record<string, unknown>): string[] {
+  const set = new Set(current ?? []);
+  for (const key of CLEARABLE_TEXT_KEYS) {
+    if (!(key in patch)) continue;
+    if (patch[key] === '') set.add(key);
+    else set.delete(key);
+  }
+  return Array.from(set);
+}
+
 function pruneUndefinedDeep<T>(obj: T): T {
   if (Array.isArray(obj)) {
     return obj
@@ -1102,6 +1118,11 @@ export function buildSavePayload(s: StrategyState) {
   if (s.simulationResult !== undefined) base.simulationResult = s.simulationResult;
 
   const savedPayload = pruneUndefinedDeep(base);
+  for (const key of CLEARABLE_TEXT_KEYS) {
+    if ((s.explicitlyClearedKeys ?? []).includes(key) && (base as Record<string, unknown>)[key] === '') {
+      (savedPayload as Record<string, unknown>)[key] = '';
+    }
+  }
   // 会社PLは null を欠損の状態として保持する（他の項目と同じ削除をすると、保存で欠損の状態が変わる）
   if (plForSave) {
     savedPayload.financePL = plForSave.rows.map((row) =>
@@ -1623,6 +1644,7 @@ const emptyData: StrategyDataFields = {
   hydrated: false,
   loaded: false,
   dirty: false,
+  explicitlyClearedKeys: [],
   // ★ 止血対策：boot state に isSaving / isRestoring を追加
   boot: { isHydrating: false, isHydrated: false, isSaving: false, isRestoring: false },
 
@@ -3398,6 +3420,7 @@ export const useStrategyStore = create<StrategyState>()(
         set((s) => ({
           ...s,
           ...patch,
+          explicitlyClearedKeys: withClearedKeys(s.explicitlyClearedKeys, patch),
           dirty: true,
           version: (s.version ?? 0) + 1,
         })),
@@ -3969,6 +3992,7 @@ export const useStrategyStore = create<StrategyState>()(
               reportDuplicateProjectIds(state.departments);
               reportDuplicateDepartmentIds(state.departments);
               const payload = buildSavePayload(state as StrategyState);
+              const sentClearedKeys = [...(state.explicitlyClearedKeys ?? [])];
               const payloadHashAtStart = stableHash(payload);
 
               // [DEBUG] payload に okrsV2 の ID が含まれているか確認
@@ -4115,7 +4139,7 @@ export const useStrategyStore = create<StrategyState>()(
                 const errCode = (res as any)?.errorCode || (err as any)?.code;
 
                 if (errCode === 'REVISION_CONFLICT' && opts?.conflictRetry === false) {
-                  set({ pendingConflictRecovery: false, saveError: '他のユーザーの更新と競合したため、保存しませんでした。内容を確かめ直してから、もう一度お試しください。' });
+                  set({ pendingConflictRecovery: false, saveError: SAME_ITEM_CONFLICT_MESSAGE });
                   return { ok: false, reason: 'revision_conflict', error: err, code: 'REVISION_CONFLICT' };
                 }
 
@@ -4145,7 +4169,9 @@ export const useStrategyStore = create<StrategyState>()(
                   if (!isSaveScopeCurrent()) return { ok: false, skipped: true, reason: 'scope_changed' };
 
                   if (!reconciled.ok) {
-                    set({ pendingConflictRecovery: false, saveError: reconciled.message });
+                    const targetIndex = reconciled.message.indexOf('（対象：');
+                    const targetSuffix = targetIndex >= 0 ? reconciled.message.slice(targetIndex) : '';
+                    set({ pendingConflictRecovery: false, saveError: `${SAME_ITEM_CONFLICT_MESSAGE}${targetSuffix}` });
                     const reason = reconciled.conflicts.some((c) => c.departmentName) ? 'departments_conflict' : 'field_conflict';
                     return { ok: false, reason, error: err, code: 'REVISION_CONFLICT', conflicts: reconciled.conflicts };
                   }
@@ -4159,7 +4185,7 @@ export const useStrategyStore = create<StrategyState>()(
                   if (attempt >= 3) {
                     if (!isSaveScopeCurrent()) return { ok: false, skipped: true, reason: 'scope_changed' };
                     set({
-                      saveError: '他のユーザーの更新と競合しました。あなたの変更は保持されています。内容を確認して再度保存してください。',
+                      saveError: SAME_ITEM_CONFLICT_MESSAGE,
                       conflictCooldownUntil: Date.now() + 3000,
                     });
                     return { ok: false, reason: 'revision_conflict_persist', error: err, code: 'REVISION_CONFLICT' };
@@ -4262,7 +4288,10 @@ export const useStrategyStore = create<StrategyState>()(
               }
 
 
-              set(safePatch);
+              set({
+                ...safePatch,
+                explicitlyClearedKeys: (get().explicitlyClearedKeys ?? []).filter((k) => !sentClearedKeys.includes(k)),
+              } as any);
               if (__revisionAnomaly) set({ saveError: REVISION_ANOMALY_MESSAGE } as any);
 
               // ★ CRITICAL: After safePatch is set, reflect extracted server data（including stage3_strategy_bridge）
