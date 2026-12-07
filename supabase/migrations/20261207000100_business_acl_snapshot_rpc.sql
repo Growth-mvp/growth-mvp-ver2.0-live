@@ -191,7 +191,8 @@ BEGIN
           v_asof := left(v_actual->>'asOf',7);
           v_lifecycle := coalesce(p_old_row->'lifecycle','{}'::jsonb);
           v_stop := left(coalesce(v_lifecycle->>'stoppedAt',v_lifecycle->>'changedAt',''),7);
-          IF v_lifecycle->>'status' = 'STOPPED' AND v_stop ~ '^\d{4}-(0[1-9]|1[0-2])$' AND v_asof > v_stop THEN RETURN false; END IF;
+          IF v_lifecycle->>'status' = 'STOPPED'
+             AND (v_stop !~ '^\d{4}-(0[1-9]|1[0-2])$' OR v_asof > v_stop) THEN RETURN false; END IF;
         END IF;
       END LOOP;
 
