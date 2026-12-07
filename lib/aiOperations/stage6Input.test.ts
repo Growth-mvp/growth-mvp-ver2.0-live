@@ -62,6 +62,11 @@ describe('借入条件の明示指示', () => {
     expect(parseStage6Input('試算の新規借入「設備借入」の返済期間を5年に変更して', csv)?.value).toBe(5);
     expect(parseStage6Input('試算の既存借入「既存A」の残高を50万円に変更して', csv)?.value).toBe(500000);
   });
+  it('新規借入の実行年度を予測年度ラベルとして扱う', () => {
+    const op = parseStage6Input('STAGE6の新規借入「設備借入」の借入年度を2027年度に変更して', csv)!;
+    expect(op).toMatchObject({ field: 'loan:new:loan-1:drawYear', value: 2027, label: '新規借入「設備借入」の借入年度' });
+    expect(stage6DisplayValue(op.field, op.value)).toBe('2027年度');
+  });
   it('相談、未登録名、期間超過、不正単位を実行にしない', () => {
     for (const text of ['STAGE6の新規借入「設備借入」の金利を2%に設定したい', 'STAGE6の新規借入「不明」の金利を2%に設定して', 'STAGE6の新規借入「設備借入」の返済期間を0年に設定して', 'STAGE6の新規借入「設備借入」の金利を200%に設定して']) expect(parseStage6Input(text, csv)).toBeNull();
     expect(parseStage6Input('STAGE6の新規借入「設備借入」の金利を2%に設定して', { financePlanAssumptions: { newLoans: [csv.financePlanAssumptions.newLoans[0], csv.financePlanAssumptions.newLoans[0]] } })).toBeNull();

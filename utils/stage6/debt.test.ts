@@ -142,25 +142,32 @@ describe('借入実行時期と利息', () => {
   });
 
   it.each([
-    [3, 1_000_000],
-    [9, 3_000_000],
-    [12, 4_000_000],
-  ])('決算月%j月では、1月実行から決算月までの利息を計算する', (fiscalYearEndMonth, expectedInterest) => {
+    [3, 1, 3],
+    [3, 4, 12],
+    [3, 10, 6],
+    [3, 3, 1],
+    [9, 1, 9],
+    [12, 1, 12],
+  ])('決算月%s月・実行月%s月では初年度利息を%sか月分で按分する', (fiscalYearEndMonth, drawMonth, expectedMonths) => {
     const s = buildDebtSchedule(debtInput({
       fiscalYearEndMonth,
-      newLoans: [loan({ amountYen: 100_000_000, annualRate: 0.04, drawYear: 2026, drawMonth: 1 })],
+      newLoans: [loan({ amountYen: 100_000_000, annualRate: 0.04, drawYear: 2026, drawMonth })],
     }));
-    expect(yr(s, 2026).newInterest.value).toBeCloseTo(expectedInterest, 0);
+    expect(yr(s, 2026).newInterest.value).toBeCloseTo(100_000_000 * 0.04 * expectedMonths / 12, 0);
   });
 
-  it('決算月後の暦年実行は翌決算年度へ配置し、初年度12か月分の利息を計算する', () => {
+  it('初年度利息を按分しても、既存の決算年度ラベルと元本返済年度を維持する', () => {
     const s = buildDebtSchedule(debtInput({
       fiscalYearEndMonth: 3,
       forecastYears: [2026, 2027],
       newLoans: [loan({ amountYen: 100_000_000, annualRate: 0.04, drawYear: 2026, drawMonth: 4 })],
     }));
-    expect(yr(s, 2026).draw.value).toBe(0);
-    expect(yr(s, 2027).draw.value).toBe(100_000_000);
+    expect(yr(s, 2026).draw.value).toBe(100_000_000);
+    expect(yr(s, 2026).newPrincipal.value).toBe(0);
+    expect(yr(s, 2026).newClosingBalance.value).toBe(100_000_000);
+    expect(yr(s, 2026).newInterest.value).toBeCloseTo(100_000_000 * 0.04, 0);
+    expect(yr(s, 2027).newPrincipal.value).toBeCloseTo(100_000_000 / 3, 0);
+    expect(yr(s, 2027).newClosingBalance.value).toBeCloseTo(200_000_000 / 3, 0);
     expect(yr(s, 2027).newInterest.value).toBeCloseTo(4_000_000, 0);
   });
 

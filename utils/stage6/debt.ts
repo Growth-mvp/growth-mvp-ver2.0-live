@@ -18,7 +18,7 @@ export type ExistingLoanInput = {
 export type NewLoanInput = {
   id: string;
   name: string;
-  /** 借入実行年（西暦。各社の決算月から予測の決算年度ラベルに変換する） */
+  /** 借入実行年度（予測年度に使う西暦ラベル。保存値は決算年度ラベル） */
   drawYear: number | null;
   /** 借入実行月（1〜12）。未入力は年初（1月）実行と仮定して利息を計算する */
   drawMonth: number | null;
@@ -154,13 +154,15 @@ function simulateNew(loan: NewLoanInput, years: number[], fiscalYearEndMonth: nu
       holds: [`${loan.name}：${missing.join('・')}が未入力または不正`],
     }));
   }
-  const calendarDrawYear = loan.drawYear as number;
+  // Stored/UI drawYear is the forecast fiscal-year label. The actual calendar
+  // year is not available here, so keep principal repayment anchored to that
+  // label. Only use the execution month to prorate interest within that year.
+  const drawYear = loan.drawYear as number;
   const term = loan.termYears as number;
   const grace = loan.method === 'EQUAL_PRINCIPAL' ? (loan.graceYears ?? 0) : 0;
   const rate = loan.annualRate as number;
   const amount = loan.amountYen as number;
   const month = loan.drawMonth ?? 1;
-  const drawYear = month <= fiscalYearEndMonth ? calendarDrawYear : calendarDrawYear + 1;
   const firstYearMonths = ((fiscalYearEndMonth - month + 12) % 12) + 1;
   const repayYears = term - grace;
   const equalPrincipal = repayYears > 0 ? Math.round(amount / repayYears) : 0;

@@ -166,11 +166,11 @@ function tabItems(x: FinanceConsultInput, tab: FinanceTab): Item[] {
           x.formSaved,
         ),
         item(
-          '新規借入計画（名称・実行年度・金額・金利）',
+          '新規借入計画（名称・実行年度〔予測年度と同じ西暦ラベル〕・金額・金利）',
           f.newLoans.length === 0
             ? UNSET
             : f.newLoans
-                .map((r) => `${r.name || '新規借入'}：${filled(r.drawYear)}年 ${filled(r.amount)} 百万円、金利 ${filled(r.rate)}%`)
+                .map((r) => `${r.name || '新規借入'}：実行年度 ${filled(r.drawYear)}（予測年度の西暦ラベル）・${filled(r.amount)} 百万円、金利 ${filled(r.rate)}%`)
                 .join('、'),
           x.formSaved,
         ),

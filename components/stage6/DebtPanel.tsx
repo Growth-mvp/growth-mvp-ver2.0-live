@@ -234,7 +234,7 @@ export function DebtPanel({ form, setForm, forecastYears, schedule, plan }: Prop
               <thead className="bg-slate-50 text-slate-600">
                 <tr>
                   <th className="px-2 py-1 text-left">名称</th>
-                  <th className="px-2 py-1 text-left">実行年（西暦）</th>
+                  <th className="px-2 py-1 text-left">実行年度（西暦ラベル）</th>
                   <th className="px-2 py-1 text-left">実行月（1〜12、空欄は1月）</th>
                   <th className="px-2 py-1 text-left">金額（百万円）</th>
                   <th className="px-2 py-1 text-left">金利（%）</th>
@@ -248,7 +248,7 @@ export function DebtPanel({ form, setForm, forecastYears, schedule, plan }: Prop
                 {form.newLoans.map((r) => (
                   <tr key={r.id}>
                     <td className="px-2 py-1"><input className={inputCls} value={r.name} onChange={(e) => updateNew(r.id, { name: e.target.value })} /></td>
-                    <td className="px-2 py-1"><input className={inputCls} value={r.drawYear} inputMode="numeric" aria-label={`${r.name || '新規借入'}の実行年（西暦）`} onChange={(e) => updateNew(r.id, { drawYear: e.target.value })} /></td>
+                    <td className="px-2 py-1"><input className={inputCls} value={r.drawYear} inputMode="numeric" aria-label={`${r.name || '新規借入'}の実行年度（西暦ラベル）`} onChange={(e) => updateNew(r.id, { drawYear: e.target.value })} /></td>
                     <td className="px-2 py-1">
                       <input
                         className={inputCls}
@@ -283,7 +283,7 @@ export function DebtPanel({ form, setForm, forecastYears, schedule, plan }: Prop
               </tbody>
             </table>
             <p className="mt-1 text-[11px] text-slate-500">
-              実行年・月は暦日で入力します。利息は実行月から会社の決算月まで按分し、元本は決算年度末に返済すると仮定しています。
+              実行年度は予測年度に表示される西暦ラベルを入力します（既存データの意味を維持）。実行月は1〜12月で指定し、利息はその月から決算月まで按分（年をまたぐ場合も決算年度内の月数で計算）、元本は実行年度の次年度から返済すると仮定しています。
             </p>
           </div>
         )}
