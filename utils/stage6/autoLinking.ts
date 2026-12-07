@@ -362,7 +362,7 @@ export function inferAutoProjectIssueLinks(args: {
       // STAGE5補正：ログに進捗/★があれば strength を +1（上限3）
       const projLog = projectStarMap.get(projKey);
       if (projLog && projLog.count > 0) {
-        strength = Math.min(3, (strength + 1) as 1 | 2 | 3);
+        strength = Math.min(3, strength + 1) as 1 | 2 | 3;
       }
 
       // 信頼度：matchCount と executionWeight に基づく

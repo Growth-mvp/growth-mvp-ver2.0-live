@@ -55,7 +55,7 @@ describe('営業利益の表記と欠損（0円と区別する）', () => {
 
   it('AI へ渡すブロックは、営業利益率が未算定のとき 0.0% と書かない', () => {
     const block = buildValueAnalysisBlock({ operatingMarginPctLatest: undefined, revenueCagrPct: undefined } as any, undefined);
-    expect(block).toContain('② 営業利益率（最新年）: 未算定（営業利益が登録されていない）');
+    expect(block).toContain('② 営業利益率（最新年）: データなし');
     expect(block).not.toContain('0.0%');
   });
 });

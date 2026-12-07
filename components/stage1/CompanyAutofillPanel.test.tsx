@@ -87,7 +87,7 @@ afterEach(() => {
 });
 
 async function fetchFor(text: string) {
-  fireEvent.change(screen.getByPlaceholderText(/例：日本製罐/), { target: { value: text } });
+  fireEvent.change(screen.getByRole('textbox', { name: '会社名・証券コード・相談文' }), { target: { value: text } });
   fireEvent.click(screen.getByRole('button', { name: '候補を取得' }));
   await waitFor(() => expect(screen.getByRole('button', { name: APPROVE })).toBeTruthy());
 }
@@ -123,8 +123,8 @@ describe('公開資料からの基本情報の候補（承認するまで反映�
     expect(y2026).toMatchObject({ revenue: 11442246000, operatingIncome: -307863000, netIncome: -346736000 });
     expect((s.financeBS as any[]).find((r) => r.year === 2026)).toMatchObject({ totalAssets: 12975874000, netAssets: 4856436000 });
     expect((s.businessSegments ?? []).map((b) => [b.name, b.revenue, b.profit])).toEqual([
-      ['金属缶製造販売事業', 11278, -392],
-      ['不動産賃貸事業', 164, 84],
+      ['金属缶製造販売事業', 11278.329, -391.504],
+      ['不動産賃貸事業', 163.917, 83.641],
     ]);
   });
 
@@ -213,7 +213,7 @@ describe('公開資料からの基本情報の候補（承認するまで反映�
       }),
     });
     render(<CandidatePanel />);
-    fireEvent.change(screen.getByPlaceholderText(/例：日本製罐/), { target: { value: '東洋' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '会社名・証券コード・相談文' }), { target: { value: '東洋' } });
     fireEvent.click(screen.getByRole('button', { name: '候補を取得' }));
     await waitFor(() => expect(screen.getByText(/証券コード（4桁）を付けて/)).toBeTruthy());
     expect(screen.getByText(/東洋水産株式会社/)).toBeTruthy();
@@ -226,7 +226,7 @@ describe('公開資料からの基本情報の候補（承認するまで反映�
     const gate = new Promise<void>((r) => (release = r));
     routeFetch({ report: async () => { await gate; return reportFound(); } });
     render(<CandidatePanel />);
-    fireEvent.change(screen.getByPlaceholderText(/例：日本製罐/), { target: { value: '日本製罐' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '会社名・証券コード・相談文' }), { target: { value: '日本製罐' } });
     fireEvent.click(screen.getByRole('button', { name: '候補を取得' }));
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('有価証券報告書を確認しています'));
     await act(async () => release());

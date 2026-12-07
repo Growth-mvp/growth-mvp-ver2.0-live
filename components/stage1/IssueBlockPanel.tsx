@@ -4,7 +4,7 @@
 import type { ChangeEvent } from 'react';
 import { useCallback, useMemo, useState } from 'react';
 import { useStrategyStore, type StrategyState } from '@/store/strategyStore';
-import type { Stage1IssueBlock, StrategyState } from '@/store/strategyStore';
+import type { Stage1IssueBlock } from '@/store/strategyStore';
 import type { ValueAnalysis, Stage1Benchmarks } from '@/types/strategy';
 import { buildExternalIssueCandidates, type SelfMetrics, type ExternalIssueCandidatesResult, type CandidateMode } from '@/utils/stage1/benchmarkIssues';
 import { AutoResizeTextarea } from '@/components/ui/AutoResizeTextarea';

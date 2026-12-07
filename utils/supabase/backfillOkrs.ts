@@ -569,7 +569,7 @@ export async function runValidationQueries(): Promise<{
   }>;
   queryC: Array<{ okrs_table_count: number; active_okr_count: number }>;
 }> {
-  const result = {
+  const result: Awaited<ReturnType<typeof runValidationQueries>> = {
     queryA: [],
     queryA2: [],
     queryB2: [],

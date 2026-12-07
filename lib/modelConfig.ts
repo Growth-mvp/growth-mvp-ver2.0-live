@@ -19,7 +19,7 @@ export const AI_MODELS = {
   standard: 'gpt-4o-mini',
 } as const;
 
-export const MODEL_CONFIGURATIONS = modelSpec.process_configs as const;
+export const MODEL_CONFIGURATIONS = modelSpec.process_configs;
 
 // OpenAI API パラメータの型定義
 interface OpenAIModelParams {

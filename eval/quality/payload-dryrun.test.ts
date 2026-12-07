@@ -79,7 +79,6 @@ import {
   EVAL_REASONING_EFFORT,
   INTENT_MODEL,
 } from './conditions';
-import { PRODUCTION_GROWTH_SHIFT_FOUNDATION, PRODUCTION_TABOO } from './productionText';
 import { checkFacts } from './rubric';
 import { POST } from '../../app/api/ask-ceo-agent/route';
 
@@ -199,8 +198,8 @@ describe.each(QUALITY_QUESTIONS)('dry-run 評価 $id: $text', (q) => {
     expect(payloadA.max_completion_tokens).toBe(payloadB.max_completion_tokens);
 
     // 同じ質問、同じメッセージ構造（履歴なし）
-    expect(payloadB.messages.map((m: { role: string }) => m.role)).toEqual(['system', 'user']);
-    expect(payloadA.messages.map((m) => m.role)).toEqual(['system', 'user']);
+    expect(payloadB.messages.map((m: { role: string }) => m.role)).toEqual(['system', 'user', 'developer']);
+    expect(payloadA.messages.map((m) => m.role)).toEqual(['system', 'user', 'developer']);
     expect(payloadB.messages[1].content).toBe(q.text);
     expect(payloadA.messages[1].content).toBe(q.text);
 
@@ -209,10 +208,8 @@ describe.each(QUALITY_QUESTIONS)('dry-run 評価 $id: $text', (q) => {
     const sysB: string = payloadB.messages[0].content;
     expect(behaviorSection(sysA).length).toBeGreaterThan(0);
     expect(behaviorSection(sysA)).toBe(behaviorSection(sysB));
-    expect(sysA).toContain(PRODUCTION_GROWTH_SHIFT_FOUNDATION);
-    expect(sysB).toContain(PRODUCTION_GROWTH_SHIFT_FOUNDATION);
-    expect(sysA).toContain(PRODUCTION_TABOO);
-    expect(sysB).toContain(PRODUCTION_TABOO);
+    expect(behaviorSection(sysB)).toBe(behaviorSection(sysA));
+    expect(payloadA.messages[2]).toEqual(payloadB.messages[2]);
 
     // 条件Aには自社データがない
     expect(sysA).not.toContain('【会社の前提】');

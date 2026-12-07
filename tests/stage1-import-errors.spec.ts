@@ -42,9 +42,7 @@ test.describe('STAGE1 Import - Error Response Format', () => {
 
     // Make request without auth (will fail)
     const response = await page.request.post('/api/stage1/import', {
-      multipart: {
-        files: [],
-      },
+      multipart: {},
     });
 
     // Verify it's JSON
@@ -137,9 +135,7 @@ test.describe('STAGE1 Import - Logging Verification', () => {
     // responds without DOMMatrix errors
 
     const response = await page.request.post('/api/stage1/import-dev', {
-      multipart: {
-        files: [],
-      },
+      multipart: {},
     });
 
     // The key is that it returns JSON (not HTML 500 from DOMMatrix)

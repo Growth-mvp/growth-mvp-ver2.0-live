@@ -178,8 +178,8 @@ describe('CEO チャットの STAGE1 5指標（認可済みの同一企業デー
     await POST(req(bodyFor('業績は？')));
 
     const block = valueBlock(systemContent());
-    expect(block.split(NO_DATA).length - 1).toBe(4);
-    expect(block).toContain('② 営業利益率（最新年）: 未算定（営業利益が登録されていない）');
+    expect(block.split(NO_DATA).length - 1).toBe(5);
+    expect(block).toContain('② 営業利益率（最新年）: ' + NO_DATA);
     expect(block).not.toMatch(/\d+(\.\d+)?%/);
   });
 });

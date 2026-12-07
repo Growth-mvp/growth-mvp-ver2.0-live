@@ -27,6 +27,8 @@ interface TabImpactProps {
     targetRevenue?: number;
     targetOp?: number;
   };
+  revenueGapMJPY?: number;
+  opGapMJPY?: number;
   toggleProject: (key: string) => void;
   selectAllFiltered: () => void;
   clearAllFiltered: () => void;

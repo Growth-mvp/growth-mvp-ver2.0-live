@@ -295,6 +295,7 @@ export type OKR = {
   objective: string;
   keyResults: string[];
   owner?: string;
+  ownerName?: string;
   /**
    * ★戦略OKR追加（互換維持）
    * - 旧UIのままでも「進化/探索」と最低限の説明を保持できる
@@ -953,6 +954,14 @@ export type ChapterAnswers = {
   chapterIndex: number;
   chapterTitle: string;
   steps: AnswerStep[];
+  /** Legacy free-text form used by older report exports. */
+  content?: string;
+};
+
+export type StrategicAssumptions = {
+  external: string[];
+  internal: string[];
+  implications: string[];
 };
 
 /* =========================================================
@@ -1525,6 +1534,7 @@ export type Department = {
   missionDraft?: string;
   discussionNotes?: string;
   projects: Project[];
+  okrs?: OKR[];
   questions?: AnswerStep[];
   answers2?: ChapterAnswers[];
   finalized: boolean;
@@ -1862,6 +1872,7 @@ export type StrategyData = {
 
   /** === 会社プロフィール === */
   companyName: string;
+  company?: { name?: string; mission?: string; vision?: string };
   foundationYear: string;
   location: string;
   industry: string;
@@ -1937,6 +1948,9 @@ export type StrategyData = {
   /** === ストーリー === */
   story: ChapterStory[];
   finalStory: ChapterStory[];
+  finalStoryDraft?: StoryChapter[];
+  finalStoryEdited?: StoryChapter[];
+  finalStoryFinal?: StoryChapter[];
 
   /** 要約など（混在の可能性） */
   strategySummary?: unknown;
@@ -2022,6 +2036,7 @@ export type StrategyData = {
   /** === 通知・権限（UI専用）=== */
   notification?: string;
   role?: 'admin' | 'manager' | 'member';
+  companyTargets?: CompanyTarget[];
 };
 
 /* =========================================================

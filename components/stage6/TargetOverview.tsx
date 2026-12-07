@@ -4,6 +4,8 @@ import type { NorthStarRow } from '@/utils/stage6/types';
 
 type Props = {
   northStarRows: NorthStarRow[];
+  dashboardSummary?: unknown;
+  excludedImpacts?: Array<{ projectId: string; targetId: string; valueMJPY: number; reason: string }>;
 };
 
 export function TargetOverview({ northStarRows }: Props) {

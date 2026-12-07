@@ -1,4 +1,5 @@
 // /utils/supabase/stableIdGenerator.ts
+import type { Project } from '@/types/strategy';
 /**
  * Stable ID Generation for Department and Project
  *
@@ -183,7 +184,7 @@ export function ensureAllDepartmentAndProjectIds(
 
     // Then, ensure all projects (including in lanes) have ids
     if (dept.projects && Array.isArray(dept.projects)) {
-      deptWithId.projects = dept.projects.map((proj) =>
+      deptWithId.projects = dept.projects.map((proj: Project) =>
         ensureProjectId(strategyId, deptId, proj, 'existing'),
       );
     }
@@ -193,7 +194,7 @@ export function ensureAllDepartmentAndProjectIds(
       if (dept.lanes.existing && Array.isArray(dept.lanes.existing.projects)) {
         deptWithId.lanes = deptWithId.lanes || {};
         deptWithId.lanes.existing = deptWithId.lanes.existing || {};
-        deptWithId.lanes.existing.projects = dept.lanes.existing.projects.map((proj) =>
+        deptWithId.lanes.existing.projects = dept.lanes.existing.projects.map((proj: Project) =>
           ensureProjectId(strategyId, deptId, proj, 'existing'),
         );
       }
@@ -201,7 +202,7 @@ export function ensureAllDepartmentAndProjectIds(
       if (dept.lanes.new && Array.isArray(dept.lanes.new.projects)) {
         deptWithId.lanes = deptWithId.lanes || {};
         deptWithId.lanes.new = deptWithId.lanes.new || {};
-        deptWithId.lanes.new.projects = dept.lanes.new.projects.map((proj) =>
+        deptWithId.lanes.new.projects = dept.lanes.new.projects.map((proj: Project) =>
           ensureProjectId(strategyId, deptId, proj, 'new'),
         );
       }

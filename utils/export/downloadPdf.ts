@@ -200,7 +200,7 @@ export async function downloadPdfFromElement(
     const defaultJsPdfOptions = {
       orientation: 'p' as const,
       unit: 'mm' as const,
-      format: 'a4',
+      format: 'a4' as const,
     };
 
     const margin = options?.margin ?? defaultMargin;
@@ -248,7 +248,7 @@ export async function downloadPdfFromElement(
     }
 
     // ★ jsPDF で複数ページPDF化
-    const pdf = new PDFClass(jsPdfOpts);
+    const pdf = new PDFClass(jsPdfOpts as any);
     const pageWidth = pdf.internal.pageSize.getWidth();
     const pageHeight = pdf.internal.pageSize.getHeight();
 

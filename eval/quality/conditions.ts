@@ -2,7 +2,7 @@
  * 条件A・B は同じモデル・設定・経営相談用の基本指示（振る舞い規範・基礎ガイド・禁則）を使い、
  * 違いは「自社データの有無」に限定する。 */
 import agentPrompt, { CONSULT_BEHAVIOR, CONSULT_ROLE } from '@/lib/agentPrompt';
-import { PRODUCTION_GROWTH_SHIFT_FOUNDATION, PRODUCTION_TABOO } from './productionText';
+import { withConsultTone } from '@/lib/ceoChat/consultInstruction';
 
 export const EVAL_MODEL = 'gpt-5.6-luna';
 export const EVAL_REASONING_EFFORT = 'low';
@@ -24,7 +24,7 @@ export function buildConditionASystem(): string {
     throw new Error('条件Aの基本指示を切り出せません（本番の agentPrompt の構造が変わった可能性）');
   }
   const base = full.slice(0, start) + full.slice(end);
-  return `${base}\n${PRODUCTION_GROWTH_SHIFT_FOUNDATION}\n${PRODUCTION_TABOO}`;
+  return base;
 }
 
 export type EvalPayload = {
@@ -32,7 +32,7 @@ export type EvalPayload = {
   model: string;
   reasoning_effort: string;
   max_completion_tokens: number;
-  messages: Array<{ role: 'system' | 'user'; content: string }>;
+  messages: Array<{ role: 'system' | 'user' | 'developer'; content: string }>;
 };
 
 export function buildConditionAPayload(question: string): EvalPayload {
@@ -41,10 +41,10 @@ export function buildConditionAPayload(question: string): EvalPayload {
     model: EVAL_MODEL,
     reasoning_effort: EVAL_REASONING_EFFORT,
     max_completion_tokens: EVAL_MAX_COMPLETION_TOKENS,
-    messages: [
+    messages: withConsultTone([
       { role: 'system', content: buildConditionASystem() },
       { role: 'user', content: question },
-    ],
+    ]),
   };
 }
 
