@@ -43,3 +43,15 @@
 - 40001 を含む旧 rollback（`supabase/pending/20261113_stage4_use_draft_rollback.sql`、`supabase/manual/20261204_org_alignment_manual_topic_creation_rollback.sql`）は、PT409 の移行後に実行しない。冒頭に警告を付けてある。
 - 財務ガードの切り戻し（`20261206_stage5_finance_guard_rollback.sql`）は、財務実績の書き換えを API 以外の経路でも止められなくなる。実行は石原の承認を得てから。
 - 財務ガードの適用後は、STAGE4・STAGE5 で実績を登録し、実績を変えない通常の戦略保存が失敗しないことを本番 UI で確認する（残課題）。
+
+## 2026-12-07 PHASE1 本番検証（検証用企業への書込み）
+
+| 項目 | 内容 |
+|---|---|
+| 対象 | 検証用企業「PHASE52B2検証用」（company_id `f8563201-a0e0-4579-9965-2fb55819cdf2`）のみ。実顧客企業・他企業への書込みなし |
+| 変更内容 | `strategy_data.mission` を検証文言に一時変更（revision 76→77、同時更新の勝者で78）し、元の値に復元（revision 80）。担当者による no-op の部分保存（revision 79、業務内容の変化なし） |
+| 業務内容の一致 | 検証後の `departments` と `mission` は検証前のベースラインと完全一致 |
+| 付随する変化 | 保存のたびに `user_id`・`updated_by`・`updated_at` が直近の保存者に更新される（既存RPCの仕様）。業務データへの影響はなし |
+| 財務 | 財務実績は変更なし（件数2のまま）。財務ガード・財務APIの拒否・競合は書込みなし |
+| 未実施 | 画面経由の保存（全体保存・部分保存、STAGE2〜6）、保存失敗時の入力保持（画面）、旧タブ（画面）、AI承認付き保存、担当者によるKPI実績登録（OKR行あり/なし）、STAGE4財務編集、STAGE5実績登録、STAGE6借入編集、本番DBの復元試験 |
+| 残存リスク | Data API は ON のまま。認証済み利用者は Vercel を経由せず REST・RPC で正規の書込みを行える（経営判断で受容）。完全な書込み凍結は未確認 |
