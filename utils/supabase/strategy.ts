@@ -2094,8 +2094,7 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
     }
     if (
       existingRow &&
-      Object.prototype.hasOwnProperty.call(existingRow, 'revision') &&
-      typeof revision !== 'number'
+      (typeof existingRow.revision !== 'number' || typeof revision !== 'number')
     ) {
       console.warn('[StrategyData] SAVE_BLOCKED - revision unknown for existing row', {
         companyId: cleanCompanyId,
@@ -2350,28 +2349,19 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
         expectedRev = revision;
       }
 
-      let updateQuery = supabase
-        .from(T_STRATEGY)
-        .update(updatePayload)
-        .eq('company_id', cleanCompanyId);
-
-      // ★ CRITICAL FIX: Add explicit id filter to prevent updating wrong row
-      // If multiple strategy_data rows exist for same company_id,
-      // we must specify which row to update via primary key
-      if ((mergedState as any).id) {
-        updateQuery = updateQuery.eq('id', (mergedState as any).id);
+      if (typeof expectedRev !== 'number' || typeof (mergedState as any).id !== 'string') {
+        return { data: null, error: { code: REVISION_UNKNOWN_CODE, status: 409, message: REVISION_UNKNOWN_SAVE_MESSAGE } };
       }
 
-      // ★ CRITICAL: Optimistic locking maintained
-      // The .eq('revision', expectedRev) ensures conflict detection
-      // If another session changed the revision, UPDATE affects 0 rows
-      // This triggers REVISION_CONFLICT error (see lines 1825+)
-      if (hasRevision && typeof expectedRev === 'number') {
-        updateQuery = updateQuery.eq('revision', expectedRev);
-      }
-
-      // ★重要：UPDATEの戻り値は必ず「全列」を返す（部分列だと store を壊す）
-      const upd = await updateQuery.select('*').maybeSingle();
+      // Authenticated UPDATE on strategy_data is revoked by the P0 migration.
+      // Only this database RPC can commit a full snapshot, with actor identity
+      // derived from the verified JWT and the exact revision supplied by the tab.
+      const upd = await supabase.rpc('save_strategy_data_snapshot', {
+        p_company_id: cleanCompanyId,
+        p_strategy_id: (mergedState as any).id,
+        p_expected_revision: expectedRev,
+        p_row: updatePayload,
+      });
 
       // ★ CRITICAL TEST: Verify revision integrity (DB is source of truth)
       if (upd.data) {
@@ -2403,69 +2393,27 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
       }
 
       if (upd.error) {
-        // ★ PGRST204 フォールバック：列が未作成の場合は除外して再試行（保険）
-        if (isPGRST204Error(upd.error)) {
-          const missingCol = extractColumnFromPGRST204(String(upd.error?.message || upd.error?.details || ''));
-          if (missingCol) {
-            console.warn(
-              `[StrategyData] ⚠ PGRST204: Column "${missingCol}" not found. Retrying without it.`,
-            );
-
-            // 問題のある列を payload から除外
-            const retryPayload = { ...updatePayload };
-            delete (retryPayload as any)[missingCol];
-
-            // 1回だけ再試行
-            let retryQuery = supabase
-              .from(T_STRATEGY)
-              .update(retryPayload)
-              .eq('company_id', cleanCompanyId);
-
-            if (hasRevision && typeof expectedRev === 'number') {
-              retryQuery = retryQuery.eq('revision', expectedRev);
-            }
-
-            const retryUpd = await retryQuery.select('*').maybeSingle();
-
-            if (retryUpd.error) {
-              console.error(
-                '[StrategyData] ❌ update retry failed (after removing',
-                missingCol,
-                '):',
-                extractErrorVerbose(retryUpd.error),
-              );
-              return { data: null, error: extractErrorVerbose(retryUpd.error) };
-            }
-
-            if (retryUpd.data) {
-              console.warn(
-                `[StrategyData] ✅ Save succeeded without column: ${missingCol}. DB may not have this column yet.`,
-              );
-              // retryUpd.data で続行（upd を retryUpd に置き換える）
-              Object.assign(upd, retryUpd);
-            } else {
-              return {
-                data: null,
-                error: {
-                  code: 'REVISION_CONFLICT',
-                  message: 'Data was modified by another session. Please refresh and try again.',
-                },
-              };
-            }
-          } else {
-            console.error(
-              '[StrategyData] ❌ update failed (PGRST204 but could not extract column):',
-              extractErrorVerbose(upd.error),
-            );
-            return { data: null, error: extractErrorVerbose(upd.error) };
-          }
-        } else {
-          console.error(
-            '[StrategyData] ❌ update failed:',
-            extractErrorVerbose(upd.error),
-          );
-          return { data: null, error: extractErrorVerbose(upd.error) };
+        const message = String((upd.error as any)?.message ?? '');
+        if ((upd.error as any)?.code === 'PT409' || /strategy_revision_changed|save_protocol_required/.test(message)) {
+          let currentRevisionOnServer: number | undefined;
+          try {
+            const refetch = await supabase.from(T_STRATEGY).select('revision')
+              .eq('company_id', cleanCompanyId).maybeSingle();
+            if (typeof (refetch.data as any)?.revision === 'number') currentRevisionOnServer = (refetch.data as any).revision;
+          } catch { /* conflict remains safe even if the display-only refetch fails */ }
+          return {
+            data: null,
+            error: {
+              code: 'REVISION_CONFLICT',
+              conflictType: 'revision_conflict',
+              message: '保存中にデータが更新されました。未保存の変更は保持しています。画面を再読み込みして確認してください。',
+              expectedRevision: expectedRev,
+              currentRevision: currentRevisionOnServer,
+            },
+          };
         }
+        console.error('[StrategyData] ❌ RPC update failed:', extractErrorVerbose(upd.error));
+        return { data: null, error: extractErrorVerbose(upd.error) };
       }
 
       // ★ 修正：Supabase UPDATE 戻り値の csv_finance_data と finance_pl 確認

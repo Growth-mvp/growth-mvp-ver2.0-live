@@ -4,7 +4,7 @@
 export {};
 
 type Row = Record<string, any>;
-type Op = { table: string; op: 'select' | 'update' | 'insert'; eqs: Array<[string, unknown]>; payload?: Row };
+type Op = { table: string; op: 'select' | 'update' | 'insert' | 'rpc'; eqs: Array<[string, unknown]>; payload?: Row; name?: string; args?: Row };
 
 const mockDb: { row: Row | null; ops: Op[] } = { row: null, ops: [] };
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -13,6 +13,16 @@ const OTHER_COMPANY = 'b1000000-0000-4000-8000-000000000002';
 
 function builderFor(op: Op): any {
   const resolve = () => {
+    if (op.op === 'rpc') {
+      if (op.name === 'save_strategy_data_snapshot') {
+        if (!mockDb.row || op.args?.p_expected_revision !== mockDb.row.revision) {
+          return { data: null, error: { code: 'PT409', message: 'strategy_revision_changed' } };
+        }
+        mockDb.row = { ...mockDb.row, ...(op.args?.p_row ?? {}), revision: mockDb.row.revision + 1 };
+        return { data: mockDb.row, error: null };
+      }
+      return { data: null, error: { code: 'PGRST202', message: 'unknown rpc' } };
+    }
     if (op.op === 'update') {
       const cas = op.eqs.find(([col]) => col === 'revision');
       if (!mockDb.row || (cas && cas[1] !== mockDb.row.revision)) return { data: null, error: null };
@@ -77,6 +87,13 @@ const fakeSupabase: any = new Proxy(
       if (prop === 'from') {
         return (table: string) => {
           const op: Op = { table, op: 'select', eqs: [] };
+          mockDb.ops.push(op);
+          return builderFor(op);
+        };
+      }
+      if (prop === 'rpc') {
+        return (name: string, args: Row) => {
+          const op: Op = { table: '_rpc', op: 'rpc', name, args, eqs: [] };
           mockDb.ops.push(op);
           return builderFor(op);
         };
@@ -147,18 +164,19 @@ describe('既存行の revision 不明な保存は、UPDATE せず拒否する',
   });
 });
 
-describe('revision が分かる既存行の保存は、従来どおり正常に保存される', () => {
+describe('revision が分かる既存行は、認可済みRPCで条件付き保存される', () => {
   beforeEach(() => {
     mockDb.ops = [];
     mockDb.row = { id: 'S-1', company_id: COMPANY, user_id: USER, revision: 5, departments: [] };
   });
 
-  it('一致する revision を条件に UPDATE し、revision は 1 進む', async () => {
+  it('一致する revision をRPCへ必須で渡し、revision は 1 進む', async () => {
     const result: any = await saveStrategyData(payload(), USER, COMPANY, 5);
 
     expect(result.error).toBeNull();
-    const update = writes().find((o) => o.op === 'update');
-    expect(update?.eqs).toContainEqual(['revision', 5]);
+    const update = writes().find((o) => o.op === 'rpc');
+    expect(update?.name).toBe('save_strategy_data_snapshot');
+    expect(update?.args?.p_expected_revision).toBe(5);
     expect(mockDb.row?.revision).toBe(6);
   });
 
@@ -191,13 +209,11 @@ describe('revision 列のない既存行（従来互換）', () => {
     mockDb.row = { id: 'S-1', company_id: COMPANY, user_id: USER, departments: [] };
   });
 
-  it('列がない行は、revision 不明でも従来どおり更新する（この経路だけは拒否しない）', async () => {
+  it('revision列を返さない既存行は、互換上書きせず保存を拒否する', async () => {
     const result: any = await saveStrategyData(payload(), USER, COMPANY, undefined);
 
-    expect(result.error).toBeNull();
-    const update = writes().find((o) => o.op === 'update');
-    expect(update).toBeDefined();
-    expect(update?.eqs.some(([col]) => col === 'revision')).toBe(false);
+    expect(result.error.code).toBe('REVISION_UNKNOWN');
+    expect(writes()).toEqual([]);
   });
 });
 

@@ -5247,7 +5247,17 @@ export const useStrategyStore = create<StrategyState>()(
 
         return migrated;
       },
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => ({
+        // SSR and non-browser tests have no localStorage. A no-op fallback keeps
+        // late scheduled recomputations from turning teardown into a console error.
+        getItem: (name) => (typeof localStorage === 'undefined' ? null : localStorage.getItem(name)),
+        setItem: (name, value) => {
+          if (typeof localStorage !== 'undefined') localStorage.setItem(name, value);
+        },
+        removeItem: (name) => {
+          if (typeof localStorage !== 'undefined') localStorage.removeItem(name);
+        },
+      })),
       onRehydrateStorage: () => (state, error) => {
         if (error) console.warn('rehydration error:', error);
         if (!error && state && (state.companyId || state.companyName)) {

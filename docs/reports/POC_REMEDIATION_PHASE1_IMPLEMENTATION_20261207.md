@@ -5,13 +5,55 @@
 監査基準: `a3847f80ba2d15a68690fbf3084e3bbf40acf1a3`
 PR: Draft #39
 
-## 総合判定
+## 最新追記：残存P0集中修正（2026-12-07）
+
+以下は本追記を含む現時点の判定であり、その下にある「前回報告時点」の未実装記述を更新する。作業HEADは報告更新後のcommitで記載する。
+
+### 実装状態
+
+- **監査ID03のDB enforcementを実装:** `supabase/migrations/20261207000100_business_acl_snapshot_rpc.sql` を追加。strategy_data全体保存は `auth.uid()` から利用者を決めるmanager/admin専用RPCに限定し、期待revision必須、行ロック、company/strategy照合、システム管理列拒否を実施する。一般社員のdepartment部分保存は別RPCに限定し、既存snapshotとの差分を部門・施策・KRの安定IDで照合して、担当者本人・開始済み施策の実績履歴／進捗だけを許可する。目標値、担当者、採用状態、全社戦略・財務、部門構成、ID、revision等の差分は拒否する。
+- `strategy_data`のauthenticated直接UPDATEと列単位UPDATEを剥奪。一般社員の直接INSERT/DELETEもrestrictive policyで拒否する。manager/adminの全体保存は新RPC、一般社員の担当実績は部分RPCに通す。
+- `okrs`はrestrictive RLSで一般社員のINSERT/UPDATE/DELETEを拒否し、manager/adminの既存操作を維持する。`stage4_plan_documents`は正式計画の全書込みをmanager/adminに限定する。`progress_logs`は本人・所属企業を要求し、OKRに結び付くログは担当者本人だけを許可する（strategy snapshotのproject ownerを照合し、snapshotにprojectがない旧行だけDB OKR ownerをfallbackにする）。管理者フィードバック保護とID不変triggerを維持する。`story_answers2`はauthenticated読取互換を維持し、直接書込みは拒否する。
+- `PUBLIC`/`anon`の対象データ権限と列権限を剥奪し、適用前後でservice_roleの対象5テーブルの実効テーブル・列権限が不変であることをmigration内で照合する。`okrs`緊急ACL runbookとは独立している。
+- **旧ブラウザ対策:** 保存クライアントは必ず期待revision付きRPCを呼び、revision不明・古いrevision・権限外payloadを拒否する。古いbundleが直接UPDATEしてもPostgRESTのテーブルACLで拒否される。新しいrevisionだけを後付けして古いpayloadを直接送る経路もない。PGRST204時の危険な直接UPDATE fallbackを削除した。保存競合は409と再読込案内を返し、既存の画面状態は成功扱いにしない。
+- `strategy_data`のrevision triggerが有効であることをmigration precheckで要求する。更新RPCがrevision triggerによってrevisionを1だけ進め、返却する全rowとrevisionが同じUPDATE結果になることを隔離DBで確認した。triggerがない状態ではmigrationを適用しない。
+- 既存APIを棚卸しし、保存用browser経路はRPCへ変更した。Stage5 finance actuals APIはbearer認証・所属・manager以上・revision比較、Stage2 AI承認APIはbearer認証・admin・revision比較を既存実装で確認。progress logの通常画面はauthenticated RLS、AI log editは認証・所属・本人所有・strategy/OKR照合を行う既存経路を確認した。これら全APIのSupabase実接続試験はしていない。
+
+### 隔離PostgreSQL 15で確認したこと
+
+ネットワークなしの使い捨てPostgreSQL 15に合成データ2社を構築し、migration最新版を適用した。
+
+| ケース | 結果 |
+|---|---|
+| Company A member: 担当KPI実績・作業進捗の保存 | 成功。revisionが1増加 |
+| member: 全体strategy RPC、目標値変更、担当外・他社更新、strategy直接UPDATE/INSERT/DELETE | 拒否。保存済み目標・計画状態は不変 |
+| member: OKR目標と正式計画書の直接変更 | 0 rows更新 |
+| progress_logs: 担当者本人の登録／他社・担当外OKR | 本人の登録成功、他は拒否 |
+| manager: 全体strategy保存、OKR目標変更、正式計画更新 | 成功 |
+| Company B admin / manager / assigned member | 全体保存・担当実績保存が成功 |
+| 旧クライアント相当のrevisionなし直接書込み／古いrevisionのRPC | ACL拒否／PT409拒否 |
+| migration中のservice_role対象5テーブルACL | table/column実効権限の適用前後比較を通過 |
+
+既存の財務実績ガード、実際のPT409 trigger、Supabase/PostgREST、二人二sessionの同時ブラウザ保存、AI実画面はこの合成fixtureで再現しておらず、合格扱いにしていない。
+
+### テスト・適用手順・残存条件
+
+- 保存関連Jest: **8 suites / 131 tests passed、exit code 0**。late timerによる終了後console出力をSSR snapshot保存とlocalStorageなしのテスト環境で抑止した。
+- 最終型チェック: **59 diagnostics**。基準mainと同数で、診断差分はunion型の表示順1件のみ。新規型エラーなし。
+- `git diff --check`: 成功。
+- 適用順: ① answers2 migration `20261207000000_story_answers2_legacy_read_only.sql` を先行適用済みであることを確認 ② `trg_strategy_data_bump_revision`の事前確認・追加・postcheckを完了 ③ `20261207000100_business_acl_snapshot_rpc.sql`を適用し全postcheck ④ migration後のアプリをdeploy。**本番では一切実行していない。**
+- 切り戻し: 旧アプリへ戻すと直接UPDATEが失敗するため、migrationのACLを安易に復元してはならない。保存機能に障害が出た場合は書込みを止め、旧revisionless経路を再開せず、修正migrationまたは互換RPCを前進適用する。新migrationのSQL rollbackは用意・検証していない。現状、コードだけのrollbackは読み取り維持／保存停止になるので、DB rollback可能とは判定しない。
+- **残存P0/P1:** Supabase/PostgRESTを含む本番相当環境での適用前後試験、実ブラウザの旧tab・AI・通常画面の統合試験、二人×二session同時保存、実財務guardの回帰は未確認。従ってP0のコード/隔離DB対策は実装済みだが、PHASE1合格・本番適用可とはしない。
+- 実画面試験には、本番秘密情報を使わない隔離SupabaseまたはSupabase互換環境、認証可能な合成ユーザー2社×各admin/manager/member、revision triggerと同等のschema/migrations、2 browser sessions、AI操作を使う隔離API設定が必要。
+
+
+## 前回報告時点の総合判定（上記の最新追記で更新）
 
 **PHASE1は不合格（本番導入保留）。** 保存同期の一部、answers2旧データ保護、okrsの緊急ACL runbookを追加し、隔離PostgreSQLでACL変更と切り戻しを実行した。一方、監査ID03の業務別権限制御、旧ブラウザタブからのstrategy_data全体payload遮断、PHASE1-D横断検証は未完了であり、PoC導入の合格条件を満たさない。
 
 本番DB接続・SQL実行・書込み、migration適用、mainへのマージ、本番デプロイは行っていない。隔離試験にはネットワークを無効にしたPostgreSQL 15と合成データだけを使用した。実Supabase/PostgREST、実画面、顧客データを使った検証ではない。
 
-## 合格条件ごとの結果
+## 前回報告時点の合格条件ごとの結果（最新追記がID01/03を上書き）
 
 | 監査ID | 結果 | 確認済み | 未完了・判定理由 |
 |---|---|---|---|
@@ -75,7 +117,7 @@ PR: Draft #39
 ## 検証結果
 
 - 対象Jest: 4 suites / 45 tests passed（answers2 authority、department merge、lifecycle同期、answers2 migration static checks）。
-- 保存関連Jest: 8 suites / 131 tests passed。ただし後処理中の非同期timerがテスト終了後にconsole出力し、Jestプロセスはexit code 1となった。テスト件数上は全成功だが、実行全体は警告付きとして扱う。
+- 保存関連Jestの前回実行では8 suites / 131 tests passedだったが終了後console出力でexit code 1だった。最新追記の修正後は同じ8 suites / 131 testsがexit code 0で完了。
 - 未変更mainとブランチで、指定された3 suiteを同一node_modules・Node/npm・設定で比較。main/ブランチとも **21 failed, 12 passed**、失敗suiteと個々の失敗見出しは一致。内訳はCompanyAutofillPanel 13、payload-dryrun 7、agentPrompt 1。確認できた範囲では既存baseline失敗であり、今回の新規失敗は検出されなかった。
 - 最終型チェックは基準main・変更branchとも **59 TypeScript errors**。診断のファイル・行・コードは全件一致し、今回の変更による追加診断なし。型unionの表示順が1件だけ異なる。
 - `git diff --check`: 成功。
@@ -95,4 +137,4 @@ PR: Draft #39
 - **P1:** 実企業のanswers2 legacy状態、旧タブ副表更新、実Supabase ACL/RLS、実画面・AI・2企業/複数sessionの横断検証が未実施。
 - **P1:** SECURITY DEFINER/RPC/triggerの認可と実効権限、manager複数部門、direct DB update制限を全対象で完了していない。
 
-**PHASE1: 不合格。** 実装済みの部分成果はDraft PR #39でレビュー可能だが、本番適用・導入可の判断はできない。未完了項目を満たすまでmainへのmergeや本番deployを行わない。
+**PHASE1: 不合格（本番導入保留）。** 最新追記のID01/03コード対策は隔離PostgreSQLで確認したが、Supabase/PostgREST・実画面横断・本番ACL適合確認は未実施。Draft PR #39はレビュー可能だが、本番適用・main merge・本番deployの判断はできない。

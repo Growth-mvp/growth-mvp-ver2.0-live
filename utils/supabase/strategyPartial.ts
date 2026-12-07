@@ -25,19 +25,16 @@ export const strategyPartialIo: StrategyIo = {
     return { row: toStoredRow(data), error: null };
   },
 
-  async write({ companyId, rowId, expectedRevision, departments, actorId }) {
-    const { data, error } = await supabase
-      .from(T_STRATEGY)
-      .update({
-        departments,
-        updated_at: new Date().toISOString(),
-        updated_by: actorId,
-      })
-      .eq('company_id', companyId)
-      .eq('id', rowId)
-      .eq('revision', expectedRevision)
-      .select('*')
-      .maybeSingle();
+  async write({ companyId, rowId, expectedRevision, departments }) {
+    // Direct UPDATE is intentionally revoked for authenticated clients. The RPC
+    // derives the actor from auth.uid(), locks the row, checks revision, and only
+    // permits the member's assigned actual/progress fields.
+    const { data, error } = await supabase.rpc('save_strategy_departments_snapshot', {
+      p_company_id: companyId,
+      p_strategy_id: rowId,
+      p_expected_revision: expectedRevision,
+      p_departments: departments,
+    });
     if (error) return { row: null, error };
     return { row: toStoredRow(data), error: null };
   },
