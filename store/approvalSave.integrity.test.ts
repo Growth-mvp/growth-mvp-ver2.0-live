@@ -66,7 +66,11 @@ jest.mock('@/utils/supabase/client', () => {
     supabase: {
       from: (table: string) => builder(table),
       auth: { getUser: async () => ({ data: { user: { id: 'user-1' } }, error: null }) },
-      rpc: async () => ({ data: null, error: null }),
+      rpc: async (_name: string, args: Record<string, any>) => {
+        mockDb.updates.push({ table: 'strategy_data', payload: args.p_row, filters: [['company_id', args.p_company_id], ['id', args.p_strategy_id], ['revision', args.p_expected_revision]] });
+        const row = rowsOf('strategy_data', [['company_id', args.p_company_id], ['id', args.p_strategy_id]])[0];
+        return { data: row ? { ...row, ...args.p_row, revision: args.p_expected_revision + 1 } : null, error: null };
+      },
     },
     getCompanyIdFromCookie: () => 'ea055d3b-3661-4bf5-aadf-689841a74f76',
     setCompanyIdCookie: () => {},
@@ -204,6 +208,8 @@ function diffRows(before: Record<string, any>, after: Record<string, any>): Map<
 
 async function approveOneItemAndSave(rowsFor: (row: Record<string, any>) => Record<string, any>[] = (row) => [row]) {
   const row = syntheticSavedRow();
+  // DB fixture row and hydrated store must share the same strategy identity.
+  row.id = SID;
   // 保存済みの行は、アプリが書いた正規化済みの形（質問文・必須フラグ付き）になっている
   row.answers12 = JSON.parse(JSON.stringify((buildStateFromDbRow(row) as any).answers12));
   mockDb.rows = { strategy_data: rowsFor(row), company_members: [{ company_id: CID, user_id: UID, role: 'manager' }] };
@@ -218,6 +224,9 @@ async function approveOneItemAndSave(rowsFor: (row: Record<string, any>) => Reco
     hydrated: true,
     dirty: false,
   } as any);
+  // strategyId is store scope metadata. Persisted update identity comes from
+  // the row id in the DB fixture itself.
+  useStrategyStore.setState((state: any) => ({ ...state, id: SID }));
 
   const candidate = buildDocumentCandidate({
     candidates: PDF_IMPORT_RESPONSE.candidates as any,
@@ -263,7 +272,8 @@ async function approveOneItemAndSave(rowsFor: (row: Record<string, any>) => Reco
   if (written.bs) useStrategyStore.getState().setFinanceBS(written.bs as any);
 
   // 保存：ストアの状態から保存用ペイロードを作り、保存関数（実物）に渡す
-  const payload = buildSavePayload(useStrategyStore.getState() as any);
+  const stateForSave = useStrategyStore.getState() as any;
+  const payload = { ...buildSavePayload(stateForSave), id: stateForSave.strategyId };
   const res: any = await saveStrategyData(payload as any, UID, CID, 356, { mode: 'upsert' });
   const update = mockDb.updates.find((u) => u.table === 'strategy_data');
   return { row, plan, update, res, payload };
