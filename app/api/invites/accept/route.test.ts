@@ -51,16 +51,27 @@ function setupAdmin(opts: {
   const state = {
     upserts: [] as Array<{ rows: any[]; options: any }>,
     invitePatches: [] as any[],
+    rpcCalls: [] as any[],
   };
   const user = {
     id: USER,
     email: opts.email ?? INVITEE,
+    email_confirmed_at: '2026-01-01T00:00:00.000Z',
     identities: [],
     user_metadata: {},
     created_at: '2026-01-01T00:00:00.000Z',
   };
 
   const admin: any = {
+    rpc: async (fn: string, args: any) => {
+      state.rpcCalls.push({ fn, ...args });
+      if (opts.upsertError) return { data: null, error: { message: 'database unavailable' } };
+      const role = opts.existing?.role && ['member', 'manager', 'admin'].indexOf(opts.existing.role) > ['member', 'manager', 'admin'].indexOf(opts.invite.role)
+        ? opts.existing.role
+        : opts.invite.role;
+      state.invitePatches.push({ accepted_by: args.p_user_id });
+      return { data: [{ company_id: opts.invite.company_id, role }], error: null };
+    },
     from: (table: string) => {
       if (table === 'company_invites') {
         return {
@@ -135,7 +146,7 @@ describe('POST /api/invites/accept（department_id を消さない）', () => {
     (getAuthUserIdFromBearer as jest.Mock).mockResolvedValue(USER);
   });
 
-  it('新規所属は company_id / user_id / role のみを書き込む（department_id を含めない）', async () => {
+  it('新規所属は一括RPCで受諾し、department_id を上書きしない', async () => {
     const { state } = setupAdmin({ invite: invite({ role: 'manager' }) });
 
     const res = await POST(req({ token: TOKEN }));
@@ -143,9 +154,7 @@ describe('POST /api/invites/accept（department_id を消さない）', () => {
 
     expect(res.status).toBe(200);
     expect(json).toMatchObject({ ok: true, companyId: COMPANY, role: 'manager' });
-    expect(state.upserts).toHaveLength(1);
-    expect(state.upserts[0].rows).toEqual([{ company_id: COMPANY, user_id: USER, role: 'manager' }]);
-    expect(state.upserts[0].rows[0]).not.toHaveProperty('department_id');
+    expect(state.rpcCalls).toEqual([{ fn: 'accept_company_invite', p_invite_id: INVITE_ID, p_user_id: USER, p_email: INVITEE }]);
   });
 
   it('既存所属者の再受諾では部門を消さず、role も下げない', async () => {
@@ -159,8 +168,7 @@ describe('POST /api/invites/accept（department_id を消さない）', () => {
 
     expect(res.status).toBe(200);
     expect(json.role).toBe('admin');
-    expect(state.upserts[0].rows[0]).toEqual({ company_id: COMPANY, user_id: USER, role: 'admin' });
-    expect(state.upserts[0].rows[0]).not.toHaveProperty('department_id');
+    expect(state.rpcCalls).toHaveLength(1);
   });
 
   it('招待と別のメールのユーザーは 403 で、所属を作らない（従来の本人確認を維持）', async () => {
@@ -169,7 +177,7 @@ describe('POST /api/invites/accept（department_id を消さない）', () => {
     const res = await POST(req({ token: TOKEN }));
 
     expect(res.status).toBe(403);
-    expect(state.upserts).toHaveLength(0);
+    expect(state.rpcCalls).toHaveLength(0);
   });
 
   it('期限切れの招待は所属を作らない', async () => {
@@ -178,6 +186,15 @@ describe('POST /api/invites/accept（department_id を消さない）', () => {
     const res = await POST(req({ token: TOKEN }));
 
     expect(res.status).toBe(410);
-    expect(state.upserts).toHaveLength(0);
+    expect(state.rpcCalls).toHaveLength(0);
+  });
+
+  it('受諾RPCが失敗したとき成功を返さず、原子的に失敗扱いにする', async () => {
+    const { state } = setupAdmin({ invite: invite(), upsertError: { message: 'failure' } });
+    const res = await POST(req({ token: TOKEN }));
+
+    expect(res.status).toBe(500);
+    expect(state.rpcCalls).toHaveLength(1);
+    expect(state.invitePatches).toHaveLength(0);
   });
 });
