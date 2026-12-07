@@ -43,7 +43,7 @@ describeDb('PHASE3 provisioning/invite atomicity migration (PostgreSQL-compatibl
 
   beforeEach(async () => {
     await db.exec('TRUNCATE public.company_invites, public.company_members, public.companies');
-    await db.query(`INSERT INTO public.companies (name, created_by) VALUES ('Fixture company', $1) RETURNING id`, [OWNER]).then((r) => {
+    await db.query<{ id: string }>(`INSERT INTO public.companies (name, created_by) VALUES ('Fixture company', $1) RETURNING id`, [OWNER]).then((r) => {
       companyId = r.rows[0].id as string;
     });
     await db.query(`INSERT INTO public.company_members (company_id, user_id, role) VALUES ($1, $2, 'admin')`, [companyId, OWNER]);
@@ -53,8 +53,8 @@ describeDb('PHASE3 provisioning/invite atomicity migration (PostgreSQL-compatibl
 
   it('provision_company creates company and admin membership as one retry-safe operation', async () => {
     await db.query(`DELETE FROM public.company_members WHERE user_id = $1`, [MEMBER]);
-    const result = await db.query(`SELECT public.provision_company($1, 'Member company') AS id`, [MEMBER]);
-    const retry = await db.query(`SELECT public.provision_company($1, 'Ignored retry name') AS id`, [MEMBER]);
+    const result = await db.query<{ id: string }>(`SELECT public.provision_company($1, 'Member company') AS id`, [MEMBER]);
+    const retry = await db.query<{ id: string }>(`SELECT public.provision_company($1, 'Ignored retry name') AS id`, [MEMBER]);
     const counts = await db.query<{ companies: number; memberships: number }>(`
       SELECT (SELECT count(*)::int FROM public.companies WHERE id = $1) AS companies,
              (SELECT count(*)::int FROM public.company_members WHERE user_id = $2) AS memberships
@@ -66,7 +66,7 @@ describeDb('PHASE3 provisioning/invite atomicity migration (PostgreSQL-compatibl
   it('invite membership and consumption commit together and retries are idempotent', async () => {
     await db.query(`INSERT INTO public.company_invites VALUES ($1, $2, 'member@example.com', 'manager', now() + interval '1 day', null, null)`, [INVITE, companyId]);
     const accepted = await db.query(`SELECT * FROM public.accept_company_invite($1, $2, 'member@example.com')`, [INVITE, MEMBER]);
-    const retry = await db.query(`SELECT * FROM public.accept_company_invite($1, $2, 'member@example.com')`, [INVITE, MEMBER]);
+    const retry = await db.query<{ company_id: string; role: string }>(`SELECT * FROM public.accept_company_invite($1, $2, 'member@example.com')`, [INVITE, MEMBER]);
     const counts = await db.query<{ members: number; accepted: number }>(`
       SELECT (SELECT count(*)::int FROM public.company_members WHERE company_id = $1) AS members,
              (SELECT count(*)::int FROM public.company_invites WHERE id = $2 AND accepted_by = $3) AS accepted
@@ -96,9 +96,9 @@ describeDb('PHASE3 provisioning/invite atomicity migration (PostgreSQL-compatibl
 
   it('only service_role may execute the security-definer RPCs', async () => {
     for (const fn of ['public.provision_company(uuid,text)', 'public.accept_company_invite(uuid,uuid,text)']) {
-      expect((await db.query(`SELECT has_function_privilege('service_role', $1, 'execute') AS allowed`, [fn])).rows[0].allowed).toBe(true);
+      expect((await db.query<{ allowed: boolean }>(`SELECT has_function_privilege('service_role', $1, 'execute') AS allowed`, [fn])).rows[0].allowed).toBe(true);
       for (const role of ['anon', 'authenticated']) {
-        expect((await db.query(`SELECT has_function_privilege($1, $2, 'execute') AS allowed`, [role, fn])).rows[0].allowed).toBe(false);
+        expect((await db.query<{ allowed: boolean }>(`SELECT has_function_privilege($1, $2, 'execute') AS allowed`, [role, fn])).rows[0].allowed).toBe(false);
       }
     }
   });
