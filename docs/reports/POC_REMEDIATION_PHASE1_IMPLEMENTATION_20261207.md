@@ -3,11 +3,21 @@
 更新日: 2026-12-07
 今回確認した作業開始HEAD: `753859f56bf3c5430ca246c21d0cdbefa0564770`
 作業ブランチ: `codex/poc-phase1-bc-20261207`
-本番DB接続・SQL実行・migration適用、main merge、production deploy: **未実施**
+本番migration適用、main merge、production deploy: **未実施**。answers2の読み取り集計と、デモ企業の旧副表1行の削除は経営者がSupabase SQL Editorで実行済み（下記「経営判断」参照）。
 
-## 判定
+## 経営判断（2026-12-07、正式記録・本節を優先）
 
-**PHASE1は不合格、本番反映は保留。** 監査ID01・03の実装と隔離PostgreSQL/PostgRESTでの重要な権限・revision検証は確認した。今回、Supabase公式仕様に沿うData API停止を切替案として整理したが、実プロジェクトでの設定確認・実操作はしていない。Supabase Authを含む隔離環境、実画面、実企業answers2件数、本番相当Vercel制御と復旧経路は未検証である。
+1. 判定は2段階とする。
+   - 本番切替開始の可否: 隔離検証、コードレビュー、ビルド、本番事前確認、バックアップ、メンテナンス準備に基づく。切替開始は条件付き一括承認により承認済み。
+   - PHASE1最終合格: 本番migration適用後の実画面検証（本番上の既存検証用企業でのsmoke test。実Auth・実ブラウザ）に基づく。
+2. 未検証のP0は合格扱いしない。サービス再開前の必須検証項目とする。
+3. 検証用企業: 「PHASE52B2検証用」（削除しない）、company_id `f8563201-a0e0-4579-9965-2fb55819cdf2`。管理者・管理職・一般社員の3アカウントは、パスワード再設定・ログイン・管理者MFA再登録まで完了。認証情報は `%USERPROFILE%\.growth-verify\accounts.json`（内容は記録しない）。新規の隔離Supabaseプロジェクトは構築しない。実顧客企業への書込みは禁止。
+4. 書込み制御: PoC企業は1社のため、計画的な利用停止とVercelのアクセス制限を組み合わせる。Data API再開後の認証済み利用者による正規REST・RPC書込みの残存リスクは受容する。完全な書込み凍結は検証済みとは記録しない。
+5. 以下の「不合格・保留」は、2026-12-07 14:17時点の隔離検証の記録である。実Auth・実ブラウザ試験が未実施であるという意味で、上記2段階判定に置き換える。
+
+## 判定（検証記録）
+
+**隔離検証時点の判定: 本番反映は保留（経営判断により上記2段階で扱う）。** 監査ID01・03の実装と隔離PostgreSQL/PostgRESTでの重要な権限・revision検証は確認した。今回、Supabase公式仕様に沿うData API停止を切替案として整理したが、実プロジェクトでの設定確認・実操作はしていない。Supabase Authを含む隔離環境、実画面、実企業answers2件数、本番相当Vercel制御と復旧経路は未検証である。
 
 ## 監査ID別の最終状況
 
@@ -16,7 +26,7 @@
 | 01 保存基盤 | 実装済み、隔離PostgreSQL/PostgRESTで一部合格 | 全体保存・担当部門部分保存は期待revision必須のRPCを利用。authenticatedのstrategy_data直接UPDATEはテーブル権限・列権限とも拒否。旧形式相当PATCHはPostgRESTで403。古いrevisionはPT409。2つの同時RPCで1つが200、もう1つが409となりrevisionは1度だけ進んだ。 | 実ブラウザの旧tab、同一項目/異なる項目編集のUI状態保持、自動保存・手動保存・AI承認の実画面横断、実Supabase接続を含む試験は未実施。 |
 | 03 業務別権限制御 | 実装済み、隔離DBで合成ロール試験済み | strategy_data、okrs、stage4_plan_documents、story_answers2、progress_logsにDB制御を追加。RPCは認証・所属・role・company/strategy・revisionを検証。service_roleの既存テーブル/列実効ACLはmigration内で前後比較。Storeは全体/部分保存RPCに接続。合成DBの2企業×admin/manager/member試験結果は前回実装報告の記録を維持。 | 実Supabase Auth/JWT、ブラウザ経由の2企業×3ロール、manager複数部門の実機、全service_role APIの本番相当統合は未実施。 |
 | 04 失敗時復元 | 部分合格 | 保存競合・revision guard・局所データ保護のJestが成功。競合時のPT409と一方のみcommitされることをPostgRESTで確認。 | 実画面で保存失敗後に後続編集が保持されること、実APIの復旧導線は未確認。 |
-| 08 answers2 | 保護実装済み、実企業互換性は未確認 | answers2集計SQLを追加。`[]`と旧副表データの曖昧さを意図的削除とみなさず、ガードtriggerが変更をPT409で拒否。副表の直接UPDATEはPostgRESTで403。migrationはanswers本文を読まず、answers12を変更しない。 | 実企業の件数・一致/不一致・旧データ状況は読み取っていない。曖昧件数は移行キューとして扱う。旧クライアントの実画面移行は未確認。 |
+| 08 answers2 | 保護実装済み。本番のデモ企業の旧副表1行を経営者が削除済み | answers2集計SQLを追加。`[]`と旧副表データの曖昧さを意図的削除とみなさず、ガードtriggerが変更をPT409で拒否。副表の直接UPDATEはPostgRESTで403。migrationはanswers本文を読まず、answers12を変更しない。 | 削除前（経営者がSQL Editorで実行）: ambiguous_empty_main_companies 1、mismatch_companies 0。削除後: target_legacy_rows 0、ambiguous_companies 0。削除対象はデモ企業の旧副表1行のみ。旧クライアントの実画面移行は未確認。 |
 
 ## 保存経路・コードレビュー
 
@@ -97,6 +107,8 @@ migration後にアプリ側障害が起きても旧bundleへ戻さない。maint
 
 ## 残存P0/P1・本番可否
 
+本番切替開始は承認済み。以下のP0・P1は、サービス再開前または本番migration適用後の必須検証として扱い、合格扱いしない。
+
 - **P0:** 実Supabase Auth/PostgREST構成と実ブラウザによる保存・権限・旧tab・二人二session・AI/通常操作の横断試験が未実施。
 - **P0:** 本番相当gatewayで全write pathを一時停止し、migration後に解除する運用制御を検証できていない。
 - **P1:** 実企業answers2件数・曖昧/不一致データは未確認。本番read-only precheckが必要。
@@ -104,4 +116,12 @@ migration後にアプリ側障害が起きても旧bundleへ戻さない。maint
 
 実画面検証には、顧客・本番秘密情報から分離されたSupabase Auth環境、PostgreSQL schema/migrations、2企業×admin/manager/memberの合成ユーザー、2ユーザー×2 browser sessions、隔離AI接続先が必要。今回はSupabase CLI v3.5.0でFull Supabase local stack起動を試みたが、Docker overlayの空きが不足して大きなSupabase DB imageを取得できなかった。experimental native起動はCLI ownerが設定先に指定したSUPABASE_HOMEではなく、書込み不可の`/home/agent/.supabase`へ書き込もうとして失敗した。既存の隔離PostgreSQL/PostgRESTコンテナは維持し、顧客データ・本番変数は使用していない。従って今回もAuth/ブラウザ検証は未実施であり、環境確保が残る。
 
-経営者/環境管理者による次の作業が必要: (1) 専用Supabase test projectを作成し、合成2社・admin/manager/memberのテストユーザーを登録する（本番backup/import禁止）、または空き容量に余裕があるローカルLinux/Docker環境を用意する。(2) Vercel project settingsでPause/Deployment Protection、Cron Jobsの有無と権限を確認する。(3) 必要ならこのスレッドにSupabase/Vercel接続を用意する。接続後も、本番変更は今回の禁止範囲に従って行わない。
+2026-12-07の経営判断により、上記の「専用Supabase test project」「ローカル環境の用意」の依頼は取り下げる。実画面検証は本番上の検証用企業でのsmoke testで行う。
+
+経営者が実施する管理画面操作（順序どおり）:
+1. Vercel: Deployment Protection を All Deployments に変更し、本番がログイン画面で保護されることを確認する。検証用のバイパス方法を設定する。
+2. 利用者へ、メンテナンス開始時刻と停止を告知する。
+3. Supabase Dashboard → Integrations → Data API で Enable Data API をオフにする。
+4. 排出確認とバックアップの後、SQL Editorで migration 3件を順次実行する（runbook「最新の経営判断」の順序を参照）。
+
+Vercel の現在の設定（経営者確認済み）: Hobby、Vercel Authentication ON、Standard Protection、Password Protection OFF、Trusted IPs OFF。

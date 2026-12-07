@@ -1,6 +1,16 @@
 # PHASE1 production cutover and forward recovery
 
-This runbook is a proposed operational procedure, not an executed production change. No production endpoint, SQL Editor, environment variable, or customer data was used.
+## 最新の経営判断（2026-12-07、本節以下の古い記述より優先）
+
+- 本番切替開始は条件付き一括承認により承認済み。本番切替は未開始。
+- 本runbookの後段にある「隔離Supabaseでのsmoke」（手順8・9）は、本番上の既存検証用企業でのsmoke testに置き換える。検証用企業は「PHASE52B2検証用」（company_id `f8563201-a0e0-4579-9965-2fb55819cdf2`、削除しない）。新規の隔離Supabaseプロジェクトは構築しない。実顧客企業への書込みは禁止。
+- PHASE1の判定は2段階: 本番切替開始の可否（隔離検証・レビュー・ビルド・本番事前確認・バックアップ・メンテナンス準備）と、PHASE1最終合格（本番migration適用後の実画面検証）。未検証のP0は合格扱いしない。
+- 書込み制御は計画的な利用停止とVercelアクセス制限の組み合わせ。Data API再開後の認証済み利用者による正規REST・RPC書込みの残存リスクは受容する。完全な書込み凍結は検証済みと記録しない。
+- Vercel（経営者確認済み）: Hobby、Vercel Authentication ON、Standard Protection、Password Protection OFF、Trusted IPs OFF。All Deployments への変更と検証用バイパスの設定は、経営者が管理画面で行う。
+- answers2: 削除前 ambiguous_empty_main_companies 1・mismatch_companies 0。デモ企業の旧副表1行を削除後 target_legacy_rows 0・ambiguous_companies 0（経営者がSQL Editorで実行済み）。
+- 切替順序: (1) 最終レビュー結果の確認 (2) Vercel All Deployments 保護とバイパス確認 (3) 本番接続中のローカル dev server 停止 (4) Data API停止・外部書込み経路の停止 (5) 実行中処理の排出確認 (6) 切替直前の暗号化バックアップ（`%LOCALAPPDATA%\growth-backup\scripts\backup-prod.ps1` の Dump）取得・検証 (7) migration 3件の順次適用（20261207000000、20261207000100、20261208000000。12月6日分は再適用しない） (8) DBポストチェック (9) PR #39 の main マージ (10) Vercel Production デプロイ成功確認 (11) Data API 再開 (12) 検証用企業での smoke test (13) 合格後の Vercel 保護解除・サービス再開 (14) エラー監視 (15) ローカル・GitHub・Vercel・Supabase の最終同期 (16) DB_CHANGE_HISTORY.md と実装・検証報告書の更新 (17) PHASE1最終判定
+- 本番ダンプからの復元実証は未実施。
+- 以下の本文は、上記の経営判断と矛盾する部分を含む。矛盾する場合は本節を優先する。
 
 ## Recommended method and limits
 
