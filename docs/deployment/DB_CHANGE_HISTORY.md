@@ -159,3 +159,24 @@ WHERE schemaname = 'public' AND tablename = 'strategy_data' AND cmd = 'DELETE';
 | 事後確認 SQL | [supabase/manual/20261205_org_alignment_room_activity_postcheck.sql](../../supabase/manual/20261205_org_alignment_room_activity_postcheck.sql)（読み取り専用） |
 | ロールバック | [supabase/manual/20261205_org_alignment_room_activity_rollback.sql](../../supabase/manual/20261205_org_alignment_room_activity_rollback.sql)。活動データや終了記録があれば停止し、実行前の退避が必要 |
 | 未確認事項 | (1) DBへの適用は完了したが、アプリは未デプロイのため、認証付きUI/APIと通知の本番相当動作は未確認。(2) STAGE3/4候補は活動データ0件のため実利用フローで未確認。migration本文は共有テーマの `published_at` を更新しない。 |
+
+---
+
+## 変更 7: PHASE1 本番反映（2026-12-07）
+
+| 項目 | 内容 |
+|---|---|
+| 対象 | `strategy_data`、`story_answers2`、`okrs`、`progress_logs`、`stage4_plan_documents` のACL・RLS・RPC（業務ACL、revision、finance guard） |
+| 内容 | migration 3件を1トランザクションで適用: `20261207000000`（story_answers2_legacy_read_only）、`20261207000100`（business_acl_snapshot_rpc）、`20261208000000`（stage4_use_draft_writer_roles） |
+| 実施日 | 2026-12-07 |
+| 実施者 | 経営者（Supabase SQL Editor で `supabase/manual/20261207_phase1_migrations_apply.sql` を実行）。読み取り専用のポストチェックは保存済み接続情報で Claude が実行 |
+| 適用先 | Supabase project `yuerkbxpivdhaikrnsar`、`main / PRODUCTION` |
+| 適用 SQL | [supabase/manual/20261207_phase1_migrations_apply.sql](../../supabase/manual/20261207_phase1_migrations_apply.sql)。初回の実行は構文エラーで停止し、コメント内の `;` を `；` に変えた版を再実行して成功。3件の migration 本文と一致（コメントを除く） |
+| 履歴確認 | `supabase_migrations.schema_migrations` に上記3件を確認 |
+| 直前バックアップ | `precutover-20261207-20261207-173512`（暗号化、往復検証・ハッシュ一致 OK、ロールダンプ OK、エントリ 1018）。本番ダンプからの復元実証は未実施 |
+| ポストチェック | `20261207_story_answers2_acl_postcheck.sql`、`20261207_phase1_business_acl_postcheck.sql`、`20261208_phase1_final_readonly_check.sql` を読み取り専用で実行。期待値と一致（anon 権限なし、authenticated は story_answers2 が SELECT のみ、strategy_data の直接 UPDATE なし、snapshot RPC は authenticated のみ実行可、PUBLIC/anon は実行不可、非idle 0、pg_cron なし） |
+| 旧デモ副表 | デモ企業の旧副表1行を経営者が削除（削除前: ambiguous_empty_main_companies 1、mismatch 0。削除後: target_legacy_rows 0、ambiguous 0） |
+| 部分適用の判定 | 適用前の確認（history 0、phase1 ポリシー 0、rls_private 関数 0）と、2026-07-08 スキーマダンプの照合で部分適用なしと判定 |
+| 残存リスク | Data API は ON のまま。認証済み利用者は Vercel を経由せず REST・RPC で正規の書込みを行える。経営判断により受容。完全な書込み凍結は確認していない |
+| 未確認事項 | (1) 本番ダンプからの復元実証。(2) 検証用企業の画面での業務データの表示確認（描画待ちの範囲では企業名を確認できず、API の RLS 読取りで代替）。(3) 旧クライアントの実画面移行 |
+| 関連 | PR #39（squash merge 2d7a9fdc）、Vercel Production デプロイ success、12/06 の migration（`20261206000000`、`20261206000100`）は履歴に存在することを確認 |
