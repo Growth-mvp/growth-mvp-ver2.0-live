@@ -8,6 +8,7 @@ import type {
 } from '@/utils/stage6/debt';
 import type { CashFlowForm } from './CashFlowSection';
 import type { DebtForm } from './DebtPanel';
+import { isValidOptionalDrawMonthInput } from '@/utils/stage6/debtInputValidation';
 
 export const MILLION = 1_000_000;
 
@@ -63,7 +64,7 @@ export function toDebtInput(
   f: DebtForm,
   forecastYears: number[],
   stage1InterestBearingDebtYen: number | null,
-  fiscalYearEndSet: boolean,
+  fiscalYearEndMonth: number | null,
 ): DebtInput {
   const mil = (s: string) => {
     const v = parseNumber(s);
@@ -93,7 +94,7 @@ export function toDebtInput(
     id: r.id,
     name: r.name || '新規借入',
     drawYear: int(r.drawYear),
-    drawMonth: int(r.drawMonth),
+    drawMonth: isValidOptionalDrawMonthInput(r.drawMonth) ? int(r.drawMonth) : Number.NaN,
     amountYen: mil(r.amount),
     annualRate: pct(r.rate),
     termYears: int(r.term),
@@ -108,7 +109,8 @@ export function toDebtInput(
     newLoans,
     stage1InterestBearingDebtYen,
     dividendsYen: dividends,
-    fiscalYearEndSet,
+    fiscalYearEndMonth,
+    fiscalYearEndSet: fiscalYearEndMonth !== null,
   };
 }
 
