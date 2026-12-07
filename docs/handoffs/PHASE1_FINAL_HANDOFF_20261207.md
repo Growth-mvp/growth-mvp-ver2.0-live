@@ -85,3 +85,20 @@
 ### 検証データの状態
 - STAGE3・STAGE6の検証変更は元に戻している（STAGE3は stage3_strategy_books の version 28）。
 - STAGE5の試行では保存は発生していない（strategy_data の revision 125 のまま）。
+
+## 最終セッションの確認結果（STAGE4・STAGE5）
+
+### STAGE4 計画書の財務項目
+- 本番の計画書APIは有効（空の入力で生成APIが 503 ではなく 400 を返すことで確認。無効時は 503）。機能フラグ（STAGE4_PLAN_API_ENABLED）は変更していない。
+- 新STAGE4の画面（NEXT_PUBLIC_STAGE4_DOCUMENT_SCREEN）は本番で無効のまま。財務項目の金額編集の画面は、この新画面にしか確認できなかった。
+- 既存画面の「AIで実行計画書を作成」（継続配送案件）は 422 で失敗し、GENERATION_FAILED の計画書が1件作られた（検証の副作用。削除せず記録のみ）。
+- 既存の DRAFT 計画書（pv-route-1）には財務項目（financeItems 1件）と利用者の金額編集（user_edits.finance:F1:amountYen）が保存されている。
+- 判断事項: 財務項目の金額編集を画面で検証するには、新STAGE4画面の有効化（本番フラグ変更）が必要。APIだけの検証は画面検証の代わりにならない。
+
+### STAGE5 実績登録（未完了）
+- 施策詳細の表示は、開き方（ボタン／見出し）で内容が変わる。対象年月（type=month）は native setter で入力可能。
+- 「実績の登録（財務・KPI・KR）」ボタンは、見出し経由で開いた詳細にのみ出る。その状態で自動操作が安定しなかった。
+- 「実績を保存」ボタンは AI の点検 API（/api/companion/risk-review）を呼ぶ別物。
+
+### 未実施
+- STAGE5 実績登録、STAGE6 借入条件、AI承認付き保存、担当者のKPI実績登録（OKR行あり・なし）、最終判定。
