@@ -2104,7 +2104,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
   },
   {
     operationId: 'common.ai-append-action', screenIds: ['stage4'], label: '実施事項の追加',
-    source: { file: 'lib/aiOperations/stage4Client.ts', line: 80 },
+    source: { file: 'lib/aiOperations/stage4Client.ts', line: 82 },
     purpose: '未採用・未開始の実行計画書へ実施事項を1件追加する。',
     steps: ['実施事項に「顧客ヒアリング」を担当「営業部長」期限「2027-03」で追加して、と依頼する', '対象と内容を確認し承認して保存する'],
     conditions: '管理職以上。最大8件、計画期間内。版が変わった場合は保存しない。',
