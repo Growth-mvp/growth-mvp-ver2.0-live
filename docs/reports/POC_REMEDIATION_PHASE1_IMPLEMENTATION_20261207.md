@@ -88,7 +88,8 @@
 
 ## PR・リスク・判断事項
 
-- mainは監査基準SHAのまま。ブランチ上コミット/ push / Draft PRはこの報告の追記後に行う。
+- ブランチ: `codex/poc-phase1-bc-20261207`。コミット: `8a7c4551c940ee8d191dd4bde90274c9619f66d7`。Draft PR: #39 (`https://github.com/Growth-mvp/growth-mvp-ver2.0-live/pull/39`)。
+- PR作成時点でmainは監査基準SHAのまま。マージ・デプロイしていない。
 - 本番適用順は、隔離環境での保存・権限検証と旧バンドル拒否設計を完了し、経営者/責任者がanswers2 legacy fallbackとrole別直接更新制限を承認した後に決定する。未完了検証のまま本番へ進めない。
 - 主な残存リスク: 全保存経路の三者マージへの統一不足、部署IDの決定的legacy代替、旧タブのstrategy_data直接更新、業務別RLS/APIの未完了、answers2の実DB legacy形状未確認、okrs member CRUD継続。
 - 経営者が判断すべき事項: 旧企業のmain answers2が空配列で副表だけに値がある場合の正本選択、managerが複数部門を管掌する既存モデルとの整合、okrs member直接CRUDの代替保存経路・適用時期。
