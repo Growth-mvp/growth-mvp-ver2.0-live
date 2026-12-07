@@ -38,12 +38,13 @@ BEGIN
   -- applyが直接ACLを変更した3 roleだけを初期化し、保存したGRANTだけを復元する。
   REVOKE ALL PRIVILEGES ON TABLE public.okrs FROM PUBLIC, anon, authenticated;
   FOREACH v_statement IN ARRAY regexp_split_to_array(v_restore_grants_sql, ';') LOOP
-    v_statement := btrim(v_statement);
+    v_statement := btrim(v_statement, E' \t\n\r');
     IF v_statement = '' THEN
       CONTINUE;
     END IF;
     IF v_statement !~* '^GRANT (SELECT|INSERT|UPDATE|DELETE|TRUNCATE|TRIGGER|REFERENCES|MAINTAIN) ON TABLE public[.]okrs TO (PUBLIC|anon|authenticated)$'
-       AND v_statement !~* '^GRANT (SELECT|INSERT|UPDATE|DELETE|TRUNCATE|TRIGGER|REFERENCES|MAINTAIN) ON TABLE public[.]okrs TO (PUBLIC|anon|authenticated) WITH GRANT OPTION$' THEN
+       AND v_statement !~* '^GRANT (SELECT|INSERT|UPDATE|DELETE|TRUNCATE|TRIGGER|REFERENCES|MAINTAIN) ON TABLE public[.]okrs TO (PUBLIC|anon|authenticated) WITH GRANT OPTION$'
+       AND v_statement !~* $column_grant$^GRANT (SELECT|INSERT|UPDATE|REFERENCES) \(("([^\"]|"")*"|[a-z_][a-z_0-9$]*)\) ON TABLE public[.]okrs TO (PUBLIC|anon|authenticated)( WITH GRANT OPTION)?$$column_grant$ THEN
       RAISE EXCEPTION '停止: precheck生成文以外のGRANT文が含まれています: %', v_statement;
     END IF;
     EXECUTE v_statement;

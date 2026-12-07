@@ -20,7 +20,7 @@ import {
 import { getMembership } from './membership';
 import type { StrategyData } from '@/types/strategy';
 import { REVISION_UNKNOWN_CODE, REVISION_UNKNOWN_SAVE_MESSAGE } from '@/lib/strategy/revisionUnknown';
-import { chooseAuthoritativeAnswers2 } from '@/lib/strategy/answers2Authority';
+import { chooseAuthoritativeAnswers2, resolveAnswers2Authority } from '@/lib/strategy/answers2Authority';
 
 const DEBUG = process.env.NEXT_PUBLIC_DEBUG_HYDRATE === '1';
 
@@ -133,6 +133,7 @@ export type ProgressLogInput = {
 export type FullStrategySnapshot = {
   strategy: (StrategyData & { revision?: number }) | null;
   storyAnswers2: any[];
+  answers2RequiresMigrationReview?: boolean;
   finalStory: Array<{ title: string; body: string }> | null;
 };
 
@@ -1445,23 +1446,25 @@ async function fetchExistingRows(companyId: string): Promise<{ rows: any[] }> {
 function splitAnswers2ByDeptNames(
   answers2: any[],
   deptNames: string[],
-): { storyAnswers: any[]; deptAnswers: any[] } {
-  const names = new Set(
-    deptNames.map((s) => (s ?? '').trim()).filter(Boolean),
-  );
+): { storyAnswers: any[]; deptAnswers: any[]; ambiguousDeptAnswers: any[] } {
+  const counts = new Map<string, number>();
+  deptNames.map((s) => (s ?? '').trim()).filter(Boolean).forEach((name) => counts.set(name, (counts.get(name) ?? 0) + 1));
   const storyAnswers: any[] = [];
   const deptAnswers: any[] = [];
+  const ambiguousDeptAnswers: any[] = [];
   ensureArray(answers2).forEach((entry: any) => {
     const title = (entry?.chapterTitle ?? '').trim();
     const steps = ensureArray(entry?.steps);
     if (steps.length === 0) return;
-    if (title && names.has(title)) {
+    if (title && (counts.get(title) ?? 0) > 1) {
+      ambiguousDeptAnswers.push(entry);
+    } else if (title && counts.get(title) === 1) {
       deptAnswers.push(entry);
     } else {
       storyAnswers.push(entry);
     }
   });
-  return { storyAnswers, deptAnswers };
+  return { storyAnswers, deptAnswers, ambiguousDeptAnswers };
 }
 
 /* 部門 answers を部門配列へ注入（マージ）
@@ -1472,6 +1475,9 @@ function mergeDeptAnswersIntoDepartments(
   deptAnswers: any[],
 ): any[] {
   const depts = ensureArray(baseDepartments).map((d: any) => ({ ...d }));
+  const nameCounts = new Map<string, number>();
+  depts.map((d: any) => (d?.name ?? '').trim()).filter(Boolean).forEach((name: string) => nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1));
+  if (Array.from(nameCounts.values()).some((count) => count > 1)) return depts;
   const byTitle = new Map<string, any>();
   ensureArray(deptAnswers).forEach((entry: any) => {
     const title = (entry?.chapterTitle ?? '').trim();
@@ -1656,7 +1662,7 @@ export async function getFullStrategyDataByCompany(
     const deptNames = ensureArray(state.departments).map((d: any) =>
       (d?.name ?? '').trim(),
     );
-    const { storyAnswers, deptAnswers } = splitAnswers2ByDeptNames(
+    const { storyAnswers, deptAnswers, ambiguousDeptAnswers } = splitAnswers2ByDeptNames(
       latestAnswersArray,
       deptNames,
     );
@@ -1664,7 +1670,9 @@ export async function getFullStrategyDataByCompany(
     // ★ state.answers2（会社ストーリー用）を反映（既に state にあればそれを優先）
     // strategy_data.answers2 が配列（空配列を含む）なら正本として扱う。
     // 副表への fallback は、本体列が NULL/欠落している旧行にだけ許可する。
-    (state as any).answers2 = chooseAuthoritativeAnswers2(rowData?.answers2, storyAnswers);
+    const answers2Resolution = resolveAnswers2Authority(rowData?.answers2, storyAnswers);
+    (state as any).answers2 = answers2Resolution.answers;
+    (state as any).answers2RequiresMigrationReview = answers2Resolution.requiresMigrationReview || ambiguousDeptAnswers.length > 0;
 
     // ★ 誤って story_answers2 側に入っていた部門分は、部門へ注入（ローカル状態上）
     //    ※ orphan部門は生やさない（削除復活を防止）
@@ -1691,6 +1699,37 @@ export async function getFullStrategyDataByCompany(
     return { data: state, error: null };
   } catch (e) {
     return { data: null, error: extractErrorVerbose(e) };
+  }
+}
+
+/**
+ * Read one committed strategy_data row as the save/revision baseline.
+ * The SELECT returns all business columns and revision in one PostgreSQL statement;
+ * ancillary tables are deliberately excluded from this snapshot.
+ */
+export async function getCommittedStrategyRowSnapshotByCompany(
+  companyId: string,
+): Promise<{ snapshot: (StrategyData & { revision?: number }) | null; error: any | null }> {
+  try {
+    if (!isValidUUID(companyId)) return { snapshot: null, error: new Error('invalid companyId') };
+    const result = await supabase
+      .from(T_STRATEGY)
+      .select('*')
+      .eq('company_id', companyId)
+      .limit(2)
+      .maybeSingle();
+    if (result.error) return { snapshot: null, error: extractErrorVerbose(result.error) };
+    if (!result.data) return { snapshot: null, error: null };
+
+    const snapshot = buildStateFromDbRow(result.data);
+    (snapshot as any).id = result.data.id;
+    (snapshot as any).strategyId = result.data.id;
+    (snapshot as any).companyId = result.data.company_id;
+    (snapshot as any).revision = result.data.revision;
+    (snapshot as any).updatedAt = result.data.updated_at;
+    return { snapshot, error: null };
+  } catch (error) {
+    return { snapshot: null, error: extractErrorVerbose(error) };
   }
 }
 
@@ -1846,12 +1885,14 @@ export async function getFullStrategyDataByStrategyId(
     const deptNames = ensureArray(state.departments).map((d: any) =>
       (d?.name ?? '').trim(),
     );
-    const { storyAnswers, deptAnswers } = splitAnswers2ByDeptNames(
+    const { storyAnswers, deptAnswers, ambiguousDeptAnswers } = splitAnswers2ByDeptNames(
       latestAnswersArray,
       deptNames,
     );
 
-    (state as any).answers2 = chooseAuthoritativeAnswers2(rowData?.answers2, storyAnswers);
+    const answers2Resolution = resolveAnswers2Authority(rowData?.answers2, storyAnswers);
+    (state as any).answers2 = answers2Resolution.answers;
+    (state as any).answers2RequiresMigrationReview = answers2Resolution.requiresMigrationReview || ambiguousDeptAnswers.length > 0;
 
     if (deptAnswers.length > 0) {
       state.departments = mergeDeptAnswersIntoDepartments(
@@ -2032,6 +2073,16 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
       return {
         data: null,
         error: { status: 409, code: 'SAVE_MULTIPLE_ROWS', message: '企業の戦略データが複数あるため、保存先を特定できません。保存を止めました。' },
+      };
+    }
+    if ((payload as any)?.answers2RequiresMigrationReview === true) {
+      return {
+        data: null,
+        error: {
+          status: 409,
+          code: 'ANSWERS2_MIGRATION_REVIEW_REQUIRED',
+          message: '章回答の旧データ確認が必要なため保存を止めました。回答は移行確認の対象として保持されています。',
+        },
       };
     }
     if (existingRow && !existingRow.id) {
@@ -3479,29 +3530,23 @@ export async function saveFinalStory(
   }
 }
 
-/** 質問回答（会社ストーリー answers2）を story_answers2 に永続化（company_id一意） */
+/** @deprecated story_answers2 is read-only legacy data; save through strategy_data with revision CAS. */
 export async function saveStoryAnswers2(
   userId: string,
   answers2: any[],
   opts?: { companyId?: string | null },
 ): Promise<{ ok: boolean; error: any | null }> {
-  try {
-    const companyId = await resolveCompanyId(userId, opts?.companyId ?? null);
-    const now = new Date().toISOString();
-
-    const row: any = {
-      company_id: companyId,
-      user_id: userId,
-      answers2: ensureArray(answers2),
-      updated_at: now,
-    };
-
-    const r = await robustUpsertCompanyScoped(T_STORY_ANSWERS, row);
-    if (!r.ok) return { ok: false, error: r.error };
-    return { ok: true, error: null };
-  } catch (e) {
-    return { ok: false, error: extractErrorVerbose(e) };
-  }
+  void userId;
+  void answers2;
+  void opts;
+  return {
+    ok: false,
+    error: {
+      status: 409,
+      code: 'ANSWERS2_LEGACY_READ_ONLY',
+      message: 'story_answers2 is read-only; save answers through the revision-guarded strategy_data path.',
+    },
+  };
 }
 
 /* ============================================================
@@ -3634,7 +3679,8 @@ export async function getFullStrategySnapshot(
       return { snapshot: null, error: extractErrorVerbose(finRes.error) };
     }
 
-    const storyAnswers2 = chooseAuthoritativeAnswers2(strategy?.answers2, ansRes.data?.answers2);
+    const answers2Resolution = resolveAnswers2Authority(strategy?.answers2, ansRes.data?.answers2);
+    const storyAnswers2 = answers2Resolution.answers;
     const finalStoryRaw = ensureArray(finRes.data?.final_story) as Array<{
       title: string;
       body: string;
@@ -3643,6 +3689,7 @@ export async function getFullStrategySnapshot(
     const snapshot: FullStrategySnapshot = {
       strategy,
       storyAnswers2,
+      answers2RequiresMigrationReview: answers2Resolution.requiresMigrationReview,
       finalStory: finalStoryRaw.length ? finalStoryRaw : null,
     };
 
@@ -3659,6 +3706,17 @@ export async function saveFullStrategySnapshot(
 ): Promise<{ ok: boolean; error: any | null }> {
   try {
     const companyId = await resolveCompanyId(userId, companyIdOverride);
+
+    if (snapshot.answers2RequiresMigrationReview) {
+      return {
+        ok: false,
+        error: {
+          status: 409,
+          code: 'ANSWERS2_MIGRATION_REVIEW_REQUIRED',
+          message: '章回答の旧データ確認が必要なため保存を止めました。回答は移行確認の対象として保持されています。',
+        },
+      };
+    }
 
     if (snapshot.strategy) {
       const { revision, ...rest } = snapshot.strategy as StrategyData & { revision?: number };

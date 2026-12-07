@@ -67,10 +67,15 @@ function withLegacyDepartmentIds(value: unknown[]): unknown[] | null {
   for (const item of value) {
     const record = isRecord(item) ? item : null;
     if (!record) return null;
-    if (objectId(record) !== null) { out.push(item); continue; }
     const name = typeof record.name === 'string' ? record.name.trim() : '';
-    if (!name || names.has(name)) return null;
-    names.add(name);
+    // Names are only an ID migration key for legacy rows, but duplicate names are
+    // ambiguous even when one duplicate already has a canonical ID.
+    if (name) {
+      if (names.has(name)) return null;
+      names.add(name);
+    }
+    if (objectId(record) !== null) { out.push(item); continue; }
+    if (!name) return null;
     // Older persisted rows have no department ID. A stable, name-derived migration key avoids
     // positional matching; it is written into the merged JSON so subsequent saves have an ID.
     out.push({ ...record, id: `legacy-dept:${encodeURIComponent(name)}` });

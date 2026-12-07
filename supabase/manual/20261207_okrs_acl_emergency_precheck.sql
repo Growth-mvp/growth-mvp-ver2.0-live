@@ -45,12 +45,46 @@ SELECT CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee.rolname END AS grant
        acl.privilege_type,
        acl.is_grantable
 FROM pg_class c
-CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, '{}'::aclitem[])) AS acl
+CROSS JOIN LATERAL aclexplode(c.relacl) AS acl
 LEFT JOIN pg_roles grantee ON grantee.oid = acl.grantee
 LEFT JOIN pg_roles grantor ON grantor.oid = acl.grantor
 WHERE c.oid = to_regclass('public.okrs')
+  AND c.relacl IS NOT NULL
   AND (acl.grantee = 0 OR grantee.rolname IN ('anon', 'authenticated', 'service_role'))
 ORDER BY grantee, acl.privilege_type, grantor;
+ROLLBACK;
+
+-- 3b. 列単位ACL。PUBLIC/anonの残存確認と、rollback用の事前記録に使う。
+BEGIN TRANSACTION READ ONLY;
+SELECT a.attname AS column_name,
+       CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee.rolname END AS grantee,
+       acl.privilege_type,
+       acl.is_grantable
+FROM pg_class c
+JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+CROSS JOIN LATERAL aclexplode(a.attacl) AS acl
+LEFT JOIN pg_roles grantee ON grantee.oid = acl.grantee
+WHERE c.oid = to_regclass('public.okrs')
+  AND a.attacl IS NOT NULL
+  AND (acl.grantee = 0 OR grantee.rolname IN ('anon', 'authenticated', 'service_role'))
+ORDER BY a.attname,
+         CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee.rolname END,
+         acl.privilege_type;
+ROLLBACK;
+
+-- 3c. anon/authenticated各列の実効権限。role membershipも含む。
+BEGIN TRANSACTION READ ONLY;
+SELECT r.rolname AS role_name,
+       a.attname AS column_name,
+       p.privilege,
+       has_column_privilege(r.rolname, c.oid, a.attnum, p.privilege) AS effective_privilege
+FROM pg_roles r
+CROSS JOIN pg_class c
+JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('REFERENCES')) AS p(privilege)
+WHERE r.rolname IN ('anon', 'authenticated')
+  AND c.oid = to_regclass('public.okrs')
+ORDER BY r.rolname, a.attname, p.privilege;
 ROLLBACK;
 
 -- 4. RLS/policy/triggerの適用前状態（適用後に同じ結果と比較する）
@@ -75,21 +109,40 @@ SELECT jsonb_build_object(
 ROLLBACK;
 
 -- 5. SQL-ready rollback GRANT statements for the direct grants that existed before apply.
--- Preserve this exact output. Rollback will restore only these precheck-observed grants.
+-- Preserve this exact output. Rollback will restore only these precheck-observed table and column grants.
 -- Grantor identity is not recreated; privilege and grant-option state are.
 BEGIN TRANSACTION READ ONLY;
-SELECT COALESCE(string_agg(
-         format('GRANT %s ON TABLE public.okrs TO %s%s;',
+WITH table_grants AS (
+  SELECT format('GRANT %s ON TABLE public.okrs TO %s%s;',
            acl.privilege_type,
            CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE format('%I', grantee.rolname) END,
-           CASE WHEN acl.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END
-         ), E'\n' ORDER BY acl.grantee, acl.privilege_type
-       ), '') AS restore_grants_sql
-FROM pg_class c
-CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, '{}'::aclitem[])) AS acl
-LEFT JOIN pg_roles grantee ON grantee.oid = acl.grantee
-WHERE c.oid = to_regclass('public.okrs')
-  AND (acl.grantee = 0 OR grantee.rolname IN ('anon', 'authenticated'));
+           CASE WHEN acl.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END) AS statement,
+         acl.grantee::text AS grantee_key, acl.privilege_type AS privilege_key
+  FROM pg_class c
+  CROSS JOIN LATERAL aclexplode(c.relacl) AS acl
+  LEFT JOIN pg_roles grantee ON grantee.oid = acl.grantee
+  WHERE c.oid = to_regclass('public.okrs') AND c.relacl IS NOT NULL
+    AND (acl.grantee = 0 OR grantee.rolname IN ('anon', 'authenticated'))
+), column_grants AS (
+  SELECT format('GRANT %s (%I) ON TABLE public.okrs TO %s%s;',
+           acl.privilege_type, a.attname,
+           CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE format('%I', grantee.rolname) END,
+           CASE WHEN acl.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END) AS statement,
+         acl.grantee::text AS grantee_key,
+         a.attname || ':' || acl.privilege_type AS privilege_key
+  FROM pg_class c
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+  CROSS JOIN LATERAL aclexplode(a.attacl) AS acl
+  LEFT JOIN pg_roles grantee ON grantee.oid = acl.grantee
+  WHERE c.oid = to_regclass('public.okrs') AND a.attacl IS NOT NULL
+    AND (acl.grantee = 0 OR grantee.rolname IN ('anon', 'authenticated'))
+), all_grants AS (
+  SELECT statement, grantee_key, privilege_key FROM table_grants
+  UNION ALL
+  SELECT statement, grantee_key, privilege_key FROM column_grants
+)
+SELECT COALESCE(string_agg(statement, E'\n' ORDER BY grantee_key, privilege_key), '') AS restore_grants_sql
+FROM all_grants;
 ROLLBACK;
 
 -- 適用前の成立条件（ひとつでも満たさない場合はapplyを実行しない）:
@@ -99,6 +152,7 @@ ROLLBACK;
 -- 4) PUBLIC/anon ACLからservice_roleに実効権限が波及している場合、同じprivilegeの
 --    service_role直接ACLが存在すること。欠ける場合、applyはPUBLIC/anon ACL撤去前に停止する。
 -- 5) トリガーとpolicyの結果を保存しておく。applyはこれらを変更しない。
+-- 6) PUBLIC/anonの列権限がないこと。列権限がある場合はapply後に撤去しrollback用SQLへ保存する。
 --
 -- RLSはTRUNCATEに適用されない。ここではCRUD policyやトリガーを変更せず、
 -- anon/PUBLICの直接ACLを除き、authenticatedのTRUNCATE/TRIGGER/REFERENCESだけを落とす。

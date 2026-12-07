@@ -304,6 +304,8 @@ export type StrategyState = {
   story: ChapterStory[];
   finalStory: ChapterStory[];
   answers2: ChapterAnswers[];
+  /** Ephemeral conflict flag; never mapped to a database column. */
+  answers2RequiresMigrationReview?: boolean;
   departments: Department[];
 
   /* ★ STAGE2：たたき台・12問 */
@@ -423,7 +425,7 @@ export type StrategyState = {
 
   /** after-save フック（互換のため残置） */
   __afterSave?: (serverData: Partial<StrategyState> & { revision?: number }) => void;
-  syncStage2InputSave: (before: StrategyState, patch: Stage2InputFields, revision: number) => boolean;
+  syncStage2InputSave: (before: StrategyState, patch: Stage2InputFields, revision: number, snapshot: Record<string, unknown>) => boolean;
   syncPartialSave: (result: { departments: unknown[]; revision: number; preserveUnsaved?: boolean; snapshot?: Record<string, unknown>; serverDepartments?: unknown[] }) => boolean;
 
   /** 直近サーバ取得エラー */
@@ -1016,6 +1018,7 @@ export function buildSavePayload(s: StrategyState) {
     story: s.story,
     finalStory: s.finalStory,
     answers2: s.answers2,
+    answers2RequiresMigrationReview: s.answers2RequiresMigrationReview,
     departments: sanitizedDepts,
 
     companyName: s.companyName,
@@ -3668,13 +3671,15 @@ export const useStrategyStore = create<StrategyState>()(
         setTimeout(() => get().recomputeValueAnalysis('setFinanceSummary'), 0);
       },
 
-      syncStage2InputSave(before, patch, revision) {
+      syncStage2InputSave(before, patch, revision, snapshot) {
         const current = get();
         if (current.companyId !== before.companyId || current.strategyId !== before.strategyId ||
-            current.pendingCompanyId || current.revision !== before.revision) return false;
+            current.pendingCompanyId || current.revision !== before.revision ||
+            snapshot.companyId !== before.companyId || snapshot.strategyId !== before.strategyId ||
+            snapshot.revision !== revision) return false;
         const keys = Object.keys(patch) as Array<keyof Stage2InputFields>;
         const visiblePatch = Object.fromEntries(keys.filter((key) => current[key] === before[key]).map((key) => [key, patch[key]]));
-        if (__syncedRaw) __syncedRaw = { ...__syncedRaw, ...cloneState(patch), revision };
+        try { __syncedRaw = canonicalState(snapshot); } catch { return false; }
         set({
           ...visiblePatch,
           revision,

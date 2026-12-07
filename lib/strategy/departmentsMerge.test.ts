@@ -182,4 +182,25 @@ describe('IDを使った部門・施策・KRの三者マージ', () => {
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.snapshot.departments[0].projects[0]).toMatchObject({ id: 'p-new', title: 'P edited' });
   });
+
+  it('同名部門は既存IDとlegacy IDが混在していても自動マージしない', () => {
+    const base = snapshot([{ id: 'canonical-d', name: '営業', projects: [] }, { name: '営業', projects: [] }]);
+    const result = mergeStrategySnapshots({ base, local: snapshot(base.departments), server: snapshot(base.departments) });
+    expect(result.ok).toBe(false);
+  });
+
+  it('IDのない部門名を一方だけ変更した場合は、他方が編集していなければ変更を保つ', () => {
+    const base = snapshot([{ name: '営業', projects: [] }]);
+    const local = snapshot([{ name: '営業第一', projects: [] }]);
+    const result = mergeStrategySnapshots({ base, local, server: base });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.snapshot.departments[0]).toMatchObject({ id: 'legacy-dept:%E5%96%B6%E6%A5%AD%E7%AC%AC%E4%B8%80', name: '営業第一' });
+  });
+
+  it('IDのない部門名変更と他方の同部門編集が重なれば競合として停止する', () => {
+    const base = snapshot([{ name: '営業', projects: [{ id: 'p', title: 'P', objective: 'old' }] }]);
+    const local = snapshot([{ name: '営業第一', projects: [{ id: 'p', title: 'P', objective: 'old' }] }]);
+    const server = snapshot([{ name: '営業', projects: [{ id: 'p', title: 'P', objective: 'new' }] }]);
+    expect(mergeStrategySnapshots({ base, local, server }).ok).toBe(false);
+  });
 });

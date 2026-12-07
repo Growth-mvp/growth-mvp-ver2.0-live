@@ -1,95 +1,98 @@
-# GROWTH SHIFT PoC導入適格性改善 PHASE1 実装報告
+# GROWTH SHIFT PoC導入適格性改善 PHASE1 実装・検証報告
 
-作成日: 2026-12-07  
-作業ブランチ: `codex/poc-phase1-bc-20261207`  
+更新日: 2026-12-07
+作業ブランチ: `codex/poc-phase1-bc-20261207`
 監査基準: `a3847f80ba2d15a68690fbf3084e3bbf40acf1a3`
+PR: Draft #39
 
-## 判定
+## 総合判定
 
-**実装は部分完了。PoC本番導入の合格判定は保留。** 保存競合の一部とanswers2の新規保存経路、okrsのACL縮小用手動runbookを追加した。業務別RLS/API権限の全体整合、実DB試験、旧タブを含む隔離環境の横断検証は完了していない。したがって本報告をもって本番適用・導入可とは判定しない。
+**PHASE1は不合格（本番導入保留）。** 保存同期の一部、answers2旧データ保護、okrsの緊急ACL runbookを追加し、隔離PostgreSQLでACL変更と切り戻しを実行した。一方、監査ID03の業務別権限制御、旧ブラウザタブからのstrategy_data全体payload遮断、PHASE1-D横断検証は未完了であり、PoC導入の合格条件を満たさない。
 
-本番DBへの接続・SQL実行・書き込み、migration適用、mainへのマージ、デプロイは行っていない。今回のmigrationとmanual SQLはリポジトリ上の未適用ファイルである。
+本番DB接続・SQL実行・書込み、migration適用、mainへのマージ、本番デプロイは行っていない。隔離試験にはネットワークを無効にしたPostgreSQL 15と合成データだけを使用した。実Supabase/PostgREST、実画面、顧客データを使った検証ではない。
 
-## PHASE別状況
+## 合格条件ごとの結果
 
-### PHASE1-B-1 保存・競合制御
+| 監査ID | 結果 | 確認済み | 未完了・判定理由 |
+|---|---|---|---|
+| 01 保存基盤 | 部分合格 | 三者マージは安定ID基準を維持。重複部門名・legacy IDの混在、同名部門、名称変更と同時編集での衝突をテスト。STAGE4 lifecycleとAI承認保存は、保存後に同じrevisionのstrategy_data全snapshotを一度に読み、全snapshotを同期基準にする。 | 旧バンドルが直接送信する全体payloadをサーバー側で拒否できない。全経路共通のプロトコル障壁は未実装。PHASE1-D同時保存試験も未完了。 |
+| 03 業務別権限制御 | 不合格 | `okrs`緊急ACLのprecheck/apply/postcheck/rollbackを隔離PostgreSQLで実行。answers2副表のACL制限案を隔離DBで実行。 | strategy_data、okrs、stage4_plan_documents、story_answers2、progress_logsを対象にした一般社員・担当外・管理職のAPI/RLS/UI/AI権限整合は未完了。manager複数部門管掌も実証していない。 |
+| 04 失敗時復元 | 部分合格 | 既存のSTAGE4財務効果・進捗の局所rollback、保存競合テストを維持。対象保存関連テストを実行。 | 実画面・実DBで保存失敗と後続編集保持を横断検証していない。 |
+| 08 answers2互換性 | 部分合格 | 本体空配列と副表に回答が残る曖昧ケースを移行確認対象として表示し、空配列だけで意図的削除と判定しない。隔離DBで変更をPT409拒否するtrigger、ACL、rollbackを試験。answers12を変更しないことを合成fixtureで確認。 | 実Supabaseの既存企業データ形状は未確認。旧クライアントの副表更新を実画面/APIで検証していない。 |
 
-- `mergeStrategySnapshots`を追加し、Base/Local/ServerをID基準で三者マージする。部門・施策・ID付きKPI/KRの配列順序に依存せず、異なる項目の編集を併合し、同一項目の異なる編集、追加衝突、削除と編集、順序競合を保存停止として扱う。両側が同時変更したIDなし配列は位置で推測しない。
-- 旧形式でdepartment IDがない場合、重複しない部門名から決定的な `legacy-dept:` IDを作り、マージ結果に保存する。部門名が欠落/重複する場合は停止する。旧データ用の移行キーであり、正式なID移行は別途検討が必要。
-- 競合後の同期は全strategy snapshotに対して行う。通常の保存成功後は送信payloadでなく、revisionと全行を含む同一UPDATE応答を次回比較基準にする。応答からコミット済み全行を確認できない場合は保存基準を進めず、以後の保存を止める。
-- STAGE5部分保存は更新後の同一行を取得して正規化済みsnapshotをStoreへ返す。finance-actuals APIはBearer本人・所属企業・manager以上を確認してから実行し、応答snapshotはDB内部管理列を除外した業務state mapperを通す。
-- STAGE4 lifecycleは既存のexpected revision条件が成功した場合に限り、サーバーが返した保存済みdepartmentsと新revisionを基準に反映する。未保存ローカル編集はUI側に残し、基準には混ぜない。会社/戦略切替時の応答破棄を維持。
-- **旧ブラウザタブの安全性は隔離環境で未検証。** revision条件付きの新コードは古いrevisionを拒否するが、旧バンドルが直接呼び出せる全保存経路・権限を閉じるAPI/RLS移行は完了していない。
+## 今回の変更
 
-### PHASE1-B-2 部分保存と失敗時復元
+### 保存同期・legacy ID
 
-- STAGE4財務効果の失敗復元はdepartments全体の差し戻しを廃止し、同じ施策を安定IDで再特定して、保存操作が書いた項目が未変更の場合だけ戻す。後続の同一項目編集は残す。
-- action progressも施策ID・actionKey単位で戻す。保存中に別施策/別項目へ加わった変更は全体rollbackで消さない。
-- KPI/KR、財務実績、進捗、lifecycleの各経路は従来のrevision比較と業務検証を維持し、全snapshotを基準へ同期する。
-- 通常画面とAI経路を含む隔離環境試験は未完了。保存中の衝突・会社切替・ネットワーク障害の実画面検証も未実施。
+- lifecycle保存後、departmentsとrevisionだけで古いbaselineを進めず、`strategy_data`のコミット済み全行snapshotを単一SELECTで取得する。返却revision・strategy・companyが保存応答と一致しない場合、同期基準を進めず再読込を案内する。
+- AI承認のSTAGE2保存も同じ全snapshot同期に変更。AI routeの部分patchを全snapshotと誤認して基準にしない。
+- answers2本体が空配列でlegacy副表に回答がある場合は、回答を表示できるようlegacy値を採用し、`answers2RequiresMigrationReview`を立てて通常保存を止める。
+- 部門回答を名称でひも付ける旧形式では、重複名称を自動割当せず移行確認にする。canonical IDとID欠落行が同名の場合も衝突として扱う。名称変更時の旧名称参照を一意に解決する永続ID移行は未実施。
+- `saveStoryAnswers2`の旧副表書込みhelperはread-onlyエラーを返すよう変更。answers12には手を加えていない。
 
-### PHASE1-B-3 answers2
+### answers2副表のACL・互換性保護
 
-- `strategy_data.answers2`を正本にし、配列が存在する場合は空配列も含めてその値を採用する。副表 `story_answers2` は本体列がNULL/欠落している旧行の読み取りfallbackに限定する。
-- 本体revision確認前の副表先行upsertと、本体保存後の別要求upsertを通常保存から削除した。Storeのanswers2編集も本体のrevision付き自動保存へ寄せた。`answers12`は変更していない。
-- 全snapshot readも本体を優先する。合成テストで本体のみ、旧副表のみ、両方一致、不一致、意図的な空、本体なしの6条件を確認。
-- 旧コード/旧タブの副表直接書き込みを止める `20261207000000_story_answers2_legacy_read_only.sql` migrationを追加。これは未適用で、隔離DBでのGRANT/RLS検証も未実施。副表と本体の過去データの実値比較・旧企業のNULL/空配列区別の実DB検証が残る。
+- migration `supabase/migrations/20261207000000_story_answers2_legacy_read_only.sql` は副表のPUBLIC/anon/authenticated権限を制限し、authenticated SELECTとservice_roleの既存実効権限を維持するガードを含む。列ACLも調査・削除対象にする。
+- main answers2が`[]`で、副表に非空回答がある会社の回答変更は、明示的な移行確認が済むまでDB triggerがPT409で拒否する。回答本文はtriggerのエラーに含めない。
+- precheckはACLと業務データ本文を出さない集計のみを返す。rollbackはprecheckで保存したGRANTを照合・貼付けし、個別承認フラグを満たす場合のみ実行する。
+- 推奨順序: ① `20261207_story_answers2_acl_precheck.sql` のACL確認と集計を保存 ② 曖昧件数・不一致件数を移行キューにする ③ migration適用を別途承認・実行 ④ postcheckでtable/columnの実効権限と集計を比較 ⑤ 問題時は保存済みACLを確認し、rollbackを別途承認して実行し、postcheckで復元を確認。今回、本番では一切実行していない。
+- migrationの実DB適用はしていない。ローカルPostgreSQL合成fixtureでは副表のCRUD制限、列ACL、service_role権限、空+legacy回答のPT409、answers12保持、適用前ACLへの復元を確認。
 
-## PHASE1-C 権限管理
+### okrs緊急ACL runbook
 
-- `okrs`の過剰ACLに対し、適用前確認・適用・適用後確認・切り戻しの4つの手動runbookを作成した。authenticated CRUDを維持しつつTRUNCATE/TRIGGER/REFERENCESを除き、anon/PUBLIC権限を外す設計。適用前に実効権限、直接ACL、policy/triggerを記録し、service_role権限を保つ条件と、明示承認ゲートを含む。
-- これは緊急ACL対策であり、okrsのmember向け業務範囲や担当者制限は解決しない。Supabaseの実行結果や通常業務への影響検証もまだない。
-- strategy_data、story_answers2、stage4_plan_documents、progress_logsの役割・部門別権限をAPI/RLS/列権限まで揃える作業は未完了。strategy_data.departmentsは戦略と社員の実績が混在するため、一律拒否を避けるための代替経路が必要。
-- trigger-only SECURITY DEFINER関数と通常RPCのEXECUTE権限・search_path・呼出元監査、trg_propagate_company_changeの用途、関連rls_private関数の網羅確認は未完了。
+以下の4ファイルを修正し、隔離PostgreSQLでprecheck→apply→postcheck→rollbackを実行した。
 
-## 監査IDと追加DB所見
+- `supabase/manual/20261207_okrs_acl_emergency_precheck.sql`
+- `supabase/manual/20261207_okrs_acl_emergency_apply.sql`
+- `supabase/manual/20261207_okrs_acl_emergency_postcheck.sql`
+- `supabase/manual/20261207_okrs_acl_emergency_rollback.sql`
 
-| 対象 | 状況 |
+合成ACL条件ではauthenticatedのTRUNCATE/TRIGGER/REFERENCES、PUBLIC/anonの不要権限と列ACLを除去し、authenticated CRUDとservice_role権限を維持した。RLS policyと既存triggerの定義・状態が前後で不変であることを確認した。authenticated/service_roleの代表的な登録・更新も成功した。想定外のACL（service_roleがPUBLIC経由で得る権限等）ではapplyが例外停止し、状態を変更しないことを確認。rollbackは適用前の直接権限を復元し、applyが追加した直接GRANTを残さなかった。
+
+**先行適用判断:** このrunbookは合成PostgreSQL上では検証済みだが、本番スキーマ・実ACLとの一致を確認していないため、本番への先行適用可とは判定しない。適用候補にはなったが、本番read-only precheckの結果照合・責任者承認が必要。okrs業務上の担当者制限を解決するものではない。
+
+### 残る重要な権限・旧クライアント課題
+
+- `strategy_data`の一般社員による全社戦略・財務条件変更、担当外施策更新、目標/担当者/採用状態/開始状態変更をDB/APIで統一して拒否する限定API/RPC移行は未完了。
+- service_roleを使うAPIについて、全対象で認証・所属・業務認可の統一監査を完了していない。SECURITY DEFINER関数の内部認可・search_path・PUBLIC/anon EXECUTE・trigger-only helperの仕分け・`trg_propagate_company_change`波及範囲も全件確定していない。
+- 旧タブのstrategy_data全体payloadをサーバー側で拒否するprotocol version gateは存在しない。revision CASを使わない旧コードの保存が残る限り旧ブラウザ対策は不合格である。UI再読込通知だけでは対策済みとしない。
+- 既存managerの複数部門権限を単一department_id前提に変える変更はしていない。担当KPI/KR・実績登録の維持を含め、ロール別テストを実施できていない。
+
+## PHASE1-D検証状況
+
+| 検証項目 | 結果 |
 |---|---|
-| 01 保存競合/部分同期 | 共通snapshot mergeと主要部分保存の同期・rollbackを実装。旧クライアント・全画面の横断実証は未完了。 |
-| 03 権限管理 | okrs ACL runbookとanswers2 legacy ACL migrationを追加。業務別RLS/API権限全体は未完了。 |
-| 04 失敗時復元 | STAGE4財務効果とaction progressを対象項目に限定。全保存経路の実画面試験は未完了。 |
-| 08 answers2 | 本体正本化と旧データfallback条件を実装。migration適用前の互換・副表物理整合確認が残る。 |
+| 2企業×3ロール、2ユーザー×2セッション | 未実施 |
+| STAGE2+STAGE5同時保存、STAGE6+STAGE5同時保存 | 未実施 |
+| STAGE4財務編集保存失敗、後続編集保持 | 単体テスト範囲のみ。実画面/実DB未実施 |
+| 旧ブラウザタブ、AI経由と通常画面の認可一致 | 未実施。旧タブのserver-side gateも未実装 |
+| DB直接更新拒否、担当実績の正常登録 | 未実施 |
+| 既存企業データ維持、企業切替混入防止 | 合成/単体試験の既存範囲のみ。実環境横断未実施 |
+| 既存保護guard | ACL合成試験ではRLS/trigger不変。財務/PT409/revision等の全実DB動作は未実施 |
 
-2026-12-07読み取り調査で確認されたRLS有効/ FORCE RLS無効、各テーブルの既存15トリガー、company_membersの保護、progress_logsの本人/企業条件、stage4_plan_documentsのmember書込、strategy_dataの全列更新、okrsの高権限、SECURITY DEFINER関数のEXECUTE権限所見について、本番DB状態は変更していない。okrs以外の実効ACL調整とrole制限は完了していない。既存トリガーはコードからもDBからも変更していない。
+テスト種別を区別する。Jestは単体/モック試験、PostgreSQLは合成fixtureの実SQL試験であり、Supabase実DBやブラウザ実画面試験の代替ではない。
 
-## 変更ファイル
+## 検証結果
 
-- `lib/strategy/departmentsMerge.ts` / `.test.ts`
-- `store/strategyStore.ts`
-- `lib/stage4/planView/financeBridgeStore.ts` / `.test.ts`
-- `lib/stage4/planView/lifecycleBridgeStore.ts` / `.test.ts`
-- `lib/stage5/partialStrategyWrite.ts`
-- `lib/stage5/actionProgressStore.ts`
-- `lib/stage5/financeActualStore.ts`
-- `lib/stage5/krActualSave.ts`
-- `app/api/stage5/finance-actuals/route.ts`
-- `utils/supabase/strategy.ts` / `utils/supabase/strategyPartial.ts`
-- `lib/strategy/answers2Authority.ts` / `.test.ts`
-- `supabase/migrations/20261207000000_story_answers2_legacy_read_only.sql` / static test
-- `supabase/manual/20261207_okrs_acl_emergency_{precheck,apply,postcheck,rollback}.sql`
-- 本報告
-
-## 検証
-
-- 対象テスト: **6 suites / 63 tests passed**。merge、answers2選択、partial revision write/retry、財務効果の失敗復元（保存中の別施策編集を含む）、lifecycle同期。
-- 全テスト（最終コード）: **644 passed / 21 failed / 81 skipped / 2 todo (669 suites; 22 suites skipped)**。失敗は `eval/quality/payload-dryrun.test.ts` (7)、`components/stage1/CompanyAutofillPanel.test.tsx` (13)、`lib/agentPrompt.stage1.test.ts` (1)。いずれも今回の変更ファイル外だが、未変更mainとの比較実行はしていないため「既存失敗」とは断定しない。
-- 保存/権限関連の重点テストは最終段階で個別に64件、73件、10件が通過（spec重複を含むため単純合算しない）。
+- 対象Jest: 4 suites / 45 tests passed（answers2 authority、department merge、lifecycle同期、answers2 migration static checks）。
+- 保存関連Jest: 8 suites / 131 tests passed。ただし後処理中の非同期timerがテスト終了後にconsole出力し、Jestプロセスはexit code 1となった。テスト件数上は全成功だが、実行全体は警告付きとして扱う。
+- 未変更mainとブランチで、指定された3 suiteを同一node_modules・Node/npm・設定で比較。main/ブランチとも **21 failed, 12 passed**、失敗suiteと個々の失敗見出しは一致。内訳はCompanyAutofillPanel 13、payload-dryrun 7、agentPrompt 1。確認できた範囲では既存baseline失敗であり、今回の新規失敗は検出されなかった。
+- 最終型チェックは基準main・変更branchとも **59 TypeScript errors**。診断のファイル・行・コードは全件一致し、今回の変更による追加診断なし。型unionの表示順が1件だけ異なる。
 - `git diff --check`: 成功。
-- `tsc -p tsconfig.json --noEmit`: **59件の既知エラー**。変更対象ファイルに新規エラーは出ていない。エラーは他ファイルにある既存型不整合を含む。
-- DB migration/SQL: 構文確認と静的条件確認のみ。DBへ接続・実行していない。
-- 実画面/実DB: 未実施。モック/単体検証と実DB検証を区別し、合格扱いにしていない。
+- 実行時に本番用環境変数は除外。利用環境にローカルSupabase/PostgRESTやブラウザ検証用の認証・専用検証企業がなく、実画面検証は成立しなかった。
 
-## migrationと適用順序
+## 適用順序・切り戻し
 
-このブランチに新しい `story_answers2` ACL migrationがある。適用前に隔離DBで旧クライアント保存拒否、本体answers2保存、NULL/空/副表のみの復元、AI参照、answers12、service_role権限を検証する必要がある。okrs manual SQLはmigration runnerに含めず、precheck結果保全後に別途承認を得て手動実行し、postcheckを行う。今回どちらも未適用。
+1. 未実施の業務別RBAC/旧client protocol gateを設計・実装し、同一隔離環境で保存経路を回帰検証する。
+2. 本番には接続せず、適用担当者が別途承認した後に本番read-only SQLでスキーマ/ACLを照合する。回答件数SQLは集計だけを確認し、曖昧件数を移行キューとして扱う。
+3. 本番変更を行う場合はanswers2 ACL migrationをレビュー済みmigrationとして、okrs ACL runbookは別の手動工程として適用し、各postcheckを実行する。今回の承認範囲では本番適用しない。
+4. 切り戻しはanswers2用precheckで採取したACLを人が照合した後、`20261207_story_answers2_acl_rollback.sql`の承認ゲートを別途満たして適用し、ACL・trigger・集計を再確認する。okrsはprecheckが出した復元GRANTをrollback SQLに貼り、rollback後に実効権限・列権限・policy/triggerを照合する。
 
-切り戻しは、answers2 migrationなら手動のprecheckで保存したACLを元にGRANTを復元するmigrationを別途作成してレビューする。現時点で自動rollback migrationはない。okrsはprecheckが出力したGRANT文のみをrollback runbookへ貼り、別途承認後に戻す。
+## 残存P0/P1と最終判断
 
-## PR・リスク・判断事項
+- **P0:** 業務別RBACのDB/API enforcementが未完了。全社戦略/財務、担当外施策、目標/担当者等を一般社員から確実に保護できるとの実証なし。
+- **P0:** 旧ブラウザbundleがrevision条件なしで古い全体payloadを保存できる経路をサーバーで閉じていない。
+- **P1:** 実企業のanswers2 legacy状態、旧タブ副表更新、実Supabase ACL/RLS、実画面・AI・2企業/複数sessionの横断検証が未実施。
+- **P1:** SECURITY DEFINER/RPC/triggerの認可と実効権限、manager複数部門、direct DB update制限を全対象で完了していない。
 
-- ブランチ: `codex/poc-phase1-bc-20261207`。コミット: `8a7c4551c940ee8d191dd4bde90274c9619f66d7`。Draft PR: #39 (`https://github.com/Growth-mvp/growth-mvp-ver2.0-live/pull/39`)。
-- PR作成時点でmainは監査基準SHAのまま。マージ・デプロイしていない。
-- 本番適用順は、隔離環境での保存・権限検証と旧バンドル拒否設計を完了し、経営者/責任者がanswers2 legacy fallbackとrole別直接更新制限を承認した後に決定する。未完了検証のまま本番へ進めない。
-- 主な残存リスク: 全保存経路の三者マージへの統一不足、部署IDの決定的legacy代替、旧タブのstrategy_data直接更新、業務別RLS/APIの未完了、answers2の実DB legacy形状未確認、okrs member CRUD継続。
-- 経営者が判断すべき事項: 旧企業のmain answers2が空配列で副表だけに値がある場合の正本選択、managerが複数部門を管掌する既存モデルとの整合、okrs member直接CRUDの代替保存経路・適用時期。
+**PHASE1: 不合格。** 実装済みの部分成果はDraft PR #39でレビュー可能だが、本番適用・導入可の判断はできない。未完了項目を満たすまでmainへのmergeや本番deployを行わない。

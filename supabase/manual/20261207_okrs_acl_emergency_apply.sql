@@ -17,7 +17,7 @@ DECLARE
   v_unwanted text[] := ARRAY['TRUNCATE', 'TRIGGER', 'REFERENCES'];
   v_service_privileges text[];
   v_service_role_oid oid;
-  v_grant_present boolean;
+  v_column record;
 BEGIN
   IF NOT v_separate_approval THEN
     RAISE EXCEPTION '停止: 本番実行の別途承認が必要です';
@@ -51,8 +51,8 @@ BEGIN
   SELECT COALESCE(array_agg(DISTINCT acl.privilege_type), ARRAY[]::text[])
   INTO v_service_privileges
   FROM pg_class c
-  CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, '{}'::aclitem[])) acl
-  WHERE c.oid = 'public.okrs'::regclass
+  CROSS JOIN LATERAL aclexplode(c.relacl) acl
+  WHERE c.oid = 'public.okrs'::regclass AND c.relacl IS NOT NULL
     AND has_table_privilege('service_role', c.oid, acl.privilege_type);
 
   -- PUBLIC/anon ACLの撤去でservice_roleの実効権限が落ちないよう、
@@ -60,19 +60,59 @@ BEGIN
   IF EXISTS (
     SELECT 1
     FROM pg_class c
-    CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, '{}'::aclitem[])) source_acl
+    CROSS JOIN LATERAL aclexplode(c.relacl) source_acl
     WHERE c.oid = 'public.okrs'::regclass
+      AND c.relacl IS NOT NULL
       AND (source_acl.grantee = 0 OR source_acl.grantee = to_regrole('anon')::oid)
       AND has_table_privilege('service_role', c.oid, source_acl.privilege_type)
       AND NOT EXISTS (
         SELECT 1
-        FROM aclexplode(COALESCE(c.relacl, '{}'::aclitem[])) service_acl
+        FROM aclexplode(c.relacl) service_acl
         WHERE service_acl.grantee = v_service_role_oid
           AND service_acl.privilege_type = source_acl.privilege_type
       )
   ) THEN
     RAISE EXCEPTION '停止: PUBLIC/anon ACL撤去がservice_role権限を減らす可能性があります';
   END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_class c
+    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+    CROSS JOIN LATERAL aclexplode(a.attacl) source_acl
+    WHERE c.oid = 'public.okrs'::regclass
+      AND a.attacl IS NOT NULL
+      AND (source_acl.grantee = 0 OR source_acl.grantee = to_regrole('anon')::oid)
+      AND has_column_privilege('service_role', c.oid, a.attname, source_acl.privilege_type)
+      AND NOT has_table_privilege('service_role', c.oid, source_acl.privilege_type)
+      AND NOT EXISTS (
+        SELECT 1
+        FROM pg_attribute service_column
+        CROSS JOIN LATERAL aclexplode(service_column.attacl) service_acl
+        WHERE service_column.attrelid = c.oid
+          AND service_column.attnum = a.attnum
+          AND service_column.attacl IS NOT NULL
+          AND service_acl.grantee = v_service_role_oid
+          AND service_acl.privilege_type = source_acl.privilege_type
+      )
+  ) THEN
+    RAISE EXCEPTION '停止: PUBLIC/anon列ACL撤去がservice_role列権限を減らす可能性があります';
+  END IF;
+
+  -- Column ACLs are independently effective and are not removed by a table-level REVOKE.
+  -- Remove PUBLIC/anon column rights explicitly; role inheritance is checked below and fails closed.
+  FOR v_column IN
+    SELECT a.attname, acl.privilege_type,
+           CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE 'anon' END AS grantee_name
+    FROM pg_class c
+    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+    CROSS JOIN LATERAL aclexplode(a.attacl) AS acl
+    WHERE c.oid = 'public.okrs'::regclass AND a.attacl IS NOT NULL
+      AND acl.grantee IN (0, to_regrole('anon')::oid)
+  LOOP
+    EXECUTE format('REVOKE %s (%I) ON TABLE public.okrs FROM %s',
+                   v_column.privilege_type, v_column.attname, v_column.grantee_name);
+  END LOOP;
 
   -- 列挙した全権限がこの時点で有効であることを確認し、適用後も維持を検証する。
   FOREACH v_privilege IN ARRAY v_service_privileges LOOP
@@ -101,10 +141,31 @@ BEGIN
     END IF;
   END LOOP;
   -- anonは通常のCRUDを含め、全対象権限がなくなったことを確認する。
-  FOREACH v_privilege IN ARRAY v_service_privileges LOOP
+  FOREACH v_privilege IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'TRIGGER', 'REFERENCES'] LOOP
     IF has_table_privilege('anon', 'public.okrs', v_privilege) THEN
       RAISE EXCEPTION '検証失敗: anonの % がまだ有効です（別role経由の可能性）', v_privilege;
     END IF;
+  END LOOP;
+  IF EXISTS (
+    SELECT 1
+    FROM pg_class c
+    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+    CROSS JOIN LATERAL aclexplode(a.attacl) acl
+    WHERE c.oid = 'public.okrs'::regclass AND a.attacl IS NOT NULL AND acl.grantee = 0
+  ) THEN
+    RAISE EXCEPTION '検証失敗: PUBLICへの列単位ACLが残っています';
+  END IF;
+  FOR v_column IN
+    SELECT a.attname
+    FROM pg_class c
+    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+    WHERE c.oid = 'public.okrs'::regclass
+  LOOP
+    FOREACH v_privilege IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES'] LOOP
+      IF has_column_privilege('anon', 'public.okrs', v_column.attname, v_privilege) THEN
+        RAISE EXCEPTION '検証失敗: anonの列 % / % 権限がまだ有効です', v_column.attname, v_privilege;
+      END IF;
+    END LOOP;
   END LOOP;
   FOREACH v_privilege IN ARRAY v_service_privileges LOOP
     IF NOT has_table_privilege('service_role', 'public.okrs', v_privilege) THEN
@@ -114,8 +175,8 @@ BEGIN
   IF EXISTS (
     SELECT 1
     FROM pg_class c
-    CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, '{}'::aclitem[])) acl
-    WHERE c.oid = 'public.okrs'::regclass AND acl.grantee = 0
+    CROSS JOIN LATERAL aclexplode(c.relacl) acl
+    WHERE c.oid = 'public.okrs'::regclass AND c.relacl IS NOT NULL AND acl.grantee = 0
   ) THEN
     RAISE EXCEPTION '検証失敗: PUBLICへの明示ACLが残っています';
   END IF;
