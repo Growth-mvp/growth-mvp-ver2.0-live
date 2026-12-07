@@ -38,7 +38,7 @@ PR: Draft #39
 
 ### テスト・適用手順・残存条件
 
-- 保存関連Jest: **8 suites / 131 tests passed、exit code 0**。late timerによる終了後console出力をSSR snapshot保存とlocalStorageなしのテスト環境で抑止した。
+- 保存関連Jest: **8 suites / 131 tests passed、exit code 0**。late timerによる終了後console出力をSSR snapshot保存とlocalStorageなしのテスト環境で抑止した。service_role経由の既存APIを含む追加Jestはfinance actuals 4件、AI log edit 4件、revision guard 12件が成功。Stage2 AI承認のPGlite試験は`DB_MIGRATION_TEST=1 NODE_OPTIONS=--experimental-vm-modules`で10件成功、モデル接続を要する1件は環境条件により未実施（既存skip）。
 - 最終型チェック: **59 diagnostics**。基準mainと同数で、診断差分はunion型の表示順1件のみ。新規型エラーなし。
 - `git diff --check`: 成功。
 - 適用順: ① answers2 migration `20261207000000_story_answers2_legacy_read_only.sql` を先行適用済みであることを確認 ② `trg_strategy_data_bump_revision`の事前確認・追加・postcheckを完了 ③ `20261207000100_business_acl_snapshot_rpc.sql`を適用し全postcheck ④ migration後のアプリをdeploy。**本番では一切実行していない。**
