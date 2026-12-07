@@ -9,6 +9,7 @@ import {
   type RepaymentMethod,
 } from '@/utils/stage6/debt';
 import type { CashFlowPlan, CfValue, CfYear } from '@/utils/stage6/cashflow';
+import { isValidOptionalDrawMonthInput } from '@/utils/stage6/debtInputValidation';
 import { BasisBadge, Row, TermLabel, fmtMil } from './CashFlowSection';
 
 export type ExistingRowForm = {
@@ -233,8 +234,8 @@ export function DebtPanel({ form, setForm, forecastYears, schedule, plan }: Prop
               <thead className="bg-slate-50 text-slate-600">
                 <tr>
                   <th className="px-2 py-1 text-left">名称</th>
-                  <th className="px-2 py-1 text-left">実行年度</th>
-                  <th className="px-2 py-1 text-left">実行月（空欄は1月）</th>
+                  <th className="px-2 py-1 text-left">実行年（西暦）</th>
+                  <th className="px-2 py-1 text-left">実行月（1〜12、空欄は1月）</th>
                   <th className="px-2 py-1 text-left">金額（百万円）</th>
                   <th className="px-2 py-1 text-left">金利（%）</th>
                   <th className="px-2 py-1 text-left">返済期間（年）</th>
@@ -247,8 +248,25 @@ export function DebtPanel({ form, setForm, forecastYears, schedule, plan }: Prop
                 {form.newLoans.map((r) => (
                   <tr key={r.id}>
                     <td className="px-2 py-1"><input className={inputCls} value={r.name} onChange={(e) => updateNew(r.id, { name: e.target.value })} /></td>
-                    <td className="px-2 py-1"><input className={inputCls} value={r.drawYear} inputMode="numeric" onChange={(e) => updateNew(r.id, { drawYear: e.target.value })} /></td>
-                    <td className="px-2 py-1"><input className={inputCls} value={r.drawMonth} inputMode="numeric" onChange={(e) => updateNew(r.id, { drawMonth: e.target.value })} /></td>
+                    <td className="px-2 py-1"><input className={inputCls} value={r.drawYear} inputMode="numeric" aria-label={`${r.name || '新規借入'}の実行年（西暦）`} onChange={(e) => updateNew(r.id, { drawYear: e.target.value })} /></td>
+                    <td className="px-2 py-1">
+                      <input
+                        className={inputCls}
+                        value={r.drawMonth}
+                        type="text"
+                        pattern="[0-9]{1,2}"
+                        inputMode="numeric"
+                        aria-label={`${r.name || '新規借入'}の実行月`}
+                        aria-invalid={!isValidOptionalDrawMonthInput(r.drawMonth)}
+                        aria-describedby={!isValidOptionalDrawMonthInput(r.drawMonth) ? `draw-month-error-${r.id}` : undefined}
+                        onChange={(e) => updateNew(r.id, { drawMonth: e.target.value })}
+                      />
+                      {!isValidOptionalDrawMonthInput(r.drawMonth) && (
+                        <p id={`draw-month-error-${r.id}`} className="mt-1 text-[11px] text-danger" role="alert">
+                          1〜12の整数を入力してください。
+                        </p>
+                      )}
+                    </td>
                     <td className="px-2 py-1"><input className={inputCls} value={r.amount} inputMode="decimal" onChange={(e) => updateNew(r.id, { amount: e.target.value })} /></td>
                     <td className="px-2 py-1"><input className={inputCls} value={r.rate} inputMode="decimal" onChange={(e) => updateNew(r.id, { rate: e.target.value })} /></td>
                     <td className="px-2 py-1"><input className={inputCls} value={r.term} inputMode="numeric" onChange={(e) => updateNew(r.id, { term: e.target.value })} /></td>
@@ -265,7 +283,7 @@ export function DebtPanel({ form, setForm, forecastYears, schedule, plan }: Prop
               </tbody>
             </table>
             <p className="mt-1 text-[11px] text-slate-500">
-              利息は年初残高×金利（実行年度は実行月から年末まで按分）、元本は年度末に返済と仮定しています。
+              実行年・月は暦日で入力します。利息は実行月から会社の決算月まで按分し、元本は決算年度末に返済すると仮定しています。
             </p>
           </div>
         )}

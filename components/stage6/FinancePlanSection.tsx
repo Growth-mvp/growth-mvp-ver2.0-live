@@ -8,6 +8,7 @@ import { buildInvestmentDemandSummary, fiscalYearOf, parseFiscalYearEndMonth } f
 import { buildFinanceEffectTrial, financeEffectPlanSource, opexHashInputFor } from '@/utils/stage6/financeEffectPlan';
 import { buildCashFlowPlan } from '@/utils/stage6/cashflow';
 import { buildDebtSchedule, type DebtSchedule } from '@/utils/stage6/debt';
+import { invalidDrawMonthNameOf } from '@/utils/stage6/debtInputValidation';
 import { buildFinanceOutlook, forecastHorizonOf } from '@/utils/stage6/financeOutlook';
 import { withoutTargetPath } from '@/utils/stage6/financeEffectPlan';
 import { UnifiedPlPanel } from './UnifiedPlPanel';
@@ -210,7 +211,8 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
     [departments, fiscalYearEnd],
   );
   const opexNotInPlanYearly = useMemo(() => opexHashInputFor(departments, fiscalYearEnd), [departments, fiscalYearEnd]);
-  const fiscalYearEndSet = parseFiscalYearEndMonth(fiscalYearEnd) !== null;
+  const fiscalYearEndMonth = parseFiscalYearEndMonth(fiscalYearEnd);
+  const fiscalYearEndSet = fiscalYearEndMonth !== null;
   const assumptions = useMemo(
     () => ({ ...toCashFlowAssumptions(cfForm), baseScenario: toBaseScenario(scenarioForm) }),
     [cfForm, scenarioForm],
@@ -254,8 +256,8 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
   const debtEntered = isDebtEntered(debtForm);
 
   const schedule: DebtSchedule = useMemo(
-    () => buildDebtSchedule(toDebtInput(debtForm, forecastYears, stage1Debt, fiscalYearEndSet)),
-    [debtForm, forecastYears, stage1Debt, fiscalYearEndSet],
+    () => buildDebtSchedule(toDebtInput(debtForm, forecastYears, stage1Debt, fiscalYearEndMonth)),
+    [debtForm, forecastYears, stage1Debt, fiscalYearEndMonth],
   );
 
   // 参考：目標への補間の経路（業績予測ではない。資金判定には使わない）
@@ -504,6 +506,13 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
     const latest = useStrategyStore.getState();
     if (latest.companyId !== companyId || latest.strategyId !== strategyId || latest.pendingCompanyId) {
       setSaveMessage('会社の切り替え中のため保存しませんでした。画面を再読み込みしてください。');
+      return;
+    }
+    const invalidMonthName = invalidDrawMonthNameOf(debtForm.newLoans);
+    if (invalidMonthName) {
+      setSaveFailed(true);
+      setSavedPlanHash(null);
+      setSaveMessage(`「${invalidMonthName}」の実行月が不正です。1〜12の整数を入力してから保存してください。`);
       return;
     }
     setSaving(true);
