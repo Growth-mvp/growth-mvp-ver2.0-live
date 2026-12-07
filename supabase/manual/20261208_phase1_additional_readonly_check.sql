@@ -56,3 +56,13 @@ ROLLBACK;
 -- X2: stage4_use_draft が存在し has_role_check_text = false の場合、一般社員が計画ドラフトを書き換えられる（P1）。停止して判断する。
 -- X3: companies_with_duplicate_rows > 0 は重大（移行前に解消が必要）。
 -- X4: is_unique = false または 0 行の場合、OKRの同時作成で重複が生じ得る（既知の制約として記録）。
+
+-- [X5] stage4_use_draft の実際の役割条件（関数定義の該当行のみ。データは含まない）
+-- 'member' を含む行があれば、会員が計画書を差し替えられる状態（移行 20261208000000 で解消する）。
+BEGIN TRANSACTION READ ONLY;
+SELECT l.line AS role_condition_line
+FROM pg_proc p
+CROSS JOIN LATERAL regexp_split_to_table(pg_get_functiondef(p.oid), E'\n') AS l(line)
+WHERE p.proname = 'stage4_use_draft'
+  AND l.line ILIKE '%cm.role%';
+ROLLBACK;
