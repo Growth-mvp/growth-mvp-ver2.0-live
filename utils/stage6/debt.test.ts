@@ -17,6 +17,7 @@ function debtInput(overrides: Partial<DebtInput> = {}): DebtInput {
     newLoans: [],
     stage1InterestBearingDebtYen: null,
     dividendsYen: { 2026: 0, 2027: 0, 2028: 0, 2029: 0 },
+    fiscalYearEndMonth: 12,
     fiscalYearEndSet: true,
     ...overrides,
   };
@@ -138,6 +139,35 @@ describe('借入実行時期と利息', () => {
     const s = buildDebtSchedule(debtInput({ newLoans: [loan({ drawMonth: null })] }));
     expect(yr(s, 2026).newInterest.value).toBeCloseTo(6_000_000, 0);
     expect(s.assumptions.some((a) => a.includes('1月実行'))).toBe(true);
+  });
+
+  it.each([
+    [3, 1_000_000],
+    [9, 3_000_000],
+    [12, 4_000_000],
+  ])('決算月%j月では、1月実行から決算月までの利息を計算する', (fiscalYearEndMonth, expectedInterest) => {
+    const s = buildDebtSchedule(debtInput({
+      fiscalYearEndMonth,
+      newLoans: [loan({ amountYen: 100_000_000, annualRate: 0.04, drawYear: 2026, drawMonth: 1 })],
+    }));
+    expect(yr(s, 2026).newInterest.value).toBeCloseTo(expectedInterest, 0);
+  });
+
+  it('決算月後の暦年実行は翌決算年度へ配置し、初年度12か月分の利息を計算する', () => {
+    const s = buildDebtSchedule(debtInput({
+      fiscalYearEndMonth: 3,
+      forecastYears: [2026, 2027],
+      newLoans: [loan({ amountYen: 100_000_000, annualRate: 0.04, drawYear: 2026, drawMonth: 4 })],
+    }));
+    expect(yr(s, 2026).draw.value).toBe(0);
+    expect(yr(s, 2027).draw.value).toBe(100_000_000);
+    expect(yr(s, 2027).newInterest.value).toBeCloseTo(4_000_000, 0);
+  });
+
+  it.each([0, 13, 1.5, -1])('実行月%sは計算を保留して負数や不正な利息を作らない', (drawMonth) => {
+    const s = buildDebtSchedule(debtInput({ newLoans: [loan({ drawMonth })] }));
+    expect(yr(s, 2026).newInterest.value).toBeNull();
+    expect(yr(s, 2026).holds.join(' ')).toContain('借入実行月');
   });
 });
 

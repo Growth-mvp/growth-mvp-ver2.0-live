@@ -51,7 +51,7 @@ function buildDebtInput(args: {
   domain: FinancePlanDomain;
   forecastYears: number[];
   stage1InterestBearingDebtYen: number | null;
-  fiscalYearEndSet: boolean;
+  fiscalYearEndMonth: number | null;
 }): DebtInput {
   const { domain, forecastYears } = args;
   return {
@@ -71,7 +71,8 @@ function buildDebtInput(args: {
     newLoans: domain.newLoans.map((l) => ({ ...l, name: l.name || NEW_LOAN_FALLBACK_NAME })),
     stage1InterestBearingDebtYen: args.stage1InterestBearingDebtYen,
     dividendsYen: Object.fromEntries(forecastYears.map((y) => [y, domain.dividendsYen[y] ?? null])),
-    fiscalYearEndSet: args.fiscalYearEndSet,
+    fiscalYearEndMonth: args.fiscalYearEndMonth,
+    fiscalYearEndSet: args.fiscalYearEndMonth !== null,
   };
 }
 
@@ -80,7 +81,8 @@ export function computeStage6FinancePlan(input: Stage6ComputeInput): Stage6Compu
   const horizon = horizonYears ?? DEFAULT_HORIZON;
 
   const investment = buildInvestmentDemandSummary(input.departments, input.fiscalYearEnd);
-  const fiscalYearEndSet = parseFiscalYearEndMonth(input.fiscalYearEnd) !== null;
+  const fiscalYearEndMonth = parseFiscalYearEndMonth(input.fiscalYearEnd);
+  const fiscalYearEndSet = fiscalYearEndMonth !== null;
   const investmentInput = {
     yearlyByCategory: investment.yearlyByCategory,
     unclassifiedYen: investment.unclassifiedYen,
@@ -103,7 +105,7 @@ export function computeStage6FinancePlan(input: Stage6ComputeInput): Stage6Compu
   })();
 
   const schedule = buildDebtSchedule(
-    buildDebtInput({ domain, forecastYears, stage1InterestBearingDebtYen: stage1Debt, fiscalYearEndSet }),
+    buildDebtInput({ domain, forecastYears, stage1InterestBearingDebtYen: stage1Debt, fiscalYearEndMonth }),
   );
   const debtEntered = isDebtDomainEntered(domain);
 

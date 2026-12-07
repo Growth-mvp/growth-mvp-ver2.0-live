@@ -18,7 +18,7 @@ export type ExistingLoanInput = {
 export type NewLoanInput = {
   id: string;
   name: string;
-  /** 借入実行年度 */
+  /** 借入実行年（西暦。各社の決算月から予測の決算年度ラベルに変換する） */
   drawYear: number | null;
   /** 借入実行月（1〜12）。未入力は年初（1月）実行と仮定して利息を計算する */
   drawMonth: number | null;
@@ -37,6 +37,8 @@ export type DebtInput = {
   newLoans: NewLoanInput[];
   stage1InterestBearingDebtYen: number | null;
   dividendsYen: Record<number, number | null | undefined>;
+  /** 決算月（1〜12）。未設定時は暦年（12月期）の暫定計算を使う。 */
+  fiscalYearEndMonth?: number | null;
   fiscalYearEndSet: boolean;
 };
 
@@ -125,6 +127,9 @@ function simulateExisting(loan: ExistingLoanInput, years: number[]): LoanLine[] 
 function validateNew(loan: NewLoanInput): string[] {
   const missing: string[] = [];
   if (!isInt(loan.drawYear)) missing.push('借入実行年度');
+  if (loan.drawMonth !== null && (!isInt(loan.drawMonth) || loan.drawMonth < 1 || loan.drawMonth > 12)) {
+    missing.push('借入実行月（1〜12の整数）');
+  }
   if (loan.amountYen === null || loan.amountYen < 0) missing.push('借入金額');
   if (loan.annualRate === null || loan.annualRate < 0) missing.push('金利');
   if (!isInt(loan.termYears) || (loan.termYears as number) < 1) missing.push('返済期間（1年以上の整数）');
@@ -137,7 +142,7 @@ function validateNew(loan: NewLoanInput): string[] {
   return missing;
 }
 
-function simulateNew(loan: NewLoanInput, years: number[]): LoanLine[] {
+function simulateNew(loan: NewLoanInput, years: number[], fiscalYearEndMonth: number): LoanLine[] {
   const missing = validateNew(loan);
   if (missing.length > 0) {
     return years.map(() => ({
@@ -149,12 +154,14 @@ function simulateNew(loan: NewLoanInput, years: number[]): LoanLine[] {
       holds: [`${loan.name}：${missing.join('・')}が未入力または不正`],
     }));
   }
-  const drawYear = loan.drawYear as number;
+  const calendarDrawYear = loan.drawYear as number;
   const term = loan.termYears as number;
   const grace = loan.method === 'EQUAL_PRINCIPAL' ? (loan.graceYears ?? 0) : 0;
   const rate = loan.annualRate as number;
   const amount = loan.amountYen as number;
   const month = loan.drawMonth ?? 1;
+  const drawYear = month <= fiscalYearEndMonth ? calendarDrawYear : calendarDrawYear + 1;
+  const firstYearMonths = ((fiscalYearEndMonth - month + 12) % 12) + 1;
   const repayYears = term - grace;
   const equalPrincipal = repayYears > 0 ? Math.round(amount / repayYears) : 0;
 
@@ -163,7 +170,7 @@ function simulateNew(loan: NewLoanInput, years: number[]): LoanLine[] {
   let bal = 0;
   for (let y = drawYear; y <= lastYear; y++) {
     if (y === drawYear) {
-      const interest = amount * rate * ((13 - month) / 12);
+      const interest = amount * rate * (firstYearMonths / 12);
       bal = amount;
       byYear.set(y, { opening: 0, draw: amount, principal: 0, interest, closing: amount, holds: [] });
       continue;
@@ -204,14 +211,18 @@ const value = (v: number | null, basis: CfBasis, note: string): CfValue =>
 
 export function buildDebtSchedule(input: DebtInput): DebtSchedule {
   const years = input.forecastYears;
+  const configuredEndMonth = input.fiscalYearEndMonth;
+  const fiscalYearEndMonth = typeof configuredEndMonth === 'number' && Number.isInteger(configuredEndMonth) && configuredEndMonth >= 1 && configuredEndMonth <= 12
+    ? configuredEndMonth
+    : 12;
   const assumptions: string[] = [
     '利息は年初残高に年利を乗じ、元本返済は各年度末に行うと仮定',
-    '借入実行年度の利息は実行月から年末まで按分（実行月未入力は1月実行と仮定）',
+    `借入実行年度の利息は実行月から決算月（${fiscalYearEndMonth}月）まで按分（実行月未入力は1月実行と仮定）`,
     '利息は営業CFの税引後利益に反映し、財務CFでは控除しない（二重控除防止）',
   ];
 
   const existingLines = input.existingLoans.map((l) => simulateExisting(l, years));
-  const newLines = input.newLoans.map((l) => simulateNew(l, years));
+  const newLines = input.newLoans.map((l) => simulateNew(l, years, fiscalYearEndMonth));
   if (input.newLoans.some((l) => l.drawMonth === null)) {
     assumptions.push('実行月が未入力の新規借入は1月実行として利息を計算（推計前提）');
   }
