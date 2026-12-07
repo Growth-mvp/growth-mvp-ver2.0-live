@@ -21,3 +21,11 @@
 - 実Supabase Auth/PostgRESTおよびブラウザを含むE2E、実PostgreSQL 15での同時招待受諾は未実施。PGliteの試験結果と混同しない。
 - 実画面での同名施策シナリオおよび登録フォームの途中失敗からの再開は、検証専用Supabase/Auth環境が必要。
 - PHASE2本番反映前の残確認事項は [PHASE2_PREPRODUCTION_FOLLOWUPS_20261207.md](PHASE2_PREPRODUCTION_FOLLOWUPS_20261207.md) に分けて記録した。PR #50は変更していない。
+
+## 本番反映（2026-12-07）
+
+- migration `20261209000000_phase3_provision_invite_atomicity` を経営者承認のもとで本番に適用（1トランザクション、移行履歴の記録を含む）。適用前に既存の backup-prod.ps1 で暗号化バックアップを取得・検証した（ハッシュ一致）。
+- 適用前後の読み取り確認、切り戻しSQL（`supabase/manual/20261209_phase3_rollback.sql`）、本番の正常系・異常系の確認（書込みなし）を実施。結果は DB_CHANGE_HISTORY.md の該当節を参照。
+- PR #52 をマージし、Vercel Production の成功を確認（`de1c9255`）。
+- 未実施: 新規ユーザーによる企業作成の正常系、有効な招待の受諾の正常系。PGlite の試験は本番の証跡ではない。
+- 型検査: PR の取り込み後も従来の件数（59件）。PHASE3 のテストファイルの型指定の修正を含む。
