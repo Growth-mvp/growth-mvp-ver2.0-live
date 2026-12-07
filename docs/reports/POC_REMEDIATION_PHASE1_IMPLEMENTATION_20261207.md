@@ -54,7 +54,7 @@ PostgreSQL単体/PostgRESTの結果を、Supabase、ブラウザ、実企業の�
 - Stage4 lifecycle、Stage5 progress/finance authorization、answers2 authority、Stage6 persistence、organization alignment関連: 6 suites / 53 tests passed。
 - Department mergeとanswers2 migration tests: 2 suites / 23 tests passed。
 - TypeScript: 59 diagnostics、exit 1。未変更mainのbaseline 59件と比較し、ファイル/行/診断は同一。1件の型union表示順のみ異なる。新規診断なし。
-- `git diff --check`: 最終更新後に再実行する。
+- `git diff --check`: 今回の報告/手順/SQL更新後に成功。
 - 既存21失敗テストのmain baseline比較は前回記録どおりmainと同一。今回の変更はSQL/manual/reportのみのため再比較していない。
 
 ## 今回の切替方式確認
