@@ -35,14 +35,14 @@ export function parseStage6Input(text: string, csvFinanceData?: unknown): Stage6
   if (/[?？]|たい|考え|検討|かな|でしょう/.test(t) || !/(?:STAGE6|ステージ6|試算|シミュレーション)/i.test(t)) return null;
   if (!/(?:設定|変更|修正|にして)(?:して|してください)?$/.test(t)) return null;
 
-  const loan = t.match(/(新規借入|既存借入)[「『]([^」』]+)[」』]の(金利|借入額|残高|返済期間|据置期間|借入年|借入月)を(.+?)(?:に|へ)(?:設定|変更|修正)(?:して|してください)?$/);
+  const loan = t.match(/(新規借入|既存借入)[「『]([^」』]+)[」』]の(金利|借入額|残高|返済期間|据置期間|借入年度|借入年|借入月)を(.+?)(?:に|へ)(?:設定|変更|修正)(?:して|してください)?$/);
   if (loan) {
     const bucket = loan[1] === '新規借入' ? 'new' : 'existing';
     const snapshot = (csvFinanceData as { financePlanAssumptions?: Record<string, unknown> } | undefined)?.financePlanAssumptions;
     const list = snapshot?.[bucket === 'new' ? 'newLoans' : 'existingLoans'];
     const hits = Array.isArray(list) ? list.filter((l) => l.name === loan[2]) : [];
     if (hits.length !== 1 || !/^[A-Za-z0-9_-]{1,100}$/.test(hits[0].id)) return null;
-    const keys = { 金利: 'annualRate', 借入額: 'amountYen', 残高: 'balanceYen', 返済期間: 'termYears', 据置期間: 'graceYears', 借入年: 'drawYear', 借入月: 'drawMonth' } as const;
+    const keys = { 金利: 'annualRate', 借入額: 'amountYen', 残高: 'balanceYen', 返済期間: 'termYears', 据置期間: 'graceYears', 借入年度: 'drawYear', 借入年: 'drawYear', 借入月: 'drawMonth' } as const;
     const key = keys[loan[3] as keyof typeof keys];
     if (bucket === 'existing' && !['annualRate', 'balanceYen'].includes(key) || bucket === 'new' && key === 'balanceYen') return null;
     let value: number;
@@ -54,8 +54,8 @@ export function parseStage6Input(text: string, csvFinanceData?: unknown): Stage6
       if (!/^\d+(?:\.\d+)?%$/.test(loan[4])) return null;
       value = Number(loan[4].slice(0, -1)) / 100;
     } else {
-      if (!/^\d+(?:年|月)?$/.test(loan[4])) return null;
-      value = Number(loan[4].replace(/[年月]/g, ''));
+      if (!/^\d+(?:年度|年|月)?$/.test(loan[4])) return null;
+      value = Number(loan[4].replace(/年度|[年月]/g, ''));
     }
     if (!validLoanValue(key, value)) return null;
     return { field: `loan:${bucket}:${hits[0].id}:${key}`, value, label: `${loan[1]}「${loan[2]}」の${loan[3]}` };
@@ -142,7 +142,8 @@ export function stage6DisplayValue(field: Stage6InputField, value: number | null
   if (value === null) return '未設定';
   const loan = loanFieldOf(field);
   if (loan?.key === 'annualRate') return `${value * 100}%`;
-  if (loan && ['termYears', 'graceYears', 'drawYear'].includes(loan.key)) return `${value}年`;
+  if (loan?.key === 'drawYear') return `${value}年度`;
+  if (loan && ['termYears', 'graceYears'].includes(loan.key)) return `${value}年`;
   if (loan?.key === 'drawMonth') return `${value}月`;
   if (field === 'targetYear') return `${value}年度`;
   if (field === 'taxRate' || field === 'arRatio' || field === 'inventoryRatio' || field === 'apRatio') return `${(value * 100).toLocaleString('ja-JP')}%`;
