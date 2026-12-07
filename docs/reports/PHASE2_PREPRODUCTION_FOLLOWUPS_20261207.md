@@ -21,3 +21,10 @@ PR #50 と PHASE2 の作業環境は維持する。本記録は PHASE3 の独立
 - `lib/plans/bankFinancialUnits.test.ts` の「新規借入のみ」のケースが失敗する。基準年度の12月に実行した100M・5年均等の借入で、2027年の元本が 20M ではなく 0 になる。
 - a21a0fa7（PHASE2 以前）では成功、0405aa76（PHASE2 #50）以降で失敗。PHASE2 の利息の年度別計算の変更が関係すると見られる。
 - 本番には反映済み。借入の元本の計上時期は経営判断（仕様の確定）が必要。修正は行っていない。
+
+## 解消（2026-12-07、PR #56）
+
+- PR #56（squash `5e1c772c`、head `d5b9a84d`）で借入の元本の計上時期を修正し、上記の未解決事項を解消した。
+- 確認: PR の head で `lib/plans/bankFinancialUnits.test.ts`・`store/approvalSave.integrity.test.ts`・`lib/aiOperations/stage6Input.test.ts`・`utils/stage6` を含む46スイート（679件）が成功。
+- 本番: Vercel Production の成功を確認（`5e1c772c`）。DB変更なし。
+- ChatGPTによるレビューで、前回の指摘事項が解消されていることを確認済み（経営者の報告）。
