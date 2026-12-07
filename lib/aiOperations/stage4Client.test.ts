@@ -1,5 +1,26 @@
-import { changesFor } from './stage4Client';
+import { changesFor, pickProject } from './stage4Client';
 import type { PlanDocRecord } from '@/lib/stage4/plan/planDocumentStore';
+
+describe('STAGE4 AI施策の特定', () => {
+  const projects = [
+    { departmentName: '営業', projectId: 'sales-1', title: '顧客開拓' },
+    { departmentName: '製造', projectId: 'factory-1', title: '顧客開拓' },
+  ];
+
+  it('画面の選択IDを、同名施策のURLコンテキストより優先する', () => {
+    expect(pickProject('計画を見せて', projects, 'factory-1', '顧客開拓')).toBe(projects[1]);
+    expect(pickProject('顧客開拓の目標を変えて', projects, 'factory-1', '顧客開拓')).toBe(projects[1]);
+  });
+
+  it('同名施策はIDも指示の明示名もなければ選ばない', () => {
+    expect(pickProject('計画を見せて', projects, null, '顧客開拓')).toBeNull();
+  });
+
+  it('指示で一意に名前が指定された施策を選ぶ', () => {
+    expect(pickProject('顧客開拓の計画を見せて', projects, null, null)).toBeNull();
+    expect(pickProject('採用計画を見せて', [...projects, { departmentName: '人事', projectId: 'hr-1', title: '採用計画' }], null, null)?.projectId).toBe('hr-1');
+  });
+});
 
 const record = {
   aiDraft: { plan: {

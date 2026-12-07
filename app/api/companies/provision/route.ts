@@ -89,8 +89,6 @@ function looksMissingColumn(errOrResp: any, col: string) {
     .trim();
   return code === '42703' || msg.includes(col.toLowerCase()) || (msg.includes('column') && msg.includes('does not exist'));
 }
-const looksMissingDepartmentId = (e: any) => looksMissingColumn(e, 'department_id');
-
 /** 部署を作成または取得（同名が存在する場合は既存を使う） */
 async function ensureOrCreateDepartment(
   admin: AdminClient,
@@ -333,6 +331,24 @@ export async function POST(req: NextRequest) {
 
         console.info('[provision] already_in_company', { userId, companyId: cid, role });
 
+        // A previous attempt may have committed the company and membership but failed
+        // while attaching the requested department. Retry that step before reporting success.
+        if (departmentName) {
+          const deptRes = await ensureOrCreateDepartment(admin, cid, departmentName);
+          if (!deptRes.ok || !deptRes.departmentId) {
+            return json(503, { ok: false, code: 'company_department_setup_failed', companyId: cid }, [cookie]);
+          }
+          const upd = await admin
+            .from('company_members')
+            .update({ department_id: deptRes.departmentId })
+            .eq('company_id', cid)
+            .eq('user_id', userId!);
+          if (upd.error) {
+            console.warn('[provision] department assignment retry failed', { userId, companyId: cid, code: upd.error.code });
+            return json(503, { ok: false, code: 'company_department_setup_failed', companyId: cid }, [cookie]);
+          }
+        }
+
         // 削除フラグ中は seed しない
         if (deleting.deleting && (!deleting.companyId || deleting.companyId === cid)) {
           console.info('[provision] already_in_company (skip seed due to deleting)', { userId, companyId: cid });
@@ -398,8 +414,9 @@ export async function POST(req: NextRequest) {
       // ★部署を作成または取得（departmentName が指定されている場合）
       if (departmentName) {
         const deptRes = await ensureOrCreateDepartment(admin, cid, departmentName);
-        if (!deptRes.ok) {
-          console.warn('[provision] department creation failed (rpc path)', { userId, companyId: cid, error: deptRes.error });
+        if (!deptRes.ok || !deptRes.departmentId) {
+          console.warn('[provision] department creation failed (rpc path)', { userId, companyId: cid, error: deptRes.ok ? 'department_missing' : deptRes.error });
+          return json(503, { ok: false, code: 'company_department_setup_failed', companyId: cid }, [cookie]);
         } else if (deptRes.departmentId) {
           // 部署IDが返されたら、company_members に department_id を追加するロジック
           // 注：RPC経由の場合、company_members は既に作られているので、UPDATE が必要
@@ -412,6 +429,7 @@ export async function POST(req: NextRequest) {
             .single();
           if (upd.error) {
             console.warn('[provision] department_id update failed (rpc path)', { userId, companyId: cid, error: upd.error });
+            return json(503, { ok: false, code: 'company_department_setup_failed', companyId: cid }, [cookie]);
           } else {
             console.info('[provision] department_id updated (rpc path)', { userId, companyId: cid, departmentId: deptRes.departmentId });
           }
@@ -454,115 +472,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    console.warn('[provision] RPC failed, falling back to direct insert', { userId, rpcErr: rpcErr?.message });
-
-    // 5) フォールバック（create許可時のみ）
-    console.info('[provision] starting fallback company creation', { userId, companyName });
-
-    const { data: insCompany, error: insErr } = await admin
-      .from('companies')
-      .insert([{ name: companyName, created_by: userId! }])
-      .select('id')
-      .single();
-
-    if (insErr || !insCompany?.id) {
-      console.error('[provision] create_company_failed', { userId, insErr, rpcErr });
-      return json(500, { ok: false, code: 'create_company_failed', details: insErr, rpcError: rpcErr });
-    }
-    const companyId = String(insCompany.id);
-    const cookie = buildCompanyCookie(companyId, isHttps);
-
-    console.info('[provision] company created successfully', { userId, companyId, created_by: userId });
-
-    // ★部署を作成または取得（departmentName が指定されている場合）
-    let finalDepartmentId = departmentId;
-    if (departmentName) {
-      const deptRes = await ensureOrCreateDepartment(admin, companyId, departmentName);
-      if (!deptRes.ok) {
-        console.warn('[provision] department creation failed', { userId, companyId, error: deptRes.error });
-        // エラーログを出すが、部署作成失敗では company_members の INSERT は続行
-      } else {
-        finalDepartmentId = deptRes.departmentId;
-      }
-    }
-
-    // ★重要：company_members への admin 登録（INSERT を試す、失敗したら個別エラーハンドリング）
-    let insMember = await admin
-      .from('company_members')
-      .insert(
-        [{ company_id: companyId, user_id: userId!, role: 'admin', ...(finalDepartmentId !== null ? { department_id: finalDepartmentId } : {}) }]
-      )
-      .select('*')
-      .single();
-
-    if (insMember.error && looksMissingDepartmentId(insMember)) {
-      console.info('[provision] retrying company_members insert without department_id', { userId, companyId });
-      insMember = await admin
-        .from('company_members')
-        .insert([{ company_id: companyId, user_id: userId!, role: 'admin' }])
-        .select('*')
-        .single();
-    }
-
-    if (insMember.error) {
-      console.error('[provision] company_members_insert_failed', {
-        userId,
-        companyId,
-        error_code: insMember.error?.code,
-        error_message: insMember.error?.message,
-        error_details: insMember.error?.details,
-      });
-      // ★重要：会社は作られたが membership 失敗 → 部分的成功だが問題あり
-      return json(500, {
-        ok: false,
-        code: 'company_members_insert_failed',
-        companyId,
-        details: insMember.error,
-        rpcError: rpcErr,
-      }, [cookie]);
-    }
-
-    console.info('[provision] company_members insert successful', { userId, companyId, role: 'admin' });
-
-    // 削除フラグ中は seed しない
-    if (deleting.deleting && (!deleting.companyId || deleting.companyId === companyId)) {
-      console.info('[provision] fallback ok (skip seed due to deleting)', { userId, companyId });
-      return json(200, {
-        ok: true,
-        companyId,
-        strategyId: null,
-        role: 'admin',
-        via: 'fallback',
-        note: 'skip_seed_deleting',
-      }, [cookie]);
-    }
-
-    const profile = await ensureProfileForCompany(admin, userId!, companyId);
-    if (!profile.ok) console.warn('[provision] profile ensure failed (fallback)', { userId, companyId });
-
-    const seedRes = await ensureStrategySeed(admin, userId!, companyId);
-    if (!(seedRes as any).ok) {
-      console.error('[provision] seed failed on fallback', { userId, companyId, error: (seedRes as any).error });
-      // ★重要：会社と membership は作られたが seed 失敗 → 重要なエラーをレポート
-      return json(500, {
-        ok: false,
-        code: 'strategy_seed_failed',
-        companyId,
-        details: (seedRes as any).error,
-        rpcError: rpcErr,
-      }, [cookie]);
-    }
-
-    console.info('[provision] success (fallback)', { companyId, strategyId: (seedRes as any).strategyId, role: 'admin' });
-    return json(200, {
-      ok: true,
-      companyId,
-      strategyId: (seedRes as any).strategyId,
-      role: 'admin',
-      via: 'fallback',
-      strategySeeded: (seedRes as any).created,
-      seedError: undefined,
-    }, [cookie]);
+    // Fail closed: company and owner membership are created atomically by the RPC.
+    // Direct inserts here could leave an orphan company if membership creation fails.
+    console.error('[provision] atomic RPC failed; no direct-write fallback', { userId, code: rpcErr?.code });
+    return json(503, {
+      ok: false,
+      code: 'company_provisioning_unavailable',
+      message: 'Company setup could not be completed. Please retry shortly.',
+    });
 
   } catch (e: any) {
     console.error('[provision] internal_error', {

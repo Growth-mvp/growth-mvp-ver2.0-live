@@ -54,11 +54,13 @@ export function pickProject(
   const squashed = text.replace(/[\s　]+/g, '');
   const named = projects.filter((p) => p.title && squashed.includes(p.title.replace(/[\s　]+/g, '')));
   if (named.length === 1) return named[0];
-  if (named.length > 1) return null;
-  const open = projects.find((p) => contextTitle !== null && p.title === contextTitle);
-  if (open) return open;
   const selected = projects.find((p) => p.projectId === selectedProjectId);
+  if (named.length > 1) return selected && named.some((p) => p.projectId === selected.projectId) ? selected : null;
+  // A selected stable ID is stronger context than a title inferred from the URL.
   if (selected) return selected;
+  const contextual = contextTitle === null ? [] : projects.filter((p) => p.title === contextTitle);
+  if (contextual.length === 1) return contextual[0];
+  if (contextual.length > 1) return null;
   return projects.length === 1 ? projects[0] : null;
 }
 

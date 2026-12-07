@@ -28,40 +28,6 @@ function normalizeEmail(e: string): string {
   return e.replace(/\u3000/g, ' ').trim().toLowerCase();
 }
 
-/**
- * 列が無い（42703）かどうかの簡易判定
- */
-function looksMissingColumn(errOrResp: any, col: string): boolean {
-  try {
-    const code = errOrResp?.error?.code ?? errOrResp?.code ?? '';
-    const msg = `${errOrResp?.error?.message ?? errOrResp?.message ?? ''} ${
-      errOrResp?.error?.details ?? errOrResp?.details ?? ''
-    }`
-      .toLowerCase()
-      .trim();
-
-    return (
-      code === '42703' ||
-      msg.includes(col.toLowerCase()) ||
-      (msg.includes('column') && msg.includes('does not exist'))
-    );
-  } catch {
-    return false;
-  }
-}
-
-const looksMissingDepartmentId = (e: any) => looksMissingColumn(e, 'department_id');
-
-/**
- * role の優先度（昇格のみ許可したい場合に使用）
- * member < manager < admin
- */
-const roleRank: Record<Role, number> = {
-  member: 0,
-  manager: 1,
-  admin: 2,
-};
-
 function clampRole(r: any): Role {
   return r === 'admin' || r === 'manager' ? r : 'member';
 }
@@ -170,7 +136,7 @@ export async function POST(req: Request) {
     }
 
     // 5) 期限チェック
-    if (new Date(invite.expires_at) < new Date()) {
+    if (!invite.accepted_at && new Date(invite.expires_at) < new Date()) {
       console.error('[invites/accept] invite expired:', {
         userId,
         expiresAt: invite.expires_at,
@@ -186,7 +152,7 @@ export async function POST(req: Request) {
     }
 
     // 6) 使用済みチェック
-    if (invite.accepted_at) {
+    if (invite.accepted_at && invite.accepted_by !== userId) {
       console.warn('[invites/accept] invite already used:', {
         userId,
         acceptedAt: invite.accepted_at,
@@ -217,6 +183,10 @@ export async function POST(req: Request) {
         },
         { status: 500 }
       );
+    }
+
+    if (!authUser.user.email_confirmed_at) {
+      return NextResponse.json({ error: 'email_not_confirmed' }, { status: 403 });
     }
 
     const userEmail = normalizeEmail(authUser.user.email || '');
@@ -276,129 +246,25 @@ export async function POST(req: Request) {
       identitiesCount: (authUser.user.identities || []).length,
     });
 
-    // 8) membership の role は「昇格のみ」許可（既存を勝手に上書きしない）
-    const inviteRole = clampRole(invite.role);
-
-    // 既存 membership を確認（存在すれば role の昇格判断）
-    // ★ idempotent 対応：既存の membership が在った場合、role は保持（昇格のみ）
-    const { data: existing, error: exErr } = await admin
-      .from('company_members')
-      .select('company_id, user_id, role')
-      .eq('company_id', invite.company_id)
-      .eq('user_id', userId)
-      .maybeSingle();
-
-    if (exErr && exErr.code !== 'PGRST116') {
-      // PGRST116: 0 rows は許容（maybeSingleの仕様）
-      console.error('[invites/accept] membership lookup failed:', {
-        userId,
-        companyId: invite.company_id,
-        error: exErr.message,
-        code: exErr.code,
-      });
-      return NextResponse.json(
-        {
-          error: 'membership_lookup_failed',
-          message: 'Failed to check existing membership',
-          detail: exErr.message,
-        },
-        { status: 500 }
-      );
-    }
-
-    const existingRole: Role | null = existing?.role ? clampRole(existing.role) : null;
-    const finalRole: Role =
-      existingRole && roleRank[existingRole] >= roleRank[inviteRole] ? existingRole : inviteRole;
-
-    console.log('[invites/accept] membership status:', {
-      userId,
-      companyId: invite.company_id,
-      existing: !!existing,
-      existingRole,
-      inviteRole,
-      finalRole,
+    // Membership creation and invite consumption must commit together.
+    const { data: acceptedData, error: acceptErr } = await admin.rpc('accept_company_invite', {
+      p_invite_id: invite.id,
+      p_user_id: userId,
+      p_email: userEmail,
     });
-
-    // 9) company_members に upsert（department_id は含めない：既存所属者の部門を消さないため）
-    // ★ onConflict: 'company_id,user_id' で重複を許す（idempotent）
-    const { error: upsertErr } = await admin.from('company_members').upsert(
-      [
-        {
-          company_id: invite.company_id,
-          user_id: userId,
-          role: finalRole,
-        },
-      ],
-      { onConflict: 'company_id,user_id' }
-    );
-
-    if (upsertErr && looksMissingDepartmentId(upsertErr)) {
-      const { error: upsertErr2 } = await admin.from('company_members').upsert(
-        [
-          {
-            company_id: invite.company_id,
-            user_id: userId,
-            role: finalRole,
-          },
-        ],
-        { onConflict: 'company_id,user_id' }
-      );
-
-      if (upsertErr2) {
-        console.error('[invites/accept] upsert failed (no department_id):', {
-          error: upsertErr2.message,
-          code: upsertErr2.code,
-          userId,
-          companyId: invite.company_id,
-        });
-        return NextResponse.json(
-          { error: 'membership_creation_failed', detail: upsertErr2.message },
-          { status: 500 }
-        );
-      }
-    } else if (upsertErr) {
-      console.error('[invites/accept] upsert failed:', {
-        error: upsertErr.message,
-        code: upsertErr.code,
-        userId,
-        companyId: invite.company_id,
-      });
-      return NextResponse.json(
-        { error: 'membership_creation_failed', detail: upsertErr.message },
-        { status: 500 }
-      );
+    const accepted = Array.isArray(acceptedData) ? acceptedData[0] : acceptedData;
+    if (acceptErr || !accepted?.company_id || !accepted?.role) {
+      const message = String(acceptErr?.message ?? 'invite_accept_failed');
+      const status = message.includes('email_mismatch') ? 403
+        : message.includes('email_not_confirmed') ? 403
+        : message.includes('invite_expired') ? 410
+        : message.includes('invite_already_used') ? 410
+        : message.includes('invite_not_found') ? 404
+        : 500;
+      console.error('[invites/accept] atomic acceptance failed', { code: acceptErr?.code, status });
+      return NextResponse.json({ error: status === 500 ? 'invite_accept_failed' : message.split(':')[0] }, { status });
     }
-
-    console.log('[invites/accept] membership upserted successfully:', {
-      userId,
-      companyId: invite.company_id,
-      finalRole,
-    });
-
-    // 10) 招待を "accepted" にマーク（競合回避：accepted_at is null 条件）
-    const nowIso = new Date().toISOString();
-    const { data: upd, error: updateErr } = await admin
-      .from('company_invites')
-      .update({
-        accepted_at: nowIso,
-        accepted_by: userId,
-      })
-      .eq('id', invite.id)
-      .is('accepted_at', null)
-      .select('id')
-      .maybeSingle();
-
-    if (updateErr) {
-      console.error('[invites/accept] update failed:', updateErr);
-      // membership は成功しているので OK を返すが、ログで追えるようにする
-      console.warn('[invites/accept] invite mark accepted failed, but membership is created');
-    } else if (!upd?.id) {
-      // 同時実行で先に消費された可能性
-      return NextResponse.json(
-        { error: 'invite_already_used', detail: 'This invitation has already been accepted' },
-        { status: 410 }
-      );
-    }
+    const finalRole = clampRole(accepted.role);
 
     // 11) Audit logging
     const { ip, userAgent } = extractAuditMetadata(req);

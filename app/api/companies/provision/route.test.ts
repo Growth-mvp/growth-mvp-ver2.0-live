@@ -259,6 +259,18 @@ describe('POST /api/companies/provision（ENABLE_SIGNUP_ADMIN と既存所属の
     expect(db.strategy_data).toEqual([expect.objectContaining({ company_id: CO_NEW, user_id: U_STRANGER })]);
   });
 
+  it('原子的な会社作成RPCが失敗した場合は直接INSERTへ退避せず、会社を残さない', async () => {
+    process.env.ENABLE_SIGNUP_ADMIN = 'true';
+    const db = setup(freshDb({ rpcResult: { data: null, error: { code: '42883', message: 'function missing' } } }));
+
+    const res = await POST(req({ token: TOKEN.stranger, create: true }));
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ code: 'company_provisioning_unavailable' });
+    expect(db.companies).toHaveLength(0);
+    expect(db.rpcCalls).toHaveLength(1);
+  });
+
   it('フラグ有効でも、create 指定が無い未所属ユーザーは作成されない（needs_membership）', async () => {
     process.env.ENABLE_SIGNUP_ADMIN = 'true';
     const db = setup(freshDb());
