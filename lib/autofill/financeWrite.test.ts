@@ -5,6 +5,7 @@ const emptyPlan = (over: Partial<FilingApplyPlan>): FilingApplyPlan => ({
   segmentsPatch: null,
   segmentsSkipped: null,
   segmentPlPatch: null,
+  segmentBsPatch: null,
   profilePatch: {},
   profileApplied: [],
   profileSkipped: [],

@@ -33,7 +33,10 @@ export function isValidFinalStoryDraft(value: unknown): value is StoryChapter[] 
   );
 }
 
-export type FinalStoryDraftSaveResult = { data?: { revision?: number } | null; error: unknown } | null;
+export type FinalStoryDraftSaveResult = {
+  data?: { revision?: number; finalStoryDraft?: StoryChapter[]; finalStoryEdited?: StoryChapter[]; finalStoryFinal?: StoryChapter[] } | null;
+  error: unknown;
+} | null;
 
 export type FinalStoryDraftCommit = {
   chapters: unknown;

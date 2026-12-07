@@ -185,7 +185,7 @@ export function buildValueAnalysisBlock(valueAnalysis: any = {}, stage1Benchmark
     `  対象年度: ${periodText}（ROIC・営業利益率は最新年 ${latestYear != null ? `${latestYear}年` : 'データなし'}）`,
     '  値の種別: ①②③は登録データからの計算値、④は登録値、⑤は手入力値',
     `  ① 売上成長率（CAGR・年率）: ${growth != null ? `${growth.toFixed(1)}%（${firstYear ?? '—'}→${latestYear ?? '—'}年）【計算値】` : NO_DATA}`,
-    `  ② 営業利益率（最新年）: ${margin != null ? `${margin.toFixed(1)}%【計算値・${latestYear ?? '—'}年】` : '未算定（営業利益が登録されていない）'}`,
+    `  ② 営業利益率（最新年）: ${margin != null ? `${margin.toFixed(1)}%【計算値・${latestYear ?? '—'}年】` : NO_DATA}`,
     `  ③ ROIC（NOPAT÷投下資本）: ${roic != null ? `${roic.toFixed(1)}%${roicNotes.length > 0 ? `（注記: ${roicNotes.join('、')}）` : ''}【計算値・${latestYear ?? '—'}年】` : NO_DATA}`,
     ...(roic != null
       ? [`  ROICの算式: 営業利益×(1−税率)÷投下資本（投下資本は登録された純資産＋有利子負債など）。${taxNote}`]

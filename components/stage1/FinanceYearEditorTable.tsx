@@ -844,14 +844,17 @@ type FinanceYearEditorTableProps =
   | {
       mode?: 'company';
       segmentName?: never;
+      disabled?: boolean;
     }
   | {
       mode: 'segment';
       segmentName: string;
+      disabled?: boolean;
     };
 
 export function FinanceYearEditorTable(props?: FinanceYearEditorTableProps) {
   const mode = (props?.mode ?? 'company') as 'company' | 'segment';
+  const disabled = props?.disabled ?? false;
   const segmentName = mode === 'segment' && props && 'segmentName' in props ? props.segmentName : undefined;
   const segmentId = useStrategyStore((s: StrategyState) =>
     segmentName ? s.businessSegments?.find((seg) => seg.name === segmentName)?.id : undefined,
@@ -1143,6 +1146,7 @@ export function FinanceYearEditorTable(props?: FinanceYearEditorTableProps) {
   // ★ Excelモード: 選択状態でのキーボード操作（Enter=編集開始、矢印移動、Delete=クリア）
   const handleKeyDownContainer = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>, tableType: 'pl' | 'bs') => {
+      if (disabled) return;
       // まず Ctrl/Cmd+C を処理（範囲コピー）
       if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C')) {
         // handleCopySelection 内で preventDefault 済み
@@ -1298,6 +1302,7 @@ export function FinanceYearEditorTable(props?: FinanceYearEditorTableProps) {
    */
   const handlePasteFromContainer = useCallback(
     (e: React.ClipboardEvent<HTMLDivElement>, tableType: 'pl' | 'bs') => {
+      if (disabled) return;
       // focusedCell が無ければ何もしない（ブラウザ既定の貼り付けに委ねる）
       if (!focusedCell || focusedCell.table !== tableType) return;
 
@@ -1371,7 +1376,7 @@ export function FinanceYearEditorTable(props?: FinanceYearEditorTableProps) {
         saveSnapshot();
       }
     },
-    [focusedCell, years, plData, bsData, handleSetPL, handleSetBS, saveSnapshot]
+    [focusedCell, years, plData, bsData, handleSetPL, handleSetBS, saveSnapshot, disabled]
   );
 
   const title = mode === 'company' ? '全社' : segmentName ? `${segmentName}` : '事業部';
@@ -1380,6 +1385,7 @@ export function FinanceYearEditorTable(props?: FinanceYearEditorTableProps) {
     : 'PL/BSを入力すると、セグメント別の分析が可能になります。';
 
   return (
+    <fieldset disabled={disabled} className="min-w-0 space-y-6">
     <section className="space-y-6">
       <div>
         <h2 className="text-xl font-semibold mb-2">財務データ入力（{title}）</h2>
@@ -1505,6 +1511,7 @@ export function FinanceYearEditorTable(props?: FinanceYearEditorTableProps) {
         />
       </div>
     </section>
+    </fieldset>
   );
 }
 

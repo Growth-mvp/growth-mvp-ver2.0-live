@@ -2028,7 +2028,7 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
       usedModel = 'heuristic-fallback';
     }
 
-    let finalStory, longform, sections: { heading: string; body: string }[];
+    let finalStory: { title: string; body: string }[], longform: string, sections: { heading: string; body: string }[];
 
     if (!usedHeuristic && raw) {
       type GenOut = { sections?: Array<{ heading?: string; body?: string }> };

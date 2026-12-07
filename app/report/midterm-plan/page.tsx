@@ -38,7 +38,7 @@ export default function MidtermPlanPage() {
           return;
         }
 
-        const data = buildMidtermPlanData(state);
+        const data = buildMidtermPlanData(state as unknown as Parameters<typeof buildMidtermPlanData>[0]);
         setPlanData(data);
         setIsLoading(false);
       } catch (err) {

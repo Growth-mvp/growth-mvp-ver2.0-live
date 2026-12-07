@@ -66,7 +66,7 @@ async function searchWithResponsesAPI(companyName: string): Promise<ExternalFina
 
     // URL を抽出（IR ページと決算資料）
     const urlRegex = /https?:\/\/[^\s"\n））》」、。，，；：）]+/g;
-    const urls = outputText.match(urlRegex) || [];
+    const urls: string[] = outputText.match(urlRegex) || [];
 
     if (urls.length === 0) {
       console.log('[externalFinancialSearch] No URLs found in response');

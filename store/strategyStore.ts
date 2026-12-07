@@ -329,6 +329,7 @@ export type StrategyState = {
 
   /* ★ STAGE2：AI生成Conclusion（readonly、API生成） */
   stage2FinalGeneratedConclusion?: string;
+  stage2FinalGeneratedConclusionFingerprint?: string;
   stage2FinalGeneratedConclusionAt?: string;
 
   /* ★ STAGE3：STAGE2からの戦略展開ブリッジ */

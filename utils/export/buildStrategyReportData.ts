@@ -261,12 +261,13 @@ function extractStoryChapters(
   }
 
   // story フィールドが文字列ならそれを1つの章として
-  if (typeof state.story === 'string' && state.story.trim()) {
+  const legacyStory: unknown = (state as any)?.story;
+  if (typeof legacyStory === 'string' && legacyStory.trim()) {
     return [
       {
         index: 1,
         title: '戦略ストーリー',
-        content: sanitizeText(state.story),
+        content: sanitizeText(legacyStory),
       },
     ];
   }

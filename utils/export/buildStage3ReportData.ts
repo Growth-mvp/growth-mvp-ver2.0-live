@@ -193,8 +193,8 @@ function extractStep1(dept: Department) {
     generationMeta: (dept as any)?.generationMeta,
     existingProjects: existingProjects.length > 0 ? existingProjects : fallbackExisting,
     newProjects,
-    intraDeptCollab: ensureArray((dept as any)?.intraDeptCollab),
-    interDeptCollab: ensureArray((dept as any)?.interDeptCollab),
+    intraDeptCollab: ensureStringArray((dept as any)?.intraDeptCollab),
+    interDeptCollab: ensureStringArray((dept as any)?.interDeptCollab),
   };
 }
 
@@ -233,9 +233,9 @@ function extractStep3(dept: Department) {
     projectsAfterRegen: extractProjectList(dept.projects || []),
     correctedItems: ensureArray(reviewSummary?.correctedItems),
     reconsiderationPoints: ensureArray(reviewSummary?.reconsiderationPoints),
-    riskNotes: ensureArray((dept as any)?.riskNotes),
-    stopList: ensureArray((dept as any)?.stopList),
-    first90Days: ensureArray((dept as any)?.first90Days),
+    riskNotes: ensureStringArray((dept as any)?.riskNotes),
+    stopList: ensureStringArray((dept as any)?.stopList),
+    first90Days: ensureStringArray((dept as any)?.first90Days),
   };
 }
 
@@ -310,8 +310,8 @@ function extractCrossDepartmentIssues(state: StrategyState): string[] {
 
   const deptList = state.departments || [];
   for (const dept of deptList) {
-    const interCollab = ensureArray((dept as any)?.interDeptCollab);
-    interCollab.forEach((item: string) => {
+    const interCollab = ensureStringArray((dept as any)?.interDeptCollab);
+    interCollab.forEach((item) => {
       if (item && item.trim()) {
         issues.push(`[${dept.name}] ${item}`);
       }
@@ -326,4 +326,8 @@ function extractCrossDepartmentIssues(state: StrategyState): string[] {
  */
 function ensureArray<T>(value: T[] | undefined | null): T[] {
   return Array.isArray(value) ? value : [];
+}
+
+function ensureStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }

@@ -114,7 +114,7 @@ function wrapWithLegacyGuards<T = any>(client: SupabaseClient<T>): SupabaseClien
       if (prop === 'from') {
         return (table: string) => {
           const t = String(table || '').trim();
-          const builder = (target as any).from(t) as PostgrestFilterBuilder<any, any, any>;
+          const builder = (target as any).from(t) as PostgrestFilterBuilder<any, any, any, any>;
 
           if (!LEGACY_TABLES.has(t)) return builder;
 
@@ -318,9 +318,9 @@ export function ensureCompanyIdCookie(companyId?: string | null) {
  * ！！ここを any 固定にして TS2344 を解消（GenericSchema 制約を回避）
  * ========================================================= */
 export function withCompanyScope(
-  qb: PostgrestFilterBuilder<any, any, any>,
+  qb: PostgrestFilterBuilder<any, any, any, any>,
   companyId: string | null | undefined
-): PostgrestFilterBuilder<any, any, any> {
+): PostgrestFilterBuilder<any, any, any, any> {
   if (!companyId || !isValidUUID(companyId)) {
     console.warn('[withCompanyScope] invalid companyId. Did you resolve it via cookie/membership?');
     return qb;

@@ -931,8 +931,8 @@ export default function OrgAlignmentAdminInsightsPage() {
                                       <span>責任: {action.owner}</span>
                                       <span>期限: {action.dueDate}</span>
                                       <span className={`font-semibold ${
-                                        action.status === '完了' ? 'text-success' :
-                                        action.status === '対応中' ? 'text-accent-ink' : 'text-slate-600'
+                                        action.status === '実施済み' || action.status === '反映済み' ? 'text-success' :
+                                        action.status === '実施予定' ? 'text-accent-ink' : 'text-slate-600'
                                       }`}>
                                         {action.status}
                                       </span>

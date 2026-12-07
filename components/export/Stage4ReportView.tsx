@@ -84,7 +84,7 @@ export function Stage4ReportView({ data }: Stage4ReportViewProps) {
                           Key Results（成果指標）
                         </h4>
                         <ul className="report-list">
-                          {plan.keyResults.map((kr, krIdx) => (
+                          {plan.keyResults.map((kr: Stage4ReportData['okrPlans'][number]['keyResults'][number], krIdx: number) => (
                             <li key={krIdx}>
                               <strong>{kr.statement}</strong>
                               {kr.baseValue && kr.targetValue && (

@@ -82,10 +82,8 @@ export async function POST(
     const strategyReflection = { ...existingTopic.strategy_reflection };
     if (target_stage === 'stage3') {
       strategyReflection.stage3Status = '反映候補';
-      strategyReflection.stage3Confirmed = false;
     } else if (target_stage === 'stage4') {
-      strategyReflection.stage4Status = '実行計画への反映候補';
-      strategyReflection.stage4Confirmed = false;
+      strategyReflection.stage4Status = 'OKR化候補';
     }
 
     // stage3/4_reflected_at を更新

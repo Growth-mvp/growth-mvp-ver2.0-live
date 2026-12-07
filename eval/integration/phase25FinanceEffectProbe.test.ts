@@ -149,7 +149,7 @@ describe('STAGE4 Phase 2.5 財務効果の正の情報源（架空企業）', ()
   });
 
   it('C：確認後に金額を変えると確認が外れ、未確認に戻る（画面部品経由のみ）', () => {
-    const confirmed = { kind: 'REVENUE_UP', method: 'DIRECT_AMOUNT', directAmountYen: 20 * M, amountBasis: 'ANNUAL', startYm: '2027-04', sourceNote: '架空', source: 'USER_INPUT', confirmed: true, confirmedAt: '2026-11-01T00:00:00.000Z' };
+    const confirmed = { kind: 'REVENUE_UP' as const, method: 'DIRECT_AMOUNT' as const, directAmountYen: 20 * M, amountBasis: 'ANNUAL' as const, startYm: '2027-04', sourceNote: '架空', source: 'USER_INPUT' as const, confirmed: true, confirmedAt: '2026-11-01T00:00:00.000Z' };
     const edited = componentUpdate(confirmed, { directAmountYen: 25 * M });
     const o = observe({ title: '新規開拓C', role: 'REVENUE', impactRevenueMJPY: 10, impactRevenueProgress: 50, financeEffect: edited });
     const unreset = { ...confirmed, directAmountYen: 25 * M };
