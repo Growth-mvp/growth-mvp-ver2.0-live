@@ -37,3 +37,12 @@ NODE_PATH=/workspace/work/repo/node_modules /workspace/work/repo/node_modules/.b
 ## PHASE1報告との関連
 
 既存の総合結果は [POC_REMEDIATION_PHASE1_IMPLEMENTATION_20261207.md](POC_REMEDIATION_PHASE1_IMPLEMENTATION_20261207.md) と [GROWTH_SHIFT_PHASE_1.md](GROWTH_SHIFT_PHASE_1.md) に記録されている。PHASE1の本番業務検証や復元試験が未実施と記された項目は、そのまま未確認として扱う。
+
+## 本番反映（2026-12-07）
+
+- PR #53 をマージし、Vercel Production の成功を確認（`6e682d6b`）。DB変更なし。
+- 型検査は 0 件（従来 59 件）。全体 Jest は 659 スイート中 657 成功・2 失敗（5 テスト）。
+  - `store/approvalSave.integrity.test.ts`（4件）: 修正前の main でも失敗する既存の失敗。
+  - `lib/plans/bankFinancialUnits.test.ts`（1件）: PHASE2（#50、利息の年度別計算）の変更で、新規借入の初年度の元本が 0 になる。修正前（a21a0fa7）では成功。経営判断が必要な未解決事項。
+- PHASE3 の取り込みで操作登録簿の行番号がずれた件は PR #54 で修正。
+- 実バックアップからの復元試験は未実施（本番DBへの復元操作は行っていない）。
