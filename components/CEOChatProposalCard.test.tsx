@@ -7,11 +7,15 @@ import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
 
 const mockSave = jest.fn();
 const mockSyncStage2 = jest.fn();
+const mockReadCommittedSnapshot = jest.fn();
 const mockUser = { role: 'manager', companyId: 'company-1', user: { id: 'user-1' } };
 const strategyState: Record<string, unknown> = {};
 
 jest.mock('@/utils/supabase/client', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'token-1', user: { id: 'user-1' } } } }) } },
+}));
+jest.mock('@/utils/supabase/strategy', () => ({
+  getCommittedStrategyRowSnapshotByCompany: (companyId: string) => mockReadCommittedSnapshot(companyId),
 }));
 jest.mock('@/store/strategyStore', () => ({
   useStrategyStore: { getState: () => strategyState },
@@ -56,6 +60,7 @@ beforeEach(() => {
   mockUser.role = 'manager';
   window.history.replaceState({}, '', '/');
   mockSave.mockReset();
+  mockReadCommittedSnapshot.mockReset();
   mockSave.mockResolvedValue({ ok: true });
   setScreen();
   global.fetch = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true, revision: 7 }) })) as unknown as typeof fetch;
@@ -188,6 +193,8 @@ describe('STAGE2の画面横断入力案', () => {
 
   it('差分を表示し、承認するまで通信せず、成功後に画面へ保存値を渡す', async () => {
     const patch = { strength: '技術力\n保守の速さ' };
+    const snapshot = { companyId: 'company-1', strategyId: 'strategy-1', revision: 8, ...patch };
+    mockReadCommittedSnapshot.mockResolvedValueOnce({ snapshot });
     (global.fetch as jest.Mock).mockResolvedValueOnce({ ok: true, json: async () => ({ patch, revision: 8, flash: 'stage2.swot.strength' }) });
     const onResult = jest.fn();
     const onStage2Saved = jest.fn();
@@ -197,7 +204,8 @@ describe('STAGE2の画面横断入力案', () => {
     expect(global.fetch).not.toHaveBeenCalled();
     fireEvent.click(approveButton());
     await waitFor(() => expect(onStage2Saved).toHaveBeenCalledTimes(1));
-    expect(mockSyncStage2).toHaveBeenCalledWith(strategyState, patch, 8);
+    expect(mockReadCommittedSnapshot).toHaveBeenCalledWith('company-1');
+    expect(mockSyncStage2).toHaveBeenCalledWith(strategyState, patch, 8, snapshot);
     expect(onResult).toHaveBeenCalledWith('SWOTの強みの変更を保存しました。');
     expect(useOperationProposalStore.getState().pending).toBeNull();
   });

@@ -157,6 +157,7 @@ function browserSequence(s: Scenario) {
   const cfForm = cashFlowFormFrom(cfAssumptions);
   const investment = buildInvestmentDemandSummary(s.departments, s.fiscalYearEnd);
   const fiscalYearEndSet = parseFiscalYearEndMonth(s.fiscalYearEnd) !== null;
+  const fiscalYearEndMonth = parseFiscalYearEndMonth(s.fiscalYearEnd);
   const assumptions = toCashFlowAssumptions(cfForm);
   const investmentInput = {
     yearlyByCategory: investment.yearlyByCategory,
@@ -180,7 +181,7 @@ function browserSequence(s: Scenario) {
     s.debtForm.existing.length > 0 ||
     s.debtForm.newLoans.length > 0 ||
     Object.values(s.debtForm.dividends).some((v) => v.trim() !== '');
-  const schedule = buildDebtSchedule(toDebtInput(s.debtForm, forecastYears, stage1Debt, fiscalYearEndSet));
+  const schedule = buildDebtSchedule(toDebtInput(s.debtForm, forecastYears, stage1Debt, fiscalYearEndMonth));
   const plan = buildCashFlowPlan(
     {
       financePL,
@@ -288,5 +289,17 @@ describe('7. ブラウザ表示との数値一致（同一手順の再現との�
     expect(y27.principal.value).toBeGreaterThan(0);
     expect(y27.financingCf.value).not.toBeNull();
     expect(y27.verdict).not.toBe('評価保留');
+  });
+
+  it('3月決算の暦年2027年1月実行は2027決算年度に入り、保存後の再計算も利息が一致する', () => {
+    const scenario = scenarios[0];
+    const browser = browserSequence(scenario);
+    const server = serverSequence(scenario, browser);
+    const browserYear = browser.schedule.years.find((y) => y.year === 2027)!;
+    const serverYear = server.schedule.years.find((y) => y.year === 2027)!;
+
+    expect(browserYear.draw.value).toBe(100_000_000);
+    expect(browserYear.newInterest.value).toBeCloseTo(375_000, 0);
+    expect(serverYear.newInterest.value).toBeCloseTo(browserYear.newInterest.value as number, 0);
   });
 });

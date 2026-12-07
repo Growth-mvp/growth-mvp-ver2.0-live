@@ -1,4 +1,4 @@
-import { applyBaseScenarioInput, cashFlowFormFrom, debtFormFrom, toCashFlowAssumptions, toDebtDomain } from './financePlanForm';
+import { applyBaseScenarioInput, cashFlowFormFrom, debtFormFrom, toCashFlowAssumptions, toDebtDomain, toDebtInput } from './financePlanForm';
 import type { CashFlowForm } from './CashFlowSection';
 import type { DebtForm } from './DebtPanel';
 
@@ -71,6 +71,8 @@ describe('画面入力と保存値の相互変換', () => {
     expect(back.existing[0].schedule).toEqual({ 2026: '10', 2027: '', 2028: '0' });
     expect(back.newLoans[0].drawMonth).toBe('');
     expect(back.dividends).toEqual({ 2026: '0', 2027: '', 2028: '5' });
+
+    expect(toDebtInput(form, [2026, 2027, 2028], null, 3).fiscalYearEndMonth).toBe(3);
   });
 
   it('復元後に追加する行のIDは既存のIDと衝突しない', () => {
@@ -85,5 +87,15 @@ describe('画面入力と保存値の相互変換', () => {
     );
     const back = debtFormFrom(domain);
     expect(back.seq).toBeGreaterThanOrEqual(6);
+  });
+
+  it('範囲外の借入月は計算層へ不正値として渡し、計算を保留させる', () => {
+    const input = toDebtInput({
+      existing: [],
+      newLoans: [{ id: 'n1', name: '設備', drawYear: '2026', drawMonth: '13', amount: '100', rate: '4', term: '3', grace: '0', method: 'BULLET' }],
+      dividends: {},
+      seq: 1,
+    }, [2026], null, 3);
+    expect(Number.isNaN(input.newLoans[0].drawMonth)).toBe(true);
   });
 });
