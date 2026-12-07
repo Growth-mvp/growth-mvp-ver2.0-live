@@ -59,3 +59,28 @@
 ### PHASE1 最終業務検証の再開
 
 経営者による本番手動確認では、STAGE5財務実績、STAGE6借入条件、AI承認付き保存、担当者KPI実績の操作・保存が正常と報告された。個別レコードの独立照合・復元結果は未確認。エージェントによる残項目の本番DBへの書込み・復元および migration の追加適用は発生していない。保存経路と回帰テストの結果は [PHASE1実装報告書](docs/reports/POC_REMEDIATION_PHASE1_IMPLEMENTATION_20261207.md#最終判定と経営者による手動確認) に記録した。
+
+## 2026-12-07 PHASE3 migration 適用（PR #52）
+
+| 項目 | 内容 |
+|---|---|
+| 対象 | 企業作成（`provision_company`）と招待受諾（`accept_company_invite`）のRPC。両方とも SECURITY DEFINER、`service_role` のみ実行可 |
+| 内容 | `provision_company` を置き換え（同じ引数・戻り値。トランザクション化と再試行の安全化）。`accept_company_invite` を新規作成。テーブルとデータの変更なし |
+| 適用 SQL | [supabase/migrations/20261209000000_phase3_provision_invite_atomicity.sql](supabase/migrations/20261209000000_phase3_provision_invite_atomicity.sql)。`psql -1`（1トランザクション）で適用し、移行履歴の記録を同じトランザクションに入れた |
+| 承認 | 経営者の承認（2026-12-07、AskUserQuestion で「承認する」） |
+| 直前バックアップ | `prephase3-20261207-20261207-225546`（既存の backup-prod.ps1 Dump）。暗号化の往復検証・ハッシュ一致 True、エントリ 1039 |
+| 適用前の読み取り確認 | `provision_company` は存在（service_role のみ実行可）。`accept_company_invite` は存在しない。直前の移行履歴は 20261208000000 |
+| 適用後の読み取り確認 | 両関数とも SECURITY DEFINER、search_path 固定、`service_role` 実行可、`anon`・`authenticated`・`PUBLIC` は実行不可。移行履歴に 20261209000000 を記録。招待 57 件、企業 13 件、所属 17 件（件数は読み取りのみ） |
+| 本番の動作確認（書込みなし） | 認証なしの企業登録 401、認証なしの招待受諾 401、不正な招待トークン 400、既存所属の企業登録は既存の企業IDを返す、存在しない招待IDは `invite_not_found`、既存所属のRPCは既存の企業IDを返す |
+| 未実施 | 新規ユーザーによる企業作成の正常系、有効な招待の受諾の正常系（テスト用の新規アカウントと招待が必要なため）。PGlite の migration 試験 4 件で代替確認済み（本番の証跡ではない） |
+| 切り戻し | [supabase/manual/20261209_phase3_rollback.sql](supabase/manual/20261209_phase3_rollback.sql)（適用前の本番定義から作成）。`accept_company_invite` を削除し、`provision_company` を戻す |
+| デプロイ | PR #52（squash `de1c9255`）。Vercel Production は success、公開ページ HTTP 200 |
+
+## 2026-12-07 PHASE4 反映（PR #53）・AI実施事項の登録簿修正（PR #54）
+
+| 項目 | 内容 |
+|---|---|
+| DB 変更 | なし（migration の追加なし） |
+| 反映 | PR #53（squash `6e682d6b`）。Vercel Production は success、公開ページ HTTP 200 |
+| 修正 | PR #54（squash）: PHASE3 の取り込みで行がずれた AI 実施事項追加の根拠行（operations 登録簿）を合わせた |
+| 検査 | 型検査 0 件（従来 59 件を解消）。全体 Jest は 659 スイート中 657 成功・2 失敗（5 テスト）。失敗は既存の `approvalSave.integrity`（4 件）と、PHASE2（#50）由来の `bankFinancialUnits`（1 件）。詳細は各報告書を参照 |
