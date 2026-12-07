@@ -394,11 +394,38 @@ CREATE POLICY phase1_strategy_delete_guard ON public.strategy_data AS RESTRICTIV
 DROP POLICY IF EXISTS phase1_okrs_member_insert_guard ON public.okrs;
 DROP POLICY IF EXISTS phase1_okrs_member_update_guard ON public.okrs;
 DROP POLICY IF EXISTS phase1_okrs_member_delete_guard ON public.okrs;
+-- 一般社員は、自分が担当者として登録されている施策（strategy snapshot の ownerUserId）のOKR行だけを作成・更新できる。
+CREATE OR REPLACE FUNCTION rls_private.member_owns_project_okr(p_company uuid, p_strategy uuid, p_project text, p_actor uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, auth
+AS $$
+  SELECT p_project IS NOT NULL AND p_actor IS NOT NULL AND EXISTS (
+    SELECT 1 FROM public.company_members m
+    WHERE m.company_id = p_company AND m.user_id = p_actor AND m.role = 'member'
+  ) AND EXISTS (
+    SELECT 1 FROM public.strategy_data s
+    CROSS JOIN LATERAL jsonb_array_elements(coalesce(s.departments,'[]'::jsonb)) d
+    CROSS JOIN LATERAL jsonb_array_elements(coalesce(d.value->'projects','[]'::jsonb)) p
+    WHERE s.id = p_strategy AND s.company_id = p_company
+      AND p.value->>'id' = p_project AND p.value->>'ownerUserId' = p_actor::text
+  )
+$$;
+REVOKE ALL ON FUNCTION rls_private.member_owns_project_okr(uuid,uuid,text,uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION rls_private.member_owns_project_okr(uuid,uuid,text,uuid) TO authenticated;
 CREATE POLICY phase1_okrs_member_insert_guard ON public.okrs AS RESTRICTIVE FOR INSERT TO authenticated
-  WITH CHECK (EXISTS (SELECT 1 FROM public.company_members m WHERE m.company_id=okrs.company_id AND m.user_id=auth.uid() AND m.role IN ('admin','manager')));
+  WITH CHECK (
+    EXISTS (SELECT 1 FROM public.company_members m WHERE m.company_id=okrs.company_id AND m.user_id=auth.uid() AND m.role IN ('admin','manager'))
+    OR rls_private.member_owns_project_okr(okrs.company_id, okrs.strategy_id, okrs.project_id, auth.uid())
+  );
 CREATE POLICY phase1_okrs_member_update_guard ON public.okrs AS RESTRICTIVE FOR UPDATE TO authenticated
-  USING (EXISTS (SELECT 1 FROM public.company_members m WHERE m.company_id=okrs.company_id AND m.user_id=auth.uid() AND m.role IN ('admin','manager')))
-  WITH CHECK (EXISTS (SELECT 1 FROM public.company_members m WHERE m.company_id=okrs.company_id AND m.user_id=auth.uid() AND m.role IN ('admin','manager')));
+  USING (
+    EXISTS (SELECT 1 FROM public.company_members m WHERE m.company_id=okrs.company_id AND m.user_id=auth.uid() AND m.role IN ('admin','manager'))
+    OR rls_private.member_owns_project_okr(okrs.company_id, okrs.strategy_id, okrs.project_id, auth.uid())
+  )
+  WITH CHECK (
+    EXISTS (SELECT 1 FROM public.company_members m WHERE m.company_id=okrs.company_id AND m.user_id=auth.uid() AND m.role IN ('admin','manager'))
+    OR rls_private.member_owns_project_okr(okrs.company_id, okrs.strategy_id, okrs.project_id, auth.uid())
+  );
 CREATE POLICY phase1_okrs_member_delete_guard ON public.okrs AS RESTRICTIVE FOR DELETE TO authenticated
   USING (EXISTS (SELECT 1 FROM public.company_members m WHERE m.company_id=okrs.company_id AND m.user_id=auth.uid() AND m.role IN ('admin','manager')));
 
