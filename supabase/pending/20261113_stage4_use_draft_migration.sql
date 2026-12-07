@@ -299,7 +299,7 @@ begin
     select 1 from public.company_members cm
     where cm.company_id = p_company_id
       and cm.user_id = v_uid
-      and cm.role in ('admin', 'manager', 'member')
+      and cm.role in ('admin', 'manager')
   ) then
     return jsonb_build_object('status', 'DENIED');
   end if;

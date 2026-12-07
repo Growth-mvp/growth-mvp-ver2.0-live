@@ -167,6 +167,13 @@ describe('採用・規制の記録・開始・取り消し（POST …/transition
     expect(res.status).toBe(400);
   });
 
+  it('一般社員は採用・開始などを実行できない（403。計画書の書込みは管理職・管理者のみ）', async () => {
+    const res = await api(gateway({ membershipRole: async () => ok<string | null>('member'), findPlan: async () => ok(rec(1)) })).transition(
+      req('POST', 'plan-documents/transition', { ...key, action: 'ADOPT', expectedVersion: 1 }),
+    );
+    expect(res.status).toBe(403);
+  });
+
   it('採用：草案が採用できれば 200、版番号が違えば 409', async () => {
     const adopt = (version: number) => req('POST', 'plan-documents/transition', { ...key, action: 'ADOPT', expectedVersion: version });
     const ok200 = await api(gateway({ findPlan: async () => ok(rec(1)) })).transition(adopt(1));

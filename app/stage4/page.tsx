@@ -69,10 +69,9 @@ export default function Stage4Page() {
   const companyId = useUserStore((s) => s.companyId);
   const isAdmin = useUserStore((s) => s.isAdmin);
   const isManager = useUserStore((s) => s.isManager);
-  const isMember = useUserStore((s) => s.isMember);
 
-  // ★ STAGE4 は member も編集OK
-  const canEdit = isAdmin || isManager || isMember;
+  // 計画書の編集は管理職・管理者のみ（一般社員は閲覧のみ。API・DBでも拒否する）
+  const canEdit = isAdmin || isManager;
 
   const [selectedDeptId, setSelectedDeptId] = useState<string | null>(null);
   const [localPlans, setLocalPlans] = useState<Stage4Plan[]>([]);
