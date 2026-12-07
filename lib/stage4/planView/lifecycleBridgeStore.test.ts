@@ -115,6 +115,7 @@ describe('計画から外す・中止する（STAGE4の画面側）', () => {
       ],
       revision: 6,
       preserveUnsaved: true,
+      serverDepartments: departments,
     });
   });
 

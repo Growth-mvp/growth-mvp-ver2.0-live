@@ -1,14 +1,16 @@
 import { supabase } from '@/utils/supabase/client';
 import type { StoredRow, StrategyIo } from '@/lib/stage5/partialStrategyWrite';
+import { buildStateFromDbRow } from '@/utils/supabase/strategy';
 
 const T_STRATEGY = 'strategy_data';
 
-function toStoredRow(data: { id: unknown; revision: unknown; departments: unknown } | null): StoredRow | null {
+function toStoredRow(data: any | null): StoredRow | null {
   if (!data) return null;
   return {
     id: String(data.id),
     revision: Number(data.revision),
     departments: Array.isArray(data.departments) ? data.departments : [],
+    snapshot: buildStateFromDbRow(data) as Record<string, unknown>,
   };
 }
 
@@ -16,7 +18,7 @@ export const strategyPartialIo: StrategyIo = {
   async read(companyId) {
     const { data, error } = await supabase
       .from(T_STRATEGY)
-      .select('id, revision, departments')
+      .select('*')
       .eq('company_id', companyId)
       .maybeSingle();
     if (error) return { row: null, error };
@@ -34,7 +36,7 @@ export const strategyPartialIo: StrategyIo = {
       .eq('company_id', companyId)
       .eq('id', rowId)
       .eq('revision', expectedRevision)
-      .select('id, revision, departments')
+      .select('*')
       .maybeSingle();
     if (error) return { row: null, error };
     return { row: toStoredRow(data), error: null };

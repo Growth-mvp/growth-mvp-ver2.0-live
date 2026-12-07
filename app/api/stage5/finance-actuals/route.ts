@@ -5,6 +5,7 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { assertMinRole, getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGuard';
 import { applyFinanceActualBatch, patchStrategyDepartments, type StrategyIo } from '@/lib/stage5/partialStrategyWrite';
 import { FINANCE_ACTUAL_NOTE_MAX } from '@/lib/stage5/financeActuals';
+import { buildStateFromDbRow } from '@/utils/supabase/strategy';
 
 const schema = z.object({
   companyId: z.string().uuid(),
@@ -42,16 +43,16 @@ export async function POST(req: Request) {
 
     const io: StrategyIo = {
       async read(scope) {
-        const { data, error } = await admin.from('strategy_data').select('id,revision,departments')
+        const { data, error } = await admin.from('strategy_data').select('*')
           .eq('id', strategyId).eq('company_id', scope).maybeSingle();
-        return { row: data ?? null, error };
+        return { row: data ? { ...data, snapshot: buildStateFromDbRow(data) as Record<string, unknown> } : null, error };
       },
       async write({ companyId: scope, rowId, expectedRevision, departments, actorId }) {
         const { data, error } = await admin.from('strategy_data')
           .update({ departments, updated_by: actorId, updated_at: new Date().toISOString() })
           .eq('id', rowId).eq('company_id', scope).eq('revision', expectedRevision)
-          .select('id,revision,departments').maybeSingle();
-        return { row: data ?? null, error };
+          .select('*').maybeSingle();
+        return { row: data ? { ...data, snapshot: buildStateFromDbRow(data) as Record<string, unknown> } : null, error };
       },
     };
     const nowIso = new Date().toISOString();

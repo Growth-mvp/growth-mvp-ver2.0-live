@@ -11,7 +11,7 @@ type StoreView = {
   strategyId?: string | null;
   departments?: unknown[];
   revision?: number;
-  syncPartialSave: (result: { departments: unknown[]; revision: number; preserveUnsaved?: boolean }) => boolean;
+  syncPartialSave: (result: { departments: unknown[]; revision: number; preserveUnsaved?: boolean; serverDepartments?: unknown[] }) => boolean;
 };
 const storeNow = () => useStrategyStore.getState() as unknown as StoreView;
 
@@ -109,7 +109,7 @@ export async function writeProjectLifecycleToProject(args: {
     const now = storeNow();
     if (now.companyId !== args.companyId || now.strategyId !== args.strategyId) return { ok: false, message: CHANGED };
     const merged = mergeLifecycleIntoDepartments(now.departments ?? [], res.departments, args.projectId);
-    if (!merged || !now.syncPartialSave({ departments: merged, revision: res.revision, preserveUnsaved: true })) {
+    if (!merged || !now.syncPartialSave({ departments: merged, revision: res.revision, preserveUnsaved: true, serverDepartments: res.departments })) {
       return { ok: false, message: SAVED_RELOAD };
     }
     return { ok: true };

@@ -49,6 +49,7 @@ export async function writeActionProgress(args: {
   if (sameProgress(existing, record)) return { ok: true, changed: false };
 
   const prevDepartments = before.departments;
+  const prevRecord = existing;
   const nextProject = withActionProgress(found.project as Record<string, unknown>, args.actionKey, record);
   const nextDepartments = (prevDepartments as any[]).map((d, dIdx) =>
     dIdx !== found.dIdx ? d : { ...d, projects: d.projects.map((p: unknown, pIdx: number) => (pIdx === found.pIdx ? nextProject : p)) },
@@ -69,13 +70,32 @@ export async function writeActionProgress(args: {
       }),
   });
   if (saved.ok) {
-    useStrategyStore.getState().syncPartialSave({ departments: saved.departments as unknown[], revision: saved.revision });
+    useStrategyStore.getState().syncPartialSave({ departments: saved.departments as unknown[], revision: saved.revision, snapshot: saved.snapshot });
     return { ok: true, changed: true, revision: saved.revision };
   }
 
   const now = useStrategyStore.getState() as any;
   if (now.companyId === args.companyId && now.strategyId === args.strategyId) {
-    useStrategyStore.setState({ departments: prevDepartments } as never);
+    const current = findProjectPositionById(now.departments, args.projectId);
+    if (current) {
+      const project = current.project as Record<string, unknown>;
+      const progress = progressOf(project);
+      const latest = progress[args.actionKey];
+      if (sameProgress(latest, record)) {
+        const nextProgress = { ...progress };
+        if (prevRecord === undefined) delete nextProgress[args.actionKey];
+        else nextProgress[args.actionKey] = prevRecord;
+        const nextProject = { ...project };
+        if (Object.keys(nextProgress).length === 0) delete nextProject.executionProgress;
+        else nextProject.executionProgress = nextProgress;
+        const departments = [...now.departments];
+        const dept = departments[current.dIdx];
+        const projects = [...dept.projects];
+        projects[current.pIdx] = nextProject;
+        departments[current.dIdx] = { ...dept, projects };
+        useStrategyStore.setState({ departments } as never);
+      }
+    }
   }
   if (saved.reason === 'revision_conflict') {
     return { ok: false, message: '他の更新と競合したため、保存されませんでした。画面を再読み込みしてから、もう一度お試しください。' };

@@ -12,7 +12,6 @@ import {
   buildDbRowFromState,
   deleteStrategyData as deleteStrategyDataApi,
   purgeLegacyTables as purgeLegacyTablesApi,
-  saveStoryAnswers2,
   saveFinalStory,
 } from '@/utils/supabase/strategy';
 import { saveWithAudit } from '@/utils/persist/saveWithAudit';
@@ -22,10 +21,9 @@ import { createRefetchCoordinator } from '@/lib/strategy/refetchCoordinator';
 import { clearLocalStrategyCache } from '@/utils/localStrategyCache';
 import {
   assessRevisionAdvance,
-  mergeDepartmentsForConflict,
+  mergeStrategySnapshots,
   type DepartmentsConflict,
   hasLocalDepartmentEdits,
-  sameJson,
 } from '@/lib/strategy/departmentsMerge';
 import { checkRevisionAfterUpdate } from '@/lib/strategy/revisionCheck';
 import { REVISION_UNKNOWN_CODE, REVISION_UNKNOWN_SAVE_MESSAGE } from '@/lib/strategy/revisionUnknown';
@@ -426,7 +424,7 @@ export type StrategyState = {
   /** after-save フック（互換のため残置） */
   __afterSave?: (serverData: Partial<StrategyState> & { revision?: number }) => void;
   syncStage2InputSave: (before: StrategyState, patch: Stage2InputFields, revision: number) => boolean;
-  syncPartialSave: (result: { departments: unknown[]; revision: number; preserveUnsaved?: boolean }) => boolean;
+  syncPartialSave: (result: { departments: unknown[]; revision: number; preserveUnsaved?: boolean; snapshot?: Record<string, unknown>; serverDepartments?: unknown[] }) => boolean;
 
   /** 直近サーバ取得エラー */
   __lastServerError?: Error | null;
@@ -1142,22 +1140,15 @@ const cloneState = (v: unknown): Record<string, any> => JSON.parse(JSON.stringif
 const canonicalState = (s: unknown): Record<string, any> =>
   buildStateFromDbRow(buildDbRowFromState(cloneState(s) as any) as any) as any;
 
-const sameValue = sameJson;
-
 const SAVE_BASE_UNKNOWN_MESSAGE =
   '保存の基準を確認できなかったため、保存を止めました。あなたの未保存の変更は画面に残しています。';
 const LATEST_UNKNOWN_MESSAGE =
   '最新の内容を確認できなかったため、保存を止めました。あなたの未保存の変更は画面に残しています。';
 
 function conflictFieldLabel(key: string): string {
-  if (key === 'departments') return '部門・プロジェクト（STAGE3・4）';
-  if (/^(financePL|financeSummary|financeBS|csvFinanceData|businessPortfolio|stage1Issues|stage1Benchmarks|pbrManual|businessSegments|companyName|industry|revenue|employees|isListed|ticker|location|foundationYear|businessContent|customerSegment|fiscalYearEnd|email|role)$/.test(key)) {
-    return '財務・会社情報（STAGE1）';
-  }
-  if (/^(simulationResults|projectTargetImpacts|projectIssueLinks|okrTargetScores|simulationResult)$/.test(key)) {
-    return 'シミュレーション・指標（STAGE5・6）';
-  }
-  if (/^(executionPlans)$/.test(key)) return '実行計画（STAGE4・5）';
+  if (/^(financePL|financeSummary|financeBS|csvFinanceData|businessPortfolio|stage1Issues|stage1Benchmarks|pbrManual|businessSegments|companyName|industry|revenue|employees|isListed|ticker|location|foundationYear|businessContent|customerSegment|fiscalYearEnd|email|role)$/.test(key)) return '財務・会社情報（STAGE1）';
+  if (/^(simulationResults|projectTargetImpacts|projectIssueLinks|okrTargetScores|simulationResult)$/.test(key)) return 'シミュレーション・指標（STAGE5・6）';
+  if (key === 'executionPlans') return '実行計画（STAGE4・5）';
   if (/^(stage3_strategy_bridge|editableCascade|strategySummary)$/.test(key)) return '全社戦略サマリー（STAGE3）';
   return '全社戦略（STAGE2）';
 }
@@ -1193,40 +1184,13 @@ async function reconcileAfterConflict(args: {
     return { ok: false, conflicts: [], message: LATEST_UNKNOWN_MESSAGE };
   }
 
-  const updates: Record<string, any> = {};
-  const conflicts: DepartmentsConflict[] = [];
-  const conflictKeys: string[] = [];
-  for (const key of Object.keys(server)) {
-    if (SYNC_META_KEYS.has(key) || key.startsWith('__')) continue;
-    const s = server[key];
-    if (s === undefined) continue;
-
-    if (key === 'departments') {
-      const merged = mergeDepartmentsForConflict({
-        base: Array.isArray(base.departments) ? base.departments : [],
-        local: Array.isArray(local.departments) ? local.departments : [],
-        server: Array.isArray(s) ? s : [],
-      });
-      if (merged.ok) updates.departments = merged.departments;
-      else {
-        conflicts.push(...merged.conflicts);
-        conflictKeys.push(key);
-      }
-      continue;
-    }
-
-    const b = base[key];
-    const l = local[key];
-    if (sameValue(l, b)) {
-      updates[key] = s;
-      continue;
-    }
-    if (sameValue(s, b) || sameValue(l, s)) continue;
-    conflicts.push({ departmentName: '', projectId: null, title: conflictFieldLabel(key) });
-    conflictKeys.push(key);
-  }
-
-  if (conflicts.length > 0) {
+  const merged = mergeStrategySnapshots({ base, local, server });
+  if (!merged.ok) {
+    const conflicts = merged.conflicts.map((c) => c.departmentName ? c : {
+      ...c,
+      title: conflictFieldLabel(c.path?.split('.')[0] ?? ''),
+    });
+    const conflictKeys = Array.from(new Set(conflicts.map((c) => c.path?.split('.')[0] ?? 'unknown')));
     console.warn('[strategyStore] 競合したキー（保存を止めました）', { keys: conflictKeys, strategyId: args.strategyId });
     const names = Array.from(new Set(conflicts.map((c) => (c.departmentName ? `${c.departmentName}の${c.title}` : c.title))))
       .slice(0, 4)
@@ -1237,6 +1201,8 @@ async function reconcileAfterConflict(args: {
       message: `${DEPARTMENTS_CONFLICT_MESSAGE}（対象：${names}）`,
     };
   }
+  const updates = Object.fromEntries(Object.entries(merged.snapshot)
+    .filter(([key]) => !SYNC_META_KEYS.has(key) && !key.startsWith('__')));
   return { ok: true, updates, revision: server.revision };
 }
 
@@ -2371,31 +2337,19 @@ export const useStrategyStore = create<StrategyState>()(
         })();
       },
 
-      // answers2 も 分離API で即時保存（親保証→分離保存）
+      // answers2 は strategy_data のrevision付き自動保存経路のみを使う。
       setAnswers2: (answers) => {
-        set({
+        set((s) => ({
           answers2: answers.map((c) => ({
             ...c,
             steps: [...c.steps].sort((a, b) => Number(a.stepNumber) - Number(b.stepNumber)),
           })),
           dirty: true,
-        });
-
-        (async () => {
-          const s = get();
-          const userId = useUserStore.getState().user?.id;
-          const companyId = s.companyId;
-          if (!userId || !companyId || s.pendingCompanyId) return;
-          const epoch = getStrategyScopeEpoch();
-
-          if ((await ensureParentExists()) !== 'ready') return;
-          if (!isCompanyWriteCurrent(companyId, epoch)) return;
-          try {
-            await saveStoryAnswers2(userId, get().answers2 as any, { companyId });
-          } catch (e) {
-            console.warn('[strategyStore] saveStoryAnswers2 warn:', e);
-          }
-        })();
+          version: (s.version ?? 0) + 1,
+        }));
+        // Save answers through the same revision-guarded strategy_data path immediately.
+        // This preserves the old editor's immediate persistence without a side-table write.
+        void get().saveStrategyData({ reason: 'answers2', force: true });
       },
 
       setChapterCurrentStep: (chapterIndex, step) =>
@@ -3731,10 +3685,19 @@ export const useStrategyStore = create<StrategyState>()(
         return keys.every((key) => current[key] === before[key]);
       },
 
-      syncPartialSave({ departments, revision, preserveUnsaved }) {
+      syncPartialSave({ departments, revision, preserveUnsaved, snapshot, serverDepartments }) {
         const cur = get();
         if ((cur.dirty && !preserveUnsaved) || cur.boot?.isSaving || cur._loadingSave) return false;
         const normalized = normalizeDepartmentsInput(departments, cur.departments ?? []);
+        if (snapshot && typeof snapshot === 'object') {
+          try { __syncedRaw = canonicalState(snapshot); } catch { return false; }
+        } else if (preserveUnsaved && Array.isArray(serverDepartments) && __syncedRaw && __syncedRaw.revision === cur.revision) {
+          // lifecycle endpoint CASes on cur.revision and changes departments only.
+          // Rebase the committed server departments (not the locally merged UI copy).
+          __syncedRaw = { ...__syncedRaw, departments: cloneState(serverDepartments), revision };
+        } else if (preserveUnsaved) {
+          return false;
+        }
         set({ departments: normalized, revision, version: (cur.version ?? 0) + 1 });
         return true;
       },
@@ -4238,7 +4201,16 @@ export const useStrategyStore = create<StrategyState>()(
               // 禁止：departments/projects/okrs/kpis/finalStory*/companyTargets/answers12など
               // 許可：revision/updatedAt/id/strategyId のみ（autosave再発火を防ぐ）
               const returnedRevision = typeof (minimal as any).revision === 'number' ? (minimal as any).revision : undefined;
-              __syncedRaw = { ...cloneState(state), ...cloneState(payload) };
+              // 保存APIは UPDATE と同じ行・同じコミットから全行を返す。
+              // その返却値だけを次回マージの基準にし、送信時点のpayloadをDB確定値と見なさない。
+              const hasCommittedSnapshot = !!serverData && typeof serverData === 'object' &&
+                typeof serverData.revision === 'number' && Array.isArray(serverData.departments) &&
+                (!state.strategyId || serverData.strategyId === state.strategyId || serverData.id === state.strategyId);
+              if (hasCommittedSnapshot) {
+                try { __syncedRaw = canonicalState(serverData); } catch { __syncedRaw = null; }
+              } else {
+                __syncedRaw = null;
+              }
               const revisionCheck = checkRevisionAfterUpdate({
                 isExistingRow: typeof state.revision === 'number' && !!state.strategyId,
                 before: state.revision,
@@ -4247,6 +4219,11 @@ export const useStrategyStore = create<StrategyState>()(
               if (!revisionCheck.ok) {
                 __revisionAnomaly = `${revisionCheck.reason}: ${String(state.revision)} -> ${String(returnedRevision)}`;
                 console.error('[strategyStore] 保存後の revision が想定どおり進みませんでした。以後の保存を止めます', { reason: revisionCheck.reason, before: state.revision, after: returnedRevision, caller: reason });
+              }
+              if (!hasCommittedSnapshot) {
+                __revisionAnomaly = 'committed_snapshot_missing';
+                set({ saveError: REVISION_ANOMALY_MESSAGE });
+                return { ok: false, reason: 'committed_snapshot_missing', persisted: true };
               }
               const nowMs = Date.now();
               // 保存中に利用者が編集した場合は、保存済みと判定せず、保存し直す（同じ内容なら未保存としない）

@@ -28,7 +28,7 @@ export async function writeFinanceActualBatch(scope: FinanceScope, changes: read
     ...change,
     expectedBeforeKey: change.expectedBeforeKey ?? financeActualKeyOf(actuals.find((a) => a.itemKey === change.itemKey && a.ym === change.ym)),
   }));
-  let saved: { ok?: boolean; revision?: number; departments?: unknown[]; error?: string };
+  let saved: { ok?: boolean; revision?: number; departments?: unknown[]; snapshot?: Record<string, unknown>; error?: string };
   try {
     const { data } = await supabase.auth.getSession();
     const token = data.session?.access_token;
@@ -46,7 +46,7 @@ export async function writeFinanceActualBatch(scope: FinanceScope, changes: read
     const now = useStrategyStore.getState();
     if (now.companyId === scope.companyId && now.strategyId === scope.strategyId && !now.pendingCompanyId &&
         (now.revision == null || now.revision <= saved.revision)) {
-      now.syncPartialSave({ departments: saved.departments, revision: saved.revision });
+      now.syncPartialSave({ departments: saved.departments, revision: saved.revision, snapshot: saved.snapshot });
     }
     return { ok: true };
   }

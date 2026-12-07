@@ -9,8 +9,8 @@ const mockUser: { user: { id: string } | null; companyId: string | null; members
 };
 
 /* 既存行の保存は、版番号が1つ進んだ行を返す（店側の版の検証に合わせる） */
-const mockSave = jest.fn<any, any[]>(async (_payload: any, _userId: any, _companyId: any, revisionBefore: any) => ({
-  data: { id: 'st-1', revision: (typeof revisionBefore === 'number' ? revisionBefore : 0) + 1, updated_at: new Date().toISOString() },
+const mockSave = jest.fn<any, any[]>(async (payload: any, _userId: any, _companyId: any, revisionBefore: any) => ({
+  data: { ...payload, id: 'st-1', strategyId: 'st-1', companyId: 'co-1', revision: (typeof revisionBefore === 'number' ? revisionBefore : 0) + 1, updated_at: new Date().toISOString() },
   error: null,
 }));
 

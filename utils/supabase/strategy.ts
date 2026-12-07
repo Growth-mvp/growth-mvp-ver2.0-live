@@ -20,6 +20,7 @@ import {
 import { getMembership } from './membership';
 import type { StrategyData } from '@/types/strategy';
 import { REVISION_UNKNOWN_CODE, REVISION_UNKNOWN_SAVE_MESSAGE } from '@/lib/strategy/revisionUnknown';
+import { chooseAuthoritativeAnswers2 } from '@/lib/strategy/answers2Authority';
 
 const DEBUG = process.env.NEXT_PUBLIC_DEBUG_HYDRATE === '1';
 
@@ -1661,8 +1662,9 @@ export async function getFullStrategyDataByCompany(
     );
 
     // ★ state.answers2（会社ストーリー用）を反映（既に state にあればそれを優先）
-    const stateAnswers2 = ensureArray((state as any).answers2);
-    (state as any).answers2 = stateAnswers2.length ? stateAnswers2 : storyAnswers;
+    // strategy_data.answers2 が配列（空配列を含む）なら正本として扱う。
+    // 副表への fallback は、本体列が NULL/欠落している旧行にだけ許可する。
+    (state as any).answers2 = chooseAuthoritativeAnswers2(rowData?.answers2, storyAnswers);
 
     // ★ 誤って story_answers2 側に入っていた部門分は、部門へ注入（ローカル状態上）
     //    ※ orphan部門は生やさない（削除復活を防止）
@@ -1849,8 +1851,7 @@ export async function getFullStrategyDataByStrategyId(
       deptNames,
     );
 
-    const stateAnswers2 = ensureArray((state as any).answers2);
-    (state as any).answers2 = stateAnswers2.length ? stateAnswers2 : storyAnswers;
+    (state as any).answers2 = chooseAuthoritativeAnswers2(rowData?.answers2, storyAnswers);
 
     if (deptAnswers.length > 0) {
       state.departments = mergeDeptAnswersIntoDepartments(
@@ -2055,27 +2056,7 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
       };
     }
 
-    // ★ 会社ストーリー用 answers2 のみ抽出
-    const storyAnswersBundle = ensureArray((payload as any)?.answers2).filter(
-      (x: any) => Array.isArray(x?.steps) && x.steps.length > 0,
-    );
-
-    // ★ answers2 は company-level がある時だけ保存（部門用は保存しない）。AI操作は主更新の成功後に保存する
-    if (storyAnswersBundle.length > 0 && !opts?.aiOperation) {
-      const ares = await saveStoryAnswers2(userId, storyAnswersBundle, {
-        companyId: cleanCompanyId,
-      });
-      if (ares.error) {
-        console.warn(
-          '[StrategyData] ⚠ answers2 save failed but continue:',
-          ares.error,
-        );
-      } else {
-        if (DEBUG) console.log('[StrategyData] ✅ story answers2 upsert ok:', {
-          count: storyAnswersBundle.length,
-        });
-      }
-    }
+    // answers2 は strategy_data を正本とする。revision確認前に副表へ書かない。
 
     const existingState: StrategyData & { revision?: number } = existingRow
       ? buildStateFromDbRow(existingRow)
@@ -2532,18 +2513,7 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
         };
       }
 
-      // ★ strategy_data 保存後、「会社ストーリー answers2」がある時だけ重ねて保存（冪等）
-      if (storyAnswersBundle.length > 0) {
-        const ares = await saveStoryAnswers2(userId!, storyAnswersBundle, {
-          companyId: cleanCompanyId,
-        });
-        if (ares.error) {
-          console.warn(
-            '[StrategyData] ⚠ answers2 post-update save failed:',
-            ares.error,
-          );
-        }
-      }
+      // answers2 is stored only in this revision-guarded row. story_answers2 remains a legacy read fallback.
 
       // ===== 修正: OKR 同期診断ログを追加（UPDATE の場合） =====
       // Step 1: strategy_data 側の全 project 一覧を記録
@@ -2753,19 +2723,6 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
         segmentPL_keys: Object.keys((returnedCsv as any).segmentPL || {}).length,
         hqAdjustmentPL_len: Array.isArray((returnedCsv as any).hqAdjustmentPL) ? (returnedCsv as any).hqAdjustmentPL.length : null,
       });
-    }
-
-    // ★ 挿入後にも「会社ストーリー answers2」がある時だけ保存（冪等）
-    if (storyAnswersBundle.length > 0) {
-      const ares = await saveStoryAnswers2(userId!, storyAnswersBundle, {
-        companyId: cleanCompanyId,
-      });
-      if (ares.error) {
-        console.warn(
-          '[StrategyData] ⚠ answers2 post-insert save failed:',
-          ares.error,
-        );
-      }
     }
 
     // ===== 修正: OKR 同期診断ログを追加 =====
@@ -3632,9 +3589,6 @@ export async function repairMisfiledAnswers2(
   );
   if (saved.error) return { ok: false, error: saved.error };
 
-  const ares = await saveStoryAnswers2(userId, split.storyAnswers, { companyId });
-  if (ares.error) return { ok: false, error: ares.error };
-
   return { ok: true };
 }
 
@@ -3680,7 +3634,7 @@ export async function getFullStrategySnapshot(
       return { snapshot: null, error: extractErrorVerbose(finRes.error) };
     }
 
-    const storyAnswers2 = ensureArray(ansRes.data?.answers2);
+    const storyAnswers2 = chooseAuthoritativeAnswers2(strategy?.answers2, ansRes.data?.answers2);
     const finalStoryRaw = ensureArray(finRes.data?.final_story) as Array<{
       title: string;
       body: string;
@@ -3712,18 +3666,17 @@ export async function saveFullStrategySnapshot(
         typeof snapshot.strategy.revision === 'number'
           ? snapshot.strategy.revision
           : undefined;
-      const saved = await saveStrategyData(rest as StrategyData, userId, companyId, rev);
+      const saveState = {
+        ...rest,
+        answers2: chooseAuthoritativeAnswers2(snapshot.strategy.answers2, snapshot.storyAnswers2),
+      } as StrategyData;
+      const saved = await saveStrategyData(saveState, userId, companyId, rev);
       if (saved.error) {
         return { ok: false, error: saved.error };
       }
     }
 
-    if (snapshot.storyAnswers2 && snapshot.storyAnswers2.length > 0) {
-      const ares = await saveStoryAnswers2(userId, snapshot.storyAnswers2, { companyId });
-      if (!ares.ok) {
-        return { ok: false, error: ares.error };
-      }
-    }
+    // answers2 is stored only in the revision-checked strategy_data row.
 
     if (snapshot.finalStory && snapshot.finalStory.length > 0) {
       const fres = await saveFinalStory(userId, snapshot.finalStory, { companyId });

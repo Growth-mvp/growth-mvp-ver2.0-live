@@ -144,7 +144,7 @@ describe('実施事項の進捗の書き込み（ストア）', () => {
     mockDb.failNextWrite = true;
     const r = await writeActionProgress({ ...base, actionKey: KEYS[1], patch: { status: 'DONE' } });
     expect(r.ok).toBe(false);
-    expect(useStrategyStore.getState().departments).toBe(departments);
+    expect(useStrategyStore.getState().departments).toEqual(departments);
   });
 
   it('他の更新と競合したら、最新を読み直して書き直す（古い状態では書かない）', async () => {
