@@ -6,6 +6,29 @@
 -- [B][D] は経営者の承認後にのみ実行する。
 
 -- ============================================================
+-- [A0] 旧回答の構造確認（読取り専用。回答本文・値は出力せず、キー名・型・有無・件数のみ）
+-- ============================================================
+BEGIN TRANSACTION READ ONLY;
+SELECT e.ord,
+       jsonb_typeof(e.el) AS element_type,
+       CASE WHEN jsonb_typeof(e.el) = 'object' THEN
+         (SELECT jsonb_object_agg(k.key, jsonb_typeof(e.el -> k.key) ORDER BY k.key)
+            FROM jsonb_object_keys(e.el) AS k(key))
+       END AS key_types,
+       CASE WHEN jsonb_typeof(e.el) = 'object' AND e.el ? 'id' THEN jsonb_typeof(e.el -> 'id') END AS id_type,
+       CASE WHEN jsonb_typeof(e.el) = 'object' AND e.el ? 'id'
+            THEN (e.el ->> 'id') ~ '^ch[0-9]+-q[0-9]+$' END AS id_matches_template_pattern,
+       CASE WHEN jsonb_typeof(e.el) = 'object' AND e.el ? 'answer' THEN char_length(e.el ->> 'answer') END AS answer_char_length,
+       CASE WHEN jsonb_typeof(e.el) = 'object' AND e.el ? 'deepDive' THEN jsonb_typeof(e.el -> 'deepDive') END AS deep_dive_type
+FROM public.story_answers2 sa
+CROSS JOIN LATERAL jsonb_array_elements(
+       CASE WHEN jsonb_typeof(sa.answers2) = 'array' THEN sa.answers2 ELSE '[]'::jsonb END
+     ) WITH ORDINALITY AS e(el, ord)
+WHERE sa.company_id = 'a848db22-68ac-4672-bdf0-e65e8c70fc0b'
+ORDER BY e.ord;
+ROLLBACK;
+
+-- ============================================================
 -- [A] 適用前確認（読取り専用）
 -- ============================================================
 
@@ -66,7 +89,8 @@ ROLLBACK;
 -- [B] 修正（経営者の承認後にのみ実行。Supabase SQL Editorで1回だけ実行）
 -- ============================================================
 -- 実行前に、A1 で得た revision を v_expected_revision に設定する（未設定の場合は何も変更せず停止する）。
--- A5 でガードが存在する場合は、この transaction 内だけ一時無効化し、同じ transaction で有効化する。
+-- ガードは本番に存在しないため無効化しない（A5 で存在が確認された場合は実行せず停止する）。
+-- 本SQLは移行 20261207000000 の適用前に実行する。適用後にガードが存在すると、UPDATE が PT409 で拒否される。
 BEGIN;
 DO $fix$
 DECLARE
@@ -75,7 +99,6 @@ DECLARE
   v_row public.strategy_data%ROWTYPE;
   v_legacy jsonb;
   v_legacy_rows integer;
-  v_guard_exists boolean;
   v_before_answers12 text;
   v_before_other text;
   v_after_answers12 text;
@@ -113,20 +136,9 @@ BEGIN
   v_before_answers12 := md5(coalesce(v_row.answers12::text, ''));
   v_before_other := md5((to_jsonb(v_row) - 'answers2' - 'revision' - 'updated_at')::text);
 
-  SELECT EXISTS (SELECT 1 FROM pg_trigger
-                 WHERE tgrelid = 'public.strategy_data'::regclass
-                   AND tgname = 'trg_guard_ambiguous_story_answers2_empty') INTO v_guard_exists;
-  IF v_guard_exists THEN
-    ALTER TABLE public.strategy_data DISABLE TRIGGER trg_guard_ambiguous_story_answers2_empty;
-  END IF;
-
   UPDATE public.strategy_data
      SET answers2 = v_legacy
    WHERE id = v_row.id AND company_id = c_company AND revision = v_expected_revision;
-
-  IF v_guard_exists THEN
-    ALTER TABLE public.strategy_data ENABLE TRIGGER trg_guard_ambiguous_story_answers2_empty;
-  END IF;
 
   SELECT * INTO v_row FROM public.strategy_data WHERE company_id = c_company;
   v_after_answers12 := md5(coalesce(v_row.answers12::text, ''));
@@ -180,7 +192,6 @@ DECLARE
   c_company constant uuid := 'a848db22-68ac-4672-bdf0-e65e8c70fc0b';
   v_post_revision integer := NULL;  -- 例: 43（C1 の revision）
   v_row public.strategy_data%ROWTYPE;
-  v_guard_exists boolean;
 BEGIN
   IF v_post_revision IS NULL THEN RAISE EXCEPTION 'v_post_revision が未設定です'; END IF;
   SELECT * INTO v_row FROM public.strategy_data WHERE company_id = c_company FOR UPDATE;
@@ -189,17 +200,8 @@ BEGIN
     RAISE EXCEPTION '本体が旧副表と一致しないため切り戻しを停止します';
   END IF;
 
-  SELECT EXISTS (SELECT 1 FROM pg_trigger
-                 WHERE tgrelid = 'public.strategy_data'::regclass
-                   AND tgname = 'trg_guard_ambiguous_story_answers2_empty') INTO v_guard_exists;
-  IF v_guard_exists THEN
-    ALTER TABLE public.strategy_data DISABLE TRIGGER trg_guard_ambiguous_story_answers2_empty;
-  END IF;
   UPDATE public.strategy_data SET answers2 = '[]'::jsonb
    WHERE id = v_row.id AND company_id = c_company AND revision = v_post_revision;
-  IF v_guard_exists THEN
-    ALTER TABLE public.strategy_data ENABLE TRIGGER trg_guard_ambiguous_story_answers2_empty;
-  END IF;
 
   SELECT * INTO v_row FROM public.strategy_data WHERE company_id = c_company;
   IF jsonb_typeof(v_row.answers2) IS DISTINCT FROM 'array' OR jsonb_array_length(v_row.answers2) <> 0 THEN
