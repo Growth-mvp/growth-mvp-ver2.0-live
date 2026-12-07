@@ -2,6 +2,7 @@ import { lifecycleActionRefusal, type LifecycleAction } from '@/lib/cascade/proj
 import { AuthFetchError, authFetchJson } from '@/utils/authFetch';
 import { useStrategyStore } from '@/store/strategyStore';
 import { findProjectPositionById } from './financeBridgeStore';
+import { getCommittedStrategyRowSnapshotByCompany } from '@/utils/supabase/strategy';
 
 export type LifecycleWriteResult = { ok: true } | { ok: false; message: string };
 
@@ -11,7 +12,7 @@ type StoreView = {
   strategyId?: string | null;
   departments?: unknown[];
   revision?: number;
-  syncPartialSave: (result: { departments: unknown[]; revision: number; preserveUnsaved?: boolean }) => boolean;
+  syncPartialSave: (result: { departments: unknown[]; revision: number; preserveUnsaved?: boolean; snapshot?: Record<string, unknown>; serverDepartments?: unknown[] }) => boolean;
 };
 const storeNow = () => useStrategyStore.getState() as unknown as StoreView;
 
@@ -108,8 +109,24 @@ export async function writeProjectLifecycleToProject(args: {
     });
     const now = storeNow();
     if (now.companyId !== args.companyId || now.strategyId !== args.strategyId) return { ok: false, message: CHANGED };
-    const merged = mergeLifecycleIntoDepartments(now.departments ?? [], res.departments, args.projectId);
-    if (!merged || !now.syncPartialSave({ departments: merged, revision: res.revision, preserveUnsaved: true })) {
+
+    // Read the committed strategy row once after the write. The SELECT returns the
+    // whole business row and revision together; never advance the baseline by
+    // splicing only departments/revision into a possibly stale snapshot.
+    const committed = await getCommittedStrategyRowSnapshotByCompany(args.companyId);
+    const snapshot = committed.snapshot;
+    if (committed.error || !snapshot || typeof snapshot.revision !== 'number' ||
+        snapshot.revision !== res.revision || snapshot.strategyId !== args.strategyId ||
+        !Array.isArray(snapshot.departments)) {
+      return { ok: false, message: SAVED_RELOAD };
+    }
+    const merged = mergeLifecycleIntoDepartments(now.departments ?? [], snapshot.departments, args.projectId);
+    if (!merged || !now.syncPartialSave({
+      departments: merged,
+      revision: snapshot.revision,
+      preserveUnsaved: true,
+      snapshot: snapshot as Record<string, unknown>,
+    })) {
       return { ok: false, message: SAVED_RELOAD };
     }
     return { ok: true };

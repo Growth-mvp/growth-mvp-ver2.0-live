@@ -63,48 +63,14 @@ async function resolveCompanyIdStrict(userId: string): Promise<string> {
 }
 
 /* ======================= story_answers2 ======================= */
-/** 章別回答を保存（company_id,user_id で UPSERT） */
+/** @deprecated story_answers2 is read-only legacy data. */
 export async function saveStoryAnswers2(
   userId: string,
   answers2: ChapterAnswers[],
 ): Promise<Error | null> {
-  const db = createAdminClient();
-  try {
-    if (!userId) return new Error('invalid userId');
-
-    const companyId = await resolveCompanyIdStrict(userId);
-    const now = new Date().toISOString();
-
-    // JSONB 安全: まずはそのまま、ダメなら stringify フォールバック
-    let up = await db
-      .from(T_ANSWERS2)
-      .upsert(
-        [{ user_id: userId, company_id: companyId, answers2, updated_at: now, created_at: now }],
-        { onConflict: 'company_id,user_id' }
-      );
-    if (up.error && isInvalidJsonSyntax(up)) {
-      up = await db
-        .from(T_ANSWERS2)
-        .upsert(
-          [{
-            user_id: userId,
-            company_id: companyId,
-            answers2: JSON.stringify(answers2 ?? []),
-            updated_at: now,
-            created_at: now
-          }],
-          { onConflict: 'company_id,user_id' }
-        );
-    }
-    if (up.error) {
-      console.error('❌ saveStoryAnswers2:', debugExtractPostgrest(up.error));
-      return up.error as any;
-    }
-    return null;
-  } catch (error) {
-    console.error('❌ saveStoryAnswers2 fatal:', debugExtractPostgrest(error));
-    return error as any;
-  }
+  void userId;
+  void answers2;
+  return new Error('story_answers2 is read-only legacy data; use the revision-guarded strategy_data save path.');
 }
 
 /** 章別回答を読取（company_id,user_id で単一行） */

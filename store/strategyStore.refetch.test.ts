@@ -103,12 +103,19 @@ const store = () => useStrategyStore.getState();
 beforeEach(() => {
   mockGetFull.mockReset();
   mockSave.mockClear();
+  mockSaveWithAudit.mockReset();
+  mockSaveWithAudit.mockImplementation(async (payload: any, _userId: unknown, companyId: string, revision?: number) => ({
+    data: { ...payload, id: payload.id ?? 'strategy-test', strategyId: payload.strategyId ?? 'strategy-test', companyId, revision: (revision ?? 0) + 1 },
+    error: null,
+  }));
   mockUser.companyId = null;
   mockUser.membershipVerified = true;
   mockListeners.forEach((l) => l(mockUser));
   mockGetFull.mockImplementation(async (id: string) => row(id, id === COMPANY_A ? 'A' : id === COMPANY_B ? 'B' : 'other'));
   useStrategyStore.setState({
     companyId: null,
+    strategyId: null,
+    revision: undefined,
     pendingCompanyId: undefined,
     restoreReady: false,
     __lastServerError: undefined,
@@ -310,15 +317,18 @@ const STRATEGY_A = 'strategy-A';
 describe('保存応答と会社・戦略の切替', () => {
   beforeEach(() => {
     mockSaveWithAudit.mockReset();
-    mockSaveWithAudit.mockImplementation(async () => ({ data: null, error: null }));
+    mockSaveWithAudit.mockImplementation(async (payload: any, _userId: unknown, companyId: string, revision?: number) => ({
+      data: { ...payload, id: payload.id ?? 'strategy-test', strategyId: payload.strategyId ?? 'strategy-test', companyId, revision: (revision ?? 0) + 1 },
+      error: null,
+    }));
   });
 
   it('同じ会社の通常保存では、保存応答の戦略IDとリビジョンを反映する', async () => {
     mockUser.companyId = COMPANY_A;
     await store().refetchFromServer();
 
-    mockSaveWithAudit.mockImplementationOnce(async () => ({
-      data: { strategyId: STRATEGY_A, revision: 7, updatedAt: '2026-10-19T00:00:00.000Z' },
+    mockSaveWithAudit.mockImplementationOnce(async (payload: any, _userId: unknown, companyId: string) => ({
+      data: { ...payload, id: STRATEGY_A, strategyId: STRATEGY_A, companyId, revision: 7, updatedAt: '2026-10-19T00:00:00.000Z' },
       error: null,
     }));
     const result = await store().saveStrategyData({ force: true, reason: 'manual' });

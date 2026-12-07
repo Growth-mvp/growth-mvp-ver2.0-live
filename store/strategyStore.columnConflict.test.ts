@@ -250,7 +250,7 @@ describe('異なる列を、別々の利用者が同時に変えた場合（両�
   });
 });
 
-describe('同じ列・同じ項目を両方が変えた場合（自動で選ばず、保存を止める）', () => {
+describe('同じ項目を両方が変えた場合は保存を止める', () => {
   it('STAGE1 の財務を両方が違う内容に変えたら、保存せず、利用者の編集を残して通知する', async () => {
     await loadedStore(true);
     otherUserChange((st) => {
@@ -282,7 +282,7 @@ describe('同じ列・同じ項目を両方が変えた場合（自動で選ば�
     expect(JSON.stringify(get().answers12)).toContain('自分の回答');
   });
 
-  it('同じプロジェクトの承認（他の利用者）と人的投資（自分）は、勝手に統合せず、保存を止める', async () => {
+  it('同じ施策の別項目（承認状態と人的投資）は双方を保つ', async () => {
     await loadedStore(true);
     otherUserChange((st) => {
       st.departments[0].projects[0].planStatus = 'review';
@@ -292,10 +292,9 @@ describe('同じ列・同じ項目を両方が変えた場合（自動で選ば�
     localChange({ departments: depts });
 
     const res = await get().saveStrategyData({ force: true, reason: 'manual-save-button' });
-    expect(res.ok).toBe(false);
-    expect((res as any).reason).toBe('departments_conflict');
+    expect(res.ok).toBe(true);
     expect(dbJson()).toContain('review');
-    expect(dbJson()).not.toContain('佐藤');
+    expect(dbJson()).toContain('佐藤');
   });
 });
 

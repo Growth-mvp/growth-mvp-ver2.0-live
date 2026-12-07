@@ -4,7 +4,7 @@ import { canChangeFinanceActual, financeActualItemsOf, financeActualKeyOf, isVal
 import { actualMonthRefusal, isListedOnExecution } from '@/lib/stage5/stoppedActuals';
 import type { FinanceActualEntry, FinanceActualRevision, KrActual } from '@/types/strategy';
 
-export type StoredRow = { id: string; revision: number; departments: unknown[] };
+export type StoredRow = { id: string; revision: number; departments: unknown[]; snapshot?: Record<string, unknown> };
 
 export type StrategyIo = {
   read: (companyId: string) => Promise<{ row: StoredRow | null; error: unknown }>;
@@ -20,7 +20,7 @@ export type StrategyIo = {
 export type ApplyResult = { ok: true; departments: unknown[] } | { ok: false; reason: string };
 
 export type PatchOutcome =
-  | { ok: true; revision: number; departments: unknown[] }
+  | { ok: true; revision: number; departments: unknown[]; snapshot?: Record<string, unknown> }
   | { ok: false; reason: 'read_failed' | 'row_not_found' | 'write_failed' | 'revision_conflict' | string };
 
 type StoredProject = Record<string, unknown> & { id?: unknown };
@@ -180,6 +180,11 @@ export function applyFinanceActualBatch(
   };
 }
 
+function isRevisionConflictError(error: unknown): boolean {
+  const e = error as { code?: unknown; message?: unknown } | null;
+  return e?.code === 'PT409' && typeof e.message === 'string' && e.message.includes('strategy_revision_changed');
+}
+
 export async function patchStrategyDepartments(
   io: StrategyIo,
   input: {
@@ -209,8 +214,16 @@ export async function patchStrategyDepartments(
       departments: applied.departments,
       actorId: input.actorId,
     });
-    if (written.error) return { ok: false, reason: 'write_failed' };
-    if (written.row) return { ok: true, revision: written.row.revision, departments: written.row.departments };
+    if (written.error) {
+      if (isRevisionConflictError(written.error)) continue;
+      return { ok: false, reason: 'write_failed' };
+    }
+    if (written.row) return {
+      ok: true,
+      revision: written.row.revision,
+      departments: written.row.departments,
+      ...(written.row.snapshot ? { snapshot: written.row.snapshot } : {}),
+    };
   }
   return { ok: false, reason: 'revision_conflict' };
 }

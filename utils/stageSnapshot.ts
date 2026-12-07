@@ -156,7 +156,7 @@ export function saveStage2SnapshotToLocalStorage(
   companyId?: string
 ): boolean {
   if (typeof window === 'undefined') {
-    console.warn('[stageSnapshot] saveStage2Snapshot: window is undefined (SSR)');
+    // Browser snapshots are optional during SSR and non-browser test teardown.
     return false;
   }
   if (!companyId) {

@@ -48,7 +48,7 @@ function candidate() {
 }
 
 function setStore(saveResult: any = { ok: true, revision: 7 }) {
-  const save = jest.fn(async () => saveResult);
+  const save = jest.fn(async () => typeof saveResult === 'function' ? saveResult() : saveResult);
   const departments = [
     { id: 'd1', name: '営業部', projects: [{ ...PROJECT }, { ...OTHER }] },
     { id: 'd2', name: '企画部', projects: [] as any[] },
@@ -83,7 +83,7 @@ describe('財務効果の書き込み（ストア）', () => {
     const r = await writeFinanceEffectToProject({ companyId: 'co-other', strategyId: 'st-1', projectId: PROJECT.id, candidate: candidate(), action: 'SAVE_DRAFT' });
     expect(r.ok).toBe(false);
     expect(save).not.toHaveBeenCalled();
-    expect(useStrategyStore.getState().departments).toBe(departments);
+    expect(useStrategyStore.getState().departments).toEqual(departments);
   });
 
   it('施策が特定できなければ、保存しない', async () => {
@@ -120,8 +120,28 @@ describe('財務効果の書き込み（ストア）', () => {
     const { departments } = setStore({ ok: false, reason: 'api_error', error: 'boom' });
     const r = await writeFinanceEffectToProject({ companyId: 'co-jnc', strategyId: 'st-1', projectId: PROJECT.id, candidate: candidate(), action: 'SAVE_DRAFT' });
     expect(r.ok).toBe(false);
-    expect(useStrategyStore.getState().departments).toBe(departments);
+    expect(useStrategyStore.getState().departments).toEqual(departments);
     expect((useStrategyStore.getState().departments as any[])[0].projects[0].financeEffect).toBeUndefined();
+  });
+
+  it('保存失敗中の別施策編集を残し、対象財務項目だけを戻す', async () => {
+    let interleaved = false;
+    setStore(async () => {
+      const live = useStrategyStore.getState() as any;
+      const departments = live.departments.map((d: any) => ({
+        ...d,
+        projects: d.projects.map((p: any) => p.id === OTHER.id ? { ...p, planStatus: 'approved' } : p),
+      }));
+      useStrategyStore.setState({ departments } as any);
+      interleaved = true;
+      return { ok: false, reason: 'api_error', error: 'boom' };
+    });
+    const r = await writeFinanceEffectToProject({ companyId: 'co-jnc', strategyId: 'st-1', projectId: PROJECT.id, candidate: candidate(), action: 'SAVE_DRAFT' });
+    expect(r.ok).toBe(false);
+    expect(interleaved).toBe(true);
+    const depts = useStrategyStore.getState().departments as any[];
+    expect(depts[0].projects[0].financeEffect).toBeUndefined();
+    expect(depts[0].projects[1].planStatus).toBe('approved');
   });
 
   it('確認した財務効果は、再読み込み（保存データの正規化）の後も金額・年度・確認状態を保つ', async () => {

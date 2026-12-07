@@ -20,6 +20,7 @@ import {
 import { getMembership } from './membership';
 import type { StrategyData } from '@/types/strategy';
 import { REVISION_UNKNOWN_CODE, REVISION_UNKNOWN_SAVE_MESSAGE } from '@/lib/strategy/revisionUnknown';
+import { chooseAuthoritativeAnswers2, resolveAnswers2Authority } from '@/lib/strategy/answers2Authority';
 
 const DEBUG = process.env.NEXT_PUBLIC_DEBUG_HYDRATE === '1';
 
@@ -132,6 +133,7 @@ export type ProgressLogInput = {
 export type FullStrategySnapshot = {
   strategy: (StrategyData & { revision?: number }) | null;
   storyAnswers2: any[];
+  answers2RequiresMigrationReview?: boolean;
   finalStory: Array<{ title: string; body: string }> | null;
 };
 
@@ -1444,23 +1446,25 @@ async function fetchExistingRows(companyId: string): Promise<{ rows: any[] }> {
 function splitAnswers2ByDeptNames(
   answers2: any[],
   deptNames: string[],
-): { storyAnswers: any[]; deptAnswers: any[] } {
-  const names = new Set(
-    deptNames.map((s) => (s ?? '').trim()).filter(Boolean),
-  );
+): { storyAnswers: any[]; deptAnswers: any[]; ambiguousDeptAnswers: any[] } {
+  const counts = new Map<string, number>();
+  deptNames.map((s) => (s ?? '').trim()).filter(Boolean).forEach((name) => counts.set(name, (counts.get(name) ?? 0) + 1));
   const storyAnswers: any[] = [];
   const deptAnswers: any[] = [];
+  const ambiguousDeptAnswers: any[] = [];
   ensureArray(answers2).forEach((entry: any) => {
     const title = (entry?.chapterTitle ?? '').trim();
     const steps = ensureArray(entry?.steps);
     if (steps.length === 0) return;
-    if (title && names.has(title)) {
+    if (title && (counts.get(title) ?? 0) > 1) {
+      ambiguousDeptAnswers.push(entry);
+    } else if (title && counts.get(title) === 1) {
       deptAnswers.push(entry);
     } else {
       storyAnswers.push(entry);
     }
   });
-  return { storyAnswers, deptAnswers };
+  return { storyAnswers, deptAnswers, ambiguousDeptAnswers };
 }
 
 /* 部門 answers を部門配列へ注入（マージ）
@@ -1471,6 +1475,9 @@ function mergeDeptAnswersIntoDepartments(
   deptAnswers: any[],
 ): any[] {
   const depts = ensureArray(baseDepartments).map((d: any) => ({ ...d }));
+  const nameCounts = new Map<string, number>();
+  depts.map((d: any) => (d?.name ?? '').trim()).filter(Boolean).forEach((name: string) => nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1));
+  if (Array.from(nameCounts.values()).some((count) => count > 1)) return depts;
   const byTitle = new Map<string, any>();
   ensureArray(deptAnswers).forEach((entry: any) => {
     const title = (entry?.chapterTitle ?? '').trim();
@@ -1655,14 +1662,17 @@ export async function getFullStrategyDataByCompany(
     const deptNames = ensureArray(state.departments).map((d: any) =>
       (d?.name ?? '').trim(),
     );
-    const { storyAnswers, deptAnswers } = splitAnswers2ByDeptNames(
+    const { storyAnswers, deptAnswers, ambiguousDeptAnswers } = splitAnswers2ByDeptNames(
       latestAnswersArray,
       deptNames,
     );
 
     // ★ state.answers2（会社ストーリー用）を反映（既に state にあればそれを優先）
-    const stateAnswers2 = ensureArray((state as any).answers2);
-    (state as any).answers2 = stateAnswers2.length ? stateAnswers2 : storyAnswers;
+    // strategy_data.answers2 が配列（空配列を含む）なら正本として扱う。
+    // 副表への fallback は、本体列が NULL/欠落している旧行にだけ許可する。
+    const answers2Resolution = resolveAnswers2Authority(rowData?.answers2, storyAnswers);
+    (state as any).answers2 = answers2Resolution.answers;
+    (state as any).answers2RequiresMigrationReview = answers2Resolution.requiresMigrationReview || ambiguousDeptAnswers.length > 0;
 
     // ★ 誤って story_answers2 側に入っていた部門分は、部門へ注入（ローカル状態上）
     //    ※ orphan部門は生やさない（削除復活を防止）
@@ -1689,6 +1699,37 @@ export async function getFullStrategyDataByCompany(
     return { data: state, error: null };
   } catch (e) {
     return { data: null, error: extractErrorVerbose(e) };
+  }
+}
+
+/**
+ * Read one committed strategy_data row as the save/revision baseline.
+ * The SELECT returns all business columns and revision in one PostgreSQL statement;
+ * ancillary tables are deliberately excluded from this snapshot.
+ */
+export async function getCommittedStrategyRowSnapshotByCompany(
+  companyId: string,
+): Promise<{ snapshot: (StrategyData & { revision?: number }) | null; error: any | null }> {
+  try {
+    if (!isValidUUID(companyId)) return { snapshot: null, error: new Error('invalid companyId') };
+    const result = await supabase
+      .from(T_STRATEGY)
+      .select('*')
+      .eq('company_id', companyId)
+      .limit(2)
+      .maybeSingle();
+    if (result.error) return { snapshot: null, error: extractErrorVerbose(result.error) };
+    if (!result.data) return { snapshot: null, error: null };
+
+    const snapshot = buildStateFromDbRow(result.data);
+    (snapshot as any).id = result.data.id;
+    (snapshot as any).strategyId = result.data.id;
+    (snapshot as any).companyId = result.data.company_id;
+    (snapshot as any).revision = result.data.revision;
+    (snapshot as any).updatedAt = result.data.updated_at;
+    return { snapshot, error: null };
+  } catch (error) {
+    return { snapshot: null, error: extractErrorVerbose(error) };
   }
 }
 
@@ -1844,13 +1885,14 @@ export async function getFullStrategyDataByStrategyId(
     const deptNames = ensureArray(state.departments).map((d: any) =>
       (d?.name ?? '').trim(),
     );
-    const { storyAnswers, deptAnswers } = splitAnswers2ByDeptNames(
+    const { storyAnswers, deptAnswers, ambiguousDeptAnswers } = splitAnswers2ByDeptNames(
       latestAnswersArray,
       deptNames,
     );
 
-    const stateAnswers2 = ensureArray((state as any).answers2);
-    (state as any).answers2 = stateAnswers2.length ? stateAnswers2 : storyAnswers;
+    const answers2Resolution = resolveAnswers2Authority(rowData?.answers2, storyAnswers);
+    (state as any).answers2 = answers2Resolution.answers;
+    (state as any).answers2RequiresMigrationReview = answers2Resolution.requiresMigrationReview || ambiguousDeptAnswers.length > 0;
 
     if (deptAnswers.length > 0) {
       state.departments = mergeDeptAnswersIntoDepartments(
@@ -2033,6 +2075,16 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
         error: { status: 409, code: 'SAVE_MULTIPLE_ROWS', message: '企業の戦略データが複数あるため、保存先を特定できません。保存を止めました。' },
       };
     }
+    if ((payload as any)?.answers2RequiresMigrationReview === true) {
+      return {
+        data: null,
+        error: {
+          status: 409,
+          code: 'ANSWERS2_MIGRATION_REVIEW_REQUIRED',
+          message: '章回答の旧データ確認が必要なため保存を止めました。回答は移行確認の対象として保持されています。',
+        },
+      };
+    }
     if (existingRow && !existingRow.id) {
       console.warn('[StrategyData] SAVE_BLOCKED - row id unknown for existing row', { companyId: cleanCompanyId });
       return {
@@ -2042,8 +2094,7 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
     }
     if (
       existingRow &&
-      Object.prototype.hasOwnProperty.call(existingRow, 'revision') &&
-      typeof revision !== 'number'
+      (typeof existingRow.revision !== 'number' || typeof revision !== 'number')
     ) {
       console.warn('[StrategyData] SAVE_BLOCKED - revision unknown for existing row', {
         companyId: cleanCompanyId,
@@ -2055,27 +2106,7 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
       };
     }
 
-    // ★ 会社ストーリー用 answers2 のみ抽出
-    const storyAnswersBundle = ensureArray((payload as any)?.answers2).filter(
-      (x: any) => Array.isArray(x?.steps) && x.steps.length > 0,
-    );
-
-    // ★ answers2 は company-level がある時だけ保存（部門用は保存しない）。AI操作は主更新の成功後に保存する
-    if (storyAnswersBundle.length > 0 && !opts?.aiOperation) {
-      const ares = await saveStoryAnswers2(userId, storyAnswersBundle, {
-        companyId: cleanCompanyId,
-      });
-      if (ares.error) {
-        console.warn(
-          '[StrategyData] ⚠ answers2 save failed but continue:',
-          ares.error,
-        );
-      } else {
-        if (DEBUG) console.log('[StrategyData] ✅ story answers2 upsert ok:', {
-          count: storyAnswersBundle.length,
-        });
-      }
-    }
+    // answers2 は strategy_data を正本とする。revision確認前に副表へ書かない。
 
     const existingState: StrategyData & { revision?: number } = existingRow
       ? buildStateFromDbRow(existingRow)
@@ -2318,28 +2349,19 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
         expectedRev = revision;
       }
 
-      let updateQuery = supabase
-        .from(T_STRATEGY)
-        .update(updatePayload)
-        .eq('company_id', cleanCompanyId);
-
-      // ★ CRITICAL FIX: Add explicit id filter to prevent updating wrong row
-      // If multiple strategy_data rows exist for same company_id,
-      // we must specify which row to update via primary key
-      if ((mergedState as any).id) {
-        updateQuery = updateQuery.eq('id', (mergedState as any).id);
+      if (typeof expectedRev !== 'number' || typeof (mergedState as any).id !== 'string') {
+        return { data: null, error: { code: REVISION_UNKNOWN_CODE, status: 409, message: REVISION_UNKNOWN_SAVE_MESSAGE } };
       }
 
-      // ★ CRITICAL: Optimistic locking maintained
-      // The .eq('revision', expectedRev) ensures conflict detection
-      // If another session changed the revision, UPDATE affects 0 rows
-      // This triggers REVISION_CONFLICT error (see lines 1825+)
-      if (hasRevision && typeof expectedRev === 'number') {
-        updateQuery = updateQuery.eq('revision', expectedRev);
-      }
-
-      // ★重要：UPDATEの戻り値は必ず「全列」を返す（部分列だと store を壊す）
-      const upd = await updateQuery.select('*').maybeSingle();
+      // Authenticated UPDATE on strategy_data is revoked by the P0 migration.
+      // Only this database RPC can commit a full snapshot, with actor identity
+      // derived from the verified JWT and the exact revision supplied by the tab.
+      const upd = await supabase.rpc('save_strategy_data_snapshot', {
+        p_company_id: cleanCompanyId,
+        p_strategy_id: (mergedState as any).id,
+        p_expected_revision: expectedRev,
+        p_row: updatePayload,
+      });
 
       // ★ CRITICAL TEST: Verify revision integrity (DB is source of truth)
       if (upd.data) {
@@ -2371,69 +2393,27 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
       }
 
       if (upd.error) {
-        // ★ PGRST204 フォールバック：列が未作成の場合は除外して再試行（保険）
-        if (isPGRST204Error(upd.error)) {
-          const missingCol = extractColumnFromPGRST204(String(upd.error?.message || upd.error?.details || ''));
-          if (missingCol) {
-            console.warn(
-              `[StrategyData] ⚠ PGRST204: Column "${missingCol}" not found. Retrying without it.`,
-            );
-
-            // 問題のある列を payload から除外
-            const retryPayload = { ...updatePayload };
-            delete (retryPayload as any)[missingCol];
-
-            // 1回だけ再試行
-            let retryQuery = supabase
-              .from(T_STRATEGY)
-              .update(retryPayload)
-              .eq('company_id', cleanCompanyId);
-
-            if (hasRevision && typeof expectedRev === 'number') {
-              retryQuery = retryQuery.eq('revision', expectedRev);
-            }
-
-            const retryUpd = await retryQuery.select('*').maybeSingle();
-
-            if (retryUpd.error) {
-              console.error(
-                '[StrategyData] ❌ update retry failed (after removing',
-                missingCol,
-                '):',
-                extractErrorVerbose(retryUpd.error),
-              );
-              return { data: null, error: extractErrorVerbose(retryUpd.error) };
-            }
-
-            if (retryUpd.data) {
-              console.warn(
-                `[StrategyData] ✅ Save succeeded without column: ${missingCol}. DB may not have this column yet.`,
-              );
-              // retryUpd.data で続行（upd を retryUpd に置き換える）
-              Object.assign(upd, retryUpd);
-            } else {
-              return {
-                data: null,
-                error: {
-                  code: 'REVISION_CONFLICT',
-                  message: 'Data was modified by another session. Please refresh and try again.',
-                },
-              };
-            }
-          } else {
-            console.error(
-              '[StrategyData] ❌ update failed (PGRST204 but could not extract column):',
-              extractErrorVerbose(upd.error),
-            );
-            return { data: null, error: extractErrorVerbose(upd.error) };
-          }
-        } else {
-          console.error(
-            '[StrategyData] ❌ update failed:',
-            extractErrorVerbose(upd.error),
-          );
-          return { data: null, error: extractErrorVerbose(upd.error) };
+        const message = String((upd.error as any)?.message ?? '');
+        if ((upd.error as any)?.code === 'PT409' || /strategy_revision_changed|save_protocol_required/.test(message)) {
+          let currentRevisionOnServer: number | undefined;
+          try {
+            const refetch = await supabase.from(T_STRATEGY).select('revision')
+              .eq('company_id', cleanCompanyId).maybeSingle();
+            if (typeof (refetch.data as any)?.revision === 'number') currentRevisionOnServer = (refetch.data as any).revision;
+          } catch { /* conflict remains safe even if the display-only refetch fails */ }
+          return {
+            data: null,
+            error: {
+              code: 'REVISION_CONFLICT',
+              conflictType: 'revision_conflict',
+              message: '保存中にデータが更新されました。未保存の変更は保持しています。画面を再読み込みして確認してください。',
+              expectedRevision: expectedRev,
+              currentRevision: currentRevisionOnServer,
+            },
+          };
         }
+        console.error('[StrategyData] ❌ RPC update failed:', extractErrorVerbose(upd.error));
+        return { data: null, error: extractErrorVerbose(upd.error) };
       }
 
       // ★ 修正：Supabase UPDATE 戻り値の csv_finance_data と finance_pl 確認
@@ -2532,18 +2512,7 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
         };
       }
 
-      // ★ strategy_data 保存後、「会社ストーリー answers2」がある時だけ重ねて保存（冪等）
-      if (storyAnswersBundle.length > 0) {
-        const ares = await saveStoryAnswers2(userId!, storyAnswersBundle, {
-          companyId: cleanCompanyId,
-        });
-        if (ares.error) {
-          console.warn(
-            '[StrategyData] ⚠ answers2 post-update save failed:',
-            ares.error,
-          );
-        }
-      }
+      // answers2 is stored only in this revision-guarded row. story_answers2 remains a legacy read fallback.
 
       // ===== 修正: OKR 同期診断ログを追加（UPDATE の場合） =====
       // Step 1: strategy_data 側の全 project 一覧を記録
@@ -2753,19 +2722,6 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
         segmentPL_keys: Object.keys((returnedCsv as any).segmentPL || {}).length,
         hqAdjustmentPL_len: Array.isArray((returnedCsv as any).hqAdjustmentPL) ? (returnedCsv as any).hqAdjustmentPL.length : null,
       });
-    }
-
-    // ★ 挿入後にも「会社ストーリー answers2」がある時だけ保存（冪等）
-    if (storyAnswersBundle.length > 0) {
-      const ares = await saveStoryAnswers2(userId!, storyAnswersBundle, {
-        companyId: cleanCompanyId,
-      });
-      if (ares.error) {
-        console.warn(
-          '[StrategyData] ⚠ answers2 post-insert save failed:',
-          ares.error,
-        );
-      }
     }
 
     // ===== 修正: OKR 同期診断ログを追加 =====
@@ -3522,29 +3478,23 @@ export async function saveFinalStory(
   }
 }
 
-/** 質問回答（会社ストーリー answers2）を story_answers2 に永続化（company_id一意） */
+/** @deprecated story_answers2 is read-only legacy data; save through strategy_data with revision CAS. */
 export async function saveStoryAnswers2(
   userId: string,
   answers2: any[],
   opts?: { companyId?: string | null },
 ): Promise<{ ok: boolean; error: any | null }> {
-  try {
-    const companyId = await resolveCompanyId(userId, opts?.companyId ?? null);
-    const now = new Date().toISOString();
-
-    const row: any = {
-      company_id: companyId,
-      user_id: userId,
-      answers2: ensureArray(answers2),
-      updated_at: now,
-    };
-
-    const r = await robustUpsertCompanyScoped(T_STORY_ANSWERS, row);
-    if (!r.ok) return { ok: false, error: r.error };
-    return { ok: true, error: null };
-  } catch (e) {
-    return { ok: false, error: extractErrorVerbose(e) };
-  }
+  void userId;
+  void answers2;
+  void opts;
+  return {
+    ok: false,
+    error: {
+      status: 409,
+      code: 'ANSWERS2_LEGACY_READ_ONLY',
+      message: 'story_answers2 is read-only; save answers through the revision-guarded strategy_data path.',
+    },
+  };
 }
 
 /* ============================================================
@@ -3632,9 +3582,6 @@ export async function repairMisfiledAnswers2(
   );
   if (saved.error) return { ok: false, error: saved.error };
 
-  const ares = await saveStoryAnswers2(userId, split.storyAnswers, { companyId });
-  if (ares.error) return { ok: false, error: ares.error };
-
   return { ok: true };
 }
 
@@ -3680,7 +3627,8 @@ export async function getFullStrategySnapshot(
       return { snapshot: null, error: extractErrorVerbose(finRes.error) };
     }
 
-    const storyAnswers2 = ensureArray(ansRes.data?.answers2);
+    const answers2Resolution = resolveAnswers2Authority(strategy?.answers2, ansRes.data?.answers2);
+    const storyAnswers2 = answers2Resolution.answers;
     const finalStoryRaw = ensureArray(finRes.data?.final_story) as Array<{
       title: string;
       body: string;
@@ -3689,6 +3637,7 @@ export async function getFullStrategySnapshot(
     const snapshot: FullStrategySnapshot = {
       strategy,
       storyAnswers2,
+      answers2RequiresMigrationReview: answers2Resolution.requiresMigrationReview,
       finalStory: finalStoryRaw.length ? finalStoryRaw : null,
     };
 
@@ -3706,24 +3655,34 @@ export async function saveFullStrategySnapshot(
   try {
     const companyId = await resolveCompanyId(userId, companyIdOverride);
 
+    if (snapshot.answers2RequiresMigrationReview) {
+      return {
+        ok: false,
+        error: {
+          status: 409,
+          code: 'ANSWERS2_MIGRATION_REVIEW_REQUIRED',
+          message: '章回答の旧データ確認が必要なため保存を止めました。回答は移行確認の対象として保持されています。',
+        },
+      };
+    }
+
     if (snapshot.strategy) {
       const { revision, ...rest } = snapshot.strategy as StrategyData & { revision?: number };
       const rev =
         typeof snapshot.strategy.revision === 'number'
           ? snapshot.strategy.revision
           : undefined;
-      const saved = await saveStrategyData(rest as StrategyData, userId, companyId, rev);
+      const saveState = {
+        ...rest,
+        answers2: chooseAuthoritativeAnswers2(snapshot.strategy.answers2, snapshot.storyAnswers2),
+      } as StrategyData;
+      const saved = await saveStrategyData(saveState, userId, companyId, rev);
       if (saved.error) {
         return { ok: false, error: saved.error };
       }
     }
 
-    if (snapshot.storyAnswers2 && snapshot.storyAnswers2.length > 0) {
-      const ares = await saveStoryAnswers2(userId, snapshot.storyAnswers2, { companyId });
-      if (!ares.ok) {
-        return { ok: false, error: ares.error };
-      }
-    }
+    // answers2 is stored only in the revision-checked strategy_data row.
 
     if (snapshot.finalStory && snapshot.finalStory.length > 0) {
       const fres = await saveFinalStory(userId, snapshot.finalStory, { companyId });

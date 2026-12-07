@@ -5,6 +5,7 @@
 export {};
 
 const mockFetch = jest.fn();
+const mockCommittedSnapshot = jest.fn();
 jest.mock('@/utils/authFetch', () => {
   const actual = jest.requireActual('@/utils/authFetch');
   return {
@@ -29,6 +30,7 @@ jest.mock('@/utils/supabase/strategy', () => {
   const actual = jest.requireActual('@/utils/supabase/strategy');
   return {
     getFullStrategyDataByCompany: jest.fn(),
+    getCommittedStrategyRowSnapshotByCompany: (...args: unknown[]) => mockCommittedSnapshot(...args),
     saveStrategyData: jest.fn(async () => ({ ok: true })),
     buildStateFromDbRow: actual.buildStateFromDbRow,
     buildFinanceCsvUnitMeta: actual.buildFinanceCsvUnitMeta,
@@ -72,7 +74,10 @@ const serverRefusal = (error: string, status = 409) =>
   new AuthFetchError(`HTTP error: ${status}`, 'HTTP_ERROR', { status, bodyText: JSON.stringify({ ok: false, error }) });
 
 describe('計画から外す・中止する（STAGE4の画面側）', () => {
-  beforeEach(() => mockFetch.mockReset());
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockCommittedSnapshot.mockReset();
+  });
 
   it('会社・戦略が一致しなければ、サーバーへ送らない', async () => {
     setStore();
@@ -99,6 +104,8 @@ describe('計画から外す・中止する（STAGE4の画面側）', () => {
     const { syncPartialSave } = setStore();
     const departments = [{ id: 'd1', name: '営業部', projects: [{ ...TARGET, lifecycle: { status: 'EXCLUDED' } }, { ...OTHER }] }];
     mockFetch.mockResolvedValueOnce({ ok: true, revision: 6, departments });
+    const snapshot = { id: 'st-1', strategyId: 'st-1', companyId: 'co-jnc', revision: 6, departments, companyName: 'committed' };
+    mockCommittedSnapshot.mockResolvedValueOnce({ snapshot, error: null });
     const r = await writeProjectLifecycleToProject({ ...base, action: 'EXCLUDE' });
     expect(r).toEqual({ ok: true });
     expect(mockFetch).toHaveBeenCalledWith(
@@ -115,6 +122,7 @@ describe('計画から外す・中止する（STAGE4の画面側）', () => {
       ],
       revision: 6,
       preserveUnsaved: true,
+      snapshot,
     });
   });
 
@@ -123,11 +131,32 @@ describe('計画から外す・中止する（STAGE4の画面側）', () => {
     syncPartialSave.mockReturnValueOnce(false);
     const departments = [{ id: 'd1', name: '営業部', projects: [{ ...TARGET, lifecycle: { status: 'EXCLUDED' } }, { ...OTHER }] }];
     mockFetch.mockResolvedValueOnce({ ok: true, revision: 6, departments });
+    mockCommittedSnapshot.mockResolvedValueOnce({ snapshot: { id: 'st-1', strategyId: 'st-1', companyId: 'co-jnc', revision: 6, departments }, error: null });
     const r = await writeProjectLifecycleToProject({ ...base, action: 'EXCLUDE' });
     expect(r).toEqual({
       ok: false,
       message: '変更は保存されましたが、画面に反映できませんでした。画面を読み直して、結果を確認してください。',
     });
+  });
+
+  it('別の更新でrevisionが進んだ後の読み直し結果は、部分同期に使わない', async () => {
+    const { syncPartialSave } = setStore();
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      revision: 6,
+      departments: [{ id: 'd1', name: '営業部', projects: [{ ...TARGET, lifecycle: { status: 'EXCLUDED' } }] }],
+    });
+    mockCommittedSnapshot.mockResolvedValueOnce({
+      snapshot: {
+        id: 'st-1', strategyId: 'st-1', companyId: 'co-jnc', revision: 7,
+        departments: [{ id: 'd1', name: '営業部', projects: [{ ...TARGET, lifecycle: { status: 'EXCLUDED' } }] }],
+      },
+      error: null,
+    });
+
+    const result = await writeProjectLifecycleToProject({ ...base, action: 'EXCLUDE' });
+    expect(result).toEqual({ ok: false, message: '変更は保存されましたが、画面に反映できませんでした。画面を読み直して、結果を確認してください。' });
+    expect(syncPartialSave).not.toHaveBeenCalled();
   });
 
   it('サーバーが管理者・管理職以外と判定したら、その理由を出し、画面を変えない', async () => {
@@ -157,6 +186,7 @@ describe('計画から外す・中止する（STAGE4の画面側）', () => {
     const { syncPartialSave } = setStore();
     const departments = [{ id: 'd1', name: '営業部', projects: [{ ...TARGET, lifecycle: { status: 'STOPPED' } }] }];
     mockFetch.mockResolvedValueOnce({ ok: true, revision: 6, departments });
+    mockCommittedSnapshot.mockResolvedValueOnce({ snapshot: { id: 'st-1', strategyId: 'st-1', companyId: 'co-jnc', revision: 6, departments }, error: null });
     const r = await writeProjectLifecycleToProject({ ...base, action: 'STOP', facts: { executing: true, started: true } });
     expect(r).toEqual({ ok: true });
     expect(mockFetch.mock.calls[0][1].json.action).toBe('STOP');
@@ -178,6 +208,10 @@ describe('計画から外す・中止する（STAGE4の画面側）', () => {
       revision: 6,
       departments: [{ id: 'd1', name: '営業部', projects: [{ ...TARGET, lifecycle: { status: 'EXCLUDED' } }] }],
     });
+    mockCommittedSnapshot.mockResolvedValueOnce({ snapshot: {
+      id: 'st-1', strategyId: 'st-1', companyId: 'co-jnc', revision: 6,
+      departments: [{ id: 'd1', name: '営業部', projects: [{ ...TARGET, lifecycle: { status: 'EXCLUDED' } }] }],
+    }, error: null });
     await writeProjectLifecycleToProject({ ...base, action: 'EXCLUDE' });
     const sent = syncPartialSave.mock.calls[0][0] as { departments: Array<{ projects: Array<Record<string, unknown>> }> };
     expect(sent.departments[0].projects).toEqual([

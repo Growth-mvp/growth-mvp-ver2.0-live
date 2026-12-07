@@ -126,7 +126,13 @@ describe('revision 不明の保存は、保存されなかったことを利用�
     await store.useStrategyStore.getState().saveStrategyData({ reason: 'manual', force: true });
 
     store.useStrategyStore.setState({ revision: 5 } as any);
-    saveWithAudit.mockResolvedValueOnce({ data: { revision: 6, id: 'S-1', companyId: COMPANY_A }, error: null });
+    saveWithAudit.mockResolvedValueOnce({ data: {
+      revision: 6,
+      id: 'S-1',
+      strategyId: 'S-1',
+      companyId: COMPANY_A,
+      departments: [{ name: '営業部', projects: [{ title: 'P1' }] }],
+    }, error: null });
     const result: any = await store.useStrategyStore.getState().saveStrategyData({ reason: 'manual', force: true });
 
     expect({ reason: result.reason, ok: result.ok }).toEqual({ reason: undefined, ok: true });

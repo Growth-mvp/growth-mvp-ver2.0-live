@@ -4,6 +4,7 @@ import { useAiHighlightStore } from '@/store/aiHighlightStore';
 import { enqueueStrategySave, useStrategyStore, type StrategyState } from '@/store/strategyStore';
 import { useUserStore } from '@/store/userStore';
 import { supabase } from '@/utils/supabase/client';
+import { getCommittedStrategyRowSnapshotByCompany } from '@/utils/supabase/strategy';
 import { planStage2Input, sameStage2Preview, type SavedStage2Op, type Stage2InputFields } from './stage2InputChange';
 
 type Proposal = Extract<OperationProposal, { kind: 'stage2.input' }>;
@@ -67,8 +68,14 @@ export async function approveStage2Input(proposal: Proposal, stillPending: () =>
       if (revision !== proposal.revision + 1 || !patch || typeof flash !== 'string') {
         return { message: SAVE_UNVERIFIED, discard: false };
       }
+      const committed = await getCommittedStrategyRowSnapshotByCompany(proposal.companyId);
+      const snapshot = committed.snapshot;
+      if (committed.error || !snapshot || snapshot.revision !== revision ||
+          snapshot.strategyId !== proposal.strategyId || snapshot.companyId !== proposal.companyId) {
+        return { message: SAVE_UNVERIFIED, discard: false };
+      }
       useAiUndoStore.getState().clear();
-      if (!useStrategyStore.getState().syncStage2InputSave(before, patch, revision)) {
+      if (!useStrategyStore.getState().syncStage2InputSave(before, patch, revision, snapshot as Record<string, unknown>)) {
         return { message: '承認した内容は保存されました。編集中に画面の状態が変わったため、最新の表示を確認してください。', discard: true };
       }
       useAiHighlightStore.getState().flash(flash);

@@ -10,10 +10,13 @@ const mockUser: { user: { id: string } | null; companyId: string | null; members
   companyId: null,
   membershipVerified: true,
 };
-const mockSaveStrategy = jest.fn<any, any[]>(async () => ({ data: { id: 'S-1', revision: 0 }, error: null }));
+const mockSaveStrategy = jest.fn<any, any[]>(async (payload: any, _userId: unknown, companyId: string, revision?: number) => ({
+  data: { ...payload, id: 'S-1', strategyId: 'S-1', companyId, revision: (revision ?? 0) + 1 },
+  error: null,
+}));
 const mockSaveFinal = jest.fn<any, any[]>(async () => ({ ok: true, error: null }));
 const mockSaveAnswers2 = jest.fn<any, any[]>(async () => ({ ok: true, error: null }));
-const mockSaveWithAudit = jest.fn<any, any[]>(async () => ({ data: null, error: null }));
+const mockSaveWithAudit = jest.fn<any, any[]>((...args: any[]) => mockSaveStrategy(...args));
 
 jest.mock('./userStore', () => ({
   useUserStore: {
@@ -108,7 +111,10 @@ describe('親の保存結果で、子テーブル（最終ストーリー）を�
     memoryStorage.clear();
     mockUser.user = { id: 'user-1' };
     mockSaveStrategy.mockReset();
-    mockSaveStrategy.mockResolvedValue({ data: { id: 'S-1', revision: 0 }, error: null });
+    mockSaveStrategy.mockImplementation(async (payload: any, _userId: unknown, companyId: string, revision?: number) => ({
+      data: { ...payload, id: 'S-1', strategyId: 'S-1', companyId, revision: (revision ?? 0) + 1 },
+      error: null,
+    }));
     mockSaveFinal.mockClear();
     mockSaveAnswers2.mockClear();
   });
@@ -225,19 +231,23 @@ describe('親の保存結果で、STAGE2 回答（answers2）を書くかを決�
     memoryStorage.clear();
     mockUser.user = { id: 'user-1' };
     mockSaveStrategy.mockReset();
-    mockSaveStrategy.mockResolvedValue({ data: { id: 'S-1', revision: 0 }, error: null });
+    mockSaveStrategy.mockImplementation(async (payload: any, _userId: unknown, companyId: string, revision?: number) => ({
+      data: { ...payload, id: 'S-1', strategyId: 'S-1', companyId, revision: (revision ?? 0) + 1 },
+      error: null,
+    }));
     mockSaveAnswers2.mockClear();
   });
 
-  it('正常: 親の保存が成功すれば、回答を保存する', async () => {
+  it('正常: 回答はstrategy_dataのrevision付き保存に含め、副表へ独立保存しない', async () => {
     const store = loadStore();
     unloadedStore(store);
 
     store.useStrategyStore.getState().setAnswers2(ANSWERS);
     await settle();
 
-    expect(mockSaveAnswers2).toHaveBeenCalledTimes(1);
-    expect(mockSaveAnswers2.mock.calls[0][2]).toEqual({ companyId: COMPANY_A });
+    expect(mockSaveAnswers2).not.toHaveBeenCalled();
+    expect(mockSaveStrategy).toHaveBeenCalled();
+    expect(mockSaveStrategy.mock.calls.some((call: any[]) => JSON.stringify(call[0]?.answers2) === JSON.stringify(ANSWERS))).toBe(true);
   });
 
   it('revision 不明で親が拒否されたら、回答は書かず、saveError で示す', async () => {

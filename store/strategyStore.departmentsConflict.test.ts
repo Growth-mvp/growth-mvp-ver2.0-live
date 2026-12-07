@@ -224,6 +224,9 @@ describe('1〜5. STAGE3 の採用と STAGE4 の古い画面の保存（トリガ
       return d;
     });
     stage4Edit('h2');
+    const local = clone(storeDepts());
+    local[0].projects[0].planStatus = 'draft';
+    useStrategyStore.setState({ departments: local, dirty: true } as any);
     const res = await get().saveStrategyData({ force: true, reason: 'manual-save-button' });
     expect(res.ok).toBe(false);
     expect((res as any).reason).toBe('departments_conflict');

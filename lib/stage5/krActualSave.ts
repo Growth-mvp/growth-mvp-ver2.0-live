@@ -86,7 +86,7 @@ export async function saveKrActualAt(args: {
     },
   });
   if (saved.ok) {
-    useStrategyStore.getState().syncPartialSave({ departments: saved.departments, revision: saved.revision });
+    useStrategyStore.getState().syncPartialSave({ departments: saved.departments, revision: saved.revision, snapshot: saved.snapshot });
     return { ok: true };
   }
   if (beforeKr) {

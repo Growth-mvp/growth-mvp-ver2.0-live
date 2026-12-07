@@ -113,6 +113,12 @@ export function createPlanApi(deps: PlanApiDeps) {
     return { ctx: { userId, gateway: deps.gatewayFor(req, userId) } };
   }
 
+  async function requireWriter(ctx: { userId: string; gateway: PlanGateway }, companyId: string): Promise<Response | null> {
+    const role = await ctx.gateway.membershipRole(ctx.userId, companyId);
+    if (!role.ok) return json(500, { status: 'FAILED' });
+    return ['admin', 'manager'].includes(role.value ?? '') ? null : json(403, { status: 'DENIED' });
+  }
+
   function keyFromSearch(url: URL) {
     return Key.safeParse({
       companyId: url.searchParams.get('companyId'),
@@ -183,6 +189,8 @@ export function createPlanApi(deps: PlanApiDeps) {
     const parsed = Key.safeParse(await readJson(req));
     if (!parsed.success) return json(400, { error: 'Invalid input' });
     const { companyId, strategyId, projectId } = parsed.data;
+    const denied = await requireWriter(auth.ctx, companyId);
+    if (denied) return denied;
     const out = await generatePlanDraft(
       auth.ctx,
       { companyId, strategyId, projectId, companyName: deps.companyNameOf?.(companyId) ?? '' },
@@ -266,6 +274,8 @@ export function createPlanApi(deps: PlanApiDeps) {
     const parsed = TransitionBody.safeParse(await readJson(req));
     if (!parsed.success) return json(400, { error: 'Invalid input' });
     const { companyId, strategyId, projectId, expectedVersion, action, regulatory } = parsed.data;
+    const denied = await requireWriter(auth.ctx, companyId);
+    if (denied) return denied;
     const out = await transitionPlan(auth.ctx, { companyId, strategyId, projectId }, expectedVersion, action, {
       regulatory,
       now: now(),
@@ -282,6 +292,8 @@ export function createPlanApi(deps: PlanApiDeps) {
     const parsed = UseDraftBody.safeParse(await readJson(req));
     if (!parsed.success) return json(400, { error: 'Invalid input' });
     const { companyId, strategyId, projectId, expectedVersion, draft, previewToken } = parsed.data;
+    const denied = await requireWriter(auth.ctx, companyId);
+    if (denied) return denied;
     const key = { companyId, strategyId, projectId };
     if (!verifyPreview(deps.previewSecret, previewToken, key, draft, Date.parse(now()))) {
       return json(409, { status: 'PREVIEW_EXPIRED' });
