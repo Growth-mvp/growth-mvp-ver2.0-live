@@ -44,11 +44,11 @@ export function useSaveStatus(): SaveStatusInfo {
     setDisplayTime(`${hours}:${minutes}`);
   }, [lastSavedAt]);
 
-  if (status === 'error' && saveError === SAME_ITEM_CONFLICT_MESSAGE) {
+  if (status === 'error' && saveError?.startsWith(SAME_ITEM_CONFLICT_MESSAGE)) {
     return {
       status: 'error',
       message: SAME_ITEM_CONFLICT_MESSAGE,
-      helpText: '',
+      helpText: saveError.slice(SAME_ITEM_CONFLICT_MESSAGE.length).trim(),
       buttonDisabled: false,
     };
   }
