@@ -68,18 +68,6 @@ async function readBody(req: Request): Promise<Body> {
   }
 }
 
-async function markInviteAccepted(admin: Admin, inviteId: string, userId: string) {
-  const { error } = await admin
-    .from('company_invites')
-    .update({ accepted_at: new Date().toISOString(), accepted_by: userId })
-    .eq('id', inviteId)
-    .is('accepted_at', null);
-
-  if (error) {
-    console.warn('[invites/complete] failed to mark invite accepted:', { inviteId, code: error.code });
-  }
-}
-
 /** メール確認済みの本人として受諾する（所属はここで初めて作る） */
 async function acceptForSignedInUser(admin: Admin, invite: Invite, inviteEmail: string, callerId: string) {
   const { data: authRes, error: authErr } = await admin.auth.admin.getUserById(callerId);
@@ -96,31 +84,24 @@ async function acceptForSignedInUser(admin: Admin, invite: Invite, inviteEmail: 
     return respond({ error: 'email_not_confirmed', message: 'メールアドレスの確認が完了していません' }, 403);
   }
 
-  // 既存所属者の再実行で 500 にしない（既存行は変更しない）
-  const { error: memberErr } = await admin.from('company_members').upsert(
-    { company_id: invite.company_id, user_id: callerId, role: invite.role },
-    { onConflict: 'company_id,user_id', ignoreDuplicates: true }
-  );
-
-  if (memberErr) {
-    console.error('[invites/complete] membership upsert failed:', { code: memberErr.code });
-    return respond({ error: 'membership_creation_failed', message: 'メンバーシップの作成に失敗しました' }, 500);
+  const { data: acceptedData, error: acceptErr } = await admin.rpc('accept_company_invite', {
+    p_invite_id: invite.id,
+    p_user_id: callerId,
+    p_email: inviteEmail,
+  });
+  const accepted = Array.isArray(acceptedData) ? acceptedData[0] : acceptedData;
+  if (acceptErr || !accepted?.company_id || !accepted?.role) {
+    const message = String(acceptErr?.message ?? 'invite_accept_failed');
+    const status = message.includes('email_mismatch') ? 403
+      : message.includes('email_not_confirmed') ? 403
+      : message.includes('invite_expired') ? 410
+      : message.includes('invite_already_used') ? 410
+      : message.includes('invite_not_found') ? 404
+      : 500;
+    console.error('[invites/complete] atomic acceptance failed:', { code: acceptErr?.code, status });
+    return respond({ error: status === 500 ? 'membership_creation_failed' : message.split(':')[0], message: 'メンバーシップの作成に失敗しました' }, status);
   }
-
-  const { data: membership, error: readErr } = await admin
-    .from('company_members')
-    .select('role')
-    .eq('company_id', invite.company_id)
-    .eq('user_id', callerId)
-    .maybeSingle();
-
-  if (readErr || !membership) {
-    console.error('[invites/complete] membership read failed:', { code: readErr?.code });
-    return respond({ error: 'membership_creation_failed', message: 'メンバーシップの作成に失敗しました' }, 500);
-  }
-
-  await markInviteAccepted(admin, invite.id, callerId);
-  return respond({ ok: true, companyId: invite.company_id, role: membership.role }, 200, { clearCookie: true });
+  return respond({ ok: true, companyId: accepted.company_id, role: accepted.role }, 200, { clearCookie: true });
 }
 
 async function lookupExisting(admin: Admin, inviteEmail: string): Promise<ExistingUser | null | 'error'> {
@@ -285,7 +266,7 @@ export async function POST(req: Request) {
 
     if (typedInvite.accepted_at) {
       if (callerId && typedInvite.accepted_by === callerId) {
-        return respond({ ok: true, companyId: typedInvite.company_id, role: typedInvite.role }, 200, { clearCookie: true });
+        return acceptForSignedInUser(admin, typedInvite, inviteEmail, callerId);
       }
       return respond({ error: 'invite_already_used', message: 'この招待は既に使用されています' }, 400, { clearCookie: true });
     }

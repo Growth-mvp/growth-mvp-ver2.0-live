@@ -68,6 +68,7 @@ type Opts = {
   users?: User[];
   members?: Array<{ company_id: string; user_id: string; role: string }>;
   generateError?: { code?: string; status?: number; message?: string } | null;
+  acceptError?: { code?: string; message?: string } | null;
   raceUser?: User;
   mailOk?: boolean;
 };
@@ -83,6 +84,19 @@ function setupAdmin(opts: Opts) {
   };
 
   const admin: any = {
+    rpc: async (fn: string, args: any) => {
+      if (fn !== 'accept_company_invite') throw new Error(`unexpected rpc ${fn}`);
+      if (opts.acceptError) return { data: null, error: opts.acceptError };
+      state.invitePatches.push({ accepted_by: args.p_user_id });
+      const existing = state.members.find((m) => m.company_id === invite?.company_id && m.user_id === args.p_user_id);
+      if (invite?.accepted_at && invite.accepted_by !== args.p_user_id) return { data: null, error: { message: 'invite_already_used' } };
+      if (!existing) state.members.push({ company_id: invite?.company_id, user_id: args.p_user_id, role: invite?.role });
+      if (invite && !invite.accepted_at) {
+        invite.accepted_at = new Date().toISOString();
+        invite.accepted_by = args.p_user_id;
+      }
+      return { data: [{ company_id: invite?.company_id, role: existing?.role ?? invite?.role }], error: null };
+    },
     from: (table: string) => {
       if (table === 'company_invites') {
         return {
@@ -302,13 +316,25 @@ describe('POST /api/invites/complete：ログイン済み（Bearer）', () => {
     const { state } = setupAdmin({
       users: [inviteeUser()],
       invite: defaultInvite({ accepted_at: '2026-02-01T00:00:00.000Z', accepted_by: EXISTING_USER }),
+      members: [{ company_id: COMPANY, user_id: EXISTING_USER, role: 'member' }],
     });
     signedInAs(EXISTING_USER);
 
     const res = await POST(req({}, { bearer: 'session-token' }) as any);
 
     expect(res.status).toBe(200);
+    expect(state.members).toEqual([{ company_id: COMPANY, user_id: EXISTING_USER, role: 'member' }]);
+  });
+
+  it('招待受諾RPC失敗時は所属も招待状態も部分更新せず、失敗を返す', async () => {
+    const { state } = setupAdmin({ users: [inviteeUser()], acceptError: { code: 'XX000', message: 'database unavailable' } });
+    signedInAs(EXISTING_USER);
+
+    const res = await POST(req({}, { bearer: 'session-token' }) as any);
+
+    expect(res.status).toBe(500);
     expect(state.members).toHaveLength(0);
+    expect(state.invitePatches).toHaveLength(0);
   });
 
   it('別のユーザーが消化済みの招待は 400 で、所属を作らず、Cookie を消す', async () => {
