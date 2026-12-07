@@ -180,6 +180,11 @@ export function applyFinanceActualBatch(
   };
 }
 
+function isRevisionConflictError(error: unknown): boolean {
+  const e = error as { code?: unknown; message?: unknown } | null;
+  return e?.code === 'PT409' && typeof e.message === 'string' && e.message.includes('strategy_revision_changed');
+}
+
 export async function patchStrategyDepartments(
   io: StrategyIo,
   input: {
@@ -209,7 +214,10 @@ export async function patchStrategyDepartments(
       departments: applied.departments,
       actorId: input.actorId,
     });
-    if (written.error) return { ok: false, reason: 'write_failed' };
+    if (written.error) {
+      if (isRevisionConflictError(written.error)) continue;
+      return { ok: false, reason: 'write_failed' };
+    }
     if (written.row) return {
       ok: true,
       revision: written.row.revision,

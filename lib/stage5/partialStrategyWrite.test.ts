@@ -183,6 +183,28 @@ describe('patchStrategyDepartments', () => {
     expect(table.writes.map((w) => w.expectedRevision)).toEqual([4, 5]);
   });
 
+  it('retries after a server-side revision conflict (PT409) instead of failing', async () => {
+    const table = fakeIo(base);
+    let rejected = false;
+    const io: StrategyIo = {
+      ...table.io,
+      write: async (args) => {
+        if (!rejected) {
+          rejected = true;
+          return { row: null, error: { code: 'PT409', message: 'strategy_revision_changed' } };
+        }
+        return table.io.write(args);
+      },
+    };
+    const outcome = await patchStrategyDepartments(io, {
+      companyId: 'company-1',
+      actorId: 'user-1',
+      apply: (d) => applyKrActualToDepartments(d, { projectId: 'proj-a', krId: 'kr-1', actual: ACTUAL }),
+    });
+    expect(outcome.ok).toBe(true);
+    expect(table.reads).toHaveLength(2);
+  });
+
   it('gives up after repeated conflicts without writing a stale snapshot', async () => {
     const table = fakeIo(base, 10);
     const outcome = await patchStrategyDepartments(table.io, {
