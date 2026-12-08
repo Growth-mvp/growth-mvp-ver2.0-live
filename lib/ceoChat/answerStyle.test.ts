@@ -178,6 +178,8 @@ describe('自己紹介・サービス説明の質問は、専属コンサルタ�
   it.each([
     'あなたは何者ですか？',
     'わたしはあなたからどんなコンサルティングサービスを受けられるのですか？',
+    '他のコンサルタントとは何が違うの？',
+    '普通の経営コンサルタントとの違いは何ですか？',
     'GROWTH SHIFTとは何ですか？',
     '普通のChatGPTとは何が違うのですか？',
     '私の会社をどう成長させてくれるのですか？',
@@ -235,6 +237,8 @@ describe('サービス説明の提供価値と汎用AIとの違い', () => {
     expect(SERVICE).toContain('全社の橋渡し役');
     expect(SERVICE).toContain('実行の伴走者');
     expect(SERVICE).toContain('すべての企業と社員に、専属の経営コンサルタントを');
+    expect(SERVICE).toContain('時間や場所を問わずいつでも相談できる');
+    expect(SERVICE).toContain('自社の経営情報');
   });
 
   it('登録内容の変更を問われたら、STAGE1〜6の変更範囲と承認の要否を正確に伝える', () => {
@@ -262,7 +266,9 @@ describe('サービス説明の提供価値と汎用AIとの違い', () => {
     expect(SERVICE).toContain('固定の回答や定型文にせず');
     expect(SERVICE).toContain('業績の向上や成果を保証しない');
     expect(SERVICE).toContain('実装されていない機能はできると説明しない');
-    expect(SERVICE).toContain('個人的な相談内容や保護対象の情報を全社員で共有する');
+    expect(SERVICE).toContain('個人的な相談内容が全社員に共有されるわけではないと添える');
+    expect(SERVICE).toContain('経営判断・実行・対話の主体は人間である');
+    expect(SERVICE).not.toContain('最終的な判断は御社が行う前提を外さない');
   });
 
   it('提供価値の説明は、サービス説明の質問のときだけ加える', () => {
