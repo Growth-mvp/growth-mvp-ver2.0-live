@@ -282,6 +282,13 @@ These rely on `html2pdf.js` and component refs, called from report pages.
 - **OpenAI usage**: Monitor via OpenAI dashboard (watch for runaway costs on generate routes)
 - **Audit logs**: Server-side logs stored in Supabase audit table for compliance review
 
+## 既存機能の停止・変更の承認ルール
+
+- 既存機能（自律操作を含む）の停止・無効化・削除・仕様変更は、必ず事前に石原の承認を得てから行う。
+- 承認が無い間は、影響範囲の確認と代替案の提示までに留め、実施しない。
+- 緊急停止のためのスイッチを新設する場合も、既定値は既存機能が止まらない値にする。
+- 本番デプロイの前に、本番の環境変数が意図どおりであることを確認する。
+
 ## Git Workflow
 
 - Main branch: Production code (auto-deploys to Vercel)
