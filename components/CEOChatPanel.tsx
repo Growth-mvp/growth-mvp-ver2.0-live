@@ -156,6 +156,7 @@ const greetingBubble = (m: Msg) => m.role === 'assistant' && m.content === CEO_C
 
 type AskResp = {
   content?: string;
+  discussedTarget?: unknown;
   reply?: { content?: string };
   stageUsed?: 'strategy' | 'manual' | 'generic' | 'hybrid';
   confidence?: number;
@@ -1149,13 +1150,13 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       // KPI実績の登録（STAGE5）：入力案を作る（保存はしない。承認は入力案のカードで行う）
       const progressCommentIntent = parseStage5ProgressCommentIntent(trimmed);
       if (progressCommentIntent && requestCompanyId && latestStrategyId && user?.id) {
-        if (!roleMeetsRequirement(useUserStore.getState().role ?? null, 'manager')) {
+        if (!roleMeetsRequirement(useUserStore.getState().role ?? null, 'member')) {
           updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: OPERATION_ROLE_DENIED }]);
           return true;
         }
         const result = await requestStage5ProgressComment({
           text: trimmed, intent: progressCommentIntent, companyId: requestCompanyId, strategyId: latestStrategyId,
-          userId: user.id, departments: useStrategyStore.getState().departments,
+          userId: user.id, role: useUserStore.getState().role ?? null, departments: useStrategyStore.getState().departments,
           selectedProjectId: useSelectedProjectStore.getState().selection?.projectId ?? null,
           conversationProjectId: conversationProjectIdOf(current, requestCompanyId, latestStrategyId),
           contextTitle: new URLSearchParams(window.location.search).get('project'),
@@ -1403,6 +1404,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           ...(screenId ? { screen: { screenId } } : {}),
           ...(activeTopicId && /^[0-9a-f-]{36}$/i.test(activeTopicId) ? { topicId: activeTopicId } : {}),
           ...(consult ? { consult } : {}),
+          conversationProjectId: conversationProjectIdOf(current, requestCompanyId, latestStrategyId) ?? undefined,
           ...(execKey && selNow && selNow.strategyId === latestStrategyId
             ? { execution: { companyId: selNow.companyId, strategyId: selNow.strategyId, departmentId: selNow.departmentId, projectId: selNow.projectId } }
             : {}),
@@ -1449,6 +1451,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       // ← 先に送信フラグを落としてからメッセージを追加（UI固着防止）
       setCeoChatPending(ticket, false);
       const reviewTargets = parseReviewTargets(data?.reviewTargets);
+      const discussedRaw = data?.discussedTarget as { projectId?: unknown; title?: unknown; departmentName?: unknown } | undefined;
+      const discussedTarget = typeof discussedRaw?.projectId === 'string' && typeof discussedRaw?.title === 'string' && typeof discussedRaw?.departmentName === 'string'
+        ? { projectId: discussedRaw.projectId, title: discussedRaw.title, departmentName: discussedRaw.departmentName }
+        : null;
       const operationProposal =
         requestCompanyId && latestStrategyId && user?.id
           ? newChatProposal(
@@ -1466,6 +1472,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           content,
           answered: true,
           ...(reviewTargets.length > 0 ? { reviewTargets } : {}),
+          ...(discussedTarget && requestCompanyId && latestStrategyId ? { discussedTarget: { ...discussedTarget, companyId: requestCompanyId, strategyId: latestStrategyId } } : {}),
           ...(execKey ? { consultKey: execKey } : {}),
           ...(operationProposal ? { operationProposal } : {}),
         },

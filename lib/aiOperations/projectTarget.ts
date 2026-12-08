@@ -41,14 +41,14 @@ export function resolveProjectTarget<P extends ProjectTargetRef>(ctx: ProjectTar
   return ctx.projects.length === 1 ? ctx.projects[0] : null;
 }
 
-/** 直近の相談で選ばれていた案件（送信時の選択キー）を、同じ企業・戦略のものに限って取り出す */
+/** 直前のAI回答が扱った計画を、同じ企業・戦略のものに限って取り出す（印が無い回答の前の対象には遡らない） */
 export function conversationProjectIdOf(
-  messages: ReadonlyArray<{ execKey?: string }>,
+  messages: ReadonlyArray<{ role: 'user' | 'assistant'; discussedTarget?: { projectId: string; companyId: string; strategyId: string } }>,
   companyId: string | null | undefined,
   strategyId: string | null | undefined,
 ): string | null {
-  const key = [...messages].reverse().find((m) => m.execKey)?.execKey;
-  if (!key || !companyId || !strategyId) return null;
-  const [cid, sid, , projectId] = key.split('|');
-  return cid === companyId && sid === strategyId && projectId ? projectId : null;
+  const last = [...messages].reverse().find((m) => m.role === 'assistant');
+  const target = last?.discussedTarget;
+  if (!target || !companyId || !strategyId) return null;
+  return target.companyId === companyId && target.strategyId === strategyId ? target.projectId : null;
 }

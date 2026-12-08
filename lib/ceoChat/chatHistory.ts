@@ -12,6 +12,8 @@ export type CeoChatMessage = {
   answered?: boolean;
   /** AIの回答が示した操作の提案。利用者の同意の後に、提案時の内容のまま反映する */
   operationProposal?: ChatProposal;
+  /** AIの回答が扱った計画（回答の印から、現在の戦略の計画として照合したもの）。「先ほど」の対象に使う */
+  discussedTarget?: { projectId: string; title: string; departmentName: string; companyId: string; strategyId: string };
 };
 
 export const CEO_CHAT_GREETING: CeoChatMessage[] = [

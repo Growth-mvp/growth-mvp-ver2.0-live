@@ -47,6 +47,12 @@ describe('財務相談への入り方', () => {
 });
 
 describe('財務相談の対象計画の選び方', () => {
+  it('「先ほどの計画」は、会話で扱った計画を選ぶ（閲覧中の計画ではない）', () => {
+    const text = buildProjectFinanceBlock({ departments, fiscalYearEnd: '3', question: '先ほどの計画の営業利益はどの程度か？', focusedProjectId: 'pB', conversationProjectId: 'pA', now: NOW });
+    expect(text).toContain('Alpha施策');
+    expect(text).not.toContain('Beta施策');
+  });
+
   it('名前が挙がった計画を優先し、閲覧中の計画に引っ張られない', () => {
     const text = block('Beta施策の利益はどの程度か？', 'pA', 'u1');
     expect(text).toContain('Beta施策');

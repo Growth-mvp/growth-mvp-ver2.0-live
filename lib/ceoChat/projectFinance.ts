@@ -17,12 +17,14 @@ export function isProjectFinanceQuestion(question: string): boolean {
 
 const REFERS_TO_VIEWED = /この(計画|プロジェクト|施策|案件|実行計画|画面)|ここ|今見て|閲覧中|表示中/;
 const OWNED_CUE = /担当|私の|自分の|わたしの|私が|自分が/;
+const CONVERSATION_CUE = /先ほど|さっき|その(計画|プロジェクト|施策|案件)/;
 
 export function buildProjectFinanceBlock(input: {
   departments: Department[];
   fiscalYearEnd?: string;
   question: string;
   focusedProjectId?: string;
+  conversationProjectId?: string;
   ownerUserId?: string;
   now: Date;
 }): string {
@@ -38,7 +40,9 @@ export function buildProjectFinanceBlock(input: {
   const owned = input.ownerUserId
     ? projects.filter((p) => departments[p.deptIndex].projects?.[p.projectIndex]?.ownerUserId === input.ownerUserId)
     : [];
+  const conversation = input.conversationProjectId ? projects.filter((p) => departments[p.deptIndex].projects?.[p.projectIndex]?.id === input.conversationProjectId) : [];
   const relevant = explicit.length ? explicit
+    : conversation.length === 1 && CONVERSATION_CUE.test(input.question) ? conversation
     : focused.length === 1 && REFERS_TO_VIEWED.test(input.question) ? focused
     : owned.length && OWNED_CUE.test(input.question) ? owned
     : projects;

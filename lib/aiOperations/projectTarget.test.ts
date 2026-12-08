@@ -48,23 +48,35 @@ describe('対象の案件の解決（共通の原則）', () => {
   });
 });
 
-describe('相談の送信キーから、会話の案件を取り出す', () => {
-  it('同じ企業・戦略の直近の相談の案件IDを返す', () => {
+describe('直前のAI回答が扱った計画から、会話の案件を取り出す', () => {
+  const target = (projectId: string, companyId = 'c1', strategyId = 's1') => ({ projectId, companyId, strategyId });
+
+  it('直前のAI回答が扱った計画のIDを返す', () => {
     const msgs = [
-      { execKey: 'c1|s1|d1|a' },
-      { execKey: 'c1|s1|d2|b' },
-      {},
+      { role: 'assistant' as const, discussedTarget: target('a') },
+      { role: 'user' as const },
+      { role: 'assistant' as const, discussedTarget: target('b') },
+      { role: 'user' as const },
     ];
     expect(conversationProjectIdOf(msgs, 'c1', 's1')).toBe('b');
   });
 
-  it('別の企業・戦略の送信キーは使わない', () => {
-    expect(conversationProjectIdOf([{ execKey: 'c9|s1|d1|a' }], 'c1', 's1')).toBeNull();
-    expect(conversationProjectIdOf([{ execKey: 'c1|s9|d1|a' }], 'c1', 's1')).toBeNull();
+  it('直前のAI回答に計画の印が無ければ、前の回答の計画には遡らない', () => {
+    const msgs = [
+      { role: 'assistant' as const, discussedTarget: target('a') },
+      { role: 'user' as const },
+      { role: 'assistant' as const },
+    ];
+    expect(conversationProjectIdOf(msgs, 'c1', 's1')).toBeNull();
   });
 
-  it('送信キーが無ければ null', () => {
-    expect(conversationProjectIdOf([{}], 'c1', 's1')).toBeNull();
-    expect(conversationProjectIdOf([{ execKey: 'c1|s1|d1|a' }], null, 's1')).toBeNull();
+  it('別の企業・戦略の計画は使わない', () => {
+    expect(conversationProjectIdOf([{ role: 'assistant', discussedTarget: target('a', 'c9') }], 'c1', 's1')).toBeNull();
+    expect(conversationProjectIdOf([{ role: 'assistant', discussedTarget: target('a', 'c1', 's9') }], 'c1', 's1')).toBeNull();
+  });
+
+  it('会話が無ければ null', () => {
+    expect(conversationProjectIdOf([], 'c1', 's1')).toBeNull();
+    expect(conversationProjectIdOf([{ role: 'assistant', discussedTarget: target('a') }], null, 's1')).toBeNull();
   });
 });

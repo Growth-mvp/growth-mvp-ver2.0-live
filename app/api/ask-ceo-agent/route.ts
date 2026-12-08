@@ -143,6 +143,13 @@ import {
   type ReviewMarkerDiagnostics,
   type ReviewTarget,
 } from '@/lib/ceoChat/reviewTargets';
+import {
+  discussedCandidatesBlock,
+  discussedCandidatesFromDepartments,
+  extractDiscussedTarget,
+  type DiscussedCandidate,
+  type DiscussedTarget,
+} from '@/lib/ceoChat/discussedTarget';
 // ★ Sprint 6A: Light RAG 統合
 import { getGrowthRagIndex } from '@/lib/rag/indexer';
 import { buildMilestoneGuard, isMilestone } from '@/lib/companion/companionAdvice';
@@ -186,6 +193,7 @@ type RequestBody = {
   topicId?: unknown;
   execution?: unknown;
   consult?: unknown;
+  conversationProjectId?: unknown;
   meta?: {
     stage?: 'strategy' | 'manual' | 'generic' | 'hybrid'; // 既存
     mode?: 'text' | 'facilitator' | 'help';               // Sprint 1-4: text/facilitator/help
@@ -719,6 +727,7 @@ export async function POST(req: Request) {
     let webSearchStatus: WebSearchTurnState['status'] = null;
     const webSearchEnabled = isCeoWebSearchEnabled(process.env.CEO_CHAT_WEB_SEARCH_ENABLED);
     let reviewCandidates = new Map<string, ReviewCandidate>();
+    let discussedCandidates: DiscussedCandidate[] = [];
     let reviewRun: {
       applicable: boolean;
       stage4Total: number;
@@ -1110,11 +1119,16 @@ export async function POST(req: Request) {
       const planProjectIds = new Set<string>(
         departments.flatMap((d) => (d?.projects ?? []).map((p) => String(p?.id ?? ''))).filter(Boolean),
       );
+      const conversationProjectId =
+        typeof body.conversationProjectId === 'string' && planProjectIds.has(body.conversationProjectId)
+          ? body.conversationProjectId
+          : undefined;
       const projectFinance = buildProjectFinanceBlock({
         departments,
         fiscalYearEnd: (strategy as { fiscalYearEnd?: string }).fiscalYearEnd,
         question: lastUser,
         focusedProjectId: consultProjectIdOf(body.consult, screen, planProjectIds),
+        conversationProjectId,
         ownerUserId: authUserId,
         now: new Date(),
       });
@@ -1193,6 +1207,11 @@ export async function POST(req: Request) {
     const askMessages = sanitizeAskMessages(messages);
     if (isConsultPersona) {
       if (companyContextUsed) systemBase += '\n\n' + buildFeatureGuidanceBlock();
+      if (companyContextUsed && strategy) {
+        discussedCandidates = discussedCandidatesFromDepartments((strategy as any)?.departments);
+        const candidateBlock = discussedCandidatesBlock(discussedCandidates);
+        if (candidateBlock) systemBase += '\n\n' + candidateBlock;
+      }
       const answerStyle = decideAnswerStyle({
         userText: lastUser,
         hasPriorAssistantTurn: askMessages.some((m) => m.role === 'assistant'),
@@ -1336,6 +1355,12 @@ export async function POST(req: Request) {
       reviewTargets = review.reviewTargets;
       reviewMarker = review.diagnostics;
     }
+    let discussedTarget: DiscussedTarget | null = null;
+    if (isConsultPersona) {
+      const discussed = extractDiscussedTarget(content, discussedCandidates);
+      content = discussed.content;
+      discussedTarget = discussed.target;
+    }
     let consultOperation: ConsultOperationCandidate | null = null;
     let consultStage2: Stage2Op | null = null;
     let consultProposal: ProposedOp | null = null;
@@ -1477,6 +1502,7 @@ export async function POST(req: Request) {
     };
 
     response.reviewTargets = reviewTargets;
+    if (discussedTarget) response.discussedTarget = discussedTarget;
     if (consultOperation) response.operationCandidate = consultOperation;
     if (consultStage2) response.stage2Operation = consultStage2;
     if (consultProposal) response.operationProposal = { op: consultProposal };
