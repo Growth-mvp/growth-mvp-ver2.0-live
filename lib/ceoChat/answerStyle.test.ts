@@ -1,4 +1,4 @@
-import { buildAnswerStyleBlock, decideAnswerStyle, isCapabilityQuestion, isConsultDialogue, isManualAdvisorChat, isServiceIntroQuestion } from './answerStyle';
+import { buildAnswerStyleBlock, decideAnswerStyle, isCapabilityQuestion, isServiceIntroRuleScope, isConsultDialogue, isManualAdvisorChat, isServiceIntroQuestion } from './answerStyle';
 
 const MANUAL = {
   resolvedMode: 'advisor' as const,
@@ -178,6 +178,8 @@ describe('自己紹介・サービス説明の質問は、専属コンサルタ�
   it.each([
     'あなたは何者ですか？',
     'わたしはあなたからどんなコンサルティングサービスを受けられるのですか？',
+    '他のコンサルタントとは何が違うの？',
+    '普通の経営コンサルタントとの違いは何ですか？',
     'GROWTH SHIFTとは何ですか？',
     '普通のChatGPTとは何が違うのですか？',
     '私の会社をどう成長させてくれるのですか？',
@@ -227,23 +229,34 @@ describe('自己紹介・サービス説明の質問は、専属コンサルタ�
   });
 });
 
-describe('サービス説明の提供価値と汎用AIとの違い', () => {
+describe('サービス説明の規則（7a31fbaeの適用範囲に戻した状態）', () => {
   const SERVICE = buildAnswerStyleBlock('conversation', { serviceIntro: true });
 
-  it('戦略の参謀役・全社の橋渡し役・実行の伴走者を、提供価値として明記する', () => {
-    expect(SERVICE).toContain('戦略の参謀役');
-    expect(SERVICE).toContain('全社の橋渡し役');
-    expect(SERVICE).toContain('実行の伴走者');
-    expect(SERVICE).toContain('すべての企業と社員に、専属の経営コンサルタントを');
+  it('専属のAI経営コンサルタントとして、機能の一覧を並べず、価値を事実に即して伝える', () => {
+    expect(SERVICE).toContain('専属AI経営コンサルタントとして');
+    expect(SERVICE).toContain('機能の一覧や手順は並べず');
+    expect(SERVICE).toContain('専属のAI経営コンサルタント、すべての企業と社員への支援');
+    expect(SERVICE).toContain('毎回必ず説明しない');
   });
 
-  it('登録内容の変更を問われたら、STAGE1〜6の変更範囲と承認の要否を正確に伝える', () => {
-    expect(SERVICE).toContain('チャットで登録内容を変更できるかを問われたら');
-    expect(SERVICE).toContain('STAGE5は財務実績・KPI実績・進捗メモ');
-    expect(SERVICE).toContain('借入の追加・削除や返済方式の変更もできないと伝える');
-    expect(SERVICE).toContain('変更前後を確認して承認するまで保存されない');
-    expect(SERVICE).toContain('採用と全社戦略の確定は、チャットで案を作り、承認カードで本人が承認して行う');
-    expect(SERVICE).toContain('実行の開始と部門の戦略書の確定は、チャットではできず、各画面で本人が行う');
+  it('共有の注意は、尋ねられたときだけ正確に答え、注意書きとして添えない', () => {
+    expect(SERVICE).toContain('相手が尋ねたときだけ正確に答える');
+    expect(SERVICE).toContain('注意書きとして添えない');
+  });
+
+  it('業績の保証と、実装されていない機能の説明を禁じる', () => {
+    expect(SERVICE).toContain('業績の向上を保証しない');
+    expect(SERVICE).toContain('実装されていない機能や、本人の権限外の操作を、できると説明しない');
+  });
+
+  it('登録内容の変更を尋ねられたときだけ、STAGE1〜6の変更範囲と承認の要否を加える', () => {
+    const change = buildAnswerStyleBlock('conversation', { capabilityChange: true });
+    expect(change).toContain('チャットで登録内容を変更できるかを問われたら');
+    expect(change).toContain('STAGE5は財務実績・KPI実績・進捗メモ');
+    expect(change).toContain('借入の追加・削除や返済方式の変更もできないと伝える');
+    expect(change).toContain('採用と全社戦略の確定は、チャットで案を作り、承認カードで本人が承認して行う');
+    expect(change).toContain('実行の開始と部門の戦略書の確定は、チャットではできず、各画面で本人が行う');
+    expect(buildAnswerStyleBlock('conversation')).not.toContain('チャットで登録内容を変更できるかを問われたら');
   });
 
   it('能力を尋ねる質問は判定し、製品の定義を尋ねる質問は含めない', () => {
@@ -252,28 +265,23 @@ describe('サービス説明の提供価値と汎用AIとの違い', () => {
     expect(isCapabilityQuestion('GROWTH SHIFTとは何ですか？')).toBe(false);
   });
 
-  it('汎用AIの能力を否定せず、違いは経営支援の仕組みと継続的な支援にあると伝える', () => {
-    expect(SERVICE).toContain('ChatGPTなどの汎用AI');
-    expect(SERVICE).toContain('能力は否定せず');
-    expect(SERVICE).toContain('業績シミュレーション');
+  it('規則の適用は7a31fbaeの範囲に限り、役割・他のコンサルタント・ChatGPTとの違いには入れない', () => {
+    expect(isServiceIntroRuleScope('あなたは何をしてくれるの？')).toBe(true);
+    expect(isServiceIntroRuleScope('私はあなたからどんなコンサルティングサービスを受けられるのですか？')).toBe(true);
+    expect(isServiceIntroRuleScope('役割としては何なの')).toBe(false);
+    expect(isServiceIntroRuleScope('他のコンサルタントとは何が違うの？')).toBe(false);
+    expect(isServiceIntroRuleScope('あなたは一般的なChatGPTと何が違うの？')).toBe(false);
+    expect(isCapabilityQuestion('役割としては何なの')).toBe(true);
   });
 
-  it('固定の定型文にせず、保証・未実装機能・個人情報の共有を禁じる', () => {
-    expect(SERVICE).toContain('固定の回答や定型文にせず');
-    expect(SERVICE).toContain('業績の向上や成果を保証しない');
-    expect(SERVICE).toContain('実装されていない機能はできると説明しない');
-    expect(SERVICE).toContain('個人的な相談内容や保護対象の情報を全社員で共有する');
+  it('サービス説明の規則は、サービス説明の質問のときだけ加える', () => {
+    expect(buildAnswerStyleBlock('conversation')).not.toContain('機能の一覧や手順は並べず');
+    expect(buildAnswerStyleBlock('conversation_followup')).not.toContain('機能の一覧や手順は並べず');
   });
 
-  it('提供価値の説明は、サービス説明の質問のときだけ加える', () => {
-    expect(buildAnswerStyleBlock('conversation')).not.toContain('戦略の参謀役');
-    expect(buildAnswerStyleBlock('conversation_followup')).not.toContain('戦略の参謀役');
-  });
-
-  it('詳細な説明を求めるサービス説明では、詳細型でも提供価値を加える', () => {
-    const detailed = buildAnswerStyleBlock('detailed', { serviceIntro: true });
-    expect(detailed).toContain('従来どおり十分に詳しく回答する');
-    expect(detailed).toContain('戦略の参謀役');
-    expect(buildAnswerStyleBlock('detailed')).not.toContain('戦略の参謀役');
+  it('詳細型は、サービス説明の規則を入れず、変更範囲の規則だけを必要なときに加える', () => {
+    expect(buildAnswerStyleBlock('detailed', { serviceIntro: true })).toContain('従来どおり十分に詳しく回答する');
+    expect(buildAnswerStyleBlock('detailed', { serviceIntro: true })).not.toContain('機能の一覧や手順は並べず');
+    expect(buildAnswerStyleBlock('detailed', { capabilityChange: true })).toContain('チャットで登録内容を変更できるかを問われたら');
   });
 });

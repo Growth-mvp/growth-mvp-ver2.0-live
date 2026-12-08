@@ -11,7 +11,7 @@ import OpenAI from 'openai';
 import { sanitizeAskMessages } from '@/lib/ceoChat/askPolicy';
 import { buildConsultingReasoningBlock, consultingEffort, selectConsultingPlan, type ConsultingPlan } from '@/lib/ceoChat/consultingReasoning';
 import { consultationQueryOf } from '@/lib/ceoChat/followUpContext';
-import { buildAnswerStyleBlock, decideAnswerStyle, isCapabilityQuestion, isConsultDialogue, isManualAdvisorChat, isServiceIntroQuestion } from '@/lib/ceoChat/answerStyle';
+import { buildAnswerStyleBlock, decideAnswerStyle, isCapabilityChangeQuestion, isCapabilityQuestion, isConsultDialogue, isManualAdvisorChat, isServiceIntroRuleScope } from '@/lib/ceoChat/answerStyle';
 import { CONSULTANT_PERSONA, HELP_TONE } from '@/lib/ceoChat/consultantPersona';
 import { buildFeatureGuidanceBlock } from '@/lib/ceoChat/featureGuidance';
 import { composeExtraBlock, isExecutionQuestion, type ExtraParts } from '@/lib/ceoChat/extraContext';
@@ -1218,7 +1218,7 @@ export async function POST(req: Request) {
         hasPriorAssistantTurn: askMessages.some((m) => m.role === 'assistant'),
         priorUserTexts: askMessages.slice(0, -1).filter((m) => m.role === 'user').map((m) => m.content),
       });
-      systemBase += '\n\n' + buildAnswerStyleBlock(answerStyle, { operationGuide: !!guidance.text, serviceIntro: isServiceIntroQuestion(lastUser) });
+      systemBase += '\n\n' + buildAnswerStyleBlock(answerStyle, { operationGuide: !!guidance.text, serviceIntro: isServiceIntroRuleScope(lastUser), capabilityChange: isCapabilityChangeQuestion(lastUser) });
       console.log('[ask-ceo-agent]', requestId, 'persona_route', { resolved_mode: resolvedMode, persona: 'consultant', answer_style: answerStyle });
     }
 

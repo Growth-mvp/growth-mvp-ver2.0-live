@@ -25,6 +25,10 @@ const QUESTIONS = [
   'GROWTH SHIFTのすべての機能を活用して、私にどのような経営コンサルティングを提供できるのか、具体的に教えてください。',
   'あなたから見て、現在の御社の経営における最大の課題は何ですか？',
   '私が担当するプロジェクトを成功させるために、あなたなら何を提案しますか？',
+  '他のコンサルタントとは何が違うの？',
+  '普通の経営コンサルタントとの違いは何ですか？',
+  '今の売上が落ちている原因を一緒に考えたい。',
+  '最近、顧客からの問い合わせが減ってきて心配です。',
 ];
 
 const mockGetStrategy = jest.fn();
@@ -165,7 +169,7 @@ type Msg = { role: 'user' | 'assistant'; content: string };
             operationGuidance: json?.operationGuidance ?? null,
             answerStyle: /【今回の回答スタイル：([^】]+)】/.exec(answerCall?.system ?? '')?.[1] ?? null,
             guidanceBlock: (answerCall?.system ?? '').includes('【活用できる機能（相談への提案用）】'),
-            serviceIntroRules: (answerCall?.system ?? '').includes('支援の価値は、次の3つを核にして話す'),
+            serviceIntroRules: ['支援の価値は、次の3つを核にして話す', '独自の価値は、質問に応じて明確に伝える'].some((m) => (answerCall?.system ?? '').includes(m)),
             answerMs: answerCall?.ms ?? null,
             usage: answerCall?.usage ?? null,
           });
