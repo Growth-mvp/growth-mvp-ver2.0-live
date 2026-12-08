@@ -17,11 +17,26 @@ describe('consultBlockFor（相談の文脈の照合）', () => {
       names,
     );
     expect(block).toContain('段階：STAGE2');
-    expect(block).toContain('質問：3〜5年後の顧客の困りごと');
-    expect(block).toContain('質問の意図：顧客の課題を特定する');
+    expect(block).toContain('画面上の設問：3〜5年後の顧客の困りごと');
+    expect(block).toContain('画面上の設問の意図：顧客の課題を特定する');
     expect(block).toContain('入力中の回答（未保存）：');
     expect(block).toContain('<入力中の回答>\n配送の遅れが増えている\n</入力中の回答>');
     expect(block).toContain('正式な戦略データではありません');
+  });
+
+  it('閲覧情報として渡し、相談対象を確定するものではないと明示する', () => {
+    const block = consultBlockFor(
+      { pathname: '/cascade', stage: 3, departmentName: '営業部', projectId: 'p-1', projectTitle: '新規商談を増やす' },
+      { pathname: '/cascade', area: 'stage' },
+      names,
+    );
+    expect(block).toContain('【現在の閲覧情報');
+    expect(block).not.toContain('【相談の文脈');
+    expect(block).toContain('閲覧中の部門：営業部');
+    expect(block).toContain('閲覧中の計画：新規商談を増やす');
+    expect(block).not.toContain('対象の部門');
+    expect(block).not.toContain('対象の計画');
+    expect(block).toContain('相談対象を確定するものではありません');
   });
 
   it('組織変革ルームの文脈は渡さない', () => {
@@ -40,7 +55,7 @@ describe('consultBlockFor（相談の文脈の照合）', () => {
       names,
     );
     expect(block).not.toContain('存在しない部門');
-    expect(block).toContain('質問：役まわり');
+    expect(block).toContain('画面上の設問：役まわり');
   });
 
   it('入力中の回答は上限で切り詰め、保存済みは保存済みと表示する', () => {

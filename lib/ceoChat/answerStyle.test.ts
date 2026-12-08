@@ -183,6 +183,13 @@ describe('自己紹介・サービス説明の質問は、専属コンサルタ�
     '私の会社をどう成長させてくれるのですか？',
     '私は部門責任者ですが、あなたは私に何をしてくれますか？',
     'あなたは何ができますか？',
+    'AI経営コンサルタントさんは、何をしてくれるの？',
+    'あなたは私にどんな支援をしてくれるの？',
+    'あなたに聞かなくても、CHATGPTに聞けばいいのでは？',
+    'ChatGPTに聞けば十分では？',
+    '普通のAIとは何が違うの？',
+    'あなたを使うメリットは何ですか？',
+    'GROWTH SHIFTの強みは何ですか？',
   ])('%s', (q) => {
     expect(isServiceIntroQuestion(q)).toBe(true);
     const block = buildAnswerStyleBlock('conversation', { serviceIntro: true });
@@ -199,8 +206,53 @@ describe('自己紹介・サービス説明の質問は、専属コンサルタ�
     'GROWTH SHIFTの財務データはどこに入力しますか？',
     'STAGE3では何をしますか？',
     '勝ち筋とは何か？',
+    'ChatGPTを使った新規事業を考えたい。',
+    'プロジェクトが思うように進まない。',
+    '他部門の戦略について教えて。',
+    'STAGE4の入力方法を教えて。',
+    '我が社のサービスは競合と何が違うのか？',
+    '私は何を優先して仕事をすべきか？',
+    'あなたは私の仕事をどう理解していますか？',
+    '新規事業に投資すべきか？',
+    '最近の業界動向を教えて。',
   ])('通常の相談・操作の質問は加えない: %s', (q) => {
     expect(isServiceIntroQuestion(q)).toBe(false);
     expect(buildAnswerStyleBlock('conversation')).not.toContain('専属のAI経営コンサルタント');
+  });
+});
+
+describe('サービス説明の提供価値と汎用AIとの違い', () => {
+  const SERVICE = buildAnswerStyleBlock('conversation', { serviceIntro: true });
+
+  it('戦略の参謀役・全社の橋渡し役・実行の伴走者を、提供価値として明記する', () => {
+    expect(SERVICE).toContain('戦略の参謀役');
+    expect(SERVICE).toContain('全社の橋渡し役');
+    expect(SERVICE).toContain('実行の伴走者');
+    expect(SERVICE).toContain('すべての企業と社員に、専属の経営コンサルタントを');
+  });
+
+  it('汎用AIの能力を否定せず、違いは経営支援の仕組みと継続的な支援にあると伝える', () => {
+    expect(SERVICE).toContain('ChatGPTなどの汎用AI');
+    expect(SERVICE).toContain('能力は否定せず');
+    expect(SERVICE).toContain('業績シミュレーション');
+  });
+
+  it('固定の定型文にせず、保証・未実装機能・個人情報の共有を禁じる', () => {
+    expect(SERVICE).toContain('固定の回答や定型文にせず');
+    expect(SERVICE).toContain('業績の向上や成果を保証しない');
+    expect(SERVICE).toContain('実装されていない機能はできると説明しない');
+    expect(SERVICE).toContain('個人的な相談内容や保護対象の情報を全社員で共有する');
+  });
+
+  it('提供価値の説明は、サービス説明の質問のときだけ加える', () => {
+    expect(buildAnswerStyleBlock('conversation')).not.toContain('戦略の参謀役');
+    expect(buildAnswerStyleBlock('conversation_followup')).not.toContain('戦略の参謀役');
+  });
+
+  it('詳細な説明を求めるサービス説明では、詳細型でも提供価値を加える', () => {
+    const detailed = buildAnswerStyleBlock('detailed', { serviceIntro: true });
+    expect(detailed).toContain('従来どおり十分に詳しく回答する');
+    expect(detailed).toContain('戦略の参謀役');
+    expect(buildAnswerStyleBlock('detailed')).not.toContain('戦略の参謀役');
   });
 });

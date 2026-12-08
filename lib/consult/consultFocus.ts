@@ -90,15 +90,15 @@ export function consultPayloadFor(
 }
 
 export function consultPromptBlock(c: ConsultFocus): string {
-  const lines = ['【相談の文脈（相談者がいま見ている画面の入力内容）】'];
+  const lines = ['【現在の閲覧情報（相談者がいま見ている画面の入力内容）】'];
   if (c.stage) lines.push(`段階：STAGE${c.stage}`);
   if (c.section) lines.push(`表示中の内容：${c.section}`);
-  if (c.departmentName) lines.push(`対象の部門：${c.departmentName}`);
-  if (c.projectTitle) lines.push(`対象の計画：${c.projectTitle}`);
+  if (c.departmentName) lines.push(`閲覧中の部門：${c.departmentName}`);
+  if (c.projectTitle) lines.push(`閲覧中の計画：${c.projectTitle}`);
   if (c.question) {
-    lines.push(`質問：${c.question.title}`);
-    if (c.question.text) lines.push(`質問の問い：${c.question.text}`);
-    if (c.question.intent) lines.push(`質問の意図：${c.question.intent}`);
+    lines.push(`画面上の設問：${c.question.title}`);
+    if (c.question.text) lines.push(`画面上の設問の問い：${c.question.text}`);
+    if (c.question.intent) lines.push(`画面上の設問の意図：${c.question.intent}`);
   }
   const draft = c.draft?.text.trim();
   if (c.draft && draft) {
@@ -113,7 +113,7 @@ export function consultPromptBlock(c: ConsultFocus): string {
     }
   }
   lines.push(
-    '※画面の入力内容は相談のための材料です。正式な戦略データではありません。相談の結果として正式データが変わるとは前提にせず、未保存の内容は保存されていないものとして扱ってください。',
+    '※閲覧情報は参考材料であり、相談対象を確定するものではありません。閲覧中の部門や計画を、相談者本人の所属や担当と決めつけないでください。画面の入力内容は相談のための材料です。正式な戦略データではありません。相談の結果として正式データが変わるとは前提にせず、未保存の内容は保存されていないものとして扱ってください。',
   );
   return lines.join('\n');
 }
