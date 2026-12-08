@@ -49,7 +49,8 @@ const REQUIRED_ROLE = {
   // 一般社員は、担当の施策に限って登録できる（条件は下の確認で見る）
   'stage5.kr': 'member',
   'stage5.financeActual': 'manager',
-  'stage5.progressComment': 'manager',
+  // 一般社員は、担当の施策の進捗メモに限って登録できる（担当の確認は下で行う）
+  'stage5.progressComment': 'member',
   'stage6.input': 'manager',
 } as const;
 
@@ -129,6 +130,10 @@ export async function POST(req: Request) {
         return Array.isArray(projects) ? projects : [];
       }).filter((p) => String((p as { id?: unknown } | null)?.id ?? '') === body.projectId);
       if (projectHits.length !== 1) return NextResponse.json({ error: 'project_missing' }, { status: 403 });
+      const isManagerRole = membership.role === 'admin' || membership.role === 'manager';
+      if (!isManagerRole && String((projectHits[0] as { ownerUserId?: unknown }).ownerUserId ?? '') !== userId) {
+        return NextResponse.json({ error: 'forbidden', reason: 'not_owner' }, { status: 403 });
+      }
       const planResult = await admin.from('stage4_plan_documents').select('status, start_info, ai_draft')
         .eq('company_id', body.companyId).eq('strategy_id', body.strategyId).eq('project_id', body.projectId).maybeSingle();
       const plan = planResult.data as { status?: unknown; start_info?: { at?: unknown } | null; ai_draft?: unknown } | null;

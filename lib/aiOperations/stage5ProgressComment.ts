@@ -25,6 +25,7 @@ export async function requestStage5ProgressComment(args: {
   companyId: string;
   strategyId: string;
   userId: string;
+  role: string | null;
   departments: unknown;
   selectedProjectId: string | null;
   contextTitle: string | null;
@@ -40,6 +41,8 @@ export async function requestStage5ProgressComment(args: {
     userId: args.userId,
   });
   if (!project) return message('どの施策の進捗メモか教えてください。施策名を含めて指示してください。');
+  const isManager = args.role === 'admin' || args.role === 'manager';
+  if (!isManager && project.ownerUserId !== args.userId) return message('この施策の進捗メモは、担当者か管理職が登録できます。');
   const departments = Array.isArray(args.departments) ? args.departments as Array<{ projects?: unknown[] }> : [];
   const loc = locateProject(departments, project.projectId);
   if (!loc.ok) return message('対象施策を一意に確認できませんでした。再読み込みしてください。');
