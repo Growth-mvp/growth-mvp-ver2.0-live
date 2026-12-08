@@ -1,5 +1,5 @@
 import type { Department, FinanceEffect } from '@/types/strategy';
-import { buildProjectFinanceBlock } from './projectFinance';
+import { buildProjectFinanceBlock, isProjectFinanceQuestion } from './projectFinance';
 
 const confirmed = { confirmed: true, sourceNote: '見積書（架空）', source: 'USER_INPUT' as const };
 
@@ -28,6 +28,23 @@ const departments = [
 const NOW = new Date('2026-12-08T00:00:00Z');
 const block = (question: string, focusedProjectId?: string, ownerUserId?: string) =>
   buildProjectFinanceBlock({ departments, fiscalYearEnd: '3', question, focusedProjectId, ownerUserId, now: NOW });
+
+describe('財務相談への入り方', () => {
+  it('「利益」だけの計画の質問も、財務経路に入る', () => {
+    expect(isProjectFinanceQuestion('プロジェクトの利益はどの程度か？')).toBe(true);
+    expect(isProjectFinanceQuestion('この計画の利益はどの程度か？')).toBe(true);
+  });
+
+  it('計画や施策を指さない一般の利益の質問は、財務経路に入らない', () => {
+    expect(isProjectFinanceQuestion('利益を増やすには？')).toBe(false);
+    expect(isProjectFinanceQuestion('会社の利益を増やすには？')).toBe(false);
+  });
+
+  it('利益の種類が特定できない質問は、どの利益かを確認させる（営業利益と明示した質問は確認しない）', () => {
+    expect(block('プロジェクトの利益はどの程度か？')).toContain('どの利益かを確認してから答える');
+    expect(block('プロジェクトの営業利益はどの程度か？')).not.toContain('どの利益かを確認してから答える');
+  });
+});
 
 describe('財務相談の対象計画の選び方', () => {
   it('名前が挙がった計画を優先し、閲覧中の計画に引っ張られない', () => {

@@ -10,8 +10,9 @@ import { buildFinanceEffectTrial } from '@/utils/stage6/financeEffectPlan';
 const yen = (n: number | null | undefined) => n == null ? '—' : `${Math.round(n).toLocaleString('ja-JP')}円`;
 
 export function isProjectFinanceQuestion(question: string): boolean {
-  return /財務実績|売上(?:高)?実績|営業利益|粗利|会計年度|按分|月割り|年度別計画|売上計画|達成率|実績累計/.test(question)
-    && /施策|案件|プロジェクト|STAGE[456]|実績|年額|計画|按分|月割り|貢献|未算定|表示/.test(question);
+  if (/財務実績|売上(?:高)?実績|営業利益|粗利|会計年度|按分|月割り|年度別計画|売上計画|達成率|実績累計/.test(question)
+    && /施策|案件|プロジェクト|STAGE[456]|実績|年額|計画|按分|月割り|貢献|未算定|表示/.test(question)) return true;
+  return /利益/.test(question) && /施策|案件|プロジェクト|計画|STAGE[456]/.test(question);
 }
 
 const REFERS_TO_VIEWED = /この(計画|プロジェクト|施策|案件|実行計画|画面)|ここ|今見て|閲覧中|表示中/;
@@ -56,6 +57,9 @@ export function buildProjectFinanceBlock(input: {
     '実績の変更は承認カードから保存する。粗利率は同じ対象月・定義の財務実績を参照し、KPIから推定しない。',
   ];
   if (endMonth === null) lines.push('決算月未設定。会計年度の比較は未算定。');
+  if (/利益/.test(input.question) && !/営業利益|粗利|経常利益|純利益/.test(input.question)) {
+    lines.push('質問の「利益」が営業利益・粗利益などのどれを指すか、質問から判断できない場合は、どの利益かを確認してから答える。');
+  }
   for (const p of relevant.slice(0, 8)) {
     const months = financeActualMonthsOf(p.items);
     const total = financeActualTotalsOf(months);
