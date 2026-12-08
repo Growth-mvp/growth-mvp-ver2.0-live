@@ -11,7 +11,7 @@ import OpenAI from 'openai';
 import { sanitizeAskMessages } from '@/lib/ceoChat/askPolicy';
 import { buildConsultingReasoningBlock, consultingEffort, selectConsultingPlan, type ConsultingPlan } from '@/lib/ceoChat/consultingReasoning';
 import { consultationQueryOf } from '@/lib/ceoChat/followUpContext';
-import { buildAnswerStyleBlock, decideAnswerStyle, isConsultDialogue, isManualAdvisorChat, isServiceIntroQuestion } from '@/lib/ceoChat/answerStyle';
+import { buildAnswerStyleBlock, decideAnswerStyle, isCapabilityQuestion, isConsultDialogue, isManualAdvisorChat, isServiceIntroQuestion } from '@/lib/ceoChat/answerStyle';
 import { CONSULTANT_PERSONA, HELP_TONE } from '@/lib/ceoChat/consultantPersona';
 import { buildFeatureGuidanceBlock } from '@/lib/ceoChat/featureGuidance';
 import { composeExtraBlock, isExecutionQuestion, type ExtraParts } from '@/lib/ceoChat/extraContext';
@@ -625,7 +625,7 @@ export async function POST(req: Request) {
       // C) meta.mode が無い → auto 判定
       autoModeResult = detectAutoMode({ lastUserText: lastUser });
       resolvedMode =
-        autoModeResult.mode === 'help' && !isExplicitWebSearchRequest(lastUser) ? 'help' : 'advisor';
+        autoModeResult.mode === 'help' && !isExplicitWebSearchRequest(lastUser) && !isCapabilityQuestion(lastUser) ? 'help' : 'advisor';
     }
 
     // --- 意図判定（ヒューリスティック → LLM 併用） ---

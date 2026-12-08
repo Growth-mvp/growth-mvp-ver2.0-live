@@ -32,7 +32,9 @@ describe('相談経路の機能案内ブロック', () => {
   });
 
   it('匿名性を保証せず、共有を勧めない', () => {
-    expect(block).toContain('匿名が確実に守られるとは言えない');
+    expect(block).toContain('氏名を伏せた場合は管理者の画面に入力者の氏名は表示されない');
+    expect(block).toContain('管理者に届ける内容そのものは管理者が見られる');
+    expect(block).not.toContain('匿名が確実に守られるとは言えない');
     expect(block).toContain('共有を勧めたり');
     expect(block).toContain('管理者に相談者の情報が見える場合がある');
     expect(block).not.toContain('匿名で安全');

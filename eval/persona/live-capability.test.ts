@@ -137,7 +137,8 @@ type Msg = { role: 'user' | 'assistant'; content: string };
     const { POST } = require('@/app/api/ask-ceo-agent/route');
     const records: any[] = [];
     try {
-      for (const question of QUESTIONS) {
+      const only = process.env.PERSONA_ONLY ? process.env.PERSONA_ONLY.split('|') : null;
+      for (const question of QUESTIONS.filter((q) => !only || only.some((s) => q.includes(s)))) {
         for (let run = 1; run <= RUNS; run++) {
           const history: Msg[] = [{ role: 'user', content: question }];
           const payload = { userId: USER, strategyId: STRATEGY_ID, companyId: COMPANY_ID, messages: history };

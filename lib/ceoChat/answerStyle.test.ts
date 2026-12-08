@@ -1,4 +1,4 @@
-import { buildAnswerStyleBlock, decideAnswerStyle, isConsultDialogue, isManualAdvisorChat, isServiceIntroQuestion } from './answerStyle';
+import { buildAnswerStyleBlock, decideAnswerStyle, isCapabilityQuestion, isConsultDialogue, isManualAdvisorChat, isServiceIntroQuestion } from './answerStyle';
 
 const MANUAL = {
   resolvedMode: 'advisor' as const,
@@ -240,8 +240,15 @@ describe('サービス説明の提供価値と汎用AIとの違い', () => {
   it('登録内容の変更を問われたら、STAGE1〜6の変更範囲と承認の要否を正確に伝える', () => {
     expect(SERVICE).toContain('チャットで登録内容を変更できるかを問われたら');
     expect(SERVICE).toContain('STAGE5は財務実績・KPI実績・進捗メモ');
-    expect(SERVICE).toContain('借入の追加・削除や返済方式の変更はできないと伝える');
+    expect(SERVICE).toContain('借入の追加・削除や返済方式の変更もできないと伝える');
     expect(SERVICE).toContain('変更前後を確認して承認するまで保存されない');
+    expect(SERVICE).toContain('実行の開始は、チャットでは行えず、本人が画面で行う');
+  });
+
+  it('能力を尋ねる質問は判定し、製品の定義を尋ねる質問は含めない', () => {
+    expect(isCapabilityQuestion('あなたは何をしてくれるの？')).toBe(true);
+    expect(isCapabilityQuestion('役割としては何なの')).toBe(true);
+    expect(isCapabilityQuestion('GROWTH SHIFTとは何ですか？')).toBe(false);
   });
 
   it('汎用AIの能力を否定せず、違いは経営支援の仕組みと継続的な支援にあると伝える', () => {
