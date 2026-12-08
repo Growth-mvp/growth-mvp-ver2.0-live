@@ -293,7 +293,7 @@ function readOpenAIKey(): string {
           operationGuidance: systemText.includes('【操作案内（登録簿に基づく）】'),
           operationOffer: systemText.includes('【操作の提案（経営課題）】'),
           guidanceBlock: systemText.includes(GUIDANCE_MARK),
-          consultBlock: systemText.includes('【相談の文脈'),
+          consultBlock: systemText.includes('【現在の閲覧情報'),
           executionBlock: systemText.includes('【相談の対象'),
           screenBlock: systemText.includes('【現在の画面】'),
         },

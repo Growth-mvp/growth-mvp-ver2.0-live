@@ -210,7 +210,7 @@ describe('外部検索OFF（既存機能の回帰）', () => {
     const r = await ask(EXTERNAL_QUESTION);
     expect(mockResponsesCreate).not.toHaveBeenCalled();
     expect(r.system).not.toContain('外部情報');
-    expect(r.system).toContain('外部WEB検索の機能は、現在オフになっています');
+    expect(r.system).toContain('外部の公開情報を確認していません');
   });
 
   it('OFFでも、社内データを使う従来の経営相談は同じ経路で回答する', async () => {
@@ -368,7 +368,7 @@ describe('外部検索の状態の説明（AIが実際の状態に基づいて�
   it('機能が無効で「WEB検索して」と指示されたら、検索せず無効であることを示す', async () => {
     const r = await ask('WEB検索して、当社の人員計画を整理して');
     expect(mockResponsesCreate).not.toHaveBeenCalled();
-    expect(r.system).toContain('外部WEB検索の機能は、現在オフになっています');
+    expect(r.system).toContain('外部の公開情報を確認していません');
     expect(r.system).not.toContain(EXTERNAL_BLOCK);
   });
 

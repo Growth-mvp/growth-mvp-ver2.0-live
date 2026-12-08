@@ -1,10 +1,12 @@
 import { buildWebSearchStatusBlock } from './status';
 
 describe('外部WEB検索の状態の説明', () => {
-  it('機能が無効なら、無効であることを示し、接続していないと断定させない', () => {
+  it('機能が無効のときも、内部の状態を回答に出させず、接続していないと断定させない', () => {
     const b = buildWebSearchStatusBlock({ enabled: false, status: null });
-    expect(b).toContain('現在オフになっています');
+    expect(b).toContain('外部の公開情報を確認していません');
     expect(b).toContain('「接続していない」と断定せず');
+    expect(b).toContain('機能の有効・無効や設定には触れない');
+    expect(b).not.toContain('オフ');
   });
 
   it('有効でこの質問を検索していないときは、その事実と指示の方法を示す', () => {
