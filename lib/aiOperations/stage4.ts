@@ -36,6 +36,8 @@ const ACTION_FIELD_PATTERN = /(?:実施事項|行動)[「『](.+?)[」』]の(�
 const KPI_TARGET_PATTERN = /(?:KPI|指標)[「『](.+?)[」』]の(?:目標値|目標)を([0-9０-９][0-9０-９,，.]*(?:%|％|人|件|社|円|万円|倍|日|回|ポイント|pt)?)に(?:変更|修正|設定)(?:して|してください)?$/;
 const KPI_FIELD_PATTERN = /(?:KPI|指標)[「『](.+?)[」』]の(判定時期|期限|担当者|担当)を[「『](.+?)[」』](?:に変更|に修正|に設定|にして)(?:して|してください)?$/;
 const SAVE_PATTERN = /^(?:この内容で|この計画で|この内容を)?保存して$/;
+// 能力を尋ねる質問（「実行計画を作成できますか？」）は依頼ではないので、操作にしない
+const CAPABILITY_QUESTION = /(?:できま(?:す|せん)か|できる(?:のです|の)?か|可能(?:です)?か)[？?]?$/;
 const ADOPT_PATTERN = /(?:計画|実行計画書?)を?採用(?:して|してください|する|します)?$/;
 
 export function normalizeDigits(text: string): string {
@@ -60,7 +62,7 @@ export function dueYmFrom(text: string, now: Date): string | null {
 
 export function parseStage4Intent(text: string): Stage4Intent | null {
   const trimmed = normalizeDigits(text.trim().replace(/[。.]$/, ''));
-  if (!trimmed) return null;
+  if (!trimmed || CAPABILITY_QUESTION.test(trimmed)) return null;
   const finance = trimmed.match(/(?:投資|財務効果)項目「([^」]+)」の金額を(\d[\d,]*)(円|万円|百万円)に変更して$/);
   if (finance) {
     const amountYen = Number(finance[2].replace(/,/g, '')) * (finance[3] === '円' ? 1 : finance[3] === '万円' ? 10000 : 1000000);

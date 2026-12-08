@@ -32,10 +32,22 @@ describe('相談経路の機能案内ブロック', () => {
   });
 
   it('匿名性を保証せず、共有を勧めない', () => {
-    expect(block).toContain('匿名が確実に守られるとは言えない');
+    expect(block).toContain('氏名を伏せた場合は管理者の画面に入力者の氏名は表示されない');
+    expect(block).toContain('管理者に届ける内容そのものは管理者が見られる');
+    expect(block).not.toContain('匿名が確実に守られるとは言えない');
     expect(block).toContain('共有を勧めたり');
     expect(block).toContain('管理者に相談者の情報が見える場合がある');
     expect(block).not.toContain('匿名で安全');
+  });
+
+  it('共有の注意は、共有や見え方を気にしている相談者に限って伝え、一般的な提案には添えない', () => {
+    expect(block).toContain('相談者が会社や上司への共有、または管理者からの見え方を気にしている場合に限り');
+    expect(block).toContain('一般的な提案や説明では、この注意を添えない');
+    expect(block).not.toContain('提案するときは、共有すると管理者に相談者の情報が見える場合があることを一言添える');
+  });
+
+  it('担当者の進捗メモ登録を、STAGE5の説明に含める', () => {
+    expect(block).toContain('担当者は本人が担当する施策の進捗メモを登録でき');
   });
 
   it('画面を開くことと、相談内容の転記・保存・共有を、本人の同意で区別する', () => {
