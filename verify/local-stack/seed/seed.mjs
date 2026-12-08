@@ -22,7 +22,8 @@ const DEPT = {
   commercial: '00000000-0000-4000-8000-0000000000d2',
   chain: '00000000-0000-4000-8000-0000000000d3',
 };
-const PASSWORD = 'VerifyLocal!2026';
+const PASSWORD = process.env.VERIFY_LOCAL_PASSWORD;
+if (!PASSWORD) throw new Error('VERIFY_LOCAL_PASSWORD を設定してください（ローカル専用）');
 const USERS = [
   { key: 'admin', email: 'verify-admin@verify.example.test', role: 'admin', dept: null },
   { key: 'manager', email: 'verify-manager@verify.example.test', role: 'manager', dept: DEPT.commercial },
