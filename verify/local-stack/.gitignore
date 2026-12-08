@@ -2,3 +2,6 @@ local.env
 supabase/migrations/
 supabase/pending/
 supabase/.temp/
+supabase/.branches/
+fixtures.json
+artifacts/
