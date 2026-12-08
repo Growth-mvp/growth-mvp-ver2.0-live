@@ -69,6 +69,7 @@ COMMIT;
 
 -- ============================================================
 -- 切り戻し（問題が出た場合のみ。経営者の承認を得てから実行）
+-- 実行可能な切り戻しは 20261208_final_security_hardening_rollback.sql を使う。以下は同内容の説明。
 -- ============================================================
 -- BEGIN;
 -- DROP POLICY IF EXISTS strategy_data_update_role_guard ON public.strategy_data;
