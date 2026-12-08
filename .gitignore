@@ -89,3 +89,6 @@ backups/
 
 # 検証用の画面のビルド結果（生成物）
 /eval/**/.build/
+
+# Supabase CLI の一時ファイル（プロジェクト参照などを含む。Git 管理対象外）
+supabase/.temp/
