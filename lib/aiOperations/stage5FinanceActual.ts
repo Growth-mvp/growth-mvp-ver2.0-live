@@ -1,7 +1,8 @@
 import { normalizeDigits } from './stage4';
 import { parseYenAmounts } from './instruction';
 import { canChangeFinanceActual, effectItemKey, financeActualItemsOf, financeActualKeyOf } from '@/lib/stage5/financeActuals';
-import { pickProject, type Stage4ProjectRef } from './stage4Client';
+import type { Stage4ProjectRef } from './stage4Client';
+import { resolveProjectTarget } from './projectTarget';
 import { stableIdOf } from '@/lib/stage4/plan/projectResolver';
 import { isListedOnExecution } from '@/lib/stage5/stoppedActuals';
 import { locateProject } from '@/lib/stage5/partialStrategyWrite';
@@ -24,7 +25,10 @@ function financeProjectRefsOf(departments: unknown): Stage4ProjectRef[] {
     for (const project of Array.isArray(projects) ? projects : []) {
       const id = stableIdOf(project as Record<string, unknown>);
       const title = String((project as { title?: unknown }).title ?? '').trim();
-      if (id && title && isListedOnExecution(project)) out.push({ projectId: id, title, departmentName: name });
+      if (id && title && isListedOnExecution(project)) {
+        const owner = (project as { ownerUserId?: unknown }).ownerUserId;
+        out.push({ projectId: id, title, departmentName: name, ownerUserId: typeof owner === 'string' ? owner : null });
+      }
     }
   }
   return out;
@@ -78,10 +82,19 @@ export function requestStage5FinanceActual(args: {
   departments: unknown;
   selectedProjectId: string | null;
   contextTitle: string | null;
+  conversationProjectId?: string | null;
+  userId?: string | null;
 }): RequestResult {
   // 過去実績は中止済み施策にも登録できる（中止月の判定は承認APIと保存処理で行う）。
   const projects = financeProjectRefsOf(args.departments);
-  const project = pickProject(args.text, projects, args.selectedProjectId, args.contextTitle);
+  const project = resolveProjectTarget({
+    text: args.text,
+    projects,
+    viewedProjectId: args.selectedProjectId,
+    viewedTitle: args.contextTitle,
+    conversationProjectId: args.conversationProjectId,
+    userId: args.userId,
+  });
   if (!project) return { kind: 'message', text: 'どの施策の財務実績か教えてください。施策名を含めて指示してください。' };
   const depts = Array.isArray(args.departments) ? args.departments as Array<{ projects?: unknown[] }> : [];
   const projectLocation = locateProject(depts, project.projectId);

@@ -67,6 +67,7 @@ import { parseStage6Input, stage6DisplayValue, stage6RawValue } from '@/lib/aiOp
 import { monthLabelOf, requestStage5Kr } from '@/lib/aiOperations/stage5Client';
 import { parseStage5ProgressCommentIntent, requestStage5ProgressComment } from '@/lib/aiOperations/stage5ProgressComment';
 import { requestStage4, stage4ExcludedTitles, stage4PlanHref, stage4ProjectRefs } from '@/lib/aiOperations/stage4Client';
+import { conversationProjectIdOf } from '@/lib/aiOperations/projectTarget';
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
 import { parseScenarioComparison, compareStage6Scenarios } from '@/lib/aiOperations/stage6Compare';
 import { parseLogEdit, type LogEditCommand } from '@/lib/aiOperations/stage5LogEdit';
@@ -1156,6 +1157,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           text: trimmed, intent: progressCommentIntent, companyId: requestCompanyId, strategyId: latestStrategyId,
           userId: user.id, departments: useStrategyStore.getState().departments,
           selectedProjectId: useSelectedProjectStore.getState().selection?.projectId ?? null,
+          conversationProjectId: conversationProjectIdOf(current, requestCompanyId, latestStrategyId),
           contextTitle: new URLSearchParams(window.location.search).get('project'),
         });
         if (result.kind === 'proposal') {
@@ -1176,10 +1178,12 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         const result = requestStage5FinanceActual({
           text: trimmed,
           intent: stage5FinanceIntent,
+          userId: user?.id ?? '',
           companyId: requestCompanyId,
           strategyId: latestStrategyId,
           departments: useStrategyStore.getState().departments,
           selectedProjectId: useSelectedProjectStore.getState().selection?.projectId ?? null,
+          conversationProjectId: conversationProjectIdOf(current, requestCompanyId, latestStrategyId),
           contextTitle: new URLSearchParams(window.location.search).get('project'),
         });
         if (result.kind === 'proposal') {
@@ -1203,6 +1207,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           strategyId: latestStrategyId,
           departments: useStrategyStore.getState().departments,
           selectedProjectId: useSelectedProjectStore.getState().selection?.projectId ?? null,
+          conversationProjectId: conversationProjectIdOf(current, requestCompanyId, latestStrategyId),
           contextTitle: new URLSearchParams(window.location.search).get('project'),
           year: new Date().getFullYear(),
           actor: { userId: who.user?.id ?? '', role: who.role ?? null },
@@ -1233,6 +1238,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           projects: stage4ProjectRefs(useStrategyStore.getState().departments),
           excludedTitles: stage4ExcludedTitles(useStrategyStore.getState().departments),
           selectedProjectId: useSelectedProjectStore.getState().selection?.projectId ?? null,
+          conversationProjectId: conversationProjectIdOf(current, requestCompanyId, latestStrategyId),
           contextTitle: new URLSearchParams(window.location.search).get('project'),
           now: new Date(),
           pathnameNow: window.location.pathname,

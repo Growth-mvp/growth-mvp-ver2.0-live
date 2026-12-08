@@ -2,7 +2,8 @@
 
 /* STAGE5：相談の「○月のKPI実績を○件で登録して」を、保存の前の入力案にする（保存はしない。承認カードで保存する）。
  * 担当者・開始・中止の条件は、手入力と同じ判定（krActualPolicy）を使う。承認の前にサーバーでも同じ判定をする。 */
-import { pickProject, stage4ProjectRefs } from '@/lib/aiOperations/stage4Client';
+import { stage4ProjectRefs } from '@/lib/aiOperations/stage4Client';
+import { resolveProjectTarget } from '@/lib/aiOperations/projectTarget';
 import { krActualFactsForPlan } from '@/lib/stage5/krActualSave';
 import { locateProject } from '@/lib/stage5/partialStrategyWrite';
 import {
@@ -66,11 +67,19 @@ export async function requestStage5Kr(args: {
   departments: unknown;
   selectedProjectId: string | null;
   contextTitle: string | null;
+  conversationProjectId?: string | null;
   year: number;
   actor: KrActor;
 }): Promise<Stage5KrResult> {
   const message = (text: string): Stage5KrResult => ({ kind: 'message', text });
-  const ref = pickProject(args.text, stage4ProjectRefs(args.departments), args.selectedProjectId, args.contextTitle);
+  const ref = resolveProjectTarget({
+    text: args.text,
+    projects: stage4ProjectRefs(args.departments),
+    viewedProjectId: args.selectedProjectId,
+    viewedTitle: args.contextTitle,
+    conversationProjectId: args.conversationProjectId,
+    userId: args.actor.userId,
+  });
   if (!ref) return message('どの案件の実績か教えてください（案件の名前を含めて指示してください）。');
 
   const loc = locateProject(Array.isArray(args.departments) ? args.departments : [], ref.projectId);

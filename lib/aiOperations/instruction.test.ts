@@ -267,6 +267,12 @@ describe('resolveOperationInstruction：STAGE3 6つの問い', () => {
     expect(resolveOperationInstruction('ミッションを「顧客価値を高める」に変更して', ctx)?.kind).toBe('clarify');
   });
 
+  it('部門が1つしかなくても、指示した部門名が一致しなければ別の部門を対象にしない', () => {
+    const one = { ...STAGE3_CTX, revision: 7, departments: (STAGE3_CTX.departments ?? []).slice(0, 1) };
+    expect(resolveOperationInstruction('存在しない事業のミッションを「地域の生活インフラを支える」に変更して', one)?.kind).toBe('clarify');
+    expect(resolveOperationInstruction('ミッションを「地域の生活インフラを支える」に変更して', one)?.kind).toBe('proposal');
+  });
+
   it('施策の文章項目は作業版の承認案にし、相談文は操作にしない', () => {
     const ctx: OperationContext = { ...STAGE3_CTX, revision: 7, departments: [{
       id: 'dept-delivery', name: '宅配事業', mission: '', steps: [], projects: [

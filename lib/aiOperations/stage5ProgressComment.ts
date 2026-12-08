@@ -2,7 +2,8 @@ import { progressOf } from '@/lib/stage5/actionProgress';
 import { locateProject } from '@/lib/stage5/partialStrategyWrite';
 import { startedPlanView } from '@/lib/stage5/startedPlans';
 import { currentPlanStoreKind, planStoreFor } from '@/components/okr/execution-plan/planStores';
-import { pickProject, stage4ProjectRefs } from './stage4Client';
+import { stage4ProjectRefs } from './stage4Client';
+import { resolveProjectTarget } from './projectTarget';
 import type { OperationProposal } from './instruction';
 
 export type Stage5ProgressCommentIntent = { actionTitle: string; comment: string };
@@ -27,9 +28,17 @@ export async function requestStage5ProgressComment(args: {
   departments: unknown;
   selectedProjectId: string | null;
   contextTitle: string | null;
+  conversationProjectId?: string | null;
 }): Promise<Result> {
   const message = (text: string): Result => ({ kind: 'message', text });
-  const project = pickProject(args.text, stage4ProjectRefs(args.departments), args.selectedProjectId, args.contextTitle);
+  const project = resolveProjectTarget({
+    text: args.text,
+    projects: stage4ProjectRefs(args.departments),
+    viewedProjectId: args.selectedProjectId,
+    viewedTitle: args.contextTitle,
+    conversationProjectId: args.conversationProjectId,
+    userId: args.userId,
+  });
   if (!project) return message('どの施策の進捗メモか教えてください。施策名を含めて指示してください。');
   const departments = Array.isArray(args.departments) ? args.departments as Array<{ projects?: unknown[] }> : [];
   const loc = locateProject(departments, project.projectId);

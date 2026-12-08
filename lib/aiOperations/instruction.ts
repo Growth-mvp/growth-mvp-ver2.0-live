@@ -525,7 +525,7 @@ function resolveStage3Mission(text: string, ctx: OperationContext): OperationIns
   if (named.length > 1) {
     return { kind: 'clarify', message: `対象の部門が複数あります。どの部門のミッションか指定してください：${named.map((d) => `「${d.name}」`).join('、')}` };
   }
-  const dept = named[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  const dept = named[0] ?? (!(match[1] ?? '').trim() && departments.length === 1 ? departments[0] : undefined);
   if (!dept) return { kind: 'clarify', message: 'どの部門のミッションか教えてください。部門名を含めて指示してください。' };
   const before = (dept.mission ?? '').trim();
   if (before === after) return { kind: 'clarify', message: `${dept.name}のミッションは、すでに同じ内容です。` };
@@ -548,7 +548,7 @@ function resolveStage3StrategicRole(text: string, ctx: OperationContext): Operat
   const departments = ctx.departments ?? [];
   const named = mentionedDepartments(match[1] ?? '', departments);
   if (named.length > 1) return { kind: 'clarify', message: `対象の部門が複数あります。どの部門の役割か指定してください：${named.map((d) => `「${d.name}」`).join('、')}` };
-  const dept = named[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  const dept = named[0] ?? (!(match[1] ?? '').trim() && departments.length === 1 ? departments[0] : undefined);
   if (!dept) return { kind: 'clarify', message: 'どの部門の全社戦略上の役割か教えてください。部門名を含めて指示してください。' };
   const before = (dept.strategicRole ?? '').trim();
   if (before === after) return { kind: 'clarify', message: `${dept.name}の全社戦略上の役割は、すでに同じ内容です。` };
@@ -569,7 +569,7 @@ function resolveStage3MissionDescription(text: string, ctx: OperationContext): O
   const departments = ctx.departments ?? [];
   const named = mentionedDepartments(match[1] ?? '', departments);
   if (named.length > 1) return { kind: 'clarify', message: `対象の部門が複数あります。どの部門の戦略書か指定してください：${named.map((d) => `「${d.name}」`).join('、')}` };
-  const dept = named[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  const dept = named[0] ?? (!(match[1] ?? '').trim() && departments.length === 1 ? departments[0] : undefined);
   if (!dept) return { kind: 'clarify', message: 'どの部門の戦略書か教えてください。部門名を含めて指示してください。' };
   const before = (dept.missionDescription ?? '').trim();
   if (before === after) return { kind: 'clarify', message: `${dept.name}の戦略書の概要・仮説は、すでに同じ内容です。` };
@@ -590,7 +590,7 @@ function resolveStage3CurrentPosition(text: string, ctx: OperationContext): Oper
   const departments = ctx.departments ?? [];
   const named = mentionedDepartments(match[1] ?? '', departments);
   if (named.length > 1) return { kind: 'clarify', message: `対象の部門が複数あります。どの部門の戦略書か指定してください：${named.map((d) => `「${d.name}」`).join('、')}` };
-  const dept = named[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  const dept = named[0] ?? (!(match[1] ?? '').trim() && departments.length === 1 ? departments[0] : undefined);
   if (!dept) return { kind: 'clarify', message: 'どの部門の戦略書か教えてください。部門名を含めて指示してください。' };
   const before = (dept.currentPosition ?? '').trim();
   if (before === after) return { kind: 'clarify', message: `${dept.name}の戦略書の現在の位置づけは、すでに同じ内容です。` };
@@ -611,7 +611,7 @@ function resolveStage3KeyIssueAdd(text: string, ctx: OperationContext): Operatio
   const departments = ctx.departments ?? [];
   const named = mentionedDepartments(match[1] ?? '', departments);
   if (named.length > 1) return { kind: 'clarify', message: `対象の部門が複数あります。どの部門の重点課題か指定してください：${named.map((d) => `「${d.name}」`).join('、')}` };
-  const dept = named[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  const dept = named[0] ?? (!(match[1] ?? '').trim() && departments.length === 1 ? departments[0] : undefined);
   if (!dept) return { kind: 'clarify', message: 'どの部門の重点課題か教えてください。部門名を含めて指示してください。' };
   const before = (dept.keyIssues ?? []).map((item) => item.trim()).filter(Boolean);
   if (before.includes(addition)) return { kind: 'clarify', message: `${dept.name}の重点課題には、すでに同じ項目があります。` };
@@ -636,7 +636,7 @@ function resolveStage3ProjectField(text: string, ctx: OperationContext): Operati
   const departments = ctx.departments ?? [];
   const namedDepartments = mentionedDepartments(match[1] ?? '', departments);
   if (namedDepartments.length > 1) return { kind: 'clarify', message: `対象部門が複数あります。部門名を指定してください：${namedDepartments.map((d) => `「${d.name}」`).join('、')}` };
-  const dept = namedDepartments[0] ?? (departments.length === 1 ? departments[0] : undefined);
+  const dept = namedDepartments[0] ?? (!(match[1] ?? '').trim() && departments.length === 1 ? departments[0] : undefined);
   if (!dept) return { kind: 'clarify', message: 'どの部門の施策か教えてください。部門名を含めて指示してください。' };
   const projects = dept.projects ?? [];
   const hits = projects.filter((p) => p.title === match[2].trim());

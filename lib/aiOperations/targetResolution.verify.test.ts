@@ -1,6 +1,7 @@
 /* 検証（シナリオ1〜7）：AIの操作の対象（案件）が、どの入力で決まるかを、ネットワークなしで確かめる。
- * 「[既知の不具合]」で始まるテストは、現在の挙動が仕様と異なることを記録する（it.failing）。修正されて通るようになったら、このテストを it に戻す。修正はしていない。 */
-import { pickProject, requestStage4, type Stage4ProjectRef } from './stage4Client';
+ * 操作の対象は、指示の語句・指示語（この／先ほど／私の担当）・閲覧中・会話・担当情報の範囲だけで決まり、一意に決まらなければ提案を作らない。 */
+import { requestStage4, type Stage4ProjectRef } from './stage4Client';
+import { resolveProjectTarget } from './projectTarget';
 import { parseStage4Intent } from './stage4';
 import { parseStage5KrIntent } from './stage5Kr';
 import { parseStage5ProgressCommentIntent } from './stage5ProgressComment';
@@ -20,9 +21,9 @@ jest.mock('@/lib/stage4/plan/planClient', () => ({
 }));
 
 // 本人の担当（相談で話題にした案件）・閲覧中の案件・ほかの案件
-const OWN: Stage4ProjectRef = { departmentName: '営業部', projectId: 'own-1', title: '新規商談の創出' };
-const VIEWED: Stage4ProjectRef = { departmentName: '製造部', projectId: 'view-1', title: '歩留まり改善' };
-const OTHER: Stage4ProjectRef = { departmentName: '人事部', projectId: 'hr-1', title: '採用計画' };
+const OWN: Stage4ProjectRef = { departmentName: '営業部', projectId: 'own-1', title: '新規商談の創出', ownerUserId: 'user-1' };
+const VIEWED: Stage4ProjectRef = { departmentName: '製造部', projectId: 'view-1', title: '歩留まり改善', ownerUserId: 'user-2' };
+const OTHER: Stage4ProjectRef = { departmentName: '人事部', projectId: 'hr-1', title: '採用計画', ownerUserId: 'user-3' };
 const ALL = [OWN, VIEWED, OTHER];
 
 const KPI_RECORD = {
@@ -66,13 +67,16 @@ beforeEach(() => {
   setRecord(KPI_RECORD);
 });
 
+const resolve = (text: string, viewedProjectId: string | null, extra: { viewedTitle?: string | null; conversationProjectId?: string | null; userId?: string | null } = {}) =>
+  resolveProjectTarget({ text, projects: ALL, viewedProjectId, ...extra });
+
 describe('シナリオ4：指示に案件名を含めると、その案件を対象にする', () => {
   it('名前が一意に一致すれば、閲覧中の案件（選択・URL）より名前の案件を選ぶ', () => {
-    expect(pickProject('新規商談の創出の目的に品質指標を追加して', ALL, 'view-1', '歩留まり改善')).toBe(OWN);
+    expect(resolve('新規商談の創出の目的に品質指標を追加して', 'view-1', { viewedTitle: '歩留まり改善' })).toBe(OWN);
   });
 
   it('名前が複数一致し、閲覧中の案件がその中になければ、決めずに null（聞き返す）', () => {
-    expect(pickProject('新規商談の創出と採用計画の目的を変えて', ALL, 'view-1', null)).toBeNull();
+    expect(resolve('新規商談の創出と採用計画の目的を変えて', 'view-1')).toBeNull();
   });
 
   it('名前が指す案件を、requestStage4 が提案の対象（projectId）にする', async () => {
@@ -87,14 +91,14 @@ describe('シナリオ4：指示に案件名を含めると、その案件を対
   });
 });
 
-describe('シナリオ3：名前がなく閲覧中の案件を選んでいるとき、その案件が対象になる（明示の意図）', () => {
-  it('選択中の案件が、名前のない指示の対象になる', () => {
-    expect(pickProject('目的に品質指標を追加して', ALL, 'view-1', null)).toBe(VIEWED);
+describe('シナリオ3：「この」「今見ている」と閲覧中の案件を指したとき、その案件が対象になる', () => {
+  it('指示語（この）があれば、閲覧中の案件を選ぶ', () => {
+    expect(resolve('この目的に品質指標を追加して', 'view-1')).toBe(VIEWED);
   });
 
   it('requestStage4 の提案は、閲覧中の案件（view-1）を指し、提案に案件名を示す', async () => {
     const r = await requestStage4(baseArgs({
-      text: 'KPI「商談数」の目標値を30件に変更して',
+      text: 'このKPI「商談数」の目標値を30件に変更して',
       selectedProjectId: 'view-1',
     }));
     expect(r.kind).toBe('proposal');
@@ -105,7 +109,11 @@ describe('シナリオ3：名前がなく閲覧中の案件を選んでいると
 
 describe('シナリオ5：名前がなく、候補が複数あるとき', () => {
   it('選択もURLの案件もなければ、対象を決めない（null・聞き返す）', () => {
-    expect(pickProject('目的に品質指標を追加して', ALL, null, null)).toBeNull();
+    expect(resolve('目的に品質指標を追加して', null)).toBeNull();
+  });
+
+  it('閲覧中の案件があっても、指示語がなければ黙って選ばず、対象を決めない（null・聞き返す）', () => {
+    expect(resolve('目的に品質指標を追加して', 'view-1')).toBeNull();
   });
 
   it('requestStage4 は、案件を決めずに、どの施策か聞き返す（提案を作らない）', async () => {
@@ -113,23 +121,30 @@ describe('シナリオ5：名前がなく、候補が複数あるとき', () => 
     expect(r).toEqual({ kind: 'message', text: 'どの施策の実行計画書か教えてください（施策の名前を含めて指示してください）。' });
   });
 
-  it.failing('[既知の不具合] 選択中の案件（閲覧中）があると、名前のない変更指示は、確認せずに閲覧中の案件を選ぶ（仕様と異なる可能性）', () => {
-    // 期待：対象が一意に決まらないので null（聞き返す）。現状：選択中の閲覧案件に黙って決まる。
-    // 既存の stage4Client.test.ts「画面の選択IDを、同名施策のURLコンテキストより優先する」は、この挙動を前提にしている。
-    expect(pickProject('目的に品質指標を追加して', ALL, 'view-1', null)).toBeNull();
-  });
 });
 
 describe('シナリオ1・2：相談していた本人の担当案件を、名前なしで指す変更', () => {
-  it.failing('[既知の不具合] 「先ほどの」と指す変更指示で、閲覧中の案件（view-1）が選ばれる。本人の担当（own-1）ではない', async () => {
-    // 期待：相談で話題にした本人の担当案件（own-1）。現状：解決器は本人の担当（ownerUserId）を入力に持たず、閲覧中の案件を選ぶ。
+  it('「先ほどの」と指す変更指示は、直近の相談で選ばれていた案件（own-1）を対象にする（閲覧中の案件ではない）', async () => {
     const r = await requestStage4(baseArgs({
       text: '先ほどのKPI「商談数」の目標値を30件に変更して',
       selectedProjectId: 'view-1',
+      conversationProjectId: 'own-1',
     }));
     expect(r.kind).toBe('proposal');
     if (r.kind !== 'proposal') return;
     expect(r.proposal.projectId).toBe('own-1');
+  });
+
+  it('「先ほど」の指示でも、直近の相談の案件が無ければ対象を決めない（閲覧中の案件を選ばない）', () => {
+    expect(resolve('先ほどの目標を30件に変更して', 'view-1', { conversationProjectId: null })).toBeNull();
+  });
+
+  it('「私の担当」の指示は、本人が担当する案件（own-1）を対象にする（閲覧中の案件ではない）', () => {
+    expect(resolve('私の担当の商談数の目標を30件に変更して', 'view-1', { userId: 'user-1' })).toBe(OWN);
+  });
+
+  it('「私の担当」でも、本人の担当が特定できなければ対象を決めない', () => {
+    expect(resolve('私の担当の商談数の目標を30件に変更して', 'view-1', { userId: 'user-9' })).toBeNull();
   });
 
   it('「先ほどの目標を変更して」は、どの操作の指示にも解釈されない（案件に変更は作られない）', () => {

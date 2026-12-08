@@ -153,7 +153,7 @@ export function matchAction<T extends { order: number; title: string }>(
     .sort((x, y) => y.score - x.score);
   const best = scored[0];
   if (best && best.score >= 2 && !(scored[1] && scored[1].score === best.score)) return best.action;
-  if (actions.length === 1) return actions[0];
+  if (actions.length === 1 && best && best.score > 0) return actions[0];
   return { ambiguous: actions.map((a) => `${a.order}. ${a.title}`) };
 }
 

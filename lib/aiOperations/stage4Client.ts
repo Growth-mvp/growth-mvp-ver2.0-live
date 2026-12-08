@@ -7,6 +7,7 @@ import { actionsOf, currentValueOf, dueYmFrom, goalAfter, goalOf, matchAction, m
 import type { OperationProposal } from './instruction';
 import { stableIdOf } from '@/lib/stage4/plan/projectResolver';
 import { isProjectActive } from '@/lib/cascade/projectLifecycle';
+import { resolveProjectTarget } from './projectTarget';
 import { isStage4DocumentScreenEnabled } from '@/lib/stage4/plan/documentScreenFlag';
 
 const API: ApiOptions = {
@@ -17,7 +18,7 @@ const API: ApiOptions = {
 export const planStore = () => createRemotePlanStore(API);
 export const planOps = () => createRemotePlanOps(API);
 
-export type Stage4ProjectRef = { departmentName: string; projectId: string; title: string };
+export type Stage4ProjectRef = { departmentName: string; projectId: string; title: string; ownerUserId?: string | null };
 
 /** 計画書の画面（STAGE3から来た時の対象）と、旧画面の両方が読む形で、案件の位置を指す */
 export function stage4PlanHref(project: Stage4ProjectRef): string {
@@ -44,25 +45,6 @@ const GENERATE_MESSAGE: Record<string, string> = {
   FAILED: '実行計画書の作成に失敗しました。時間をおいて再度お試しください。',
 };
 
-/** プロジェクトを、指示の語句か、画面で選んでいる施策で決める。一意に決まらなければ null */
-export function pickProject(
-  text: string,
-  projects: Stage4ProjectRef[],
-  selectedProjectId: string | null,
-  contextTitle: string | null = null,
-): Stage4ProjectRef | null {
-  const squashed = text.replace(/[\s　]+/g, '');
-  const named = projects.filter((p) => p.title && squashed.includes(p.title.replace(/[\s　]+/g, '')));
-  if (named.length === 1) return named[0];
-  const selected = projects.find((p) => p.projectId === selectedProjectId);
-  if (named.length > 1) return selected && named.some((p) => p.projectId === selected.projectId) ? selected : null;
-  // A selected stable ID is stronger context than a title inferred from the URL.
-  if (selected) return selected;
-  const contextual = contextTitle === null ? [] : projects.filter((p) => p.title === contextTitle);
-  if (contextual.length === 1) return contextual[0];
-  if (contextual.length > 1) return null;
-  return projects.length === 1 ? projects[0] : null;
-}
 
 export function changesFor(
   intent: Extract<Stage4Intent, { kind: 'goal' | 'due' | 'action-title' | 'action-field' | 'kpi-target' | 'kpi-field' | 'finance-amount' | 'action-add' }>,
@@ -199,6 +181,7 @@ export async function requestStage4(args: {
   excludedTitles: string[];
   selectedProjectId: string | null;
   contextTitle: string | null;
+  conversationProjectId?: string | null;
   now: Date;
   pathnameNow: string;
   hasPendingStage4: boolean;
@@ -217,7 +200,14 @@ export async function requestStage4(args: {
   if (excluded) {
     return { kind: 'message', text: `「${excluded}」は中止・除外されているため、操作の対象にできません。` };
   }
-  const project = pickProject(args.text, args.projects, args.selectedProjectId, args.contextTitle);
+  const project = resolveProjectTarget({
+    text: args.text,
+    projects: args.projects,
+    viewedProjectId: args.selectedProjectId,
+    viewedTitle: args.contextTitle,
+    conversationProjectId: args.conversationProjectId,
+    userId: args.actor.userId,
+  });
   if (!project) {
     return { kind: 'message', text: 'どの施策の実行計画書か教えてください（施策の名前を含めて指示してください）。' };
   }
@@ -303,7 +293,10 @@ export function stage4ProjectRefs(departments: unknown): Stage4ProjectRef[] {
     for (const p of (Array.isArray(d.projects) ? d.projects : []) as Array<Record<string, unknown>>) {
       const projectId = stableIdOf(p);
       const title = String(p.title ?? '').trim();
-      if (projectId && title && isProjectActive(p)) out.push({ departmentName: String(d.name ?? ''), projectId, title });
+      if (projectId && title && isProjectActive(p)) {
+        const ownerUserId = typeof p.ownerUserId === 'string' ? p.ownerUserId : null;
+        out.push({ departmentName: String(d.name ?? ''), projectId, title, ownerUserId });
+      }
     }
   }
   return out;

@@ -123,6 +123,10 @@ describe('matchAction', () => {
     expect(matchAction([actions[0]], '')).toEqual(actions[0]);
   });
 
+  it('実施事項が1つでも、指示の語句が一致しなければ確認する（別の項目を黙って変えない）', () => {
+    expect(matchAction([actions[0]], 'まったく別の話')).toEqual({ ambiguous: ['1. 配送ルートを見直す'] });
+  });
+
   it('実施事項が無ければ null', () => {
     expect(matchAction([], '配送')).toBeNull();
   });
