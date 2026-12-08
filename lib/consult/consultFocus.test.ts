@@ -1,4 +1,4 @@
-import { consultBlockFor, consultPayloadFor, consultPromptBlock, ConsultFocusSchema, type ConsultFocusEntry } from './consultFocus';
+import { consultBlockFor, consultPayloadFor, consultProjectIdOf, consultPromptBlock, ConsultFocusSchema, type ConsultFocusEntry } from './consultFocus';
 
 const stage2Screen = { pathname: '/stage2', area: 'stage' };
 const orgScreen = { pathname: '/org-transformation', area: 'org' };
@@ -65,6 +65,22 @@ describe('consultBlockFor（相談の文脈の照合）', () => {
     });
     expect(parsed.draft?.text).toHaveLength(1200);
     expect(consultPromptBlock(parsed)).toContain('入力中の回答（保存済み）');
+  });
+});
+
+describe('consultProjectIdOf（閲覧中の計画IDの照合）', () => {
+  const projectIds = new Set(['p-1']);
+  const raw = (pathname: string, projectId: string) => ({ pathname, projectId });
+
+  it('画面が一致し、戦略に実在する計画IDだけを返す', () => {
+    expect(consultProjectIdOf(raw('/cascade', 'p-1'), { pathname: '/cascade', area: 'stage' }, projectIds)).toBe('p-1');
+  });
+
+  it('画面が違う・戦略に無い計画・組織変革ルームは返さない', () => {
+    expect(consultProjectIdOf(raw('/stage2', 'p-1'), { pathname: '/cascade', area: 'stage' }, projectIds)).toBeUndefined();
+    expect(consultProjectIdOf(raw('/cascade', 'p-9'), { pathname: '/cascade', area: 'stage' }, projectIds)).toBeUndefined();
+    expect(consultProjectIdOf(raw('/org-transformation', 'p-1'), orgScreen, projectIds)).toBeUndefined();
+    expect(consultProjectIdOf(raw('/cascade', 'p-1'), null, projectIds)).toBeUndefined();
   });
 });
 

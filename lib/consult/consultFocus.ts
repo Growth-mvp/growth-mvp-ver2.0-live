@@ -122,6 +122,19 @@ export function consultPromptBlock(c: ConsultFocus): string {
  * サーバー側の照合。画面が一致し、組織変革ルーム以外で、部門名・計画IDが戦略に実在する場合だけ使う。
  * 合わない部門名・計画IDは落とし、文脈の残りは使う。
  */
+/** 閲覧中の計画IDを、画面が一致し戦略に実在する場合だけ返す（相談の対象の既定値に使う前の照合） */
+export function consultProjectIdOf(
+  raw: unknown,
+  screen: { pathname: string; area: string } | null,
+  projectIds: ReadonlySet<string>,
+): string | undefined {
+  if (!screen || screen.area === 'org') return undefined;
+  const parsed = ConsultFocusSchema.safeParse(raw);
+  if (!parsed.success || !parsed.data.projectId) return undefined;
+  if (normalizePathname(parsed.data.pathname) !== normalizePathname(screen.pathname)) return undefined;
+  return projectIds.has(parsed.data.projectId) ? parsed.data.projectId : undefined;
+}
+
 export function consultBlockFor(raw: unknown, screen: { pathname: string; area: string } | null, refs: ConsultRefs): string {
   if (!screen || screen.area === 'org') return '';
   const parsed = ConsultFocusSchema.safeParse(raw);

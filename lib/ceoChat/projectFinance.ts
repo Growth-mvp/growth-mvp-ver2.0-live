@@ -14,11 +14,15 @@ export function isProjectFinanceQuestion(question: string): boolean {
     && /施策|案件|プロジェクト|STAGE[456]|実績|年額|計画|按分|月割り|貢献|未算定|表示/.test(question);
 }
 
+const REFERS_TO_VIEWED = /この(計画|プロジェクト|施策|案件|実行計画|画面)|ここ|今見て|閲覧中|表示中/;
+const OWNED_CUE = /担当|私の|自分の|わたしの|私が|自分が/;
+
 export function buildProjectFinanceBlock(input: {
   departments: Department[];
   fiscalYearEnd?: string;
   question: string;
   focusedProjectId?: string;
+  ownerUserId?: string;
   now: Date;
 }): string {
   const endMonth = parseFiscalYearEndMonth(input.fiscalYearEnd);
@@ -30,7 +34,13 @@ export function buildProjectFinanceBlock(input: {
   if (projects.length === 0) return '';
   const explicit = projects.filter((p) => input.question.includes(p.projectTitle));
   const focused = projects.filter((p) => departments[p.deptIndex].projects?.[p.projectIndex]?.id === input.focusedProjectId);
-  const relevant = explicit.length ? explicit : focused.length === 1 ? focused : projects;
+  const owned = input.ownerUserId
+    ? projects.filter((p) => departments[p.deptIndex].projects?.[p.projectIndex]?.ownerUserId === input.ownerUserId)
+    : [];
+  const relevant = explicit.length ? explicit
+    : focused.length === 1 && REFERS_TO_VIEWED.test(input.question) ? focused
+    : owned.length && OWNED_CUE.test(input.question) ? owned
+    : projects;
   const requestedYear = input.question.match(/(\d{4})年(?:度|\d{1,2}月期)/)?.[1];
   const selectedYear = requestedYear ? Number(requestedYear) : currentYear;
   const trial = selectedYear === null || endMonth === null ? null : buildFinanceEffectTrial({ departments, fiscalYearEnd: monthKey, fiscalYears: [selectedYear] });

@@ -19,7 +19,7 @@ import { stage6PlanDepartments } from '@/lib/cascade/projectLifecycle';
 import { attributableOkrs } from '@/lib/cascade/okrAttribution';
 import { resolveScreenContext } from '@/lib/screens/screenContext';
 import { getPublishedSharedTopics } from '@/utils/supabase/org-alignment-shared-topics-server';
-import { ConsultFocusSchema, consultBlockFor } from '@/lib/consult/consultFocus';
+import { consultBlockFor, consultProjectIdOf } from '@/lib/consult/consultFocus';
 import { loadExecutionScope, parseExecutionInput } from '@/lib/ceoChat/executionScope';
 import { buildOperationGuidance } from '@/lib/operationKnowledge/guidance';
 import { getFullStrategyDataByStrategyId } from '@/utils/supabase/strategy';
@@ -1106,12 +1106,16 @@ export async function POST(req: Request) {
     }
 
     if (strategy && isProjectFinanceQuestion(lastUser)) {
-      const focus = ConsultFocusSchema.safeParse(body.consult);
+      const departments = Array.isArray(strategy.departments) ? strategy.departments : [];
+      const planProjectIds = new Set<string>(
+        departments.flatMap((d) => (d?.projects ?? []).map((p) => String(p?.id ?? ''))).filter(Boolean),
+      );
       const projectFinance = buildProjectFinanceBlock({
-        departments: Array.isArray(strategy.departments) ? strategy.departments : [],
+        departments,
         fiscalYearEnd: (strategy as { fiscalYearEnd?: string }).fiscalYearEnd,
         question: lastUser,
-        focusedProjectId: focus.success ? focus.data.projectId : undefined,
+        focusedProjectId: consultProjectIdOf(body.consult, screen, planProjectIds),
+        ownerUserId: authUserId,
         now: new Date(),
       });
       if (projectFinance) systemBase += '\n\n' + projectFinance;
