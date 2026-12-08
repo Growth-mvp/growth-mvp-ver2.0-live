@@ -437,6 +437,9 @@ function readOpenAIKey(): string {
       { id: 'T2-general-then-op', runs: 2, run: scenarioT2 },
       { id: 'P1-propose-manager', runs: 3, run: scenarioP },
       { id: 'P2-propose-member', runs: 3, run: (ctx) => scenarioP({ ...ctx, role: 'member' }) },
+      { id: 'X1-profit-general', runs: 2, departments: DEPARTMENTS_FIN, extra: { fiscalYearEnd: '3' }, run: (ctx) => step(ctx, 'single', '利益はどうなっているか', []) },
+      { id: 'X2-profit-own', runs: 2, departments: DEPARTMENTS_FIN, extra: { fiscalYearEnd: '3' }, run: (ctx) => step(ctx, 'single', '担当プロジェクトの利益は', []) },
+      { id: 'X4-profit-compare-all', runs: 2, departments: DEPARTMENTS_FIN, extra: { fiscalYearEnd: '3' }, run: (ctx) => step(ctx, 'single', '全プロジェクトの利益を比較して', []) },
       { id: 'F1-finance-after-discussed', runs: 2, departments: DEPARTMENTS_FIN, extra: { fiscalYearEnd: '3' }, run: scenarioF1 },
     ];
     const PLAN: Array<{ id: string; runs: number; departments?: unknown[]; memberDept?: string | null; extra?: Record<string, unknown>; run: (ctx: Ctx) => Promise<unknown> }> = [
