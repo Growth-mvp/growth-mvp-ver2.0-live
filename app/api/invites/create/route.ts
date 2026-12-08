@@ -148,6 +148,22 @@ export async function POST(req: Request) {
     // 8) 招待の有効期限（7日間）
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
+    // 8.5) 同じ会社・同じメールの未受諾の旧招待をすべて無効化する（新しい招待だけを有効にする）
+    const { error: invalidateErr } = await admin
+      .from('company_invites')
+      .update({ expires_at: new Date(0).toISOString() })
+      .eq('company_id', companyId)
+      .eq('email', email)
+      .is('accepted_at', null);
+
+    if (invalidateErr) {
+      console.error('[invites/create] failed to invalidate old invites:', invalidateErr.message);
+      return NextResponse.json(
+        { error: 'invite_invalidation_failed', detail: '既存の招待を無効化できなかったため、新しい招待は作成しませんでした' },
+        { status: 500 }
+      );
+    }
+
     // 9) company_invites テーブルに insert
     const { error: insertErr } = await admin
       .from('company_invites')

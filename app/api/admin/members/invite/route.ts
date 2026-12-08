@@ -127,37 +127,27 @@ export async function POST(req: Request) {
       resolved: appUrl,
     });
 
-    // 4) Handle duplicate invites
-    // Strategy: Invalidate old unused invite and create new one
-    const { data: existingInvite } = await admin
+    // 4) 同じ会社・同じメールの未受諾の旧招待は、件数に関係なくすべて無効化する。
+    // 無効化できなければ新しい招待も作らない（旧リンクで受諾できる状態を残さない）
+    const { error: invalidateErr } = await admin
       .from('company_invites')
-      .select('id, accepted_at')
+      .update({ expires_at: new Date(0).toISOString() })
       .eq('company_id', companyId)
       .eq('email', email)
-      .is('accepted_at', null)
-      .maybeSingle();
+      .is('accepted_at', null);
 
-    if (existingInvite?.id) {
-      console.log('[admin/members/invite] Invalidating old unused invite:', {
-        inviteId: existingInvite.id,
-        email,
-        companyId,
+    if (invalidateErr) {
+      console.error('[admin/members/invite] Failed to invalidate old invites:', {
+        error: invalidateErr.message,
+        code: invalidateErr.code,
       });
-
-      // ✅ 修正B：Mark old invite as expired by setting expires_at to past
-      const { error: updateErr } = await admin
-        .from('company_invites')
-        .update({ expires_at: new Date(0).toISOString() })
-        .eq('id', existingInvite.id);
-
-      if (updateErr) {
-        console.error('[admin/members/invite] Failed to invalidate old invite:', {
-          inviteId: existingInvite.id,
-          error: updateErr.message,
-          code: updateErr.code,
-        });
-        // 継続可能（新招待は作成される）だが、ログで追跡できるようにする
-      }
+      return NextResponse.json(
+        {
+          error: 'invite_invalidation_failed',
+          message: '既存の招待を無効化できなかったため、新しい招待は作成しませんでした',
+        },
+        { status: 500 }
+      );
     }
 
     // 5) Generate token and hash

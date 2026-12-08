@@ -39,6 +39,39 @@ function inviteErrorMessage(data: any): string {
   }
 }
 
+const LOAD_TIMEOUT_MS = 15_000;
+const SESSION_TIMEOUT_MS = 10_000;
+const ACCEPT_TIMEOUT_MS = 20_000;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function fetchJson(input: string, init: RequestInit, timeoutMs: number): Promise<{ ok: boolean; data: any }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(input, { ...init, signal: controller.signal });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+    Promise.resolve(promise).then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export default function InviteAcceptClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -63,17 +96,20 @@ export default function InviteAcceptClient() {
     setError('');
 
     try {
-      const res = await fetch('/api/invites/complete', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+      const { ok, data } = await fetchJson(
+        '/api/invites/complete',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({}),
         },
-        body: JSON.stringify({}),
-      });
-      const data = await res.json().catch(() => ({}));
+        ACCEPT_TIMEOUT_MS
+      );
 
-      if (!res.ok) {
+      if (!ok) {
         if (data?.error === 'email_mismatch') setIsEmailMismatch(true);
         if (data?.error === 'unauthorized') setNeedsRelogin(true);
         setError(inviteErrorMessage(data));
@@ -110,22 +146,15 @@ export default function InviteAcceptClient() {
       return;
     }
 
-    let cancelled = false;
-    const warnTimer = setTimeout(() => {
-      if (!cancelled) setLoadTimeoutWarning(true);
-    }, 10000);
+    const warnTimer = setTimeout(() => setLoadTimeoutWarning(true), 10000);
 
+    // StrictMode は effect を二重に実行する。結果を捨てる cleanup は置かず、初回の実行で必ず画面を確定させる
     (async () => {
       try {
-        const res = await fetch('/api/invites/info');
-        const data = await res.json().catch(() => ({}));
+        const { ok, data } = await fetchJson('/api/invites/info', { cache: 'no-store' }, LOAD_TIMEOUT_MS);
 
-        if (cancelled) return;
-        clearTimeout(warnTimer);
-
-        if (!res.ok) {
+        if (!ok) {
           setError(inviteErrorMessage(data));
-          setCheckingAuth(false);
           return;
         }
 
@@ -138,38 +167,35 @@ export default function InviteAcceptClient() {
         };
         setInviteInfo(info);
 
-        const { data: sessRes } = await supabase.auth.getSession();
-        const session = sessRes?.session;
-
-        if (!session?.access_token) {
-          setCheckingAuth(false);
+        let sessionResult;
+        try {
+          sessionResult = await withTimeout(supabase.auth.getSession(), SESSION_TIMEOUT_MS);
+        } catch {
+          setError('ログイン状態の確認に失敗しました。ページを開き直してください');
           return;
         }
+        const session = sessionResult.data.session;
+
+        if (!session?.access_token) return;
 
         const sessionEmail = session.user?.email ?? '';
         setCurrentUserEmail(sessionEmail);
 
         if (sessionEmail.toLowerCase() !== info.email.toLowerCase()) {
           setIsEmailMismatch(true);
-          setCheckingAuth(false);
           return;
         }
 
         setCheckingAuth(false);
         await acceptWithSession(session.access_token);
-      } catch (e: any) {
-        if (cancelled) return;
+      } catch (e: unknown) {
+        console.error('[invite/accept] failed to load invite:', e instanceof Error ? e.name : 'unknown');
+        setError('招待情報の読み込みに失敗しました。ページを開き直してください');
+      } finally {
         clearTimeout(warnTimer);
-        console.error('[invite/accept] failed to load invite:', e?.name || 'unknown');
-        setError('招待情報の読み込みに失敗しました。もう一度お試しください。');
         setCheckingAuth(false);
       }
     })();
-
-    return () => {
-      cancelled = true;
-      clearTimeout(warnTimer);
-    };
     // 初回マウントでのみ実行する
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
