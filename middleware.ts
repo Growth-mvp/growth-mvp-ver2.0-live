@@ -1,243 +1,147 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { Ratelimit, type Duration } from '@upstash/ratelimit';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { Redis } from '@upstash/redis';
-import { extractSubFromJWTForRateLimit } from '@/lib/authUtils';
+import { classifyApiPath, RATE_LIMIT_RULES } from '@/lib/server/rateLimitPolicy';
+import { createRateLimiter, type LimitResult, type RateLimiter } from '@/lib/server/rateLimiter';
 
 /**
- * Upstash ベースのレート制限 middleware
+ * API のレート制限（AI 呼び出しの費用を守る）
  *
- * 制限ルール：
- * 生成系: 認証済みユーザー 10 req/min, 50 req/day
- * 管理系: 認証済みユーザー 10-20 req/hour
- * 未認証またはトークン無効: IP単位で 30 req/min
- *
- * 認証：JWT の sub claim からユーザーを識別
+ * - 対象は /api 配下すべて。分類は lib/server/rateLimitPolicy.ts で行う。
+ * - ユーザー単位の識別子は、Supabase Auth で検証したユーザー ID のみ使う（署名検証なしの JWT は使わない）。
+ * - IP 単位の制限は、認証の有無にかかわらず併用する。
+ * - Redis（Upstash）が未設定または障害のときは、インスタンス内のメモリ制限で代替する（無制限にはしない）。
+ * - 制限の判定中に例外が起きた AI 系の API は通さない（503）。
  */
 
-// Upstash 環境変数が設定されている場合のみ初期化
-const redis = process.env.UPSTASH_REDIS_REST_URL
-  ? new Redis({
-      url: process.env.UPSTASH_REDIS_REST_URL,
-      token: process.env.UPSTASH_REDIS_REST_TOKEN,
-    })
-  : null;
-
-// Upstash が未設定の場合のログ
-if (!redis) {
-  if (process.env.NODE_ENV === 'production') {
-    console.error('[middleware] CRITICAL: Upstash Redis not configured in production. Rate limiting disabled.');
-  } else {
-    console.warn('[middleware] Upstash Redis not configured. Rate limiting disabled.');
-  }
-}
-
-// レート制限インスタンス（複数のルールを同時に評価）
-const createRateLimiter = (name: string, limit: number, window: Duration) =>
-  redis
-    ? new Ratelimit({
-        redis,
-        prefix: `ratelimit:${name}`,
-        limiter: Ratelimit.slidingWindow(limit, window),
+const redis =
+  process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
+    ? new Redis({
+        url: process.env.UPSTASH_REDIS_REST_URL,
+        token: process.env.UPSTASH_REDIS_REST_TOKEN,
       })
     : null;
 
-// レート制限定義
-const rateLimiters = {
-  // AI生成系: 1分単位
-  generationPerMinute: createRateLimiter('gen_per_min', 10, '1 m'),
-  // AI生成系: 1日単位
-  generationPerDay: createRateLimiter('gen_per_day', 50, '24 h'),
-  // 招待系: 1時間単位
-  invitePerHour: createRateLimiter('invite_per_hour', 10, '1 h'),
-  // メンバー追加: 1時間単位
-  memberPerHour: createRateLimiter('member_per_hour', 20, '1 h'),
-  // 未認証: 1分単位（IP）
-  unauthPerMinute: createRateLimiter('unauth_per_min', 30, '1 m'),
-};
-
-// API パターンの分類
-const AI_GENERATION_PATHS = [
-  /^\/api\/generate/,
-  /^\/api\/stage\d+\/generate/,
-  /^\/api\/stage5\/assist-execution/,
-  /^\/api\/recommend-/,
-  /^\/api\/okr-from-exec/,
-  /^\/api\/org-alignment\/.*\/generate/,
-  /^\/api\/org-alignment\/generate/,
-  /^\/api\/org-alignment\/intake/,
-  /^\/api\/ask-ceo-agent/,
-];
-
-const MANAGEMENT_PATHS = [
-  /^\/api\/invites/,
-  /^\/api\/members/,
-  /^\/api\/companies\/provision/,
-];
-
-const isAIGenerationAPI = (pathname: string) =>
-  AI_GENERATION_PATHS.some(pattern => pattern.test(pathname));
-
-const isManagementAPI = (pathname: string) =>
-  MANAGEMENT_PATHS.some(pattern => pattern.test(pathname));
-
-
-/**
- * Rate limit キー用の認証ユーザー識別
- * ⚠️ このメソッドは署名検証を行いません。rate limit キー生成用のみ
- * 認証が必要な場面では必ず API 側で署名検証済み関数を使用してください
- */
-const getAuthenticatedUserKey = (req: NextRequest): string | null => {
-  const auth = req.headers.get('authorization') || '';
-  const token = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7) : null;
-
-  if (!token) {
-    return null;
+if (!redis) {
+  const message = 'Upstash Redis is not configured. Using in-memory rate limits on each instance.';
+  if (process.env.NODE_ENV === 'production') {
+    console.error(`[middleware] CRITICAL: ${message}`);
+  } else {
+    console.warn(`[middleware] ${message}`);
   }
+}
 
-  const sub = extractSubFromJWTForRateLimit(token);
-  return sub ? `user:${sub}` : null;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+const limiters: Record<'aiMinute' | 'aiDay' | 'aiApiMinute' | 'invite' | 'member' | 'ipUnauth' | 'ipAuth', RateLimiter> = {
+  aiMinute: createRateLimiter({ name: 'ai_gen_min', redis, limit: RATE_LIMIT_RULES.aiGenerationPerMinute, window: '1 m', windowMs: MINUTE }),
+  aiDay: createRateLimiter({ name: 'ai_gen_day', redis, limit: RATE_LIMIT_RULES.aiGenerationPerDay, window: '24 h', windowMs: DAY }),
+  aiApiMinute: createRateLimiter({ name: 'ai_api_min', redis, limit: RATE_LIMIT_RULES.aiApiPerMinute, window: '1 m', windowMs: MINUTE }),
+  invite: createRateLimiter({ name: 'invite_per_hour', redis, limit: RATE_LIMIT_RULES.invitePerHour, window: '1 h', windowMs: HOUR }),
+  member: createRateLimiter({ name: 'member_per_hour', redis, limit: RATE_LIMIT_RULES.memberPerHour, window: '1 h', windowMs: HOUR }),
+  ipUnauth: createRateLimiter({ name: 'ip_unauth_min', redis, limit: RATE_LIMIT_RULES.ipUnauthPerMinute, window: '1 m', windowMs: MINUTE }),
+  ipAuth: createRateLimiter({ name: 'ip_auth_min', redis, limit: RATE_LIMIT_RULES.ipAuthPerMinute, window: '1 m', windowMs: MINUTE }),
 };
 
-const getClientIP = (req: NextRequest): string => {
-  return (
-    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    req.headers.get('x-real-ip') ||
-    req.headers.get('cf-connecting-ip') ||
-    '0.0.0.0'
+let authClient: SupabaseClient | null = null;
+
+function getAuthClient(): SupabaseClient | null {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key) return null;
+  if (!authClient) {
+    authClient = createClient(url, key, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+  }
+  return authClient;
+}
+
+function bearerToken(req: NextRequest): string | null {
+  const match = /^bearer\s+(\S+)$/i.exec(req.headers.get('authorization') || '');
+  return match ? match[1] : null;
+}
+
+/** Supabase Auth で検証したユーザー ID（署名・期限・セッションを確認）。失敗時は null */
+async function verifiedUserId(token: string): Promise<string | null> {
+  const client = getAuthClient();
+  if (!client) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([
+      client.auth.getUser(token),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), 3_000);
+      }),
+    ]);
+    if (!result || result.error || !result.data.user?.id) return null;
+    return result.data.user.id;
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function clientIp(req: NextRequest): string {
+  const ip = (req as NextRequest & { ip?: string }).ip;
+  return ip || req.headers.get('x-real-ip') || req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '0.0.0.0';
+}
+
+function tooManyRequests(result: LimitResult): NextResponse {
+  return NextResponse.json(
+    { error: 'Too Many Requests' },
+    {
+      status: 429,
+      headers: {
+        'RateLimit-Remaining': String(result.remaining),
+        'X-RateLimit-Backend': result.backend,
+      },
+    }
   );
-};
+}
 
 export async function middleware(req: NextRequest) {
-  const pathname = req.nextUrl.pathname;
+  const cls = classifyApiPath(req.nextUrl.pathname);
+  if (!cls) return NextResponse.next();
 
-  // 対象 API のみ処理
-  const isAI = isAIGenerationAPI(pathname);
-  const isManagement = isManagementAPI(pathname);
-
-  if (!isAI && !isManagement) {
-    return NextResponse.next();
-  }
-
-  // Redis / Upstash が未設定の場合はスキップ
-  if (!redis) {
-    return NextResponse.next();
-  }
-
-  // 認証済みユーザーキーを取得（JWT sub）
-  // 失敗時は null、その場合は IP ベースの制限に落とす
-  const userKey = getAuthenticatedUserKey(req);
-  const clientIP = getClientIP(req);
+  const token = bearerToken(req);
+  const userId = token ? await verifiedUserId(token) : null;
+  const ip = clientIp(req);
 
   try {
-    if (isAI) {
-      // AI生成系: userId単位のレート制限（認証済みの場合）
-      if (!userKey) {
-        // 未認証またはトークン無効の場合は IP 単位で制限
-        const ipLimit = rateLimiters.unauthPerMinute;
-        if (ipLimit) {
-          const ipKey = `ip:${clientIP}`;
-          const ipResult = await ipLimit.limit(ipKey);
-          if (!ipResult.success) {
-            return NextResponse.json(
-              { error: 'Too Many Requests' },
-              { status: 429, headers: { 'RateLimit-Remaining': String(ipResult.remaining) } }
-            );
-          }
-        }
-      } else {
-        // 認証済みの場合は複数ルール評価
-        const minuteLimit = rateLimiters.generationPerMinute;
-        const dayLimit = rateLimiters.generationPerDay;
+    const ipResult = await (userId ? limiters.ipAuth : limiters.ipUnauth).limit(`ip:${ip}`);
+    if (!ipResult.success) return tooManyRequests(ipResult);
 
-        if (minuteLimit) {
-          const minuteResult = await minuteLimit.limit(`${userKey}:min`);
-          if (!minuteResult.success) {
-            return NextResponse.json(
-              { error: 'Too Many Requests' },
-              { status: 429, headers: { 'RateLimit-Remaining': String(minuteResult.remaining) } }
-            );
-          }
-        }
+    // 未認証は、ルート側で 401 を返す（費用は発生しない）
+    if (!userId) return NextResponse.next();
 
-        if (dayLimit) {
-          const dayResult = await dayLimit.limit(`${userKey}:day`);
-          if (!dayResult.success) {
-            return NextResponse.json(
-              { error: 'Too Many Requests' },
-              { status: 429, headers: { 'RateLimit-Remaining': String(dayResult.remaining) } }
-            );
-          }
-        }
-      }
-    }
-
-    if (isManagement) {
-      // 管理系: 認証必須
-      if (!userKey) {
-        // 未認証またはトークン無効の場合は IP ベース制限に落とす
-        const ipLimit = rateLimiters.unauthPerMinute;
-        if (ipLimit) {
-          const ipKey = `ip:${clientIP}`;
-          const ipResult = await ipLimit.limit(ipKey);
-          if (!ipResult.success) {
-            return NextResponse.json(
-              { error: 'Too Many Requests' },
-              { status: 429, headers: { 'RateLimit-Remaining': String(ipResult.remaining) } }
-            );
-          }
-        }
-        // 認証なしのため API側で 401 を返させる（ここでは通す）
-        return NextResponse.next();
-      }
-
-      // API 種別によって制限を分ける
-      if (pathname.startsWith('/api/invites')) {
-        const inviteLimit = rateLimiters.invitePerHour;
-        if (inviteLimit) {
-          const result = await inviteLimit.limit(`${userKey}:invite`);
-          if (!result.success) {
-            return NextResponse.json(
-              { error: 'Too Many Requests' },
-              { status: 429, headers: { 'RateLimit-Remaining': String(result.remaining) } }
-            );
-          }
-        }
-      } else if (pathname.startsWith('/api/members') || pathname.startsWith('/api/companies/provision')) {
-        const memberLimit = rateLimiters.memberPerHour;
-        if (memberLimit) {
-          const result = await memberLimit.limit(`${userKey}:member`);
-          if (!result.success) {
-            return NextResponse.json(
-              { error: 'Too Many Requests' },
-              { status: 429, headers: { 'RateLimit-Remaining': String(result.remaining) } }
-            );
-          }
-        }
-      }
+    if (cls.kind === 'ai-generation') {
+      const minute = await limiters.aiMinute.limit(`user:${userId}:min`);
+      if (!minute.success) return tooManyRequests(minute);
+      const day = await limiters.aiDay.limit(`user:${userId}:day`);
+      if (!day.success) return tooManyRequests(day);
+    } else if (cls.kind === 'ai-api') {
+      const minute = await limiters.aiApiMinute.limit(`user:${userId}:api`);
+      if (!minute.success) return tooManyRequests(minute);
+    } else {
+      const limiter = cls.scope === 'invite' ? limiters.invite : limiters.member;
+      const result = await limiter.limit(`user:${userId}:${cls.scope}`);
+      if (!result.success) return tooManyRequests(result);
     }
   } catch (error) {
     console.error('[middleware] Rate limiting error:', error);
-    // エラー時はリクエスト通過（フェイルオープン）
-    return NextResponse.next();
+    if (cls.kind !== 'management') {
+      return NextResponse.json({ error: 'rate_limit_check_failed' }, { status: 503 });
+    }
   }
 
   return NextResponse.next();
 }
 
-// middleware が動作する対象パスの定義
+// /api 配下はすべて対象にし、分類は rateLimitPolicy で行う（matcher と分類の不一致を作らない）
 export const config = {
-  matcher: [
-    // AI生成系 API
-    '/api/generate-:path*',
-    '/api/stage:path*/generate-:path*',
-    '/api/stage5/assist-execution',
-    '/api/recommend-:path*',
-    '/api/okr-from-exec',
-    '/api/ask-ceo-agent',
-    '/api/org-alignment/:path*/generate:path*',
-    // 管理系 API
-    '/api/invites/:path*',
-    '/api/members/:path*',
-    '/api/companies/provision',
-  ],
+  matcher: ['/api/:path*'],
 };
