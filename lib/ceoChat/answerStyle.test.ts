@@ -267,8 +267,7 @@ describe('サービス説明の提供価値と汎用AIとの違い', () => {
     expect(SERVICE).toContain('業績の向上や成果を保証しない');
     expect(SERVICE).toContain('実装されていない機能はできると説明しない');
     expect(SERVICE).toContain('個人的な相談内容が全社員に共有されるわけではないと添える');
-    expect(SERVICE).toContain('経営判断・実行・対話の主体は人間である');
-    expect(SERVICE).not.toContain('最終的な判断は御社が行う前提を外さない');
+    expect(SERVICE).toContain('最終的な判断は御社が行う前提を外さない');
   });
 
   it('提供価値の説明は、サービス説明の質問のときだけ加える', () => {
