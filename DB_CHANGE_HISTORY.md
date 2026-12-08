@@ -9,6 +9,18 @@
 | 2026-12-06 | pending（未適用） | stage4 / stage3 の関数定義を PT409 に変更（20261110、20261112、20261113）。本番に反映済みの定義と同じ内容 | `supabase/pending/` | 未適用（本番の定義は migration `20261206000000` で反映済み） | — |
 | 2026-12-06 | PR #35 財務実績 DB ガード（トリガー stage5_finance_actual_entries_guard、関数2つ） | 認証済みの直接書き込みで財務実績を変えることを拒否し、API 経由に限る。既存行は書き換えない | `supabase/manual/20261206_stage5_finance_guard_apply.sql`（本文は `supabase/pending/20261206_stage5_finance_actuals_guard.sql` と同一）。移行履歴 `20261206000100` | 適用済み（2026-12-06、石原が実行） | `supabase/manual/20261206_stage5_finance_guard_rollback.sql` |
 | 2026-12-06 | 同上 | 適用前確認・適用後確認・1行確認・CPU 比較の SQL | `supabase/manual/20261206_stage5_finance_guard_precheck.sql`、`_postcheck.sql`、`_summary_check.sql`、`_cpu_check.sql` | 読み取りのみ | — |
+| 2026-12-08 | strategy_data（STAGE6 借入の drawMonth 検証） | 借入の drawMonth を 1〜12 の整数または null に限定するトリガー（`trg_stage6_new_loan_draw_month_guard`）と関数2つ。既存行は書き換えない。変更時のみ検証 | `supabase/migrations/20261210000000_stage6_draw_month_guard.sql`（テスト `.test.ts`）。移行履歴 `20261210000000` | 適用済み（2026-12-08、経営者の承認後に Claude が `backup-prod.ps1 -Mode Apply` で SHA-256 照合のうえ実行。PR #58 squash `658b28e9` で main に反映） | `supabase/manual/20261210_stage6_draw_month_rollback.sql` |
+| 2026-12-08 | 同上 | 事前確認（無効値の読み取り）・事後確認（トリガーと実行権限）の SQL | `supabase/manual/20261210_stage6_draw_month_precheck.sql`、`_postcheck.sql` | 読み取りのみ（`backup-prod.ps1 -Mode Query`、読み取り専用を強制） | — |
+
+## 本番適用の結果（STAGE6 drawMonth 検証・2026-12-08）
+
+- 直前バックアップ：`prestage6drawmonth-20261208-20261208-085903`。往復検証 True、ロールダンプ True、平文 SHA-256 一致、TOC 1061 エントリ。
+- 事前確認：`csv_finance_data` は jsonb。無効な drawMonth は 0 件。
+- 適用：`ee1ef7ec…057170`（PR #58 head `9aa3d3c0` の migration と一致）。`BEGIN`〜`COMMIT` 成功。`DROP TRIGGER IF EXISTS` の NOTICE は想定内。
+- 事後確認：トリガー有効（`O`）。`stage6_finance_plan_from_csv` と `guard_stage6_new_loan_draw_month` は `anon`・`authenticated` とも実行不可。
+- 移行履歴：`20261210000000`（`stage6_draw_month_guard`）を 1 行記録。適用後に、同じ Apply モードでハッシュ照合のうえ追加。
+- 既存行の書き換え・削除は行っていない。
+- main：`658b28e9`。Vercel は success。
 
 ## 本番適用の結果（PT409 移行）
 
