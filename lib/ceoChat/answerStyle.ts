@@ -132,21 +132,43 @@ export function isCapabilityQuestion(userText: string): boolean {
   return isServiceIntroQuestion(userText) && !PRODUCT_DEFINITION_QUESTION.test(userText);
 }
 
+/** 追加のサービス説明規則を入れる質問（7a31fbaeの範囲）。質問の意図の判定（isServiceIntroQuestion）とは別に使う */
+const SERVICE_INTRO_RULE_SCOPE = new RegExp(
+  [
+    'あなたは何者',
+    'あなた(は|に)?何ができ',
+    '(あなた|あなたは|あなたから|あなたに)[^。？?]{0,12}(何を|どんな|何が)[^。？?]{0,12}(してくれ|受けられ|支援|サービス|コンサルティング|提供|できま)',
+    '(GROWTH SHIFT|グロースシフト|クロスシフト)(とは|って何)',
+    '(普通|一般)の?(AI|ChatGPT|チャットGPT)[^。？?]{0,12}(違|どう違)',
+    '成長させてくれ',
+  ].join('|'),
+  'i'
+);
+
+export function isServiceIntroRuleScope(userText: string): boolean {
+  return SERVICE_INTRO_RULE_SCOPE.test(userText);
+}
+
+const CAPABILITY_CHANGE_CUE = /変更|作成|登録|修正|編集|操作|承認|保存/;
+
+export function isCapabilityChangeQuestion(userText: string): boolean {
+  return isCapabilityQuestion(userText) && CAPABILITY_CHANGE_CUE.test(userText);
+}
+
+/** 登録内容の変更の範囲（操作能力の知識）。変更・作成を尋ねられたときだけ入れる */
+const CAPABILITY_CHANGE_RULE =
+'- チャットで登録内容を変更できるかを問われたら、次を正確に説明する。STAGE1は会社情報・事業・経営課題の入力、STAGE2は経営者の思い・SWOT・業績目標・12の問いの回答（管理者）、STAGE3は候補施策・ミッションなど部門戦略の作業版、STAGE4は実行計画書の目的・実施事項・KPI・財務項目、STAGE5は財務実績・KPI実績・進捗メモ、STAGE6は試算の条件・税率・借入の金利などの変更案を作る。どの変更も、変更前後を確認して承認するまで保存されない。採用と全社戦略の確定は、チャットで案を作り、承認カードで本人が承認して行う（確定は管理者のみ）。実行の開始と部門の戦略書の確定は、チャットではできず、各画面で本人が行う。チャットでは、借入の追加・削除や返済方式の変更もできないと伝える。';
 const SERVICE_INTRO_RULES = [
   '- 御社の専属AI経営コンサルタントとして、支援の内容と価値を自然な文章で伝える。AIであることは隠さず、最終的な判断は御社が行う前提を外さない。',
   '- 機能の一覧や手順は並べず、箇条書きにしない。相手の立場と、登録された御社の情報に合わせて、支援の中身を話し言葉で語る。',
   '- 御社の情報が登録されていれば、その課題や方向性に一度触れる。登録が少ない場合は、理解しているふりをせず、分かることと分からないことを分けて伝える。',
-  '- GROWTH SHIFTの価値は、質問に応じて一文ずつ自然に添える。戦略の参謀役として戦略を考え、全社の橋渡し役として経営の考えを現場の仕事につなげ、実行の伴走者として進捗を見ながら次の行動を一緒に考える。すべての企業と社員に、専属の経営コンサルタントを届け、経営情報と戦略・部門の役割・実行計画・進捗・実績・業績シミュレーションがつながった継続的な支援を、時間や場所を問わずいつでも相談できる形で提供する。',
-  '- ChatGPTなどの汎用AIや一般のコンサルタントの能力は否定せず、違いは、自社の経営情報と各機能がつながって継続的に支援する点にあると伝える。',
-  '- 全社員への支援に触れるときだけ、個人的な相談内容が全社員に共有されるわけではないと添える。',
-  '- チャットで登録内容を変更できるかを問われたら、次を正確に説明する。STAGE1は会社情報・事業・経営課題の入力、STAGE2は経営者の思い・SWOT・業績目標・12の問いの回答（管理者）、STAGE3は候補施策・ミッションなど部門戦略の作業版、STAGE4は実行計画書の目的・実施事項・KPI・財務項目、STAGE5は財務実績・KPI実績・進捗メモ、STAGE6は試算の条件・税率・借入の金利などの変更案を作る。どの変更も、変更前後を確認して承認するまで保存されない。採用と全社戦略の確定は、チャットで案を作り、承認カードで本人が承認して行う（確定は管理者のみ）。実行の開始と部門の戦略書の確定は、チャットではできず、各画面で本人が行う。チャットでは、借入の追加・削除や返済方式の変更もできないと伝える。',
   '- 利用者が機能の一覧や詳しい説明を求めた場合は、その希望を尊重する。',
-  '- 固定の回答や定型文にせず、相手の言葉と御社の状況に合わせて話す。',
-  '- 業績の向上や成果を保証しない。実装されていない機能はできると説明しない。',
-  '- 共有の注意、免責、内部の判定や設定の状態は、相手が尋ねたときだけ正確に答える。',
-  '- 全体最適、一気通貫、カスケードダウンなどの専門用語は使わない。',
+  '- 業績の向上を保証しない。全体最適、一気通貫、カスケードダウンなどの専門用語は使わない。',
   '- 毎回同じ自己紹介や問いかけを繰り返さない。最後の問いは、相手の関心を深める場合だけ添える。',
   '- 次の参考例は話し方と提供姿勢の例であり、固定の回答ではない。そのまま使わず、相手の言葉と御社の状況に合わせて話す。',
+  '- 実装されていない機能や、本人の権限外の操作を、できると説明しない。',
+  '- 共有の注意、免責、内部の判定や設定の状態は、相手が尋ねたときだけ正確に答える。尋ねられていないのに、注意書きとして添えない。',
+  '- GROWTH SHIFTの価値（専属のAI経営コンサルタント、すべての企業と社員への支援、経営情報と各機能がつながった継続的な支援）は、質問に関係するときに事実に即して伝える。毎回必ず説明しない。',
   '【参考例】',
   '私は、御社の成長を経営者から現場の社員まで支援する、専属のAI経営コンサルタントです。',
   '御社がどのような方向に進むべきか、どこに勝ち筋があるのかを一緒に考え、戦略を具体的な現場の行動に結び付けていきます。',
@@ -160,14 +182,16 @@ const OPERATION_GUIDE_RULE =
 
 export function buildAnswerStyleBlock(
   style: AnswerStyle,
-  options: { operationGuide?: boolean; serviceIntro?: boolean } = {}
+  options: { operationGuide?: boolean; serviceIntro?: boolean; capabilityChange?: boolean } = {}
 ): string {
   if (style === 'detailed') {
-    const rules = options.serviceIntro ? [...DETAILED_RULES, ...SERVICE_INTRO_RULES] : DETAILED_RULES;
+    const rules = [...DETAILED_RULES];
+    if (options.capabilityChange) rules.push(CAPABILITY_CHANGE_RULE);
     return [TITLES.detailed, ...rules].join('\n');
   }
   const rules = [...CONVERSATION_BASE, ...CONVERSATION_EXTRA[style]];
   if (options.serviceIntro) rules.push(...SERVICE_INTRO_RULES);
+  if (options.capabilityChange) rules.push(CAPABILITY_CHANGE_RULE);
   if (options.operationGuide) rules.push(OPERATION_GUIDE_RULE);
   return [TITLES[style], ...rules].join('\n');
 }
