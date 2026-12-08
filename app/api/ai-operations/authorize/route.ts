@@ -1,6 +1,7 @@
 import 'server-only';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { writeOperationsEnabled } from '@/lib/aiOperations/writeGate';
 import { assertCompanyScopeByStrategyId, assertMinRole, getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGuard';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { logAuditEvent } from '@/lib/server/auditLog';
@@ -56,6 +57,7 @@ const REQUIRED_ROLE = {
 
 /** 利用者が承認した入力案を保存する前に、認証・会社所属・権限・戦略の所属を再検証する。保存はしない */
 export async function POST(req: Request) {
+  if (!writeOperationsEnabled()) return NextResponse.json({ error: 'write_operations_disabled' }, { status: 403 });
   try {
     const admin = getSupabaseAdmin();
     const userId = await getAuthUserIdFromBearer(admin, req);

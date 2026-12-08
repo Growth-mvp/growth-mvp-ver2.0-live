@@ -4,6 +4,7 @@ import { supabase } from '@/utils/supabase/client';
 import { useStrategyStore, type StrategyState } from '@/store/strategyStore';
 import { useUserStore } from '@/store/userStore';
 import { OPERATION_ROLE_DENIED, roleMeetsRequirement } from './guard';
+import { WRITE_OPERATIONS_OFF_MESSAGE, writeOperationsEnabled } from './writeGate';
 
 export const AUTH_FAILED = '権限の確認ができませんでした。所属と権限を確認して、もう一度お試しください。';
 export const REVISION_CHANGED = 'ほかの画面で内容が更新されたため、反映しませんでした。画面を再読み込みして、もう一度指示してください。';
@@ -23,6 +24,7 @@ export async function runGuardedWrite(spec: {
   signature: (st: StrategyState) => string;
   write: () => WriteOutcome;
 }): Promise<GuardedWriteResult> {
+  if (!writeOperationsEnabled()) return { ok: false, message: WRITE_OPERATIONS_OFF_MESSAGE };
   if (!roleMeetsRequirement(useUserStore.getState().role ?? null, spec.minRole)) {
     return { ok: false, message: OPERATION_ROLE_DENIED };
   }

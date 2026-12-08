@@ -143,6 +143,7 @@ import {
   type ReviewMarkerDiagnostics,
   type ReviewTarget,
 } from '@/lib/ceoChat/reviewTargets';
+import { writeOperationsEnabled } from '@/lib/aiOperations/writeGate';
 import {
   discussedCandidatesBlock,
   discussedCandidatesFromDepartments,
@@ -1182,7 +1183,7 @@ export async function POST(req: Request) {
     // 経営課題の操作候補：管理職以上・会社の情報を使う通常相談のときだけ、1回の応答に候補の印を書かせる（追加の呼び出しはしない）。
     // 回答スタイルの指示より前に入れ、回答スタイルは system の末尾に残す
     const operationProposalEnabled =
-      isManual && companyContextUsed && !!strategy && (membership.role === 'admin' || membership.role === 'manager');
+      writeOperationsEnabled() && isManual && companyContextUsed && !!strategy && (membership.role === 'admin' || membership.role === 'manager');
     if (operationProposalEnabled) systemBase += '\n\n' + OPERATION_PROPOSAL_BLOCK;
     if (membership.role !== 'admin' && membership.role !== 'manager') {
       systemBase += '\n\n【経営課題の登録の権限】この利用者は、経営課題を登録できない。登録を頼まれたときは、「経営課題の登録は管理者または管理職が行えます。その方に依頼してください」と案内し、登録できるとは言わない。';
@@ -1194,7 +1195,7 @@ export async function POST(req: Request) {
     );
     // 明示されたSTAGE2の入力先は、相談の画面やページ案内の分類より優先する。
     const stage2Area = stage2RequestArea(lastUser);
-    const stage2Ctx = (isManual && companyContextUsed || (stage2Area && !meta?.companion && output !== 'json' && (meta?.insights ?? 'none') === 'none')) &&
+    const stage2Ctx = writeOperationsEnabled() && (isManual && companyContextUsed || (stage2Area && !meta?.companion && output !== 'json' && (meta?.insights ?? 'none') === 'none')) &&
       !!strategy && membership.role === 'admin' ? parseStage2Context(body?.stage2Context) : null;
     if (stage2Ctx) systemBase += '\n\n' + buildStage2OperationBlock(stage2Ctx, stage2Area);
     const proposalOpen = body?.proposalOpen === true;
@@ -1503,9 +1504,10 @@ export async function POST(req: Request) {
 
     response.reviewTargets = reviewTargets;
     if (discussedTarget) response.discussedTarget = discussedTarget;
-    if (consultOperation) response.operationCandidate = consultOperation;
-    if (consultStage2) response.stage2Operation = consultStage2;
-    if (consultProposal) response.operationProposal = { op: consultProposal };
+    const writeOpsOn = writeOperationsEnabled();
+    if (consultOperation && writeOpsOn) response.operationCandidate = consultOperation;
+    if (consultStage2 && writeOpsOn) response.stage2Operation = consultStage2;
+    if (consultProposal && writeOpsOn) response.operationProposal = { op: consultProposal };
 
     // JSON出力時のみ optional フィールドを追加
     if (output === 'json') {

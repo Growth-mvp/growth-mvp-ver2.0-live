@@ -17,6 +17,7 @@ import { saveSentenceOf, waitForSaveSettled } from './saveSettle';
 import { SCOPE_CHANGED, runGuardedWrite } from './guardedWrite';
 import { isStage2Op, stage2SignatureOf } from '@/lib/stage2/stage2Apply';
 import type { Stage2Op } from '@/lib/stage2/stage2Input';
+import { WRITE_OPERATIONS_OFF_MESSAGE, writeOperationsEnabled } from './writeGate';
 
 /** 記録された操作の対象の値（STAGE1とSTAGE2で、対象の見方を分ける） */
 function signatureOfRecordOp(op: StageOp | Stage2Op, st: StrategyState): string {
@@ -419,6 +420,7 @@ export async function applyStageOp(op: StageOp, options: ApplyOptions = {}): Pro
 
 /** 経営課題の追加・売上の空欄への入力などの入力案を、入力欄へ直接反映する */
 export async function applyDirectProposal(proposal: OperationProposal, options: ApplyOptions = {}): Promise<DirectApplyResult> {
+  if (!writeOperationsEnabled()) return { ok: false, message: WRITE_OPERATIONS_OFF_MESSAGE };
   if (!isDirectProposal(proposal)) return { ok: false, message: 'この操作は、入力欄への直接反映の対象ではありません。' };
   const st = useStrategyStore.getState();
   if (st.companyId !== proposal.companyId || st.strategyId !== proposal.strategyId) return { ok: false, message: SCOPE_CHANGED };
