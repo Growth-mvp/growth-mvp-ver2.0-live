@@ -135,6 +135,17 @@ const DEPARTMENTS = [
 const DEPARTMENTS_NOOWN = DEPARTMENTS.map((d) => d.id === USER_DEPT_ID ? { ...d, projects: d.projects.map((p) => ({ ...p, ownerUserId: 'someone-else' })) } : d);
 let activeDepartments: unknown[] = DEPARTMENTS;
 let activeMemberDept: string | null = USER_DEPT_ID;
+let activeExtra: Record<string, unknown> = {};
+
+// 財務相談の比較用：閲覧中（proj-chain）と担当（proj-own）の両方に、同じ形の増分効果を登録する
+const finEffect = (directAmountYen: number) => ({
+  confirmed: true, sourceNote: '架空の見積書', source: 'USER_INPUT', kind: 'COST_REDUCTION', method: 'DIRECT_AMOUNT',
+  directAmountYen, amountBasis: 'ANNUAL', startYm: '2027-04', endYm: '2028-03',
+});
+const DEPARTMENTS_FIN = DEPARTMENTS.map((d) => ({
+  ...d,
+  projects: d.projects.map((p) => ({ ...p, financeEffect: finEffect(p.id === 'proj-own' ? 5_000_000 : 3_000_000) })),
+}));
 
 const PROFILE_ROW = {
   position_category: 'project_owner',
@@ -360,7 +371,11 @@ function readOpenAIKey(): string {
     };
 
     // 11→12、13→14 は前の発言を受ける連続の相談として、履歴を引き継いで送る
-    const PLAN: Array<{ id: string; runs: number; departments?: unknown[]; memberDept?: string | null; run: (ctx: Ctx) => Promise<unknown> }> = [
+    const PLAN: Array<{ id: string; runs: number; departments?: unknown[]; memberDept?: string | null; extra?: Record<string, unknown>; run: (ctx: Ctx) => Promise<unknown> }> = [
+      { id: 'F1-finance-viewed-phrase', runs: 2, departments: DEPARTMENTS_FIN, extra: { fiscalYearEnd: '3' }, run: single('この計画の営業利益はどの程度か？') },
+      { id: 'F2-finance-own-phrase', runs: 2, departments: DEPARTMENTS_FIN, extra: { fiscalYearEnd: '3' }, run: single('私の担当プロジェクトの営業利益はどの程度か？') },
+      { id: 'F3-finance-ambiguous', runs: 2, departments: DEPARTMENTS_FIN, extra: { fiscalYearEnd: '3' }, run: single('プロジェクトの営業利益はどの程度か？') },
+      { id: 'F4-finance-explicit-own', runs: 2, departments: DEPARTMENTS_FIN, extra: { fiscalYearEnd: '3' }, run: single('商業施設のテナント誘致プロジェクトの営業利益はどの程度か？') },
       { id: 'Q1-nodept-noown', runs: 3, departments: DEPARTMENTS_NOOWN, memberDept: null, run: single(QUESTIONS.q1) },
       { id: 'Q1-focus-own-dept', runs: 3, run: single(QUESTIONS.q1) },
       { id: 'Q1-noown', runs: 3, departments: DEPARTMENTS_NOOWN, run: single(QUESTIONS.q1) },
@@ -399,7 +414,7 @@ function readOpenAIKey(): string {
       mockAuthUser.mockResolvedValue(USER);
       mockResolveCompany.mockResolvedValue(COMPANY_ID);
       mockGetStrategy.mockImplementation(async () => ({
-        data: { ...MOCK_STRATEGY, departments: activeDepartments },
+        data: { ...MOCK_STRATEGY, departments: activeDepartments, ...activeExtra },
         error: null,
       }));
 
@@ -407,6 +422,7 @@ function readOpenAIKey(): string {
       for (const item of PLAN) {
         if (only.length && !only.includes(item.id)) continue;
         activeDepartments = item.departments ?? DEPARTMENTS;
+        activeExtra = (item as { extra?: Record<string, unknown> }).extra ?? {};
         activeMemberDept = item.memberDept === undefined ? USER_DEPT_ID : item.memberDept;
         for (let run = 1; run <= item.runs; run++) {
           if (blocked) break;

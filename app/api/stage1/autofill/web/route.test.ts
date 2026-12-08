@@ -1,3 +1,4 @@
+export {};
 jest.mock('server-only', () => ({}));
 
 const mockAuthorize = jest.fn();
