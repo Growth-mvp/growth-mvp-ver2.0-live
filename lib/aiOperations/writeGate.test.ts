@@ -10,11 +10,11 @@ afterEach(() => {
 });
 
 describe('自律操作の公開スイッチ（既定はOFF）', () => {
-  it('true のときだけ公開する（未設定・それ以外はOFF）', () => {
-    expect(writeOperationsEnabledFrom(undefined)).toBe(false);
-    expect(writeOperationsEnabledFrom('')).toBe(false);
-    expect(writeOperationsEnabledFrom('TRUE')).toBe(false);
+  it('false のときだけ止める（未設定・それ以外は有効＝既存の自律操作を止めない）', () => {
+    expect(writeOperationsEnabledFrom(undefined)).toBe(true);
+    expect(writeOperationsEnabledFrom('')).toBe(true);
     expect(writeOperationsEnabledFrom('true')).toBe(true);
+    expect(writeOperationsEnabledFrom('false')).toBe(false);
   });
 
   it('OFFのとき、入力案を承認待ちにしない（保存の入口に届かない）', () => {
@@ -30,8 +30,8 @@ describe('自律操作の公開スイッチ（既定はOFF）', () => {
     expect(r).toEqual({ ok: false, message: WRITE_OPERATIONS_OFF_MESSAGE });
   });
 
-  it('ONのときは、入力案を承認待ちにする（既存の動作）', () => {
-    process.env.NEXT_PUBLIC_CEO_CHAT_WRITE_OPERATIONS = 'true';
+  it('既定（未設定）のときは、入力案を承認待ちにする（既存の動作）', () => {
+    delete process.env.NEXT_PUBLIC_CEO_CHAT_WRITE_OPERATIONS;
     useOperationProposalStore.getState().setPending({ kind: 'stage1.issue', title: 'x' } as unknown as OperationProposal);
     expect(useOperationProposalStore.getState().pending).not.toBeNull();
   });

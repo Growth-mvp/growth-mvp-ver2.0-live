@@ -1,6 +1,6 @@
-/* AIの提案による書き込み（自律操作）の公開スイッチ。既定はOFF。実環境で承認・保存を検証した後に、NEXT_PUBLIC_CEO_CHAT_WRITE_OPERATIONS=true で公開する。 */
+/* 自律操作の緊急停止スイッチ。既定は有効（既存の自律操作を止めない）。NEXT_PUBLIC_CEO_CHAT_WRITE_OPERATIONS=false のときだけ止める。 */
 export function writeOperationsEnabledFrom(value: string | undefined): boolean {
-  return value === 'true';
+  return value !== 'false';
 }
 
 export function writeOperationsEnabled(): boolean {
@@ -8,4 +8,4 @@ export function writeOperationsEnabled(): boolean {
 }
 
 export const WRITE_OPERATIONS_OFF_MESSAGE =
-  'この操作は、まだ公開していません。画面（STAGEの各画面）で直接入力してください。';
+  'この操作は、現在一時的に停止しています。画面（STAGEの各画面）で直接入力してください。';
