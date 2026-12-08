@@ -30,6 +30,17 @@ describe('parseStage4Intent', () => {
     expect(parseStage4Intent('宅配事業の戦略を考えたい')).toBeNull();
   });
 
+  it('能力を尋ねる質問は、作成・変更の操作にしない', () => {
+    expect(parseStage4Intent('実行計画を作成できますか？')).toBeNull();
+    expect(parseStage4Intent('あなたは相談や助言だけでなく、実際に戦略や実行計画を作成したり、登録内容を変更したりすることもできるのですか？')).toBeNull();
+    expect(parseStage4Intent('KPI「顧客継続率」の目標を25％に変更できますか？')).toBeNull();
+  });
+
+  it('作成の支援の依頼と、具体的な作成の依頼は、操作として区別する', () => {
+    expect(parseStage4Intent('実行計画の作成を支援してほしい')).toBeNull();
+    expect(parseStage4Intent('宅配事業の実行計画を作成して')?.kind).toBe('generate');
+  });
+
   it('既存の実施事項の名称変更を解析し、相談は操作にしない', () => {
     expect(parseStage4Intent('実施事項の配送ルートの見直しを「配送ルート最適化」に変更して')).toEqual({
       kind: 'action-title', actionHint: '配送ルートの見直し', title: '配送ルート最適化',

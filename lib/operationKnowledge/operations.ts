@@ -1213,9 +1213,9 @@ export const OPERATIONS: readonly OperationEntry[] = [
     label: 'この実施事項の進捗メモだけを保存します',
     source: { file: 'components/CEOChatProposalCard.tsx', line: 702 },
     purpose: '実行開始済みの計画にある実施事項を指定し、進捗メモを変更する。',
-    steps: ['チャットで施策名・実施事項名・変更後の進捗メモを明示して依頼する', '管理職以上が変更前後を確認し、「承認して保存」を押す'],
-    conditions: '実行開始済みの計画が必要。実施事項名が一意に一致すること。承認時に権限・計画・変更前メモを再確認する',
-    permission: { minRole: 'manager', enforcement: 'ui-and-api', apiRoute: 'app/api/ai-operations/authorize/route.ts', mfaRequired: false },
+    steps: ['チャットで施策名・実施事項名・変更後の進捗メモを明示して依頼する', '担当者（本人が担当する施策に限る）または管理職以上が、変更前後を確認し「承認して保存」を押す'],
+    conditions: '実行開始済みの計画が必要。実施事項名が一意に一致すること。一般社員は、本人が担当する施策の進捗メモに限る。承認時に権限・担当・計画・変更前メモを再確認する',
+    permission: { minRole: 'member', enforcement: 'ui-and-api', apiRoute: 'app/api/ai-operations/authorize/route.ts', mfaRequired: false },
     save: { kind: 'api', target: 'strategy_data.departments の実施事項進捗を部分保存する' },
   },
 

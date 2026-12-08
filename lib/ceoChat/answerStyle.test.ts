@@ -190,6 +190,10 @@ describe('自己紹介・サービス説明の質問は、専属コンサルタ�
     '普通のAIとは何が違うの？',
     'あなたを使うメリットは何ですか？',
     'GROWTH SHIFTの強みは何ですか？',
+    'あなたは相談や助言だけでなく、実際に戦略や実行計画を作成したり、登録内容を変更したりすることもできるのですか？',
+    '役割としては何なの',
+    'あなたは一般的なChatGPTと何が違うの？',
+    'GROWTH SHIFTのすべての機能を活用して、私にどのような経営コンサルティングを提供できるのか、具体的に教えてください。',
   ])('%s', (q) => {
     expect(isServiceIntroQuestion(q)).toBe(true);
     const block = buildAnswerStyleBlock('conversation', { serviceIntro: true });
@@ -215,6 +219,8 @@ describe('自己紹介・サービス説明の質問は、専属コンサルタ�
     'あなたは私の仕事をどう理解していますか？',
     '新規事業に投資すべきか？',
     '最近の業界動向を教えて。',
+    '部門の役割は何ですか？',
+    '実行計画を作成してもらえますか？',
   ])('通常の相談・操作の質問は加えない: %s', (q) => {
     expect(isServiceIntroQuestion(q)).toBe(false);
     expect(buildAnswerStyleBlock('conversation')).not.toContain('専属のAI経営コンサルタント');
@@ -229,6 +235,13 @@ describe('サービス説明の提供価値と汎用AIとの違い', () => {
     expect(SERVICE).toContain('全社の橋渡し役');
     expect(SERVICE).toContain('実行の伴走者');
     expect(SERVICE).toContain('すべての企業と社員に、専属の経営コンサルタントを');
+  });
+
+  it('登録内容の変更を問われたら、STAGE1〜6の変更範囲と承認の要否を正確に伝える', () => {
+    expect(SERVICE).toContain('チャットで登録内容を変更できるかを問われたら');
+    expect(SERVICE).toContain('STAGE5は財務実績・KPI実績・進捗メモ');
+    expect(SERVICE).toContain('借入の追加・削除や返済方式の変更はできないと伝える');
+    expect(SERVICE).toContain('変更前後を確認して承認するまで保存されない');
   });
 
   it('汎用AIの能力を否定せず、違いは経営支援の仕組みと継続的な支援にあると伝える', () => {
