@@ -45,7 +45,7 @@ for (const u of USERS) {
   } else ids[u.key] = body.id;
 }
 
-const okr = (id, label, target, actual) => ({ id, label, unit: '件', target, actual: { value: actual, asOf: '2026-11-30' } });
+const okr = (id, label, target, actual) => ({ id, label, unit: '件', target, actual: { value: actual, asOf: '2026-11-30', recordedAt: '2026-11-30T18:00:00.000Z' } });
 const departments = [
   { id: DEPT.sales, name: '営業部', mission: '新規顧客を増やす', strategy: '新規商談を増やす', projects: [
     { id: 'proj-sales-new', title: '新規商談の創出', ownerUserId: ids.member, reason: '新規顧客を増やす', okrsV2: [okr('kr-sales-deals', '商談数', 30, 12)] },
