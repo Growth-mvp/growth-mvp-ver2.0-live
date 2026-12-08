@@ -210,6 +210,10 @@ describe.each(QUALITY_QUESTIONS)('dry-run 評価 $id: $text', (q) => {
     expect(behaviorSection(sysA)).toBe(behaviorSection(sysB));
     expect(behaviorSection(sysB)).toBe(behaviorSection(sysA));
     expect(payloadA.messages[2]).toEqual(payloadB.messages[2]);
+    // The actual production prompt must retain the foundation and safety taboo.
+    expect(sysB).toContain('## GROWTH SHIFT とは');
+    expect(sysB).toContain('すべての企業と社員に、専属の経営コンサルタントを。');
+    expect(sysB).toContain('【回答禁止】個人情報・人事評価や人事異動の断定');
 
     // 条件Aには自社データがない
     expect(sysA).not.toContain('【会社の前提】');
