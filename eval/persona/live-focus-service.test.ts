@@ -9,8 +9,8 @@ const LIVE = process.env.PERSONA_LIVE === '1';
 const LABEL = process.env.PERSONA_LABEL || 'compare';
 const ANSWER_MODEL = 'gpt-5.6-luna';
 const INTENT_MODEL = 'gpt-4o-mini';
-const MAX_ANSWER_CALLS = 40;
-const MAX_INTENT_CALLS = 40;
+const MAX_ANSWER_CALLS = 80;
+const MAX_INTENT_CALLS = 80;
 const OUT_DIR = path.join(__dirname, `results-focus-service-${LABEL}`);
 
 const USER = 'eval-user';
@@ -25,6 +25,18 @@ const mockResolveCompany = jest.fn();
 const mockLlmResults: Array<{ result?: unknown; error?: string; ms: number }> = [];
 
 jest.mock('server-only', () => ({}));
+jest.mock('@/utils/supabase/client', () => ({
+  supabase: { auth: { getSession: async () => ({ data: { session: null } }) } },
+}));
+const OP_RECORD = {
+  aiDraft: { plan: { section1: { goalState: { text: '既存の目的。' } }, section2: { actions: [] }, section3: { kpis: [{ key: 'contracts', label: 'テナント契約数', target: 12, unit: '件' }] } } },
+  userEdits: {},
+  version: 3,
+};
+jest.mock('@/lib/stage4/plan/planClient', () => ({
+  createRemotePlanStore: () => ({ load: async () => ({ status: 'FOUND', record: OP_RECORD }) }),
+  createRemotePlanOps: () => ({}),
+}));
 jest.mock('@/utils/supabase/strategy', () => ({
   getFullStrategyDataByStrategyId: (...args: unknown[]) => mockGetStrategy(...args),
 }));
@@ -275,8 +287,8 @@ function readOpenAIKey(): string {
       return res;
     };
 
-    const ask = async (ctx: Ctx, step: string, messages: Msg[]): Promise<any> => {
-      const payload = { userId: USER, strategyId: STRATEGY_ID, companyId: COMPANY_ID, screen: SCREEN, ...CONSULT, messages };
+    const ask = async (ctx: Ctx, step: string, messages: Msg[], extra: Record<string, unknown> = {}): Promise<any> => {
+      const payload = { userId: USER, strategyId: STRATEGY_ID, companyId: COMPANY_ID, screen: SCREEN, ...CONSULT, ...extra, messages };
       const rec: any = {
         scenario: ctx.scenario,
         run: ctx.run,
@@ -325,6 +337,7 @@ function readOpenAIKey(): string {
       const styleMatch = /【今回の回答スタイル：([^】]+)】/.exec(systemText);
       Object.assign(rec, {
         httpStatus: res.status,
+        discussedTarget: json?.discussedTarget ?? null,
         error: json?.error ?? null,
         answerCalled: !!answerCall,
         answer,
@@ -358,9 +371,9 @@ function readOpenAIKey(): string {
       return rec;
     };
 
-    const step = async (ctx: Ctx, label: string, text: string, hist: Msg[]) => {
+    const step = async (ctx: Ctx, label: string, text: string, hist: Msg[], extra: Record<string, unknown> = {}) => {
       hist.push({ role: 'user', content: text });
-      const rec = await ask(ctx, label, hist.map((m) => ({ ...m })));
+      const rec = await ask(ctx, label, hist.map((m) => ({ ...m })), extra);
       hist.push({ role: 'assistant', content: rec?.answer || '（応答なし）' });
       return rec;
     };
@@ -371,6 +384,61 @@ function readOpenAIKey(): string {
     };
 
     // 11→12、13→14 は前の発言を受ける連続の相談として、履歴を引き継いで送る
+    // 実AIの回答が扱った計画（discussedTarget）を、次の指示の「先ほど」に渡し、決定的な操作解決で提案を作る
+    const clientOp = async (ctx: Ctx, text: string, conversationProjectId: string | null) => {
+      const stage4 = require('@/lib/aiOperations/stage4Client') as typeof import('@/lib/aiOperations/stage4Client');
+      const { parseStage4Intent } = require('@/lib/aiOperations/stage4') as typeof import('@/lib/aiOperations/stage4');
+      const intent = parseStage4Intent(text);
+      const r = await stage4.requestStage4({
+        intent: intent ?? ({ kind: 'save' } as const),
+        text,
+        companyId: COMPANY_ID,
+        strategyId: STRATEGY_ID,
+        actor: { userId: USER, memberships: [{ companyId: COMPANY_ID, role: ctx.role }] },
+        projects: stage4.stage4ProjectRefs(activeDepartments),
+        excludedTitles: [],
+        selectedProjectId: 'proj-chain',
+        contextTitle: '外食チェーン 既存店売上改善',
+        conversationProjectId,
+        now: new Date('2026-12-08T00:00:00Z'),
+        pathnameNow: '/okr',
+        hasPendingStage4: false,
+      });
+      records.push({
+        scenario: ctx.scenario, run: ctx.run, step: 'client-op', role: ctx.role,
+        request: { text, conversationProjectId },
+        result: r.kind === 'proposal'
+          ? { projectId: r.proposal.projectId, projectTitle: r.proposal.projectTitle }
+          : { message: r.kind === 'message' ? r.text : r.kind },
+      });
+      return r;
+    };
+    const CONSULT_OWN = '担当している商業施設のテナント誘致で、契約数が目標に届いていません。どう進めればよいですか？';
+    const OP_KPI = '先ほどのKPI「テナント契約数」の目標値を15件に変更して';
+    const PROPOSE_TEXT = '新規の商談が増えないのが悩みです。';
+    const scenarioT1 = async (ctx: Ctx) => {
+      const r1 = await step(ctx, 'turn1-consult', CONSULT_OWN, []);
+      await clientOp(ctx, OP_KPI, r1?.discussedTarget?.projectId ?? null);
+    };
+    const scenarioT2 = async (ctx: Ctx) => {
+      const r1 = await step(ctx, 'turn1-consult', '会社全体の方向性は、どう考えればよいですか？', []);
+      await clientOp(ctx, OP_KPI, r1?.discussedTarget?.projectId ?? null);
+    };
+    const scenarioP = async (ctx: Ctx) => {
+      await step(ctx, 'single', PROPOSE_TEXT, []);
+    };
+    const scenarioF1 = async (ctx: Ctx) => {
+      const hist: Msg[] = [];
+      const r1 = await step(ctx, 'turn1-consult', CONSULT_OWN, hist);
+      await step(ctx, 'turn2-finance', '先ほどの計画の営業利益はどの程度か？', hist, { conversationProjectId: r1?.discussedTarget?.projectId ?? null });
+    };
+    const PLAN_OPS: Array<{ id: string; runs: number; departments?: unknown[]; memberDept?: string | null; extra?: Record<string, unknown>; run: (ctx: Ctx) => Promise<unknown> }> = [
+      { id: 'T1-own-discussed-then-op', runs: 3, run: scenarioT1 },
+      { id: 'T2-general-then-op', runs: 2, run: scenarioT2 },
+      { id: 'P1-propose-manager', runs: 3, run: scenarioP },
+      { id: 'P2-propose-member', runs: 3, run: (ctx) => scenarioP({ ...ctx, role: 'member' }) },
+      { id: 'F1-finance-after-discussed', runs: 2, departments: DEPARTMENTS_FIN, extra: { fiscalYearEnd: '3' }, run: scenarioF1 },
+    ];
     const PLAN: Array<{ id: string; runs: number; departments?: unknown[]; memberDept?: string | null; extra?: Record<string, unknown>; run: (ctx: Ctx) => Promise<unknown> }> = [
       { id: 'F1-finance-viewed-phrase', runs: 2, departments: DEPARTMENTS_FIN, extra: { fiscalYearEnd: '3' }, run: single('この計画の営業利益はどの程度か？') },
       { id: 'F2-finance-own-phrase', runs: 2, departments: DEPARTMENTS_FIN, extra: { fiscalYearEnd: '3' }, run: single('私の担当プロジェクトの営業利益はどの程度か？') },
@@ -419,7 +487,7 @@ function readOpenAIKey(): string {
       }));
 
       const only = (process.env.PERSONA_ONLY ?? '').split(',').filter(Boolean);
-      for (const item of PLAN) {
+      for (const item of [...PLAN_OPS, ...PLAN]) {
         if (only.length && !only.includes(item.id)) continue;
         activeDepartments = item.departments ?? DEPARTMENTS;
         activeExtra = (item as { extra?: Record<string, unknown> }).extra ?? {};
