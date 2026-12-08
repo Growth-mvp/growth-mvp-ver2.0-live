@@ -242,7 +242,8 @@ describe('サービス説明の提供価値と汎用AIとの違い', () => {
     expect(SERVICE).toContain('STAGE5は財務実績・KPI実績・進捗メモ');
     expect(SERVICE).toContain('借入の追加・削除や返済方式の変更もできないと伝える');
     expect(SERVICE).toContain('変更前後を確認して承認するまで保存されない');
-    expect(SERVICE).toContain('実行の開始は、チャットでは行えず、本人が画面で行う');
+    expect(SERVICE).toContain('採用と全社戦略の確定は、チャットで案を作り、承認カードで本人が承認して行う');
+    expect(SERVICE).toContain('実行の開始と部門の戦略書の確定は、チャットではできず、各画面で本人が行う');
   });
 
   it('能力を尋ねる質問は判定し、製品の定義を尋ねる質問は含めない', () => {
