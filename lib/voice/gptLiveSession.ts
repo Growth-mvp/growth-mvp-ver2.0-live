@@ -29,7 +29,7 @@ export type GptLiveDeps = {
   createConnection: () => RTCPeerConnection;
   createAudioElement: () => HTMLAudioElement;
   postSession: (input: { accessToken: string; body: Record<string, unknown>; signal: AbortSignal }) => Promise<Response>;
-  releaseReservation: (input: { accessToken: string; reservationId: string }) => void;
+  releaseReservation: (input: { accessToken: string; reservationId: string }) => Promise<void> | void;
   newId: () => string;
   setTimer: (callback: () => void, ms: number) => number;
   clearTimer: (id: number) => void;
@@ -46,6 +46,7 @@ const MAX_SESSION_MS = 30 * 60 * 1000;
 const IDLE_SESSION_MS = 2 * 60 * 1000;
 const SESSION_WARNING_MS = 60 * 1000;
 const START_TIMEOUT_MS = 15_000;
+const RELEASE_WAIT_MS = 12_000;
 
 export const LIVE_DENY_MESSAGES: Record<string, string> = {
   concurrency_user: '別の画面で音声対話が開いています。そちらを終了してから、もう一度お試しください。',
@@ -109,11 +110,11 @@ export function createGptLiveSession(deps: GptLiveDeps) {
     return handlerStack[handlerStack.length - 1] ?? null;
   }
 
-  function releaseReservation() {
+  async function releaseReservation(): Promise<void> {
     const id = reservationId;
     const token = accessToken;
     reservationId = null;
-    if (id && token) deps.releaseReservation({ accessToken: token, reservationId: id });
+    if (id && token) await deps.releaseReservation({ accessToken: token, reservationId: id });
   }
 
   function clearTimers() {
@@ -134,7 +135,11 @@ export function createGptLiveSession(deps: GptLiveDeps) {
     requestAbort?.abort();
     requestAbort = null;
     clearTimers();
-    releaseReservation();
+    /* サーバーが先にセッションを終了して精算する（ブラウザの session.close が先だと、サイドバンドで終了を確認できない） */
+    await Promise.race([
+      releaseReservation(),
+      new Promise<void>((resolve) => { deps.setTimer(resolve, RELEASE_WAIT_MS); }),
+    ]);
     const dataChannel = channel;
     if (dataChannel?.readyState === 'open') {
       const confirmation = new Promise<void>((resolve) => { closedConfirmation = resolve; });
@@ -280,13 +285,13 @@ export function createGptLiveSession(deps: GptLiveDeps) {
       const payload = await answer.json() as { sdp?: string; reservationId?: string };
       if (payload.reservationId) reservationId = payload.reservationId;
       if (generation !== gen) {
-        releaseReservation();
+        void releaseReservation();
         return;
       }
       if (!payload.sdp) throw new Error('live_answer_missing');
       await connection.setRemoteDescription({ type: 'answer', sdp: payload.sdp });
       if (generation !== gen) {
-        releaseReservation();
+        void releaseReservation();
         return;
       }
       requestAbort = null;
@@ -303,7 +308,7 @@ export function createGptLiveSession(deps: GptLiveDeps) {
       if (generation !== gen) return;
       deps.logError(error);
       const reason = error instanceof Error ? error.message : '';
-      void stop(LIVE_DENY_MESSAGES[reason] ?? DEFAULT_START_ERROR);
+      await stop(LIVE_DENY_MESSAGES[reason] ?? DEFAULT_START_ERROR);
       emit({ status: 'error' });
     }
   }
