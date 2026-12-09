@@ -42,8 +42,8 @@ export function readLiveLimits(env: Record<string, string | undefined> = process
   return {
     maxConcurrentUser: positiveInt(env.GPT_LIVE_MAX_CONCURRENT_USER, 1),
     maxConcurrentCompany: positiveInt(env.GPT_LIVE_MAX_CONCURRENT_COMPANY, 5),
-    monthlySecondsUser: positiveInt(env.GPT_LIVE_MONTHLY_MINUTES_USER, 300) * 60,
-    monthlySecondsCompany: positiveInt(env.GPT_LIVE_MONTHLY_MINUTES_COMPANY, 3000) * 60,
+    monthlySecondsUser: positiveInt(env.GPT_LIVE_MONTHLY_MINUTES_USER, 60) * 60,
+    monthlySecondsCompany: positiveInt(env.GPT_LIVE_MONTHLY_MINUTES_COMPANY, 600) * 60,
   };
 }
 
@@ -149,11 +149,29 @@ export async function settleLiveSession(
   return typeof data === 'string' ? data : 'error';
 }
 
-/** 利用者の端末が生きている間だけ期限を延ばす。途絶えた予約は回収ジョブが期限切れとして扱う。 */
+/**
+ * 利用者の端末が生きている間だけ期限（expires_at）を延ばす。期限は予約の最大時間（作成時刻＋予約秒数）を超えない。
+ * 最大時間を過ぎた予約は延長せず、回収ジョブが期限切れとして OpenAI 側を閉じる。
+ */
 export async function extendLiveHeartbeat(admin: SupabaseClient, input: { reservationId: string; userId: string }): Promise<boolean> {
+  const { data: row, error: readError } = await admin
+    .from('gpt_live_sessions')
+    .select('created_at, reserved_seconds')
+    .eq('reservation_id', input.reservationId)
+    .eq('user_id', input.userId)
+    .eq('settlement', 'open')
+    .maybeSingle();
+  if (readError || !row) {
+    if (readError) console.error('[gpt-live-quota] heartbeat lookup failed', readError.message);
+    return false;
+  }
+  const now = Date.now();
+  const hardDeadline = Date.parse(String(row.created_at)) + Number(row.reserved_seconds) * 1000;
+  if (!Number.isFinite(hardDeadline) || now >= hardDeadline) return false;
+  const deadline = Math.min(now + LIVE_HEARTBEAT_WINDOW_SECONDS * 1000, hardDeadline);
   const { data, error } = await admin
     .from('gpt_live_sessions')
-    .update({ expires_at: new Date(Date.now() + LIVE_HEARTBEAT_WINDOW_SECONDS * 1000).toISOString() })
+    .update({ expires_at: new Date(deadline).toISOString() })
     .eq('reservation_id', input.reservationId)
     .eq('user_id', input.userId)
     .eq('settlement', 'open')

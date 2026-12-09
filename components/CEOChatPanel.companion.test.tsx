@@ -1,7 +1,9 @@
 /**
  * @jest-environment jsdom
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+configure({ asyncUtilTimeout: 5000 });
 
 const mockGetSession = jest.fn();
 let mockPathname = '/stage1';

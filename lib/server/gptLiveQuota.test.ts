@@ -30,39 +30,62 @@ describe('readLiveLimits', () => {
     expect(readLiveLimits({})).toEqual({
       maxConcurrentUser: 1,
       maxConcurrentCompany: 5,
-      monthlySecondsUser: 300 * 60,
-      monthlySecondsCompany: 3000 * 60,
+      monthlySecondsUser: 60 * 60,
+      monthlySecondsCompany: 600 * 60,
     });
   });
 
   it('reads positive integer overrides and ignores invalid values', () => {
     const limits = readLiveLimits({ GPT_LIVE_MAX_CONCURRENT_USER: '2', GPT_LIVE_MONTHLY_MINUTES_USER: 'abc', GPT_LIVE_MONTHLY_MINUTES_COMPANY: '0' });
     expect(limits.maxConcurrentUser).toBe(2);
-    expect(limits.monthlySecondsUser).toBe(300 * 60);
-    expect(limits.monthlySecondsCompany).toBe(3000 * 60);
+    expect(limits.monthlySecondsUser).toBe(60 * 60);
+    expect(limits.monthlySecondsCompany).toBe(600 * 60);
   });
 });
 
 describe('extendLiveHeartbeat', () => {
-  const updateClient = (rows: unknown[]) => {
-    const chain: Record<string, unknown> = {};
-    for (const name of ['update', 'eq']) chain[name] = jest.fn(() => chain);
-    chain.select = jest.fn(async () => ({ data: rows, error: null }));
-    return { chain, admin: { from: jest.fn(() => chain) } as unknown as Parameters<typeof extendLiveHeartbeat>[0] };
+  const clientFor = (row: { created_at: string; reserved_seconds: number } | null, updated: unknown[] = [{ reservation_id: 'r1' }]) => {
+    const read: Record<string, unknown> = {};
+    for (const name of ['select', 'eq']) read[name] = jest.fn(() => read);
+    read.maybeSingle = jest.fn(async () => ({ data: row, error: null }));
+    const write: Record<string, unknown> = {};
+    for (const name of ['update', 'eq']) write[name] = jest.fn(() => write);
+    write.select = jest.fn(async () => ({ data: updated, error: null }));
+    const from = jest.fn().mockReturnValueOnce(read).mockReturnValueOnce(write);
+    return { read, write, admin: { from } as unknown as Parameters<typeof extendLiveHeartbeat>[0] };
   };
+  const secondsFromNow = (iso: unknown) => (Date.parse(String(iso)) - Date.now()) / 1000;
 
-  it('moves the deadline of the caller\'s own open reservation only', async () => {
-    const { chain, admin } = updateClient([{ reservation_id: 'r1' }]);
+  it('moves the deadline three minutes ahead for the caller own open reservation', async () => {
+    const { write, read, admin } = clientFor({ created_at: new Date().toISOString(), reserved_seconds: 1800 });
     expect(await extendLiveHeartbeat(admin, { reservationId: 'r1', userId: 'u1' })).toBe(true);
-    expect(chain.update).toHaveBeenCalledWith({ expires_at: expect.any(String) });
-    expect(chain.eq).toHaveBeenCalledWith('reservation_id', 'r1');
-    expect(chain.eq).toHaveBeenCalledWith('user_id', 'u1');
-    expect(chain.eq).toHaveBeenCalledWith('settlement', 'open');
+    expect(read.eq).toHaveBeenCalledWith('user_id', 'u1');
+    expect(read.eq).toHaveBeenCalledWith('settlement', 'open');
+    expect(write.eq).toHaveBeenCalledWith('user_id', 'u1');
+    const update = (write.update as jest.Mock).mock.calls[0][0] as { expires_at: string };
+    expect(secondsFromNow(update.expires_at)).toBeGreaterThan(170);
+    expect(secondsFromNow(update.expires_at)).toBeLessThanOrEqual(180);
   });
 
-  it('reports false when no open reservation matched, so settled rows are never reopened', async () => {
-    const { admin } = updateClient([]);
+  it('never moves the deadline past the granted maximum (created time plus reserved seconds)', async () => {
+    const createdAgo = new Date(Date.now() - (1800 - 60) * 1000).toISOString();
+    const { write, admin } = clientFor({ created_at: createdAgo, reserved_seconds: 1800 });
+    expect(await extendLiveHeartbeat(admin, { reservationId: 'r1', userId: 'u1' })).toBe(true);
+    const update = (write.update as jest.Mock).mock.calls[0][0] as { expires_at: string };
+    expect(secondsFromNow(update.expires_at)).toBeGreaterThan(55);
+    expect(secondsFromNow(update.expires_at)).toBeLessThanOrEqual(60);
+  });
+
+  it('does not extend a reservation that has reached its granted maximum, so the recovery job closes it', async () => {
+    const { write, admin } = clientFor({ created_at: new Date(Date.now() - 1801 * 1000).toISOString(), reserved_seconds: 1800 });
     expect(await extendLiveHeartbeat(admin, { reservationId: 'r1', userId: 'u1' })).toBe(false);
+    expect(write.update).not.toHaveBeenCalled();
+  });
+
+  it('reports false when no open reservation of the caller matched, so settled rows are never reopened', async () => {
+    const { write, admin } = clientFor(null);
+    expect(await extendLiveHeartbeat(admin, { reservationId: 'r1', userId: 'u1' })).toBe(false);
+    expect(write.update).not.toHaveBeenCalled();
   });
 });
 
@@ -80,8 +103,8 @@ describe('reserveLiveSession', () => {
       p_reserved_seconds: SESSION_MAX_SECONDS,
       p_max_user_open: 1,
       p_max_company_open: 5,
-      p_monthly_seconds_user: 18000,
-      p_monthly_seconds_company: 180000,
+      p_monthly_seconds_user: 3600,
+      p_monthly_seconds_company: 36000,
     });
   });
 

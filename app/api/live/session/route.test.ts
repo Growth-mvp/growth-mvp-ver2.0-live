@@ -99,7 +99,7 @@ describe('GPT-Live session endpoint', () => {
       userId: 'user-1',
       strategyId: 'strategy-1',
       requestId: REQUEST_ID,
-    }), expect.objectContaining({ maxConcurrentUser: 1, monthlySecondsUser: 18000 }));
+    }), expect.objectContaining({ maxConcurrentUser: 1, monthlySecondsUser: 3600 }));
     expect(mockFetch).toHaveBeenCalledWith('https://api.openai.com/v1/live/sessions', expect.objectContaining({
       headers: { Authorization: 'Bearer test-api-key', 'Content-Type': 'application/json' },
     }));

@@ -34,8 +34,8 @@ describe('liveLimitsFor', () => {
     expect(liveLimitsFor('company-1', {})).toEqual({
       maxConcurrentUser: 1,
       maxConcurrentCompany: 5,
-      monthlySecondsUser: 18000,
-      monthlySecondsCompany: 180000,
+      monthlySecondsUser: 3600,
+      monthlySecondsCompany: 36000,
     });
   });
 
@@ -45,9 +45,9 @@ describe('liveLimitsFor', () => {
       maxConcurrentUser: 1,
       maxConcurrentCompany: 3,
       monthlySecondsUser: 7200,
-      monthlySecondsCompany: 180000,
+      monthlySecondsCompany: 36000,
     });
-    expect(liveLimitsFor('company-2', env)?.monthlySecondsUser).toBe(18000);
+    expect(liveLimitsFor('company-2', env)?.monthlySecondsUser).toBe(3600);
   });
 
   it('refuses the company when the override config is invalid instead of falling back silently', () => {

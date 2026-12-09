@@ -157,6 +157,8 @@ type Msg = CeoChatMessage;
 
 const greetingBubble = (m: Msg) => m.role === 'assistant' && m.content === CEO_CHAT_GREETING[0].content;
 
+const RISK_CHECK_DEBOUNCE_MS = 3000;
+
 function withoutLastUserMessage(messages: Msg[]): Msg[] {
   const index = messages.map((m) => m.role).lastIndexOf('user');
   return index < 0 ? messages : messages.filter((_, i) => i !== index);
@@ -2004,21 +2006,25 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     const requestedCompany = companyId;
     const requestedUser = user.id;
     const requestedStrategy = strategyId;
-    const key = `RISK:${requestedCompany}:${requestedStrategy}:${jstDayKey(Date.now())}:${storeVersion}-${progressRefresh}`;
-    if (riskKeyRef.current === key) return;
-    riskKeyRef.current = key;
-    riskResultRef.current = null;
-    riskShownKeyRef.current = null;
-    setRiskCard(null);
+    // 連続した保存は、最後の状態を一度だけ点検する（途中の状態で点検を重ねない）
+    const timer = window.setTimeout(() => {
+      const key = `RISK:${requestedCompany}:${requestedStrategy}:${jstDayKey(Date.now())}:${storeVersion}-${progressRefresh}`;
+      if (riskKeyRef.current === key) return;
+      riskKeyRef.current = key;
+      riskResultRef.current = null;
+      riskShownKeyRef.current = null;
+      setRiskCard(null);
 
-    const saved = decodeRiskStored(readAdviceText(companionStores.session, requestedUser, requestedCompany, key));
-    if (saved) {
-      riskResultRef.current = { key, ...saved };
-      showRiskIfDue();
-      if (saved.aiState === 'IN_PROGRESS') requestRiskFor(key, requestedCompany, requestedUser, requestedStrategy, true);
-      return;
-    }
-    requestRiskFor(key, requestedCompany, requestedUser, requestedStrategy, false);
+      const saved = decodeRiskStored(readAdviceText(companionStores.session, requestedUser, requestedCompany, key));
+      if (saved) {
+        riskResultRef.current = { key, ...saved };
+        showRiskIfDue();
+        if (saved.aiState === 'IN_PROGRESS') requestRiskFor(key, requestedCompany, requestedUser, requestedStrategy, true);
+        return;
+      }
+      requestRiskFor(key, requestedCompany, requestedUser, requestedStrategy, false);
+    }, RISK_CHECK_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [riskEligible, proactiveBusy, companionStores, user?.id, companyId, strategyId, storeVersion, progressRefresh]);
 
