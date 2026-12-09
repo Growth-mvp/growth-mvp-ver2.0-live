@@ -183,4 +183,21 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// 正常終了・異常終了のどちらでも、開いたままのセッションを Sideband で閉じてから終了する（閉じ忘れによる課金を防ぐ）
+let shuttingDown = false;
+async function closeOpenSessionsAndExit(reason) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  log('shutdown', reason);
+  for (const [id, s] of sessions.entries()) {
+    if (s.closedBy || (s.finalSeconds !== undefined && s.finalSeconds !== null)) continue;
+    const result = await attachAndClose(id, `shutdown:${reason}`);
+    log('closed on shutdown', id.slice(0, 22), result.closed ? `seconds=${result.usage?.seconds ?? 'n/a'}` : `not confirmed (${result.reason})`);
+  }
+  process.exit(0);
+}
+process.on('SIGINT', () => { closeOpenSessionsAndExit('SIGINT'); });
+process.on('SIGTERM', () => { closeOpenSessionsAndExit('SIGTERM'); });
+process.on('uncaughtException', (error) => { log('uncaught', error.message); closeOpenSessionsAndExit('uncaughtException'); });
+
 server.listen(PORT, '127.0.0.1', () => log(`harness on http://127.0.0.1:${PORT}/ limits=${JSON.stringify(LIMITS)}`));
