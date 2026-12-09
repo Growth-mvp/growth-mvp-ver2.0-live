@@ -103,7 +103,7 @@ describe('GPT-Live session endpoint', () => {
     }));
     expect(mockBind).toHaveBeenCalledWith(mockAdmin, { reservationId: payload.reservationId, userId: 'user-1', liveSessionId: 'sess_live1' });
     const sent = JSON.parse(String(mockFetch.mock.calls[0][1].body));
-    expect(sent.session.audio.output.voice).toBe('coral');
+    expect(sent.session.audio.output.voice).toBe('shida');
     expect(sent.session.tools).toBeUndefined();
     expect(mockSideband).not.toHaveBeenCalled();
     expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'GPT_LIVE_SESSION_START', companyId: 'company-1' }));
