@@ -105,18 +105,16 @@ export async function POST(request: Request) {
       }
     }
 
-    const status = await settleLiveSession(admin, { reservationId, userId, actualSeconds: null });
-    if (status === 'unconfirmed') {
-      result.unconfirmed += 1;
-      if (row.settlement === 'open') {
-        await logAuditEvent({
-          companyId,
-          actorUserId: userId,
-          action: 'GPT_LIVE_RECONCILE_UNCONFIRMED',
-          metadata: { reservationId, liveSessionId, reason: 'openai_close_not_confirmed' },
-        });
-      }
+    if (refusal && refusal.count === 1) {
+      await logAuditEvent({
+        companyId,
+        actorUserId: userId,
+        action: 'GPT_LIVE_RECONCILE_UNCONFIRMED',
+        metadata: { reservationId, liveSessionId, reason: 'openai_close_not_confirmed', firstRefusedAt: refusal.firstAt },
+      });
     }
+    const status = await settleLiveSession(admin, { reservationId, userId, actualSeconds: null });
+    if (status === 'unconfirmed') result.unconfirmed += 1;
   }
   return NextResponse.json({ ok: true, ...result }, { headers: { 'Cache-Control': 'no-store' } });
 }

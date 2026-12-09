@@ -94,6 +94,7 @@ describe('GPT-Live sweep endpoint', () => {
       data: [{ reservation_id: 'r3', company_id: 'c3', user_id: 'u3', live_session_id: 'sess_3', settlement: 'open' }],
       error: null,
     });
+    mockNote.mockResolvedValueOnce({ count: 1, firstAt: new Date().toISOString() });
     mockSideband.mockResolvedValueOnce({ closed: false, reason: 'error' });
     mockSettle.mockResolvedValueOnce('unconfirmed');
     await POST(request(`Bearer ${SECRET}`));
@@ -103,6 +104,7 @@ describe('GPT-Live sweep endpoint', () => {
       data: [{ reservation_id: 'r3', company_id: 'c3', user_id: 'u3', live_session_id: 'sess_3', settlement: 'unconfirmed' }],
       error: null,
     });
+    mockNote.mockResolvedValueOnce({ count: 2, firstAt: new Date().toISOString() });
     mockSideband.mockResolvedValueOnce({ closed: false, reason: 'error' });
     mockSettle.mockResolvedValueOnce('unconfirmed');
     await POST(request(`Bearer ${SECRET}`));
