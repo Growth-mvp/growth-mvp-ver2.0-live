@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'crypto';
 import { NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import {
+  lastKnownLiveAt,
   noteLiveCloseRefused,
   provisionalLiveSeconds,
   settleLiveSession,
@@ -73,8 +74,13 @@ export async function POST(request: Request) {
       now - Date.parse(refusal.firstAt) >= PROVISIONAL_AFTER_MS
     ) {
       const reservedSeconds = Number(row.reserved_seconds ?? 0);
-      const lastHeartbeatAt = typeof row.last_heartbeat_at === 'string' ? row.last_heartbeat_at : null;
-      const provisionalSeconds = provisionalLiveSeconds({ createdAt: String(row.created_at), lastHeartbeatAt, reservedSeconds });
+      const lastKnownAt = lastKnownLiveAt({
+        createdAt: String(row.created_at),
+        expiresAt: typeof row.expires_at === 'string' ? row.expires_at : null,
+        reservedSeconds,
+        lastHeartbeatAt: typeof row.last_heartbeat_at === 'string' ? row.last_heartbeat_at : null,
+      });
+      const provisionalSeconds = provisionalLiveSeconds({ createdAt: String(row.created_at), lastKnownAt, reservedSeconds });
       const status = await settleLiveSessionProvisional(admin, { reservationId, userId, provisionalSeconds });
       if (status === 'settled_provisional') {
         result.provisional += 1;
@@ -90,7 +96,7 @@ export async function POST(request: Request) {
             provisionalSeconds,
             reservedSeconds,
             createdAt: row.created_at,
-            lastHeartbeatAt,
+            lastKnownAt,
             refusalCount: refusal.count,
             firstRefusedAt: refusal.firstAt,
           },
@@ -118,7 +124,7 @@ export async function POST(request: Request) {
 function dueSessions(admin: ReturnType<typeof getSupabaseAdmin>, now: number, createdAfter: number, createdBefore: number | null, limit: number) {
   let query = admin
     .from('gpt_live_sessions')
-    .select('reservation_id, company_id, user_id, live_session_id, settlement, created_at, reserved_seconds, last_heartbeat_at')
+    .select('reservation_id, company_id, user_id, live_session_id, settlement, created_at, expires_at, reserved_seconds, last_heartbeat_at')
     .neq('settlement', 'settled')
     .not('live_session_id', 'is', null)
     .lt('expires_at', new Date(now).toISOString())

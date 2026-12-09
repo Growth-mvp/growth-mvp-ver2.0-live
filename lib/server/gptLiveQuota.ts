@@ -153,14 +153,33 @@ export async function settleLiveSession(
 const LIVE_HEARTBEAT_GRACE_SECONDS = 60;
 
 /**
- * OpenAI の利用量を取得できない予約の、保守的な利用時間。
- * 最終ハートビートの記録が無い予約は、予約した最大時間を使う（根拠なく短く見積もらない）。
+ * 利用者の端末が最後に生きていた時刻の推定。
+ * 記録があればそれを使う。記録が無く、期限が「作成＋予約秒数」のままなら延長されていない（最後の確認は不明）ので null。
+ * それ以外は、ハートビートが期限を最終確認時刻の3分後へ延ばしたものとして、期限から3分引く。
  */
-export function provisionalLiveSeconds(input: { createdAt: string; lastHeartbeatAt: string | null; reservedSeconds: number }): number {
-  const reserved = Math.max(0, Math.floor(input.reservedSeconds));
-  if (!input.lastHeartbeatAt) return reserved;
+export function lastKnownLiveAt(input: {
+  createdAt: string;
+  expiresAt: string | null;
+  reservedSeconds: number;
+  lastHeartbeatAt: string | null;
+}): string | null {
+  if (input.lastHeartbeatAt) return input.lastHeartbeatAt;
   const created = Date.parse(input.createdAt);
-  const last = Date.parse(input.lastHeartbeatAt);
+  const expires = input.expiresAt ? Date.parse(input.expiresAt) : NaN;
+  if (!Number.isFinite(created) || !Number.isFinite(expires)) return null;
+  if (Math.abs(expires - created - input.reservedSeconds * 1000) <= 2000) return null;
+  return new Date(expires - LIVE_HEARTBEAT_WINDOW_SECONDS * 1000).toISOString();
+}
+
+/**
+ * OpenAI の利用量を取得できない予約の、保守的な利用時間。
+ * 端末の最終確認時刻が分からない予約は、予約した最大時間を使う（根拠なく短く見積もらない）。
+ */
+export function provisionalLiveSeconds(input: { createdAt: string; lastKnownAt: string | null; reservedSeconds: number }): number {
+  const reserved = Math.max(0, Math.floor(input.reservedSeconds));
+  if (!input.lastKnownAt) return reserved;
+  const created = Date.parse(input.createdAt);
+  const last = Date.parse(input.lastKnownAt);
   if (!Number.isFinite(created) || !Number.isFinite(last)) return reserved;
   const seconds = Math.ceil((last - created) / 1000) + LIVE_HEARTBEAT_GRACE_SECONDS;
   return Math.max(0, Math.min(reserved, seconds));

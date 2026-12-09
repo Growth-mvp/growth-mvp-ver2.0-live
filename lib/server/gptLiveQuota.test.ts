@@ -7,6 +7,7 @@ import {
   extendLiveHeartbeat,
   findLiveReservation,
   noteLiveCloseRefused,
+  lastKnownLiveAt,
   provisionalLiveSeconds,
   readLiveLimits,
   reserveLiveSession,
@@ -142,14 +143,30 @@ describe('provisionalLiveSeconds（OpenAI の利用量を取得できない予�
   const created = new Date(Date.UTC(2026, 11, 9, 3, 0, 0)).toISOString();
   it('counts from the start to the last heartbeat, plus one heartbeat interval of grace', () => {
     const last = new Date(Date.UTC(2026, 11, 9, 3, 5, 0)).toISOString();
-    expect(provisionalLiveSeconds({ createdAt: created, lastHeartbeatAt: last, reservedSeconds: 1800 })).toBe(5 * 60 + 60);
+    expect(provisionalLiveSeconds({ createdAt: created, lastKnownAt: last, reservedSeconds: 1800 })).toBe(5 * 60 + 60);
   });
   it('uses the full reservation when no heartbeat was recorded, so nothing is under-counted', () => {
-    expect(provisionalLiveSeconds({ createdAt: created, lastHeartbeatAt: null, reservedSeconds: 1800 })).toBe(1800);
+    expect(provisionalLiveSeconds({ createdAt: created, lastKnownAt: null, reservedSeconds: 1800 })).toBe(1800);
   });
   it('never exceeds the reservation', () => {
     const last = new Date(Date.UTC(2026, 11, 9, 3, 40, 0)).toISOString();
-    expect(provisionalLiveSeconds({ createdAt: created, lastHeartbeatAt: last, reservedSeconds: 1800 })).toBe(1800);
+    expect(provisionalLiveSeconds({ createdAt: created, lastKnownAt: last, reservedSeconds: 1800 })).toBe(1800);
+  });
+});
+
+describe('lastKnownLiveAt（端末の最終確認時刻の推定）', () => {
+  const created = new Date(Date.UTC(2026, 11, 9, 3, 0, 0)).toISOString();
+  it('uses the recorded heartbeat time when there is one', () => {
+    const hb = new Date(Date.UTC(2026, 11, 9, 3, 2, 0)).toISOString();
+    expect(lastKnownLiveAt({ createdAt: created, expiresAt: null, reservedSeconds: 1800, lastHeartbeatAt: hb })).toBe(hb);
+  });
+  it('treats an expiry that is still created plus the reservation as never extended (unknown)', () => {
+    const expires = new Date(Date.parse(created) + 1800 * 1000).toISOString();
+    expect(lastKnownLiveAt({ createdAt: created, expiresAt: expires, reservedSeconds: 1800, lastHeartbeatAt: null })).toBeNull();
+  });
+  it('derives the last check from an extended expiry: three minutes before it', () => {
+    const expires = new Date(Date.UTC(2026, 11, 9, 3, 3, 0)).toISOString();
+    expect(lastKnownLiveAt({ createdAt: created, expiresAt: expires, reservedSeconds: 1800, lastHeartbeatAt: null })).toBe(new Date(Date.UTC(2026, 11, 9, 3, 0, 0)).toISOString());
   });
 });
 
