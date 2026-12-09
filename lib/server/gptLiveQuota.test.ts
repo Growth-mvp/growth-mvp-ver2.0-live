@@ -1,7 +1,14 @@
 export {};
 jest.mock('server-only', () => ({}));
 
-import { SESSION_MAX_SECONDS, readLiveLimits, recordLiveSessionEnd, reserveLiveSession } from './gptLiveQuota';
+import {
+  SESSION_MAX_SECONDS,
+  bindLiveSession,
+  findLiveReservation,
+  readLiveLimits,
+  reserveLiveSession,
+  settleLiveSession,
+} from './gptLiveQuota';
 
 type Rpc = (name: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }>;
 const clientWith = (rpc: Rpc) => ({ rpc }) as unknown as Parameters<typeof reserveLiveSession>[0];
@@ -9,7 +16,7 @@ const clientWith = (rpc: Rpc) => ({ rpc }) as unknown as Parameters<typeof reser
 const INPUT = { companyId: 'c1', userId: 'u1', strategyId: 's1', requestId: 'q1', reservationId: 'r1' };
 
 describe('readLiveLimits', () => {
-  it('uses conservative defaults when no environment values are set', () => {
+  it('uses provisional defaults when no environment values are set', () => {
     expect(readLiveLimits({})).toEqual({
       maxConcurrentUser: 1,
       maxConcurrentCompany: 5,
@@ -61,14 +68,55 @@ describe('reserveLiveSession', () => {
   });
 });
 
-describe('recordLiveSessionEnd', () => {
-  it('returns the company of the matched reservation', async () => {
-    const rpc = async () => ({ data: 'c1', error: null });
-    expect(await recordLiveSessionEnd(clientWith(rpc), { reservationId: 'r1', userId: 'u1' })).toEqual({ companyId: 'c1' });
+describe('bindLiveSession and settleLiveSession', () => {
+  it('binds the OpenAI session id through the database function', async () => {
+    const rpc = jest.fn<ReturnType<Rpc>, Parameters<Rpc>>(async () => ({ data: true, error: null }));
+    expect(await bindLiveSession(clientWith(rpc), { reservationId: 'r1', userId: 'u1', liveSessionId: 'sess_1' })).toBe(true);
+    expect(rpc).toHaveBeenCalledWith('gpt_live_bind_session', { p_reservation_id: 'r1', p_user_id: 'u1', p_live_session_id: 'sess_1' });
   });
 
-  it('returns null when nothing matched or the call failed', async () => {
-    expect(await recordLiveSessionEnd(clientWith(async () => ({ data: null, error: null })), { reservationId: 'r1', userId: 'u2' })).toEqual({ companyId: null });
-    expect(await recordLiveSessionEnd(clientWith(async () => ({ data: null, error: { message: 'x' } })), { reservationId: 'r1', userId: 'u1' })).toEqual({ companyId: null });
+  it('reports a failed bind as false', async () => {
+    expect(await bindLiveSession(clientWith(async () => ({ data: false, error: null })), { reservationId: 'r1', userId: 'u1', liveSessionId: 'x' })).toBe(false);
+    expect(await bindLiveSession(clientWith(async () => ({ data: null, error: { message: 'x' } })), { reservationId: 'r1', userId: 'u1', liveSessionId: 'x' })).toBe(false);
+  });
+
+  it('passes the OpenAI final usage (or null when unconfirmed) to the settlement function', async () => {
+    const rpc = jest.fn<ReturnType<Rpc>, Parameters<Rpc>>(async () => ({ data: 'settled', error: null }));
+    expect(await settleLiveSession(clientWith(rpc), { reservationId: 'r1', userId: 'u1', actualSeconds: 180 })).toBe('settled');
+    expect(rpc).toHaveBeenLastCalledWith('gpt_live_settle', { p_reservation_id: 'r1', p_user_id: 'u1', p_actual_seconds: 180 });
+    await settleLiveSession(clientWith(rpc), { reservationId: 'r1', userId: 'u1', actualSeconds: null });
+    expect(rpc).toHaveBeenLastCalledWith('gpt_live_settle', { p_reservation_id: 'r1', p_user_id: 'u1', p_actual_seconds: null });
+  });
+
+  it('reports an error from settlement as error', async () => {
+    expect(await settleLiveSession(clientWith(async () => ({ data: null, error: { message: 'x' } })), { reservationId: 'r1', userId: 'u1', actualSeconds: 1 })).toBe('error');
+  });
+});
+
+describe('findLiveReservation', () => {
+  type Query = { select: () => Query; eq: (column: string, value: string) => Query; maybeSingle: () => Promise<{ data: unknown; error: { message: string } | null }> };
+
+  function adminWith(result: { data: unknown; error: { message: string } | null }) {
+    const filters: Array<[string, string]> = [];
+    const query: Query = {
+      select: () => query,
+      eq: (column, value) => { filters.push([column, value]); return query; },
+      maybeSingle: async () => result,
+    };
+    const admin = { from: jest.fn(() => query) };
+    return { admin: admin as unknown as Parameters<typeof findLiveReservation>[0], filters, from: admin.from };
+  }
+
+  it('reads only the reservation owned by the given user', async () => {
+    const { admin, filters, from } = adminWith({ data: { company_id: 'c1', live_session_id: 'sess_1', settlement: 'open' }, error: null });
+    const record = await findLiveReservation(admin, { reservationId: 'r1', userId: 'u1' });
+    expect(from).toHaveBeenCalledWith('gpt_live_sessions');
+    expect(filters).toEqual([['reservation_id', 'r1'], ['user_id', 'u1']]);
+    expect(record).toEqual({ companyId: 'c1', liveSessionId: 'sess_1', settlement: 'open' });
+  });
+
+  it('returns null when no reservation matches or the lookup fails', async () => {
+    expect(await findLiveReservation(adminWith({ data: null, error: null }).admin, { reservationId: 'r1', userId: 'u2' })).toBeNull();
+    expect(await findLiveReservation(adminWith({ data: null, error: { message: 'x' } }).admin, { reservationId: 'r1', userId: 'u1' })).toBeNull();
   });
 });

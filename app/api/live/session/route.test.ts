@@ -6,6 +6,8 @@ const mockMembership = jest.fn();
 const mockScope = jest.fn();
 const mockFetch = jest.fn();
 const mockReserve = jest.fn();
+const mockBind = jest.fn();
+const mockSideband = jest.fn();
 const mockAudit = jest.fn();
 jest.mock('@/lib/server/rbacGuard', () => ({
   getAuthUserIdFromBearer: (...args: unknown[]) => mockAuth(...args),
@@ -16,6 +18,10 @@ const mockAdmin = { name: 'admin-client' };
 jest.mock('@/lib/supabaseAdmin', () => ({ getSupabaseAdmin: () => mockAdmin }));
 jest.mock('@/lib/server/gptLiveQuota', () => ({
   reserveLiveSession: (...args: unknown[]) => mockReserve(...args),
+  bindLiveSession: (...args: unknown[]) => mockBind(...args),
+}));
+jest.mock('@/lib/server/gptLiveSideband', () => ({
+  closeLiveSessionViaSideband: (...args: unknown[]) => mockSideband(...args),
 }));
 jest.mock('@/lib/server/auditLog', () => ({
   logAuditEvent: (...args: unknown[]) => mockAudit(...args),
@@ -45,6 +51,8 @@ beforeEach(() => {
   mockMembership.mockResolvedValue({ companyId: 'company-1', role: 'admin' });
   mockScope.mockResolvedValue('company-1');
   mockReserve.mockImplementation(async (_admin: unknown, input: { reservationId: string }) => ({ ok: true, reservationId: input.reservationId }));
+  mockBind.mockResolvedValue(true);
+  mockSideband.mockResolvedValue({ closed: true, seconds: 0 });
   mockAudit.mockResolvedValue(true);
   global.fetch = mockFetch;
 });
@@ -72,11 +80,12 @@ describe('GPT-Live session endpoint', () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it('reserves before calling OpenAI and returns the reservation with the SDP answer', async () => {
-    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ session: { id: 'live-1' }, transport: { sdp: 'answer' } }), { status: 201 }));
+  it('reserves, calls OpenAI, binds the OpenAI session to the reservation, and returns only the SDP answer and reservation id', async () => {
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ session: { id: 'sess_live1' }, transport: { sdp: 'answer' } }), { status: 201 }));
     const response = await POST(request({ ...validBody, history: [{ role: 'user', content: '相談' }] }));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ sessionId: 'live-1', sdp: 'answer', reservationId: expect.any(String) });
+    const payload = await response.json();
+    expect(payload).toEqual({ sdp: 'answer', reservationId: expect.any(String) });
     expect(mockReserve).toHaveBeenCalledWith(mockAdmin, expect.objectContaining({
       companyId: 'company-1',
       userId: 'user-1',
@@ -86,7 +95,18 @@ describe('GPT-Live session endpoint', () => {
     expect(mockFetch).toHaveBeenCalledWith('https://api.openai.com/v1/live/sessions', expect.objectContaining({
       headers: { Authorization: 'Bearer test-api-key', 'Content-Type': 'application/json' },
     }));
+    expect(mockBind).toHaveBeenCalledWith(mockAdmin, { reservationId: payload.reservationId, userId: 'user-1', liveSessionId: 'sess_live1' });
+    expect(mockSideband).not.toHaveBeenCalled();
     expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'GPT_LIVE_SESSION_START', companyId: 'company-1' }));
+  });
+
+  it('closes the OpenAI session on the server and fails when the reservation cannot be bound', async () => {
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ session: { id: 'sess_live1' }, transport: { sdp: 'answer' } }), { status: 201 }));
+    mockBind.mockResolvedValueOnce(false);
+    const response = await POST(request(validBody));
+    expect(response.status).toBe(503);
+    expect(mockSideband).toHaveBeenCalledWith({ liveSessionId: 'sess_live1', apiKey: 'test-api-key' });
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 
   it('returns 429 with the denial reason and does not call OpenAI when over the limit', async () => {
@@ -130,6 +150,7 @@ describe('GPT-Live session endpoint', () => {
     const response = await POST(request(validBody));
     expect(response.status).toBe(502);
     expect(mockReserve).toHaveBeenCalledTimes(1);
+    expect(mockBind).not.toHaveBeenCalled();
     expect(mockAudit).not.toHaveBeenCalled();
   });
 });

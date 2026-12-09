@@ -445,7 +445,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.attach-documents',
     screenIds: ['stage1'],
     label: '資料を添付',
-    source: { file: 'components/CEOChatPanel.tsx', line: 2328 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 2324 },
     purpose:
       'AI経営コンサルタントのチャット欄の「資料を添付」から、会社案内や決算書（PDF・Excel・CSV）を読み込み、会社の基本情報・直近5期のPL/BS・事業別財務の候補を作る。金額は、単位（円・千円・百万円）が確認できたものだけ円に換算する。',
     steps: [
@@ -1648,7 +1648,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.companion-toggle',
     screenIds: [],
     label: '積極支援モード',
-    source: { file: 'components/CEOChatPanel.tsx', line: 2153 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 2149 },
     purpose: 'AI経営コンサルタントから必要に応じて提案するか（積極支援モード）、相談や依頼にだけ応じるか（相談対応モード）を切り替える。相談対応モードでも、通常の相談や操作支援は使える。',
     steps: ['AI経営コンサルタントのパネル上部の「積極支援モード（オン）」を押す', 'もう一度押すと「相談対応モード（オフ）」になる。相談対応モードでは、提案は出ない'],
     conditions: '既定は積極支援モード（管理者・管理職・一般利用者）。全社向けの進行案内と節目の助言は管理者だけ。管理職と一般利用者への提案は担当の範囲（所属部門・担当プロジェクト）に限る。担当プロジェクトが無い一般利用者には、業務の相談を申し出る案内を1回だけ出す。設定はブラウザごとに記録され、利用者が選んだ設定は既定より優先する。提案は全種類を合わせて原則1日1件。同じ提案は状況が変わるまで出さない。相談の送信中や入力中、未保存の編集中は出さない',

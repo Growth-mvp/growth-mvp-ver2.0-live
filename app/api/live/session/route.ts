@@ -4,7 +4,8 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAuthUserIdFromBearer, requireMembership, assertCompanyScopeByStrategyId } from '@/lib/server/rbacGuard';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { reserveLiveSession, type LiveDenyReason } from '@/lib/server/gptLiveQuota';
+import { bindLiveSession, reserveLiveSession, type LiveDenyReason } from '@/lib/server/gptLiveQuota';
+import { closeLiveSessionViaSideband } from '@/lib/server/gptLiveSideband';
 import { logAuditEvent } from '@/lib/server/auditLog';
 
 export const runtime = 'nodejs';
@@ -94,16 +95,22 @@ export async function POST(request: Request) {
     if (typeof result.transport?.sdp !== 'string' || typeof result.session?.id !== 'string') {
       return NextResponse.json({ error: 'live_connection_failed' }, { status: 502 });
     }
+    const liveSessionId = result.session.id;
+    const bound = await bindLiveSession(admin, { reservationId, userId, liveSessionId });
+    if (!bound) {
+      await closeLiveSessionViaSideband({ liveSessionId, apiKey });
+      return NextResponse.json({ error: 'live_connection_failed' }, { status: 503 });
+    }
     await logAuditEvent({
       companyId,
       actorUserId: userId,
       action: 'GPT_LIVE_SESSION_START',
       targetType: 'strategy',
       targetId: strategyId,
-      metadata: { reservationId, liveSessionId: result.session.id },
+      metadata: { reservationId },
     });
     return NextResponse.json(
-      { sdp: result.transport.sdp, sessionId: result.session.id, reservationId },
+      { sdp: result.transport.sdp, reservationId },
       { headers: { 'Cache-Control': 'no-store' } },
     );
   } catch (error) {

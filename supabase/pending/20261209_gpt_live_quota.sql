@@ -1,6 +1,9 @@
--- GPT-Live の利用枠・同時接続・終了記録（未適用。開発環境で確認するまで実行しない。本番には適用しない）
--- 方針：開始時に最大時間を予約し、返金はしない。終了APIは記録だけを更新し、枠も同時接続の占有も解放しない。
--- 結果は戻り値で返し、業務上の拒否で SQLSTATE を発生させない（AGENTS.md の DB エラーコードのルール）。
+-- GPT-Live の利用枠・同時接続・精算（未適用。本番には適用しない。切り戻しは 20261209_gpt_live_quota_rollback.sql）
+-- 方針：
+--   * 開始時に最大時間を予約する（返金は精算時のみ）。
+--   * 精算はサーバーが OpenAI の session.closed から得た最終利用量で行う（ブラウザの自己申告は使わない）。
+--   * 終了が確認できない予約は、予約した最大時間のまま計上し、同時接続の枠は期限まで占有する（安全側）。
+--   * 業務上の拒否は戻り値で返し、SQLSTATE を発生させない（AGENTS.md の DB エラーコードのルール）。
 
 create table if not exists public.gpt_live_sessions (
   reservation_id uuid primary key,
@@ -9,9 +12,13 @@ create table if not exists public.gpt_live_sessions (
   user_id uuid not null,
   strategy_id uuid not null,
   reserved_seconds integer not null check (reserved_seconds > 0),
+  released_seconds integer not null default 0 check (released_seconds >= 0 and released_seconds <= reserved_seconds),
   created_at timestamptz not null default now(),
   expires_at timestamptz not null,
-  ended_at timestamptz,
+  live_session_id text check (live_session_id is null or char_length(live_session_id) between 1 and 200),
+  settlement text not null default 'open' check (settlement in ('open', 'unconfirmed', 'settled')),
+  actual_seconds integer check (actual_seconds is null or actual_seconds >= 0),
+  settled_at timestamptz,
   constraint gpt_live_sessions_user_request_key unique (user_id, request_id)
 );
 
@@ -65,11 +72,11 @@ begin
     where company_id = p_company_id and expires_at > now();
   if v_open >= p_max_company_open then return 'concurrency_company'; end if;
 
-  select coalesce(sum(reserved_seconds), 0) into v_used from public.gpt_live_sessions
+  select coalesce(sum(reserved_seconds - released_seconds), 0) into v_used from public.gpt_live_sessions
     where user_id = p_user_id and created_at >= v_month_start;
   if v_used + p_reserved_seconds > p_monthly_seconds_user then return 'quota_user'; end if;
 
-  select coalesce(sum(reserved_seconds), 0) into v_used from public.gpt_live_sessions
+  select coalesce(sum(reserved_seconds - released_seconds), 0) into v_used from public.gpt_live_sessions
     where company_id = p_company_id and created_at >= v_month_start;
   if v_used + p_reserved_seconds > p_monthly_seconds_company then return 'quota_company'; end if;
 
@@ -82,26 +89,63 @@ begin
 end;
 $$;
 
--- 終了の記録のみ。返金も同時接続の解放もしない（終了APIを使った枠の取り戻しを防ぐ）。
--- 予約した本人の予約だけを記録し、企業IDを返す。他人の予約・存在しない予約は null。何度呼んでも結果は変わらない。
-create or replace function public.gpt_live_close(p_reservation_id uuid, p_user_id uuid)
-returns uuid
+-- OpenAI のセッションIDを予約に結び付ける。結び付けは一度だけ。
+create or replace function public.gpt_live_bind_session(p_reservation_id uuid, p_user_id uuid, p_live_session_id text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update public.gpt_live_sessions
+    set live_session_id = p_live_session_id
+    where reservation_id = p_reservation_id
+      and user_id = p_user_id
+      and live_session_id is null
+      and settlement = 'open';
+  return found;
+end;
+$$;
+
+-- 精算。p_actual_seconds は OpenAI の session.closed から得た最終利用量（取得できない場合は null）。
+-- 戻り値: 'settled'（精算した）、'unconfirmed'（終了を確認できず、予約のまま）、'already_settled'（精算済み）、'not_found'（予約なし・他人の予約）。
+-- 精算は行ロックの下で一度だけ行う。再送や並行の呼び出しで返金が二重になることはない。
+create or replace function public.gpt_live_settle(p_reservation_id uuid, p_user_id uuid, p_actual_seconds integer)
+returns text
 language plpgsql
 security definer
 set search_path = public
 as $$
 declare
-  v_company uuid;
+  r public.gpt_live_sessions%rowtype;
+  v_actual integer;
 begin
-  update public.gpt_live_sessions
-    set ended_at = coalesce(ended_at, now())
+  select * into r from public.gpt_live_sessions
     where reservation_id = p_reservation_id and user_id = p_user_id
-    returning company_id into v_company;
-  return v_company;
+    for update;
+  if not found then return 'not_found'; end if;
+  if r.settlement = 'settled' then return 'already_settled'; end if;
+
+  if p_actual_seconds is null then
+    update public.gpt_live_sessions set settlement = 'unconfirmed' where reservation_id = p_reservation_id;
+    return 'unconfirmed';
+  end if;
+
+  v_actual := greatest(p_actual_seconds, 0);
+  update public.gpt_live_sessions
+    set settlement = 'settled',
+        settled_at = now(),
+        actual_seconds = v_actual,
+        released_seconds = r.reserved_seconds - least(v_actual, r.reserved_seconds),
+        expires_at = least(expires_at, now())
+    where reservation_id = p_reservation_id;
+  return 'settled';
 end;
 $$;
 
 revoke all on function public.gpt_live_reserve(uuid, uuid, uuid, uuid, uuid, integer, integer, integer, integer, integer) from public, anon, authenticated;
-revoke all on function public.gpt_live_close(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.gpt_live_bind_session(uuid, uuid, text) from public, anon, authenticated;
+revoke all on function public.gpt_live_settle(uuid, uuid, integer) from public, anon, authenticated;
 grant execute on function public.gpt_live_reserve(uuid, uuid, uuid, uuid, uuid, integer, integer, integer, integer, integer) to service_role;
-grant execute on function public.gpt_live_close(uuid, uuid) to service_role;
+grant execute on function public.gpt_live_bind_session(uuid, uuid, text) to service_role;
+grant execute on function public.gpt_live_settle(uuid, uuid, integer) to service_role;

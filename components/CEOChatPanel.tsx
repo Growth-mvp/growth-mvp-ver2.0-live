@@ -85,7 +85,7 @@ import { speakChunks, stopSpeaking } from '@/lib/voice/browserSpeech';
 import { toSpeakableChunks } from '@/lib/voice/speechText';
 import { useVoiceConversation } from '@/hooks/useVoiceConversation';
 import { useGptLiveConversation } from '@/hooks/useGptLiveConversation';
-import { keepsLiveOnPathChange, keepsVoiceOnPathChange } from '@/lib/voice/conversationScope';
+import { keepsVoiceOnPathChange } from '@/lib/voice/conversationScope';
 import { isAttachmentRequest, isAutofillRequest, publicProfileQuery } from '@/lib/autofill/intent';
 import { describeDocumentCandidate } from '@/lib/autofill/documentSummary';
 import { useAutofillStore } from '@/lib/autofill/autofillStore';
@@ -629,20 +629,17 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     applyReplyMode(mode);
     if (user?.id) writeReplyMode(window.localStorage, user.id, mode);
   };
-  // 同じ会社のSTAGE間ではGPT-Liveを続ける。音声入力・読み上げは、従来どおりSTAGE1〜4の間だけ続ける
+  // 音声入力・読み上げは、従来どおりSTAGE1〜4の間だけ続ける。GPT-Liveの終了判定は GptLiveLifecycle が行う
   const prevPathnameRef = useRef(pathname);
   useEffect(() => {
     const from = prevPathnameRef.current;
     prevPathnameRef.current = pathname;
-    if (from === pathname) return;
-    if (!keepsLiveOnPathChange(from, pathname)) liveVoice.stop('画面が切り替わったためGPT-Liveを終了しました。');
-    if (keepsVoiceOnPathChange(from, pathname)) return;
+    if (from === pathname || keepsVoiceOnPathChange(from, pathname)) return;
     voiceStopRef.current?.('画面が切り替わったため、会話を終了しました。');
     stopSpeaking();
     setSpeaking(false);
   }, [pathname]);
   useEffect(() => {
-    if (liveVoice.status !== 'off') liveVoice.stop('ログイン中のアカウントが切り替わったため、GPT-Liveを終了しました。');
     voiceStopRef.current?.('ログイン中のアカウントが切り替わったため、会話を終了しました。');
     stopSpeaking();
     setSpeaking(false);
@@ -657,7 +654,6 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     const nextCompanyId = companyId ?? null;
     if (activeCompanyIdRef.current === nextCompanyId) return;
     activeCompanyIdRef.current = nextCompanyId;
-    if (liveVoice.status !== 'off') liveVoice.stop('会社が切り替わったためGPT-Liveを終了しました。');
     askAbortRef.current?.abort();
     askAbortRef.current = null;
     setNotice(null);

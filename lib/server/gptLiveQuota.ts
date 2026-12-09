@@ -77,18 +77,65 @@ export async function reserveLiveSession(
   return { ok: false, reason: 'unavailable' };
 }
 
-/** 終了を記録する。枠の返金も同時接続の解放もしない。 */
-export async function recordLiveSessionEnd(
+export type LiveSettlement = 'open' | 'unconfirmed' | 'settled';
+
+export type LiveReservationRecord = {
+  companyId: string;
+  liveSessionId: string | null;
+  settlement: LiveSettlement;
+};
+
+/** OpenAI のセッションIDを予約に結び付ける。結び付けに失敗したら false（この予約は精算できない扱いになる）。 */
+export async function bindLiveSession(
   admin: SupabaseClient,
-  input: { reservationId: string; userId: string },
-): Promise<{ companyId: string | null }> {
-  const { data, error } = await admin.rpc('gpt_live_close', {
+  input: { reservationId: string; userId: string; liveSessionId: string },
+): Promise<boolean> {
+  const { data, error } = await admin.rpc('gpt_live_bind_session', {
     p_reservation_id: input.reservationId,
     p_user_id: input.userId,
+    p_live_session_id: input.liveSessionId,
   });
   if (error) {
-    console.error('[gpt-live-quota] close failed', error.message);
-    return { companyId: null };
+    console.error('[gpt-live-quota] bind failed', error.message);
+    return false;
   }
-  return { companyId: typeof data === 'string' ? data : null };
+  return data === true;
+}
+
+/** 利用者本人の予約を読む。他人の予約は見えない。 */
+export async function findLiveReservation(
+  admin: SupabaseClient,
+  input: { reservationId: string; userId: string },
+): Promise<LiveReservationRecord | null> {
+  const { data, error } = await admin
+    .from('gpt_live_sessions')
+    .select('company_id, live_session_id, settlement')
+    .eq('reservation_id', input.reservationId)
+    .eq('user_id', input.userId)
+    .maybeSingle();
+  if (error || !data) {
+    if (error) console.error('[gpt-live-quota] lookup failed', error.message);
+    return null;
+  }
+  return { companyId: data.company_id as string, liveSessionId: data.live_session_id as string | null, settlement: data.settlement as LiveSettlement };
+}
+
+/**
+ * 精算する。actualSeconds は OpenAI の session.closed から得た値、確認できなければ null。
+ * 戻り値は DB 関数の結果（settled / unconfirmed / already_settled / not_found）。
+ */
+export async function settleLiveSession(
+  admin: SupabaseClient,
+  input: { reservationId: string; userId: string; actualSeconds: number | null },
+): Promise<string> {
+  const { data, error } = await admin.rpc('gpt_live_settle', {
+    p_reservation_id: input.reservationId,
+    p_user_id: input.userId,
+    p_actual_seconds: input.actualSeconds,
+  });
+  if (error) {
+    console.error('[gpt-live-quota] settle failed', error.message);
+    return 'error';
+  }
+  return typeof data === 'string' ? data : 'error';
 }
