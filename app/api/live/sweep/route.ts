@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { settleLiveSession } from '@/lib/server/gptLiveQuota';
 import { closeLiveSessionViaSideband } from '@/lib/server/gptLiveSideband';
+import { logAuditEvent } from '@/lib/server/auditLog';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -52,7 +53,17 @@ export async function POST(request: Request) {
       actualSeconds: closed.closed ? closed.seconds : null,
     });
     if (status === 'settled') result.settled += 1;
-    else if (status === 'unconfirmed') result.unconfirmed += 1;
+    else if (status === 'unconfirmed') {
+      result.unconfirmed += 1;
+      if (row.settlement === 'open') {
+        await logAuditEvent({
+          companyId: row.company_id as string,
+          actorUserId: row.user_id as string,
+          action: 'GPT_LIVE_RECONCILE_UNCONFIRMED',
+          metadata: { reservationId: row.reservation_id, liveSessionId: row.live_session_id, reason: 'openai_close_not_confirmed' },
+        });
+      }
+    }
   }
   return NextResponse.json({ ok: true, ...result }, { headers: { 'Cache-Control': 'no-store' } });
 }
@@ -60,7 +71,7 @@ export async function POST(request: Request) {
 function dueSessions(admin: ReturnType<typeof getSupabaseAdmin>, now: number, createdAfter: number, createdBefore: number | null, limit: number) {
   let query = admin
     .from('gpt_live_sessions')
-    .select('reservation_id, user_id, live_session_id, settlement')
+    .select('reservation_id, company_id, user_id, live_session_id, settlement')
     .neq('settlement', 'settled')
     .not('live_session_id', 'is', null)
     .lt('expires_at', new Date(now).toISOString())

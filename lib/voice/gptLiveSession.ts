@@ -52,7 +52,7 @@ const RELEASE_WAIT_MS = 12_000;
 const HEARTBEAT_MS = 45_000;
 const BACKGROUND_NOTICE = '別のタブで表示中も音声対話は続いています。マイクを使用中です。';
 const SUPERSEDED_NOTE = '前の質問は、後の質問を優先して確認しています。';
-const UTTERANCE_GAP_MS = 1000;
+const UTTERANCE_GAP_MS = 2500;
 
 function numberOf(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;

@@ -19,6 +19,10 @@ jest.mock('@/lib/server/gptLiveQuota', () => ({
 jest.mock('@/lib/server/gptLiveSideband', () => ({
   closeLiveSessionViaSideband: (...args: unknown[]) => mockSideband(...args),
 }));
+const mockAudit = jest.fn();
+jest.mock('@/lib/server/auditLog', () => ({
+  logAuditEvent: (...args: unknown[]) => mockAudit(...args),
+}));
 
 import { POST } from './route';
 
@@ -78,6 +82,26 @@ describe('GPT-Live sweep endpoint', () => {
     expect(chain.lt).toHaveBeenCalledWith('created_at', expect.any(String));
     expect(chain.limit).toHaveBeenCalledWith(10);
     expect(chain.limit).toHaveBeenCalledWith(5);
+  });
+
+  it('records an audit entry the first time a reservation cannot be confirmed, and not on each retry', async () => {
+    mockRows.mockReturnValueOnce({
+      data: [{ reservation_id: 'r3', company_id: 'c3', user_id: 'u3', live_session_id: 'sess_3', settlement: 'open' }],
+      error: null,
+    });
+    mockSideband.mockResolvedValueOnce({ closed: false, reason: 'error' });
+    mockSettle.mockResolvedValueOnce('unconfirmed');
+    await POST(request(`Bearer ${SECRET}`));
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'GPT_LIVE_RECONCILE_UNCONFIRMED', companyId: 'c3' }));
+    mockAudit.mockClear();
+    mockRows.mockReturnValueOnce({
+      data: [{ reservation_id: 'r3', company_id: 'c3', user_id: 'u3', live_session_id: 'sess_3', settlement: 'unconfirmed' }],
+      error: null,
+    });
+    mockSideband.mockResolvedValueOnce({ closed: false, reason: 'error' });
+    mockSettle.mockResolvedValueOnce('unconfirmed');
+    await POST(request(`Bearer ${SECRET}`));
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 
   it('keeps the full reservation when OpenAI cannot confirm the close', async () => {
