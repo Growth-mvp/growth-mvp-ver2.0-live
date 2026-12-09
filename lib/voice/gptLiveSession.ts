@@ -30,6 +30,7 @@ export type GptLiveDeps = {
   createAudioElement: () => HTMLAudioElement;
   postSession: (input: { accessToken: string; body: Record<string, unknown>; signal: AbortSignal }) => Promise<Response>;
   releaseReservation: (input: { accessToken: string; reservationId: string }) => Promise<void> | void;
+  heartbeat: (input: { accessToken: string; reservationId: string }) => Promise<void> | void;
   newId: () => string;
   setTimer: (callback: () => void, ms: number) => number;
   clearTimer: (id: number) => void;
@@ -48,6 +49,7 @@ const IDLE_SESSION_MS = 2 * 60 * 1000;
 const SESSION_WARNING_MS = 60 * 1000;
 const START_TIMEOUT_MS = 15_000;
 const RELEASE_WAIT_MS = 12_000;
+const HEARTBEAT_MS = 45_000;
 const BACKGROUND_NOTICE = '別のタブで表示中も音声対話は続いています。マイクを使用中です。';
 const SUPERSEDED_NOTE = '前の質問は、後の質問を優先して確認しています。';
 const UTTERANCE_GAP_MS = 1000;
@@ -98,6 +100,7 @@ export function createGptLiveSession(deps: GptLiveDeps) {
   let audio: HTMLAudioElement | null = null;
   let timers: number[] = [];
   let idleTimer: number | null = null;
+  let heartbeatTimer: number | null = null;
   let lastActivity = 0;
   let reservationId: string | null = null;
   let accessToken: string | null = null;
@@ -140,6 +143,17 @@ export function createGptLiveSession(deps: GptLiveDeps) {
     timers = [];
     if (idleTimer !== null) deps.clearTimer(idleTimer);
     idleTimer = null;
+    if (heartbeatTimer !== null) deps.clearTimer(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+
+  /* 利用者の端末が生きている間だけ予約の期限を延ばす。途絶えたら回収ジョブが OpenAI 側を閉じる。 */
+  function scheduleHeartbeat() {
+    heartbeatTimer = deps.setTimer(() => {
+      if (!active || !reservationId || !accessToken) return;
+      void deps.heartbeat({ accessToken, reservationId });
+      scheduleHeartbeat();
+    }, HEARTBEAT_MS);
   }
 
   function send(event: Record<string, unknown>) {
@@ -399,7 +413,10 @@ export function createGptLiveSession(deps: GptLiveDeps) {
         throw new Error(body.error ?? 'live_session_failed');
       }
       const payload = await answer.json() as { sdp?: string; reservationId?: string; maxSeconds?: number };
-      if (payload.reservationId) reservationId = payload.reservationId;
+      if (payload.reservationId) {
+        reservationId = payload.reservationId;
+        scheduleHeartbeat();
+      }
       if (generation !== gen) {
         void releaseReservation();
         return;

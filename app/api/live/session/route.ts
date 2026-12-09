@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAuthUserIdFromBearer, requireMembership, assertCompanyScopeByStrategyId } from '@/lib/server/rbacGuard';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { bindLiveSession, reserveLiveSession, settleLiveSession, type LiveDenyReason } from '@/lib/server/gptLiveQuota';
+import { bindLiveSession, extendLiveHeartbeat, reserveLiveSession, settleLiveSession, type LiveDenyReason } from '@/lib/server/gptLiveQuota';
 import { closeLiveSessionViaSideband } from '@/lib/server/gptLiveSideband';
 import { gptLiveCompanyAllowed, liveLimitsFor } from '@/lib/server/gptLiveConfig';
 import { logAuditEvent } from '@/lib/server/auditLog';
@@ -104,6 +104,7 @@ export async function POST(request: Request) {
       }
       return NextResponse.json({ error: 'live_connection_failed' }, { status: 503 });
     }
+    await extendLiveHeartbeat(admin, { reservationId, userId });
     await logAuditEvent({
       companyId,
       actorUserId: userId,

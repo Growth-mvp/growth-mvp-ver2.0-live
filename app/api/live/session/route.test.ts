@@ -10,6 +10,7 @@ const mockBind = jest.fn();
 const mockSideband = jest.fn();
 const mockSettle = jest.fn();
 const mockAudit = jest.fn();
+const mockExtend = jest.fn();
 jest.mock('@/lib/server/rbacGuard', () => ({
   getAuthUserIdFromBearer: (...args: unknown[]) => mockAuth(...args),
   requireMembership: (...args: unknown[]) => mockMembership(...args),
@@ -22,6 +23,7 @@ jest.mock('@/lib/server/gptLiveQuota', () => ({
   reserveLiveSession: (...args: unknown[]) => mockReserve(...args),
   bindLiveSession: (...args: unknown[]) => mockBind(...args),
   settleLiveSession: (...args: unknown[]) => mockSettle(...args),
+  extendLiveHeartbeat: (...args: unknown[]) => mockExtend(...args),
 }));
 jest.mock('@/lib/server/gptLiveSideband', () => ({
   closeLiveSessionViaSideband: (...args: unknown[]) => mockSideband(...args),
@@ -106,6 +108,7 @@ describe('GPT-Live session endpoint', () => {
     expect(sent.session.audio.output.voice).toBe('shida');
     expect(sent.session.tools).toBeUndefined();
     expect(mockSideband).not.toHaveBeenCalled();
+    expect(mockExtend).toHaveBeenCalledWith(mockAdmin, { reservationId: payload.reservationId, userId: 'user-1' });
     expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'GPT_LIVE_SESSION_START', companyId: 'company-1' }));
   });
 

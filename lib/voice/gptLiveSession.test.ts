@@ -339,6 +339,22 @@ describe('実APIで観測した文字起こし（差分のみ・確定イベン�
   });
 });
 
+describe('端末の生存確認（ハートビート）', () => {
+  it('sends a heartbeat for the reservation while the session is active, and not after it stops', async () => {
+    const { session, deps } = setup();
+    const heartbeat = jest.fn();
+    (deps as unknown as { heartbeat: jest.Mock }).heartbeat = heartbeat;
+    await session.start(TARGET);
+    const scheduled = (deps.setTimer as jest.Mock).mock.calls.find(([, ms]) => ms === 45_000);
+    expect(scheduled).toBeDefined();
+    scheduled![0]();
+    expect(heartbeat).toHaveBeenCalledWith({ accessToken: 'tok', reservationId: 'res-1' });
+    await session.stop();
+    scheduled![0]();
+    expect(heartbeat).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('別タブ移動と利用時間', () => {
   it('別のタブに移動しても音声対話は止めず、マイク使用中の表示を出す', async () => {
     const { session, env } = setup();

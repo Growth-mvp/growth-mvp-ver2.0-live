@@ -24,6 +24,11 @@ export const gptLiveSession = createGptLiveSession({
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
     body: JSON.stringify(body),
   }),
+  heartbeat: ({ accessToken, reservationId }) => fetch('/api/live/session/heartbeat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ reservationId }),
+  }).then(() => undefined, () => undefined),
   releaseReservation: ({ accessToken, reservationId }) => fetch('/api/live/session/close', {
     method: 'POST',
     keepalive: true,

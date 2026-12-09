@@ -4,6 +4,7 @@ jest.mock('server-only', () => ({}));
 import {
   SESSION_MAX_SECONDS,
   bindLiveSession,
+  extendLiveHeartbeat,
   findLiveReservation,
   readLiveLimits,
   reserveLiveSession,
@@ -39,6 +40,29 @@ describe('readLiveLimits', () => {
     expect(limits.maxConcurrentUser).toBe(2);
     expect(limits.monthlySecondsUser).toBe(300 * 60);
     expect(limits.monthlySecondsCompany).toBe(3000 * 60);
+  });
+});
+
+describe('extendLiveHeartbeat', () => {
+  const updateClient = (rows: unknown[]) => {
+    const chain: Record<string, unknown> = {};
+    for (const name of ['update', 'eq']) chain[name] = jest.fn(() => chain);
+    chain.select = jest.fn(async () => ({ data: rows, error: null }));
+    return { chain, admin: { from: jest.fn(() => chain) } as unknown as Parameters<typeof extendLiveHeartbeat>[0] };
+  };
+
+  it('moves the deadline of the caller\'s own open reservation only', async () => {
+    const { chain, admin } = updateClient([{ reservation_id: 'r1' }]);
+    expect(await extendLiveHeartbeat(admin, { reservationId: 'r1', userId: 'u1' })).toBe(true);
+    expect(chain.update).toHaveBeenCalledWith({ expires_at: expect.any(String) });
+    expect(chain.eq).toHaveBeenCalledWith('reservation_id', 'r1');
+    expect(chain.eq).toHaveBeenCalledWith('user_id', 'u1');
+    expect(chain.eq).toHaveBeenCalledWith('settlement', 'open');
+  });
+
+  it('reports false when no open reservation matched, so settled rows are never reopened', async () => {
+    const { admin } = updateClient([]);
+    expect(await extendLiveHeartbeat(admin, { reservationId: 'r1', userId: 'u1' })).toBe(false);
   });
 });
 

@@ -2,6 +2,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 export const SESSION_MAX_SECONDS = 30 * 60;
+const LIVE_HEARTBEAT_WINDOW_SECONDS = 3 * 60;
 
 export type LiveLimits = {
   maxConcurrentUser: number;
@@ -146,4 +147,20 @@ export async function settleLiveSession(
     return 'error';
   }
   return typeof data === 'string' ? data : 'error';
+}
+
+/** 利用者の端末が生きている間だけ期限を延ばす。途絶えた予約は回収ジョブが期限切れとして扱う。 */
+export async function extendLiveHeartbeat(admin: SupabaseClient, input: { reservationId: string; userId: string }): Promise<boolean> {
+  const { data, error } = await admin
+    .from('gpt_live_sessions')
+    .update({ expires_at: new Date(Date.now() + LIVE_HEARTBEAT_WINDOW_SECONDS * 1000).toISOString() })
+    .eq('reservation_id', input.reservationId)
+    .eq('user_id', input.userId)
+    .eq('settlement', 'open')
+    .select('reservation_id');
+  if (error) {
+    console.error('[gpt-live-quota] heartbeat failed', error.message);
+    return false;
+  }
+  return (data?.length ?? 0) > 0;
 }
