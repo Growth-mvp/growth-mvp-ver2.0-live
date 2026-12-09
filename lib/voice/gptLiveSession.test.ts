@@ -228,3 +228,19 @@ describe('読み上げ用の要約', () => {
     expect(spoken.endsWith('詳しくは画面の回答をご覧ください。')).toBe(true);
   });
 });
+
+describe('停止時の順番', () => {
+  it('ends the OpenAI session through the server before the browser sends session.close', async () => {
+    const order: string[] = [];
+    const { session, channel, deps } = setup();
+    (deps.releaseReservation as jest.Mock).mockImplementation(async () => { order.push('server-release'); });
+    channel.send.mockImplementation((data: string) => { order.push(JSON.parse(data).type); });
+    await session.start(TARGET);
+    channel.readyState = 'open';
+    const stopped = session.stop();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    channel.onmessage?.({ data: JSON.stringify({ type: 'session.closed' }) });
+    await stopped;
+    expect(order).toEqual(['server-release', 'session.close']);
+  });
+});
