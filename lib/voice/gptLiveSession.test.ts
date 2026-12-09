@@ -1,6 +1,6 @@
 export {};
 
-import { createGptLiveSession, LIVE_DENY_MESSAGES, type GptLiveDeps } from './gptLiveSession';
+import { createGptLiveSession, LIVE_DENY_MESSAGES, spokenSummary, type GptLiveDeps } from './gptLiveSession';
 
 type Env = {
   onHidden: () => void;
@@ -163,17 +163,68 @@ describe('終了条件（企業・利用者・画面・認証）', () => {
   });
 });
 
-describe('相談の委譲', () => {
-  it('routes consult requests to the handlers attached most recently', async () => {
+describe('クライアント委譲', () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('answers a delegation with the consult result as commentary, using the latest user turns', async () => {
+    const { session, channel } = setup();
+    const onConsult = jest.fn(async () => '売上は前年比で増加しています。');
+    session.attach({ onTranscript: jest.fn(), onConsult, getHistory: () => [] });
+    await session.start(TARGET);
+    channel.readyState = 'open';
+    channel.onmessage?.({ data: JSON.stringify({ type: 'session.input_transcript.completed', transcript: '今期の売上はどうですか' }) });
+    channel.onmessage?.({ data: JSON.stringify({ type: 'session.delegation.created', delegation: { id: 'del_1', type: 'delegation', target: 'client' } }) });
+    await flush();
+    expect(onConsult).toHaveBeenCalledWith('今期の売上はどうですか');
+    expect(channel.send).toHaveBeenCalledWith(JSON.stringify({
+      type: 'session.commentary.append',
+      event_id: 'req-1',
+      delegation_id: 'del_1',
+      content: '売上は前年比で増加しています。',
+    }));
+  });
+
+  it('routes a delegation to the handlers attached most recently', async () => {
     const { session, channel } = setup();
     const first = jest.fn(async () => 'first');
     const second = jest.fn(async () => 'second');
     session.attach({ onTranscript: jest.fn(), onConsult: first, getHistory: () => [] });
     session.attach({ onTranscript: jest.fn(), onConsult: second, getHistory: () => [] });
     await session.start(TARGET);
-    channel.onmessage?.({ data: JSON.stringify({ type: 'response.output_item.done', item: { type: 'function_call', name: 'consult_existing_ai', call_id: 'c1', arguments: '{"query":"売上は"}' } }) });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    channel.readyState = 'open';
+    channel.onmessage?.({ data: JSON.stringify({ type: 'session.input_transcript.completed', transcript: '売上は' }) });
+    channel.onmessage?.({ data: JSON.stringify({ type: 'session.delegation.created', delegation: { id: 'del_2' } }) });
+    await flush();
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledWith('売上は');
+  });
+
+  it('answers without consulting when no user turn was heard', async () => {
+    const { session, channel } = setup();
+    const onConsult = jest.fn(async () => 'x');
+    session.attach({ onTranscript: jest.fn(), onConsult, getHistory: () => [] });
+    await session.start(TARGET);
+    channel.readyState = 'open';
+    channel.onmessage?.({ data: JSON.stringify({ type: 'session.delegation.created', delegation: { id: 'del_3' } }) });
+    await flush();
+    expect(onConsult).not.toHaveBeenCalled();
+    expect(channel.send).toHaveBeenCalledWith(expect.stringContaining('相談を処理できませんでした'));
+  });
+});
+
+describe('読み上げ用の要約', () => {
+  it('uses a fallback when the consult produced no answer', () => {
+    expect(spokenSummary(null)).toBe('相談を処理できませんでした。画面の表示をご確認ください。');
+  });
+
+  it('keeps short answers as they are', () => {
+    expect(spokenSummary('短い回答です。')).toBe('短い回答です。');
+  });
+
+  it('cuts long answers at a sentence boundary and points to the screen', () => {
+    const long = '売上は前年比で増加しています。'.repeat(20);
+    const spoken = spokenSummary(long);
+    expect(spoken.length).toBeLessThanOrEqual(260);
+    expect(spoken.endsWith('詳しくは画面の回答をご覧ください。')).toBe(true);
   });
 });

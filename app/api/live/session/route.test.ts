@@ -8,6 +8,7 @@ const mockFetch = jest.fn();
 const mockReserve = jest.fn();
 const mockBind = jest.fn();
 const mockSideband = jest.fn();
+const mockSettle = jest.fn();
 const mockAudit = jest.fn();
 jest.mock('@/lib/server/rbacGuard', () => ({
   getAuthUserIdFromBearer: (...args: unknown[]) => mockAuth(...args),
@@ -19,6 +20,7 @@ jest.mock('@/lib/supabaseAdmin', () => ({ getSupabaseAdmin: () => mockAdmin }));
 jest.mock('@/lib/server/gptLiveQuota', () => ({
   reserveLiveSession: (...args: unknown[]) => mockReserve(...args),
   bindLiveSession: (...args: unknown[]) => mockBind(...args),
+  settleLiveSession: (...args: unknown[]) => mockSettle(...args),
 }));
 jest.mock('@/lib/server/gptLiveSideband', () => ({
   closeLiveSessionViaSideband: (...args: unknown[]) => mockSideband(...args),
@@ -53,6 +55,7 @@ beforeEach(() => {
   mockReserve.mockImplementation(async (_admin: unknown, input: { reservationId: string }) => ({ ok: true, reservationId: input.reservationId }));
   mockBind.mockResolvedValue(true);
   mockSideband.mockResolvedValue({ closed: true, seconds: 0 });
+  mockSettle.mockResolvedValue('settled');
   mockAudit.mockResolvedValue(true);
   global.fetch = mockFetch;
 });
@@ -145,7 +148,15 @@ describe('GPT-Live session endpoint', () => {
     expect(mockReserve).not.toHaveBeenCalled();
   });
 
-  it('keeps the reservation (no refund) when OpenAI rejects the session', async () => {
+  it('releases the reservation when OpenAI definitively rejects the request (4xx, no session created)', async () => {
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: { type: 'invalid_request_error', code: 'unknown_parameter' } }), { status: 400 }));
+    const response = await POST(request(validBody));
+    expect(response.status).toBe(502);
+    expect(mockSettle).toHaveBeenCalledWith(mockAdmin, expect.objectContaining({ actualSeconds: 0 }));
+    expect(mockBind).not.toHaveBeenCalled();
+  });
+
+  it('keeps the reservation (no refund) when OpenAI fails on the server side (5xx)', async () => {
     mockFetch.mockResolvedValueOnce(new Response('{}', { status: 500 }));
     const response = await POST(request(validBody));
     expect(response.status).toBe(502);

@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAuthUserIdFromBearer, requireMembership, assertCompanyScopeByStrategyId } from '@/lib/server/rbacGuard';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { bindLiveSession, reserveLiveSession, type LiveDenyReason } from '@/lib/server/gptLiveQuota';
+import { bindLiveSession, reserveLiveSession, settleLiveSession, type LiveDenyReason } from '@/lib/server/gptLiveQuota';
 import { closeLiveSessionViaSideband } from '@/lib/server/gptLiveSideband';
 import { logAuditEvent } from '@/lib/server/auditLog';
 
@@ -67,28 +67,23 @@ export async function POST(request: Request) {
           idle_timeout_s: 30,
           wake_policy: { type: 'speech' },
           instructions: [
-            'あなたはGROWTH SHIFTのAI経営コンサルタントです。短い相づちと自然な日本語で会話してください。経営判断、自社情報、操作方法に関する相談は consult_existing_ai を必ず使い、結果が返るまで回答を作らないでください。自社固有の数値や登録情報を推測しないでください。画面表示やデータ変更が必要なときは既存アプリの機能に案内し、自分で保存したと伝えないでください。',
+            'あなたはGROWTH SHIFTのAI経営コンサルタントの音声窓口です。短い相づちと自然な日本語で会話してください。経営判断、自社の数値や登録情報、操作方法に関する質問は、あなたが推測して答えないでください。「確認します」と一言伝え、バックエンドの結果が届くまで待ってください。結果が届いたら、その要点を分かりやすく話してください。データを保存したり変更したりはできません。保存や変更が必要なときは、画面の操作を案内してください。',
             history.length ? `直近のテキスト対話です。文脈の理解に使い、利用者が新しい質問をするまでは繰り返さないでください。\n${history.map((message) => `${message.role === 'user' ? '利用者' : 'AI'}: ${message.content}`).join('\n')}` : '',
           ].filter(Boolean).join('\n\n'),
           delegation: { type: 'client' },
-          tools: [{
-            type: 'function',
-            name: 'consult_existing_ai',
-            description: 'GROWTH SHIFTの既存AI経営コンサルタントへ相談し、認証済みの会社情報を踏まえた回答を得ます。',
-            parameters: {
-              type: 'object',
-              properties: { query: { type: 'string', description: '利用者の相談内容と必要な会話文脈' } },
-              required: ['query'],
-              additionalProperties: false,
-            },
-          }],
         },
         transport: { type: 'webrtc', sdp },
       }),
       cache: 'no-store',
     });
     if (!response.ok) {
-      console.error('[live-session] upstream error', { status: response.status });
+      const upstream = await response.json().catch(() => null) as { error?: { type?: string; code?: string; message?: string } } | null;
+      console.error('[live-session] upstream error', { status: response.status, type: upstream?.error?.type, code: upstream?.error?.code, message: upstream?.error?.message?.slice(0, 300) });
+      // 4xx は OpenAI がセッションを作らなかったことを示すため、予約を返金して枠を解放する。
+      // 5xx は作成された可能性を排除できないため、予約を残す（安全側）。
+      if (response.status >= 400 && response.status < 500) {
+        await settleLiveSession(admin, { reservationId, userId, actualSeconds: 0 });
+      }
       return NextResponse.json({ error: 'live_connection_failed' }, { status: 502 });
     }
     const result = await response.json() as { session?: { id?: string }; transport?: { sdp?: string } };

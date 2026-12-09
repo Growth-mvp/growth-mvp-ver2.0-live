@@ -61,6 +61,18 @@ const DEFAULT_START_ERROR = '音声対話を開始できませんでした。マ
 
 type LiveEvent = { type?: string; [key: string]: unknown };
 
+const SPOKEN_LIMIT = 240;
+
+/* session.commentary.append の content は 500 トークン以内。読み上げ用に要点だけを渡し、全文は画面の回答に残る。 */
+export function spokenSummary(answer: string | null): string {
+  if (!answer?.trim()) return '相談を処理できませんでした。画面の表示をご確認ください。';
+  const text = answer.replace(/\s+/g, ' ').trim();
+  if (text.length <= SPOKEN_LIMIT) return text;
+  const cut = text.slice(0, SPOKEN_LIMIT);
+  const sentenceEnd = Math.max(cut.lastIndexOf('。'), cut.lastIndexOf('．'));
+  return `${sentenceEnd > 60 ? cut.slice(0, sentenceEnd + 1) : cut}。詳しくは画面の回答をご覧ください。`;
+}
+
 export function createGptLiveSession(deps: GptLiveDeps) {
   let snapshot: GptLiveSnapshot = { status: 'off', notice: null };
   const listeners = new Set<() => void>();
@@ -83,6 +95,9 @@ export function createGptLiveSession(deps: GptLiveDeps) {
   let closing: Promise<void> | null = null;
   let closedConfirmation: (() => void) | null = null;
   let unsubscribeEnvironment: (() => void) | null = null;
+  let recentUserTurns: string[] = [];
+  let pendingUser = '';
+  let pendingAssistant = '';
 
   function emit(patch: Partial<GptLiveSnapshot>) {
     snapshot = { ...snapshot, ...patch };
@@ -159,16 +174,28 @@ export function createGptLiveSession(deps: GptLiveDeps) {
     let event: LiveEvent;
     try { event = JSON.parse(raw) as LiveEvent; } catch { return; }
     if (typeof event.type !== 'string') return;
-    if (event.type.includes('input_transcript') && typeof event.transcript === 'string' && event.transcript.trim()) {
-      currentHandlers()?.onTranscript('user', event.transcript.trim());
+    if (event.type.includes('input_transcript')) {
+      if (typeof event.delta === 'string') {
+        pendingUser += event.delta;
+      } else if (typeof event.transcript === 'string' && event.transcript.trim()) {
+        const finalText = event.transcript.trim();
+        pendingUser = '';
+        recentUserTurns = [...recentUserTurns, finalText].slice(-5);
+        currentHandlers()?.onTranscript('user', finalText);
+      }
       lastActivity = deps.now();
       armIdleTimer();
     }
-    if (event.type.includes('output_transcript') && typeof event.transcript === 'string' && event.transcript.trim()) {
-      currentHandlers()?.onTranscript('assistant', event.transcript.trim());
+    if (event.type.includes('output_transcript')) {
+      if (typeof event.delta === 'string') {
+        pendingAssistant += event.delta;
+        emit({ status: 'speaking' });
+      } else if (typeof event.transcript === 'string' && event.transcript.trim()) {
+        pendingAssistant = '';
+        currentHandlers()?.onTranscript('assistant', event.transcript.trim());
+      }
       lastActivity = deps.now();
       armIdleTimer();
-      emit({ status: 'speaking' });
     }
     if (event.type === 'session.started') emit({ status: 'listening' });
     if (event.type === 'session.closed') closedConfirmation?.();
@@ -178,20 +205,30 @@ export function createGptLiveSession(deps: GptLiveDeps) {
       void stop('音声対話でエラーが発生しました。接続を終了しました。');
       return;
     }
-    if (event.type !== 'response.output_item.done') return;
-    const item = event.item as { type?: string; name?: string; call_id?: string; arguments?: string } | undefined;
-    if (item?.type !== 'function_call' || item.name !== 'consult_existing_ai' || !item.call_id) return;
-    let query: string | undefined;
-    try { query = (JSON.parse(item.arguments || '{}') as { query?: string }).query; } catch { /* 不正な呼び出しは空の質問として扱う */ }
-    const answer = query?.trim() ? await currentHandlers()?.onConsult(query.trim()) ?? null : null;
-    send({ type: 'response.item.create', item: { type: 'function_call_output', call_id: item.call_id, output: JSON.stringify({ answer: answer ?? '相談を処理できませんでした。' }) } });
-    send({ type: 'response.create' });
+    if (event.type === 'session.delegation.created') await handleDelegation(event);
+  }
+
+  /* クライアント委譲: GPT-Live は依頼内容を伝えず delegation.id だけを送るため、直近の利用者の発話から質問を作る。 */
+  async function handleDelegation(event: LiveEvent) {
+    const delegationId = (event.delegation as { id?: string } | undefined)?.id;
+    if (!delegationId) return;
+    const query = [...recentUserTurns, pendingUser.trim()].filter(Boolean).slice(-3).join('\n').trim();
+    const answer = query ? await currentHandlers()?.onConsult(query) ?? null : null;
+    send({
+      type: 'session.commentary.append',
+      event_id: deps.newId(),
+      delegation_id: delegationId,
+      content: spokenSummary(answer),
+    });
   }
 
   async function start(target: { companyId: string | null; strategyId: string | null }): Promise<void> {
     if (active || !target.companyId || !target.strategyId) return;
     active = true;
     started = { companyId: target.companyId, strategyId: target.strategyId, userId: null };
+    recentUserTurns = [];
+    pendingUser = '';
+    pendingAssistant = '';
     const gen = ++generation;
     emit({ notice: null, status: 'connecting' });
     try {
