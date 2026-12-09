@@ -37,6 +37,7 @@ export async function POST(request: Request) {
   if (record.liveSessionId && apiKey) {
     const closed = await closeLiveSessionViaSideband({ liveSessionId: record.liveSessionId, apiKey });
     if (closed.closed) actualSeconds = closed.seconds;
+    else console.warn('[live-close] openai close not confirmed', { reason: closed.reason });
   }
 
   const status = await settleLiveSession(admin, { reservationId, userId, actualSeconds });

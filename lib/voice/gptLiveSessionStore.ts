@@ -24,14 +24,12 @@ export const gptLiveSession = createGptLiveSession({
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
     body: JSON.stringify(body),
   }),
-  releaseReservation: ({ accessToken, reservationId }) => {
-    void fetch('/api/live/session/close', {
-      method: 'POST',
-      keepalive: true,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-      body: JSON.stringify({ reservationId }),
-    }).catch(() => undefined);
-  },
+  releaseReservation: ({ accessToken, reservationId }) => fetch('/api/live/session/close', {
+    method: 'POST',
+    keepalive: true,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ reservationId }),
+  }).then(() => undefined, () => undefined),
   newId: () => crypto.randomUUID(),
   setTimer: (callback, ms) => window.setTimeout(callback, ms),
   clearTimer: (id) => window.clearTimeout(id),
