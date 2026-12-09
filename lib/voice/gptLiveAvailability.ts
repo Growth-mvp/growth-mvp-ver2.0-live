@@ -6,5 +6,6 @@ export function gptLiveAllowedFor(
   allowedCompanyIds: string | undefined = process.env.NEXT_PUBLIC_GPT_LIVE_COMPANY_IDS,
 ): boolean {
   if (enabled !== 'true' || !companyId) return false;
-  return (allowedCompanyIds ?? '').split(',').map((id) => id.trim()).filter(Boolean).includes(companyId);
+  const allowed = (allowedCompanyIds ?? '').split(',').map((id) => id.trim()).filter(Boolean);
+  return allowed.includes('*') || allowed.includes(companyId);
 }

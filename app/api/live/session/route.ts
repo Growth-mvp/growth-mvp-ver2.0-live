@@ -6,6 +6,7 @@ import { getAuthUserIdFromBearer, requireMembership, assertCompanyScopeByStrateg
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { bindLiveSession, reserveLiveSession, settleLiveSession, type LiveDenyReason } from '@/lib/server/gptLiveQuota';
 import { closeLiveSessionViaSideband } from '@/lib/server/gptLiveSideband';
+import { gptLiveCompanyAllowed, liveLimitsFor } from '@/lib/server/gptLiveConfig';
 import { logAuditEvent } from '@/lib/server/auditLog';
 
 export const runtime = 'nodejs';
@@ -20,16 +21,10 @@ const requestSchema = z.object({
   history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(8_000) })).max(9).optional(),
 });
 
-function featureEnabledFor(companyId: string): boolean {
-  if (process.env.GPT_LIVE_ENABLED !== 'true') return false;
-  const allowedCompanies = (process.env.GPT_LIVE_COMPANY_IDS ?? '').split(',').map((id) => id.trim()).filter(Boolean);
-  return allowedCompanies.includes(companyId);
-}
-
 export async function POST(request: Request) {
   const apiKey = process.env.OPENAI_API_KEY;
   const model = process.env.GPT_LIVE_MODEL || 'gpt-live-1.1';
-  if (!apiKey || !featureEnabledForCompanyFromConfig()) {
+  if (!apiKey || process.env.GPT_LIVE_ENABLED !== 'true') {
     return NextResponse.json({ error: 'voice_unavailable' }, { status: 503 });
   }
 
@@ -39,7 +34,9 @@ export async function POST(request: Request) {
   const parsed = requestSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: 'invalid_payload' }, { status: 400 });
   const { companyId, strategyId, requestId, sdp, history = [] } = parsed.data;
-  if (!featureEnabledFor(companyId)) return NextResponse.json({ error: 'voice_unavailable' }, { status: 403 });
+  if (!gptLiveCompanyAllowed(companyId)) return NextResponse.json({ error: 'voice_unavailable' }, { status: 403 });
+  const limits = liveLimitsFor(companyId);
+  if (!limits) return NextResponse.json({ error: 'voice_unavailable' }, { status: 503 });
 
   const admin = getSupabaseAdmin();
   const membership = await requireMembership(admin, userId, companyId);
@@ -51,7 +48,7 @@ export async function POST(request: Request) {
   }
 
   const reservationId = randomUUID();
-  const reservation = await reserveLiveSession(admin, { companyId, userId, strategyId, requestId, reservationId });
+  const reservation = await reserveLiveSession(admin, { companyId, userId, strategyId, requestId, reservationId }, limits);
   if (!reservation.ok) {
     const status = reservationStatus(reservation.reason);
     return NextResponse.json({ error: reservation.reason }, { status });
@@ -71,6 +68,7 @@ export async function POST(request: Request) {
             history.length ? `直近のテキスト対話です。文脈の理解に使い、利用者が新しい質問をするまでは繰り返さないでください。\n${history.map((message) => `${message.role === 'user' ? '利用者' : 'AI'}: ${message.content}`).join('\n')}` : '',
           ].filter(Boolean).join('\n\n'),
           delegation: { type: 'client' },
+          audio: { output: { voice: 'coral' } },
         },
         transport: { type: 'webrtc', sdp },
       }),
@@ -121,6 +119,3 @@ function reservationStatus(reason: LiveDenyReason): number {
   return 429;
 }
 
-function featureEnabledForCompanyFromConfig(): boolean {
-  return process.env.GPT_LIVE_ENABLED === 'true' && Boolean(process.env.GPT_LIVE_COMPANY_IDS?.trim());
-}

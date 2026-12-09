@@ -18,6 +18,7 @@ jest.mock('@/lib/server/rbacGuard', () => ({
 const mockAdmin = { name: 'admin-client' };
 jest.mock('@/lib/supabaseAdmin', () => ({ getSupabaseAdmin: () => mockAdmin }));
 jest.mock('@/lib/server/gptLiveQuota', () => ({
+  ...jest.requireActual('@/lib/server/gptLiveQuota'),
   reserveLiveSession: (...args: unknown[]) => mockReserve(...args),
   bindLiveSession: (...args: unknown[]) => mockBind(...args),
   settleLiveSession: (...args: unknown[]) => mockSettle(...args),
@@ -49,6 +50,8 @@ beforeEach(() => {
   process.env.OPENAI_API_KEY = 'test-api-key';
   process.env.GPT_LIVE_ENABLED = 'true';
   process.env.GPT_LIVE_COMPANY_IDS = 'company-1';
+  delete process.env.GPT_LIVE_DISABLED_COMPANY_IDS;
+  delete process.env.GPT_LIVE_COMPANY_LIMITS;
   mockAuth.mockResolvedValue('user-1');
   mockMembership.mockResolvedValue({ companyId: 'company-1', role: 'admin' });
   mockScope.mockResolvedValue('company-1');
@@ -94,11 +97,14 @@ describe('GPT-Live session endpoint', () => {
       userId: 'user-1',
       strategyId: 'strategy-1',
       requestId: REQUEST_ID,
-    }));
+    }), expect.objectContaining({ maxConcurrentUser: 1, monthlySecondsUser: 3600 }));
     expect(mockFetch).toHaveBeenCalledWith('https://api.openai.com/v1/live/sessions', expect.objectContaining({
       headers: { Authorization: 'Bearer test-api-key', 'Content-Type': 'application/json' },
     }));
     expect(mockBind).toHaveBeenCalledWith(mockAdmin, { reservationId: payload.reservationId, userId: 'user-1', liveSessionId: 'sess_live1' });
+    const sent = JSON.parse(String(mockFetch.mock.calls[0][1].body));
+    expect(sent.session.audio.output.voice).toBe('coral');
+    expect(sent.session.tools).toBeUndefined();
     expect(mockSideband).not.toHaveBeenCalled();
     expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'GPT_LIVE_SESSION_START', companyId: 'company-1' }));
   });
@@ -110,6 +116,21 @@ describe('GPT-Live session endpoint', () => {
     expect(response.status).toBe(503);
     expect(mockSideband).toHaveBeenCalledWith({ liveSessionId: 'sess_live1', apiKey: 'test-api-key' });
     expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('serves every company when the allowlist is the wildcard, but not an emergency-disabled one', async () => {
+    process.env.GPT_LIVE_COMPANY_IDS = '*';
+    process.env.GPT_LIVE_DISABLED_COMPANY_IDS = 'company-stopped';
+    mockFetch.mockResolvedValue(new Response(JSON.stringify({ session: { id: 'sess_w' }, transport: { sdp: 'answer' } }), { status: 201 }));
+    mockMembership.mockResolvedValueOnce({ companyId: 'company-brand-new', role: 'member' });
+    expect((await POST(request({ ...validBody, companyId: 'company-brand-new' }))).status).toBe(200);
+    expect((await POST(request({ ...validBody, companyId: 'company-stopped' }))).status).toBe(403);
+  });
+
+  it('refuses the company when its limit override is invalid, without reserving usage', async () => {
+    process.env.GPT_LIVE_COMPANY_LIMITS = '{broken';
+    expect((await POST(request(validBody))).status).toBe(503);
+    expect(mockReserve).not.toHaveBeenCalled();
   });
 
   it('returns 429 with the denial reason and does not call OpenAI when over the limit', async () => {

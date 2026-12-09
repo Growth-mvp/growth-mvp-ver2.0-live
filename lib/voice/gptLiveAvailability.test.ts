@@ -13,3 +13,10 @@ describe('gptLiveAllowedFor', () => {
     expect(gptLiveAllowedFor(null, 'true', 'company-1')).toBe(false);
   });
 });
+
+describe('gptLiveAllowedFor wildcard', () => {
+  it('allows every company when the public list is the wildcard', () => {
+    expect(gptLiveAllowedFor('company-new', 'true', '*')).toBe(true);
+    expect(gptLiveAllowedFor('company-new', 'false', '*')).toBe(false);
+  });
+});
