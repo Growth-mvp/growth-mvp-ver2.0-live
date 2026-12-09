@@ -2078,6 +2078,7 @@ function CascadePageContent() {
 
   const searchParams = useSearchParams();
   const [handoffInput, setHandoffInput] = useState<{ companyId: string; strategyId: string; title: string; purpose: string } | null>(null);
+  const [handoffRefreshKey, setHandoffRefreshKey] = useState(0);
 
   /**
    * 重要：useAccess の実装差分に耐えるため
@@ -3776,6 +3777,7 @@ useEffect(() => {
   const refreshAfterConfirm = async () => {
     try {
       await useStrategyStore.getState().refetchFromServer();
+      setHandoffRefreshKey((key) => key + 1);
     } catch {
       setNotice('画面の再読み込みに失敗しました。ページを再読み込みしてください。');
     }
@@ -4089,7 +4091,7 @@ useEffect(() => {
 
       {!isHydrating && hydrated && scopeCompanyId && scopeCompanyId === accessCompanyId && strategyId && (
         <StageHandoffInbox key={`${scopeCompanyId}:${strategyId}`} companyId={scopeCompanyId} strategyId={strategyId} stage="stage3"
-          selectedCandidateId={searchParams?.get('topicCandidate') ?? null}
+          selectedCandidateId={searchParams?.get('topicCandidate') ?? null} refreshKey={handoffRefreshKey}
           onPrepareProject={(item) => {
             setHandoffInput({ companyId: scopeCompanyId, strategyId, title: item.title, purpose: item.summary });
             document.getElementById('stage3-strategy-book')?.scrollIntoView({ block: 'start' });

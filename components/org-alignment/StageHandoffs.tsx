@@ -126,18 +126,22 @@ export function TopicHandoffs({ companyId, topicId, publishedAt }: { companyId: 
   );
 }
 
-export function StageHandoffInbox({ companyId, strategyId, stage, selectedCandidateId, onPrepareProject }: {
+export function StageHandoffInbox({ companyId, strategyId, stage, selectedCandidateId, onPrepareProject, refreshKey }: {
   companyId: string;
   strategyId: string;
   stage: HandoffStage;
   selectedCandidateId: string | null;
   onPrepareProject?: (candidate: StageHandoff) => void;
+  refreshKey?: number;
 }) {
   const query = new URLSearchParams({ companyId, strategyId, stage, ...(selectedCandidateId ? { candidateId: selectedCandidateId } : {}) }).toString();
   const { data, pending, error, notice, refresh, update } = useHandoffs(query);
   const [choices, setChoices] = useState<Record<string, string>>({});
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [dispositionForm, setDispositionForm] = useState<DispositionForm | null>(null);
+  useEffect(() => {
+    if (refreshKey) void refresh();
+  }, [refreshKey, refresh]);
   if (!selectedCandidateId && !error && !data?.candidates.length) return null;
   const candidates = data?.candidates ?? [];
   const dispositionTarget = dispositionForm ? candidates.find((item) => item.id === dispositionForm.id) : undefined;
@@ -154,7 +158,7 @@ export function StageHandoffInbox({ companyId, strategyId, stage, selectedCandid
         <button type="button" className={button} disabled={pending} onClick={() => void refresh()}>保存先を更新</button>
       </div>
       {pending && <p role="status" className="text-sm text-slate-600">確認しています…</p>}
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {error && !dispositionForm && <p role="alert" className="text-sm text-red-700">{error}</p>}
       {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
       {dispositionForm && dispositionTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
@@ -222,7 +226,12 @@ export function StageHandoffInbox({ companyId, strategyId, stage, selectedCandid
                   {stage === 'stage3' ? '通常の手順でプロジェクトを編集・確定してから、保存先を選んでください。'
                     : '通常の手順で実行計画を保存してから、保存先を選んでください。'}
                 </p>
-                {onPrepareProject && <button type="button" disabled={pending} className={button} onClick={() => onPrepareProject(item)}>プロジェクトの入力案に使う</button>}
+                <div className="flex flex-wrap gap-2">
+                  {onPrepareProject && <button type="button" disabled={pending} className={button} onClick={() => onPrepareProject(item)}>新規プロジェクトにする</button>}
+                  <button type="button" className={button} disabled={pending} onClick={() => setDispositionForm({
+                    id: item.id, choice: stage === 'stage3' ? 'settled' : 'not_reflected', reason: '', owner: '', dueDate: '',
+                  })}>{stage === 'stage3' ? 'プロジェクト化しない' : '実行計画に反映しない'}</button>
+                </div>
                 <div className="flex flex-wrap items-end gap-2">
                   <label className="grid gap-1">
                     採用先のプロジェクト
@@ -243,9 +252,6 @@ export function StageHandoffInbox({ companyId, strategyId, stage, selectedCandid
                       stage, strategyId, projectId: selected.projectId, publishedAt: item.source_published_at }, '全社論点の採用先を記録しました。')}>採用先を記録する</button>
                   </div>
                 )}
-                <button type="button" className={button} disabled={pending} onClick={() => setDispositionForm({
-                  id: item.id, choice: stage === 'stage3' ? 'settled' : 'not_reflected', reason: '', owner: '', dueDate: '',
-                })}>{stage === 'stage3' ? 'プロジェクト化しない' : '実行計画に反映しない'}</button>
               </>
             ) : <p className="text-slate-600">管理者・管理職が採用先を記録します。</p>}
           </article>
