@@ -213,6 +213,9 @@ export default function CEOChatVoiceControls({
               GPT-Liveを終了する
             </button>
           )}
+          <p className="text-center text-[11px] leading-5 text-indigo-700">
+            開始するたびに最大30分が利用枠から差し引かれ、短く終えても返金されません。終了後も同時接続の枠は最大30分残ります。
+          </p>
           {liveNotice ? <p role="status" className="text-center text-[11px] leading-5 text-indigo-800">{liveNotice}</p> : null}
         </div>
         </>

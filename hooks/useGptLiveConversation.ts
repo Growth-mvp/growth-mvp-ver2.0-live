@@ -16,6 +16,8 @@ const DENY_MESSAGES: Record<string, string> = {
   concurrency_company: '同じ企業の音声対話が上限に達しています。しばらくしてから、もう一度お試しください。',
   quota_user: '今月の音声対話の利用上限に達しました。',
   quota_company: '今月の企業の音声対話の利用上限に達しました。',
+  duplicate: '同じ開始要求が重複したため、音声対話を開始しませんでした。もう一度お試しください。',
+  forbidden: 'この企業で音声対話を利用する権限がありません。',
   unavailable: '音声対話は現在利用できません。',
 };
 
@@ -185,6 +187,7 @@ export function useGptLiveConversation(args: {
       if (!accessToken) throw new Error('authentication_required');
       accessTokenRef.current = accessToken;
       userIdRef.current = sessionData.session?.user.id ?? null;
+      const requestId = crypto.randomUUID();
       const controller = new AbortController();
       startAbortRef.current = controller;
       const requestTimer = window.setTimeout(() => controller.abort(), 15_000);
@@ -195,7 +198,7 @@ export function useGptLiveConversation(args: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${accessToken}`,
         },
-        body: JSON.stringify({ companyId: idsRef.current.companyId, strategyId: idsRef.current.strategyId, sdp: offer.sdp, history: handlersRef.current.getHistory().slice(-9) }),
+        body: JSON.stringify({ companyId: idsRef.current.companyId, strategyId: idsRef.current.strategyId, requestId, sdp: offer.sdp, history: handlersRef.current.getHistory().slice(-9) }),
       }).finally(() => window.clearTimeout(requestTimer));
       if (generationRef.current !== generation) return;
       if (!answer.ok) {

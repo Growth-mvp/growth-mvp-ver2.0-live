@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAuthUserIdFromBearer, requireMembership, assertCompanyScopeByStrategyId } from '@/lib/server/rbacGuard';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { reserveLiveSession } from '@/lib/server/gptLiveQuota';
+import { reserveLiveSession, type LiveDenyReason } from '@/lib/server/gptLiveQuota';
 import { logAuditEvent } from '@/lib/server/auditLog';
 
 export const runtime = 'nodejs';
@@ -14,6 +14,7 @@ export const maxDuration = 30;
 const requestSchema = z.object({
   companyId: z.string().trim().min(1).max(100),
   strategyId: z.string().trim().min(1).max(100),
+  requestId: z.string().uuid(),
   sdp: z.string().min(1).max(100_000),
   history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(8_000) })).max(9).optional(),
 });
@@ -36,7 +37,7 @@ export async function POST(request: Request) {
 
   const parsed = requestSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: 'invalid_payload' }, { status: 400 });
-  const { companyId, strategyId, sdp, history = [] } = parsed.data;
+  const { companyId, strategyId, requestId, sdp, history = [] } = parsed.data;
   if (!featureEnabledFor(companyId)) return NextResponse.json({ error: 'voice_unavailable' }, { status: 403 });
 
   const admin = getSupabaseAdmin();
@@ -49,9 +50,9 @@ export async function POST(request: Request) {
   }
 
   const reservationId = randomUUID();
-  const reservation = await reserveLiveSession(admin, { companyId, userId, strategyId, reservationId });
+  const reservation = await reserveLiveSession(admin, { companyId, userId, strategyId, requestId, reservationId });
   if (!reservation.ok) {
-    const status = reservation.reason === 'unavailable' ? 503 : 429;
+    const status = reservationStatus(reservation.reason);
     return NextResponse.json({ error: reservation.reason }, { status });
   }
 
@@ -109,6 +110,13 @@ export async function POST(request: Request) {
     console.error('[live-session] request failed', error);
     return NextResponse.json({ error: 'live_connection_failed' }, { status: 502 });
   }
+}
+
+function reservationStatus(reason: LiveDenyReason): number {
+  if (reason === 'unavailable') return 503;
+  if (reason === 'forbidden') return 403;
+  if (reason === 'duplicate') return 409;
+  return 429;
 }
 
 function featureEnabledForCompanyFromConfig(): boolean {

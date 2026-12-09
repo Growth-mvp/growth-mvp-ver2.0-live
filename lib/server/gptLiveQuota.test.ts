@@ -6,7 +6,7 @@ import { SESSION_MAX_SECONDS, readLiveLimits, recordLiveSessionEnd, reserveLiveS
 type Rpc = (name: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }>;
 const clientWith = (rpc: Rpc) => ({ rpc }) as unknown as Parameters<typeof reserveLiveSession>[0];
 
-const INPUT = { companyId: 'c1', userId: 'u1', strategyId: 's1', reservationId: 'r1' };
+const INPUT = { companyId: 'c1', userId: 'u1', strategyId: 's1', requestId: 'q1', reservationId: 'r1' };
 
 describe('readLiveLimits', () => {
   it('uses conservative defaults when no environment values are set', () => {
@@ -27,12 +27,13 @@ describe('readLiveLimits', () => {
 });
 
 describe('reserveLiveSession', () => {
-  it('passes the fixed maximum length and limits to the database function', async () => {
+  it('passes the request id, fixed maximum length, and limits to the database function', async () => {
     const rpc = jest.fn<ReturnType<Rpc>, Parameters<Rpc>>(async () => ({ data: 'ok', error: null }));
     const result = await reserveLiveSession(clientWith(rpc), INPUT, readLiveLimits({}));
     expect(result).toEqual({ ok: true, reservationId: 'r1' });
     expect(rpc).toHaveBeenCalledWith('gpt_live_reserve', {
       p_reservation_id: 'r1',
+      p_request_id: 'q1',
       p_company_id: 'c1',
       p_user_id: 'u1',
       p_strategy_id: 's1',
@@ -44,7 +45,7 @@ describe('reserveLiveSession', () => {
     });
   });
 
-  it.each(['concurrency_user', 'concurrency_company', 'quota_user', 'quota_company'])('returns the denial reason %s', async (reason) => {
+  it.each(['concurrency_user', 'concurrency_company', 'quota_user', 'quota_company', 'duplicate', 'forbidden'])('returns the denial reason %s', async (reason) => {
     const rpc = async () => ({ data: reason, error: null });
     expect(await reserveLiveSession(clientWith(rpc), INPUT)).toEqual({ ok: false, reason });
   });

@@ -10,17 +10,34 @@ export type LiveLimits = {
   monthlySecondsCompany: number;
 };
 
-export type LiveDenyReason = 'concurrency_user' | 'concurrency_company' | 'quota_user' | 'quota_company' | 'unavailable';
+export type LiveDenyReason =
+  | 'concurrency_user'
+  | 'concurrency_company'
+  | 'quota_user'
+  | 'quota_company'
+  | 'duplicate'
+  | 'forbidden'
+  | 'unavailable';
 
 export type LiveReserveResult =
   | { ok: true; reservationId: string }
   | { ok: false; reason: LiveDenyReason };
+
+const DENY_REASONS: ReadonlySet<string> = new Set<LiveDenyReason>([
+  'concurrency_user',
+  'concurrency_company',
+  'quota_user',
+  'quota_company',
+  'duplicate',
+  'forbidden',
+]);
 
 function positiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+// 検証用の仮値。本番向けには未確定。
 export function readLiveLimits(env: Record<string, string | undefined> = process.env): LiveLimits {
   return {
     maxConcurrentUser: positiveInt(env.GPT_LIVE_MAX_CONCURRENT_USER, 1),
@@ -30,14 +47,18 @@ export function readLiveLimits(env: Record<string, string | undefined> = process
   };
 }
 
-/** 開始時に最大時間を予約する。返金はしない。判定と記録は DB 関数（gpt_live_reserve）が1トランザクションで行う。 */
+/**
+ * 開始時に最大時間を予約する。返金はしない。判定と記録は DB 関数（gpt_live_reserve）が1トランザクションで行う。
+ * requestId は開始要求ごとに利用者（クライアント）が発行し、再送を一度だけ計上するために使う。
+ */
 export async function reserveLiveSession(
   admin: SupabaseClient,
-  input: { companyId: string; userId: string; strategyId: string; reservationId: string },
+  input: { companyId: string; userId: string; strategyId: string; requestId: string; reservationId: string },
   limits: LiveLimits = readLiveLimits(),
 ): Promise<LiveReserveResult> {
   const { data, error } = await admin.rpc('gpt_live_reserve', {
     p_reservation_id: input.reservationId,
+    p_request_id: input.requestId,
     p_company_id: input.companyId,
     p_user_id: input.userId,
     p_strategy_id: input.strategyId,
@@ -52,9 +73,7 @@ export async function reserveLiveSession(
     return { ok: false, reason: 'unavailable' };
   }
   if (data === 'ok') return { ok: true, reservationId: input.reservationId };
-  if (data === 'concurrency_user' || data === 'concurrency_company' || data === 'quota_user' || data === 'quota_company') {
-    return { ok: false, reason: data };
-  }
+  if (typeof data === 'string' && DENY_REASONS.has(data)) return { ok: false, reason: data as LiveDenyReason };
   return { ok: false, reason: 'unavailable' };
 }
 

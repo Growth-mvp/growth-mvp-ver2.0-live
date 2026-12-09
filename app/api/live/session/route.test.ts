@@ -33,7 +33,8 @@ function request(body: unknown) {
   });
 }
 
-const validBody = { companyId: 'company-1', strategyId: 'strategy-1', sdp: 'offer' };
+const REQUEST_ID = '6f1c2b8e-3a4d-4c5e-8f9a-1b2c3d4e5f60';
+const validBody = { companyId: 'company-1', strategyId: 'strategy-1', requestId: REQUEST_ID, sdp: 'offer' };
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -80,6 +81,7 @@ describe('GPT-Live session endpoint', () => {
       companyId: 'company-1',
       userId: 'user-1',
       strategyId: 'strategy-1',
+      requestId: REQUEST_ID,
     }));
     expect(mockFetch).toHaveBeenCalledWith('https://api.openai.com/v1/live/sessions', expect.objectContaining({
       headers: { Authorization: 'Bearer test-api-key', 'Content-Type': 'application/json' },
@@ -100,6 +102,27 @@ describe('GPT-Live session endpoint', () => {
     const response = await POST(request(validBody));
     expect(response.status).toBe(503);
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('returns 409 for a repeated start request without calling OpenAI again', async () => {
+    mockReserve.mockResolvedValueOnce({ ok: false, reason: 'duplicate' });
+    const response = await POST(request(validBody));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'duplicate' });
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('returns 403 when the database rejects a company the user does not belong to', async () => {
+    mockReserve.mockResolvedValueOnce({ ok: false, reason: 'forbidden' });
+    const response = await POST(request(validBody));
+    expect(response.status).toBe(403);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects a start request without a request id', async () => {
+    const response = await POST(request({ ...validBody, requestId: undefined }));
+    expect(response.status).toBe(400);
+    expect(mockReserve).not.toHaveBeenCalled();
   });
 
   it('keeps the reservation (no refund) when OpenAI rejects the session', async () => {
