@@ -1,3 +1,6 @@
+-- 本番適用SQL（GPT-Live 利用枠）。承認後に backup-prod.ps1 -Mode Apply で、承認済みの SHA-256 と一致する場合のみ実行する。
+-- 全体を 1 トランザクションで適用する（途中で失敗したら全て取り消される）。
+begin;
 -- GPT-Live の利用枠・同時接続・精算（未適用。本番には適用しない。切り戻しは 20261209_gpt_live_quota_rollback.sql）
 -- 方針：
 --   * 開始時に最大時間を予約する（返金は精算時のみ）。
@@ -149,3 +152,4 @@ revoke all on function public.gpt_live_settle(uuid, uuid, integer) from public, 
 grant execute on function public.gpt_live_reserve(uuid, uuid, uuid, uuid, uuid, integer, integer, integer, integer, integer) to service_role;
 grant execute on function public.gpt_live_bind_session(uuid, uuid, text) to service_role;
 grant execute on function public.gpt_live_settle(uuid, uuid, integer) to service_role;
+commit;

@@ -25,6 +25,7 @@ type Props = {
   onAutoReadChange: (on: boolean) => void;
   speaking: boolean;
   onStopReading: () => void;
+  liveAvailable: boolean;
   liveStatus: GptLiveStatus;
   liveNotice: string | null;
   onLiveStart: () => void;
@@ -74,6 +75,7 @@ export default function CEOChatVoiceControls({
   onAutoReadChange,
   speaking,
   onStopReading,
+  liveAvailable,
   liveStatus,
   liveNotice,
   onLiveStart,
@@ -198,6 +200,7 @@ export default function CEOChatVoiceControls({
             </button>
           )}
         </div>
+        {liveAvailable || liveStatus !== 'off' ? (
         <div className="flex flex-col items-center gap-2 rounded-2xl border border-indigo-100 bg-indigo-50/50 px-4 py-3">
           <div role="status" aria-live="polite" className="text-[12px] font-medium text-indigo-900">
             {liveStatus === 'off' ? 'GPT-Live音声対話はオフです' : liveStatus === 'connecting' ? 'GPT-Liveに接続しています' : liveStatus === 'listening' ? 'GPT-Liveがお話を聞いています' : liveStatus === 'speaking' ? 'GPT-Liveが話しています' : liveStatus === 'processing' ? 'GPT-Liveが考えています' : 'GPT-Liveの接続に失敗しました'}
@@ -215,6 +218,7 @@ export default function CEOChatVoiceControls({
           )}
           {liveNotice ? <p role="status" className="text-center text-[11px] leading-5 text-indigo-800">{liveNotice}</p> : null}
         </div>
+        ) : null}
         </>
       ) : null}
 

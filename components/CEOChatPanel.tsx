@@ -85,6 +85,7 @@ import { speakChunks, stopSpeaking } from '@/lib/voice/browserSpeech';
 import { toSpeakableChunks } from '@/lib/voice/speechText';
 import { useVoiceConversation } from '@/hooks/useVoiceConversation';
 import { useGptLiveConversation } from '@/hooks/useGptLiveConversation';
+import { gptLiveAllowedFor } from '@/lib/voice/gptLiveAvailability';
 import { keepsVoiceOnPathChange } from '@/lib/voice/conversationScope';
 import { isAttachmentRequest, isAutofillRequest, publicProfileQuery } from '@/lib/autofill/intent';
 import { describeDocumentCandidate } from '@/lib/autofill/documentSummary';
@@ -582,6 +583,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     const ok = await sendNow(text);
     return ok ? answerOfTurn(beforeCount) : null;
   });
+  const gptLiveAllowed = gptLiveAllowedFor(companyId);
   const liveVoice = useGptLiveConversation({
     companyId: companyId ?? null,
     strategyId: strategyId ?? null,
@@ -2280,6 +2282,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
               onAutoReadChange={changeAutoRead}
               speaking={speaking}
               onStopReading={stopReadingAll}
+              liveAvailable={gptLiveAllowed && !voiceOff}
               liveStatus={voiceOff ? 'off' : liveVoice.status}
               liveNotice={voiceOff ? 'この企業では音声機能が無効です。' : liveVoice.notice}
               onLiveStart={() => {

@@ -55,6 +55,7 @@ export const LIVE_DENY_MESSAGES: Record<string, string> = {
   duplicate: '同じ開始要求が重複したため、音声対話を開始しませんでした。もう一度お試しください。',
   forbidden: 'この企業で音声対話を利用する権限がありません。',
   unavailable: '音声対話は現在利用できません。',
+  voice_unavailable: '音声対話は現在利用できません。',
 };
 
 const DEFAULT_START_ERROR = '音声対話を開始できませんでした。マイクの許可と接続設定を確認してください。';
