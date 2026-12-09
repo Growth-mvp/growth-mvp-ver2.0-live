@@ -24,6 +24,11 @@ export const gptLiveSession = createGptLiveSession({
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
     body: JSON.stringify(body),
   }),
+  heartbeat: ({ accessToken, reservationId }) => fetch('/api/live/session/heartbeat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ reservationId }),
+  }).then(() => undefined, () => undefined),
   releaseReservation: ({ accessToken, reservationId }) => fetch('/api/live/session/close', {
     method: 'POST',
     keepalive: true,
@@ -35,8 +40,8 @@ export const gptLiveSession = createGptLiveSession({
   clearTimer: (id) => window.clearTimeout(id),
   now: () => Date.now(),
   logError: (error) => console.error('[gpt-live] connection failed', error),
-  subscribeEnvironment: ({ onHidden, onPageHide, onAuthChange }) => {
-    const onVisibility = () => { if (document.hidden) onHidden(); };
+  subscribeEnvironment: ({ onHidden, onVisible, onPageHide, onAuthChange }) => {
+    const onVisibility = () => { if (document.hidden) onHidden(); else onVisible(); };
     const onPageHideEvent = () => onPageHide();
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onPageHideEvent);

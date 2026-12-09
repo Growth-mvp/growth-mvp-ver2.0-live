@@ -145,6 +145,7 @@ import {
   classifyAskError,
   describeAskFailure,
   evaluateAskCompanyGate,
+  rateLimitReasonOf,
 } from '@/lib/ceoChat/askPolicy';
 import {
   askHistoryOfThread,
@@ -155,6 +156,13 @@ import {
 type Msg = CeoChatMessage;
 
 const greetingBubble = (m: Msg) => m.role === 'assistant' && m.content === CEO_CHAT_GREETING[0].content;
+
+const RISK_CHECK_DEBOUNCE_MS = 3000;
+
+function withoutLastUserMessage(messages: Msg[]): Msg[] {
+  const index = messages.map((m) => m.role).lastIndexOf('user');
+  return index < 0 ? messages : messages.filter((_, i) => i !== index);
+}
 
 type AskResp = {
   content?: string;
@@ -565,7 +573,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   }, []);
 
   // 音声会話：利用者の発言は自動で送り、AIの回答は自動で読み上げる（「会話を終了する」まで続く）
-  const sendRef = useRef<((text: string) => Promise<boolean>) | null>(null);
+  const sendRef = useRef<((text: string, overrideMeta?: unknown, options?: { userTurnRecorded?: boolean }) => Promise<boolean>) | null>(null);
   const conversationActiveRef = useRef(false);
   const voiceStopRef = useRef<((message?: string) => void) | null>(null);
   const ownerKeyRef = useRef(ownerKey);
@@ -584,6 +592,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     return ok ? answerOfTurn(beforeCount) : null;
   });
   const gptLiveAllowed = gptLiveAllowedFor(companyId);
+  const currentExecKey = (): string => {
+    const selNow = useSelectedProjectStore.getState().selection;
+    return selNow && selNow.companyId === activeCompanyIdRef.current ? consultKeyOf(selNow) : '';
+  };
   const liveVoice = useGptLiveConversation({
     companyId: companyId ?? null,
     strategyId: strategyId ?? null,
@@ -591,24 +603,22 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     onTranscript: (role, content) => {
       const ticket = openCeoChatRequest(useCeoChatStore.getState().ownerKey);
       if (!ticket) return;
-      const messages = getCeoChatMessages(ticket);
-      const last = messages[messages.length - 1];
-      if (last?.role === role && last.content.trim() === content.trim()) return;
-      if (role === 'assistant' && last?.role === 'assistant' && last.content.includes(content.trim())) return;
-      updateCeoChatMessages(ticket, (current) => [...current, { role, content, ...(role === 'assistant' ? { answered: true } : {}) }]);
+      const execKey = role === 'user' ? currentExecKey() : '';
+      updateCeoChatMessages(ticket, (current) => [
+        ...current,
+        {
+          role,
+          content,
+          ...(role === 'assistant' ? { answered: true } : {}),
+          ...(execKey ? { execKey } : {}),
+        },
+      ]);
     },
     onConsult: async (text) => {
       const sendNow = sendRef.current;
       if (!sendNow) return null;
-      const ticket = openCeoChatRequest(useCeoChatStore.getState().ownerKey);
-      if (ticket) {
-        updateCeoChatMessages(ticket, (current) => {
-          const last = current[current.length - 1];
-          return last?.role === 'user' && last.content.trim() === text.trim() ? current.slice(0, -1) : current;
-        });
-      }
       const beforeCount = useCeoChatStore.getState().messages.length;
-      const ok = await sendNow(text);
+      const ok = await sendNow(text, undefined, { userTurnRecorded: true });
       return ok ? answerOfTurn(beforeCount) : null;
     },
   });
@@ -749,7 +759,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
 
   /** ====== 送信 ====== */
   // ★ Sprint 3A': meta オプション対応に拡張
-  const send = useCallback(async (text: string, overrideMeta?: any): Promise<boolean> => {
+  const send = useCallback(async (text: string, overrideMeta?: any, options?: { userTurnRecorded?: boolean }): Promise<boolean> => {
     const trimmed = text.trim();
     if (!trimmed || useCeoChatStore.getState().pending) {
       return false;
@@ -764,7 +774,8 @@ export default function CEOChatPanel({ embedded = true }: Props) {
 
     // 送信開始時の会話の所有者（userId + companyId）と世代。応答時点で変わっていれば結果を捨てる
     const ticket = openCeoChatRequest(ownerKey);
-    const current = getCeoChatMessages(ticket);
+    const userTurnRecorded = options?.userTurnRecorded === true;
+    const current = userTurnRecorded ? withoutLastUserMessage(getCeoChatMessages(ticket)) : getCeoChatMessages(ticket);
     const selNow = useSelectedProjectStore.getState().selection;
     const execKey = selNow && selNow.companyId === activeCompanyIdRef.current ? consultKeyOf(selNow) : '';
     const userMsg: Msg = { role: 'user', content: trimmed, ...(execKey ? { execKey } : {}) };
@@ -775,7 +786,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       (ticket !== null && !isCeoChatRequestCurrent(ticket));
 
     setCeoChatPending(ticket, true);
-    updateCeoChatMessages(ticket, (msgs) => [...msgs, userMsg]);
+    if (!userTurnRecorded) updateCeoChatMessages(ticket, (msgs) => [...msgs, userMsg]);
 
     try {
       if (!userOK) throw new AskFailureError({ kind: 'http', status: 401 });
@@ -1466,7 +1477,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         if (process.env.NODE_ENV !== 'production') {
           console.error('ask-ceo-agent failed:', r.status, r.raw);
         }
-        throw new AskFailureError({ kind: 'http', status: r.status });
+        throw new AskFailureError({ kind: 'http', status: r.status, rateLimit: r.status === 429 ? rateLimitReasonOf(r.raw) : null });
       }
 
       let data: AskResp | null = null;
@@ -1995,21 +2006,25 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     const requestedCompany = companyId;
     const requestedUser = user.id;
     const requestedStrategy = strategyId;
-    const key = `RISK:${requestedCompany}:${requestedStrategy}:${jstDayKey(Date.now())}:${storeVersion}-${progressRefresh}`;
-    if (riskKeyRef.current === key) return;
-    riskKeyRef.current = key;
-    riskResultRef.current = null;
-    riskShownKeyRef.current = null;
-    setRiskCard(null);
+    // 連続した保存は、最後の状態を一度だけ点検する（途中の状態で点検を重ねない）
+    const timer = window.setTimeout(() => {
+      const key = `RISK:${requestedCompany}:${requestedStrategy}:${jstDayKey(Date.now())}:${storeVersion}-${progressRefresh}`;
+      if (riskKeyRef.current === key) return;
+      riskKeyRef.current = key;
+      riskResultRef.current = null;
+      riskShownKeyRef.current = null;
+      setRiskCard(null);
 
-    const saved = decodeRiskStored(readAdviceText(companionStores.session, requestedUser, requestedCompany, key));
-    if (saved) {
-      riskResultRef.current = { key, ...saved };
-      showRiskIfDue();
-      if (saved.aiState === 'IN_PROGRESS') requestRiskFor(key, requestedCompany, requestedUser, requestedStrategy, true);
-      return;
-    }
-    requestRiskFor(key, requestedCompany, requestedUser, requestedStrategy, false);
+      const saved = decodeRiskStored(readAdviceText(companionStores.session, requestedUser, requestedCompany, key));
+      if (saved) {
+        riskResultRef.current = { key, ...saved };
+        showRiskIfDue();
+        if (saved.aiState === 'IN_PROGRESS') requestRiskFor(key, requestedCompany, requestedUser, requestedStrategy, true);
+        return;
+      }
+      requestRiskFor(key, requestedCompany, requestedUser, requestedStrategy, false);
+    }, RISK_CHECK_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [riskEligible, proactiveBusy, companionStores, user?.id, companyId, strategyId, storeVersion, progressRefresh]);
 

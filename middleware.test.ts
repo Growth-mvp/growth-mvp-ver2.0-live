@@ -2,6 +2,10 @@
  * @jest-environment node
  */
 import { NextRequest } from 'next/server';
+import { RATE_LIMIT_RULES } from './lib/server/rateLimitPolicy';
+
+const PER_MINUTE = RATE_LIMIT_RULES.aiGenerationPerMinute;
+const PER_DAY = RATE_LIMIT_RULES.aiGenerationPerDay;
 
 const mockGetUser = jest.fn();
 const mockRedisLimit = jest.fn();
@@ -86,32 +90,52 @@ describe('middleware（Redis 未設定：メモリで制限する）', () => {
     expect(mockGetUser).toHaveBeenCalled();
   });
 
-  it('認証済みユーザーの生成系は、検証済みのユーザー ID ごとに 10 回/分', async () => {
+  it('認証済みユーザーの生成系は、検証済みのユーザー ID ごとに 1 分あたりの上限まで', async () => {
     const mw = loadMiddleware(env);
     mockGetUser.mockImplementation(async (token: string) => asUser(token === 'tok-a' ? 'user-a' : 'user-b'));
-    const a = await run(mw, 11, () => req('/api/generate-advice', { token: 'tok-a' }));
-    expect(a.slice(0, 10).every((s) => s === 200)).toBe(true);
-    expect(a[10]).toBe(429);
+    const a = await run(mw, PER_MINUTE + 1, () => req('/api/generate-advice', { token: 'tok-a' }));
+    expect(a.slice(0, PER_MINUTE).every((s) => s === 200)).toBe(true);
+    expect(a[PER_MINUTE]).toBe(429);
     const b = await run(mw, 1, () => req('/api/generate-advice', { token: 'tok-b' }));
     expect(b[0]).toBe(200);
   });
 
-  it('生成系の 1 日の上限（50 回）も効く（分の上限は時刻を進めて回避）', async () => {
+  it('生成系の 1 日の上限も効く（分の上限は時刻を進めて回避）', async () => {
     const mw = loadMiddleware(env);
     mockGetUser.mockResolvedValue(asUser('user-day'));
     const base = Date.now();
     const nowSpy = jest.spyOn(Date, 'now');
     const statuses: number[] = [];
     try {
-      for (let i = 0; i < 51; i++) {
-        nowSpy.mockReturnValue(base + Math.floor(i / 10) * 61_000);
+      for (let i = 0; i < PER_DAY + 1; i++) {
+        nowSpy.mockReturnValue(base + Math.floor(i / PER_MINUTE) * 61_000);
         statuses.push((await mw(req('/api/generate-advice', { token: 't' }))).status);
       }
     } finally {
       nowSpy.mockRestore();
     }
-    expect(statuses.slice(0, 50).every((s) => s === 200)).toBe(true);
-    expect(statuses[50]).toBe(429);
+    expect(statuses.slice(0, PER_DAY).every((s) => s === 200)).toBe(true);
+    expect(statuses[PER_DAY]).toBe(429);
+  });
+
+  it('相談と経営点検は、生成系の枠を使い切っても別の枠で受け付ける', async () => {
+    const mw = loadMiddleware(env);
+    mockGetUser.mockResolvedValue(asUser('user-split'));
+    const exhausted = await run(mw, PER_MINUTE + 1, () => req('/api/generate-advice', { token: 't' }));
+    expect(exhausted[PER_MINUTE]).toBe(429);
+    const consult = await run(mw, 1, () => req('/api/ask-ceo-agent', { token: 't' }));
+    expect(consult[0]).toBe(200);
+    const companion = await run(mw, 1, () => req('/api/companion/risk-review', { token: 't' }));
+    expect(companion[0]).toBe(200);
+  });
+
+  it('相談の上限は、上限の種類（分・日）を本文で返す', async () => {
+    const mw = loadMiddleware(env);
+    mockGetUser.mockResolvedValue(asUser('user-consult'));
+    await run(mw, PER_MINUTE, () => req('/api/ask-ceo-agent', { token: 't' }));
+    const res = await mw(req('/api/ask-ceo-agent', { token: 't' }));
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: 'Too Many Requests', limit: 'consult_minute' });
   });
 
   it('AI 到達系（一覧など）は、ユーザーごとに 60 回/分', async () => {
@@ -153,9 +177,9 @@ describe('middleware（Redis 設定あり）', () => {
     mockRedisLimit.mockRejectedValue(new Error('redis down'));
     mockGetUser.mockResolvedValue(asUser('user-down'));
     const errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    const statuses = await run(mw, 11, () => req('/api/generate-advice', { token: 't' }));
+    const statuses = await run(mw, PER_MINUTE + 1, () => req('/api/generate-advice', { token: 't' }));
     errSpy.mockRestore();
-    expect(statuses.slice(0, 10).every((s) => s === 200)).toBe(true);
-    expect(statuses[10]).toBe(429);
+    expect(statuses.slice(0, PER_MINUTE).every((s) => s === 200)).toBe(true);
+    expect(statuses[PER_MINUTE]).toBe(429);
   });
 });

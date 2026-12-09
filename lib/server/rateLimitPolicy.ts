@@ -1,11 +1,17 @@
 export type RateLimitClass =
   | { kind: 'ai-generation' }
+  | { kind: 'ai-consult' }
+  | { kind: 'ai-companion' }
   | { kind: 'ai-api' }
   | { kind: 'management'; scope: 'invite' | 'member' };
 
 export const RATE_LIMIT_RULES = {
-  aiGenerationPerMinute: 10,
-  aiGenerationPerDay: 50,
+  aiGenerationPerMinute: 20,
+  aiGenerationPerDay: 200,
+  aiConsultPerMinute: 20,
+  aiConsultPerDay: 200,
+  aiCompanionPerMinute: 20,
+  aiCompanionPerDay: 200,
   aiApiPerMinute: 60,
   invitePerHour: 10,
   memberPerHour: 20,
@@ -18,8 +24,6 @@ const AI_GENERATION_PATTERNS: RegExp[] = [
   /^\/api\/generate(?:-[^/]+)?$/,
   /^\/api\/recommend-[^/]+$/,
   /^\/api\/okr-from-exec$/,
-  /^\/api\/companion\/risk-review$/,
-  /^\/api\/ask-ceo-agent$/,
   /^\/api\/org-alignment\/(?:admin\/insights\/generate|admin\/topic-publications|generate|intake)$/,
   /^\/api\/plans\/[^/]+\/generate$/,
   /^\/api\/stage1\/autofill\/web$/,
@@ -41,7 +45,12 @@ const MANAGEMENT_PATTERNS: Array<{ pattern: RegExp; scope: 'invite' | 'member' }
   { pattern: /^\/api\/companies\/provision$/, scope: 'member' },
 ];
 
+const AI_CONSULT_PATTERN = /^\/api\/ask-ceo-agent$/;
+const AI_COMPANION_PATTERN = /^\/api\/companion\/risk-review$/;
+
 export function classifyApiPath(pathname: string): RateLimitClass | null {
+  if (AI_CONSULT_PATTERN.test(pathname)) return { kind: 'ai-consult' };
+  if (AI_COMPANION_PATTERN.test(pathname)) return { kind: 'ai-companion' };
   if (AI_GENERATION_PATTERNS.some((p) => p.test(pathname))) return { kind: 'ai-generation' };
   if (AI_API_PATTERNS.some((p) => p.test(pathname))) return { kind: 'ai-api' };
   const management = MANAGEMENT_PATTERNS.find((m) => m.pattern.test(pathname));
