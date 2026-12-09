@@ -68,7 +68,7 @@ export async function POST(request: Request) {
             history.length ? `直近のテキスト対話です。文脈の理解に使い、利用者が新しい質問をするまでは繰り返さないでください。\n${history.map((message) => `${message.role === 'user' ? '利用者' : 'AI'}: ${message.content}`).join('\n')}` : '',
           ].filter(Boolean).join('\n\n'),
           delegation: { type: 'client' },
-          audio: { output: { voice: 'coral' } },
+          audio: { output: { voice: 'echo' } },
         },
         transport: { type: 'webrtc', sdp },
       }),
