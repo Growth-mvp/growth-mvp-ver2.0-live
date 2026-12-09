@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAuthUserIdFromBearer, requireMembership, assertCompanyScopeByStrategyId } from '@/lib/server/rbacGuard';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { getLiveRedis, reserveLiveSession, settleLiveSession } from '@/lib/server/gptLiveQuota';
+import { reserveLiveSession } from '@/lib/server/gptLiveQuota';
 import { logAuditEvent } from '@/lib/server/auditLog';
 
 export const runtime = 'nodejs';
@@ -49,7 +49,7 @@ export async function POST(request: Request) {
   }
 
   const reservationId = randomUUID();
-  const reservation = await reserveLiveSession({ companyId, userId, reservationId }, getLiveRedis());
+  const reservation = await reserveLiveSession(admin, { companyId, userId, strategyId, reservationId });
   if (!reservation.ok) {
     const status = reservation.reason === 'unavailable' ? 503 : 429;
     return NextResponse.json({ error: reservation.reason }, { status });
@@ -87,12 +87,10 @@ export async function POST(request: Request) {
     });
     if (!response.ok) {
       console.error('[live-session] upstream error', { status: response.status });
-      await settleLiveSession({ reservationId, userId });
       return NextResponse.json({ error: 'live_connection_failed' }, { status: 502 });
     }
     const result = await response.json() as { session?: { id?: string }; transport?: { sdp?: string } };
     if (typeof result.transport?.sdp !== 'string' || typeof result.session?.id !== 'string') {
-      await settleLiveSession({ reservationId, userId });
       return NextResponse.json({ error: 'live_connection_failed' }, { status: 502 });
     }
     await logAuditEvent({
@@ -109,7 +107,6 @@ export async function POST(request: Request) {
     );
   } catch (error) {
     console.error('[live-session] request failed', error);
-    await settleLiveSession({ reservationId, userId });
     return NextResponse.json({ error: 'live_connection_failed' }, { status: 502 });
   }
 }
