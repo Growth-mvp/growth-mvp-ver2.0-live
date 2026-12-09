@@ -67,6 +67,7 @@ export async function reserveLiveSession(
     p_max_company_open: limits.maxConcurrentCompany,
     p_monthly_seconds_user: limits.monthlySecondsUser,
     p_monthly_seconds_company: limits.monthlySecondsCompany,
+    p_allow_partial: true,
   });
   if (error) {
     console.error('[gpt-live-quota] reserve failed', error.message);
@@ -149,9 +150,65 @@ export async function settleLiveSession(
   return typeof data === 'string' ? data : 'error';
 }
 
+const LIVE_HEARTBEAT_GRACE_SECONDS = 60;
+
+/**
+ * OpenAI の利用量を取得できない予約の、保守的な利用時間。
+ * 最終ハートビートの記録が無い予約は、予約した最大時間を使う（根拠なく短く見積もらない）。
+ */
+export function provisionalLiveSeconds(input: { createdAt: string; lastHeartbeatAt: string | null; reservedSeconds: number }): number {
+  const reserved = Math.max(0, Math.floor(input.reservedSeconds));
+  if (!input.lastHeartbeatAt) return reserved;
+  const created = Date.parse(input.createdAt);
+  const last = Date.parse(input.lastHeartbeatAt);
+  if (!Number.isFinite(created) || !Number.isFinite(last)) return reserved;
+  const seconds = Math.ceil((last - created) / 1000) + LIVE_HEARTBEAT_GRACE_SECONDS;
+  return Math.max(0, Math.min(reserved, seconds));
+}
+
+/** OpenAI のセッションを終了できなかった回数と初回時刻を記録する（暫定精算の根拠）。記録できなければ null。 */
+export async function noteLiveCloseRefused(admin: SupabaseClient, reservationId: string): Promise<{ count: number; firstAt: string } | null> {
+  const { data: row, error } = await admin
+    .from('gpt_live_sessions')
+    .select('close_refused_count, close_refused_first_at')
+    .eq('reservation_id', reservationId)
+    .maybeSingle();
+  if (error || !row) return null;
+  const count = Number(row.close_refused_count ?? 0) + 1;
+  const firstAt = typeof row.close_refused_first_at === 'string' ? row.close_refused_first_at : new Date().toISOString();
+  const { error: updateError } = await admin
+    .from('gpt_live_sessions')
+    .update({ close_refused_count: count, close_refused_first_at: firstAt })
+    .eq('reservation_id', reservationId)
+    .in('settlement', ['open', 'unconfirmed']);
+  if (updateError) {
+    console.error('[gpt-live-quota] refusal note failed', updateError.message);
+    return null;
+  }
+  return { count, firstAt };
+}
+
+/** OpenAI の利用量を取得できない予約を、保守的な秒数で暫定精算する。確定精算とは settlement_basis で区別する。 */
+export async function settleLiveSessionProvisional(
+  admin: SupabaseClient,
+  input: { reservationId: string; userId: string; provisionalSeconds: number },
+): Promise<string> {
+  const { data, error } = await admin.rpc('gpt_live_settle_provisional', {
+    p_reservation_id: input.reservationId,
+    p_user_id: input.userId,
+    p_provisional_seconds: input.provisionalSeconds,
+  });
+  if (error) {
+    console.error('[gpt-live-quota] provisional settle failed', error.message);
+    return 'error';
+  }
+  return typeof data === 'string' ? data : 'error';
+}
+
 /**
  * 利用者の端末が生きている間だけ期限（expires_at）を延ばす。期限は予約の最大時間（作成時刻＋予約秒数）を超えない。
  * 最大時間を過ぎた予約は延長せず、回収ジョブが期限切れとして OpenAI 側を閉じる。
+ * 最終ハートビート時刻は別に記録する（列が無くても期限の延長は行う）。
  */
 export async function extendLiveHeartbeat(admin: SupabaseClient, input: { reservationId: string; userId: string }): Promise<boolean> {
   const { data: row, error: readError } = await admin
@@ -179,6 +236,14 @@ export async function extendLiveHeartbeat(admin: SupabaseClient, input: { reserv
   if (error) {
     console.error('[gpt-live-quota] heartbeat failed', error.message);
     return false;
+  }
+  if ((data?.length ?? 0) > 0) {
+    const { error: recordError } = await admin
+      .from('gpt_live_sessions')
+      .update({ last_heartbeat_at: new Date(now).toISOString() })
+      .eq('reservation_id', input.reservationId)
+      .eq('user_id', input.userId);
+    if (recordError) console.error('[gpt-live-quota] heartbeat time not recorded', recordError.message);
   }
   return (data?.length ?? 0) > 0;
 }

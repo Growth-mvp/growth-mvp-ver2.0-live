@@ -13,8 +13,13 @@ for (const name of ['select', 'neq', 'not', 'lt', 'gt', 'order', 'limit']) {
 const mockAdmin = { from: jest.fn(() => chain) };
 
 jest.mock('@/lib/supabaseAdmin', () => ({ getSupabaseAdmin: () => mockAdmin }));
+const mockNote = jest.fn();
+const mockProvisional = jest.fn();
 jest.mock('@/lib/server/gptLiveQuota', () => ({
+  ...jest.requireActual('@/lib/server/gptLiveQuota'),
   settleLiveSession: (...args: unknown[]) => mockSettle(...args),
+  noteLiveCloseRefused: (...args: unknown[]) => mockNote(...args),
+  settleLiveSessionProvisional: (...args: unknown[]) => mockProvisional(...args),
 }));
 jest.mock('@/lib/server/gptLiveSideband', () => ({
   closeLiveSessionViaSideband: (...args: unknown[]) => mockSideband(...args),
@@ -69,7 +74,7 @@ describe('GPT-Live sweep endpoint', () => {
       error: null,
     });
     const response = await POST(request(`Bearer ${SECRET}`));
-    expect(await response.json()).toEqual({ ok: true, checked: 1, settled: 1, unconfirmed: 0 });
+    expect(await response.json()).toEqual({ ok: true, checked: 1, settled: 1, provisional: 0, unconfirmed: 0 });
     expect(mockAdmin.from).toHaveBeenCalledWith('gpt_live_sessions');
     expect(chain.neq).toHaveBeenCalledWith('settlement', 'settled');
     expect(chain.lt).toHaveBeenCalledWith('expires_at', expect.any(String));
@@ -104,6 +109,35 @@ describe('GPT-Live sweep endpoint', () => {
     expect(mockAudit).not.toHaveBeenCalled();
   });
 
+  it('settles provisionally only after repeated refusals spread over at least ten minutes, with the audit trail', async () => {
+    const created = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    mockRows.mockReturnValueOnce({
+      data: [{ reservation_id: 'r4', company_id: 'c4', user_id: 'u4', live_session_id: 'sess_4', settlement: 'unconfirmed', created_at: created, reserved_seconds: 1800, last_heartbeat_at: new Date(Date.now() - 50 * 60 * 1000).toISOString() }],
+      error: null,
+    });
+    mockSideband.mockResolvedValueOnce({ closed: false, reason: 'error' });
+    mockNote.mockResolvedValueOnce({ count: 3, firstAt: new Date(Date.now() - 12 * 60 * 1000).toISOString() });
+    mockProvisional.mockResolvedValueOnce('settled_provisional');
+    const response = await POST(request(`Bearer ${SECRET}`));
+    expect(await response.json()).toEqual({ ok: true, checked: 1, settled: 0, provisional: 1, unconfirmed: 0 });
+    expect(mockProvisional).toHaveBeenCalledWith(mockAdmin, expect.objectContaining({ reservationId: 'r4', provisionalSeconds: 10 * 60 + 60 }));
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'GPT_LIVE_PROVISIONAL_SETTLED', companyId: 'c4' }));
+    expect(mockSettle).not.toHaveBeenCalled();
+  });
+
+  it('does not settle provisionally when the refusals are too few or too close together', async () => {
+    mockRows.mockReturnValueOnce({
+      data: [{ reservation_id: 'r5', company_id: 'c5', user_id: 'u5', live_session_id: 'sess_5', settlement: 'open', created_at: new Date().toISOString(), reserved_seconds: 1800, last_heartbeat_at: null }],
+      error: null,
+    });
+    mockSideband.mockResolvedValueOnce({ closed: false, reason: 'error' });
+    mockNote.mockResolvedValueOnce({ count: 2, firstAt: new Date(Date.now() - 12 * 60 * 1000).toISOString() });
+    mockSettle.mockResolvedValueOnce('unconfirmed');
+    await POST(request(`Bearer ${SECRET}`));
+    expect(mockProvisional).not.toHaveBeenCalled();
+    expect(mockSettle).toHaveBeenCalledWith(mockAdmin, expect.objectContaining({ actualSeconds: null }));
+  });
+
   it('keeps the full reservation when OpenAI cannot confirm the close', async () => {
     mockRows.mockReturnValueOnce({
       data: [{ reservation_id: 'r2', user_id: 'u2', live_session_id: 'sess_2', settlement: 'open' }],
@@ -112,7 +146,7 @@ describe('GPT-Live sweep endpoint', () => {
     mockSideband.mockResolvedValueOnce({ closed: false, reason: 'error' });
     mockSettle.mockResolvedValueOnce('unconfirmed');
     const response = await POST(request(`Bearer ${SECRET}`));
-    expect(await response.json()).toEqual({ ok: true, checked: 1, settled: 0, unconfirmed: 1 });
+    expect(await response.json()).toEqual({ ok: true, checked: 1, settled: 0, provisional: 0, unconfirmed: 1 });
     expect(mockSettle).toHaveBeenCalledWith(mockAdmin, expect.objectContaining({ actualSeconds: null }));
   });
 

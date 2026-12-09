@@ -1,8 +1,10 @@
--- 20261210_gpt_live_reserve_remaining_apply.sql の切り戻し。gpt_live_reserve を 20261209 の定義へ戻す。
+-- 20261210_gpt_live_reserve_remaining_apply.sql の切り戻し。gpt_live_reserve を 20261209 の定義（10引数）へ戻す。
 -- 実行は承認後のみ。既存の予約行は変更しない。
 begin;
 
-create or replace function public.gpt_live_reserve(
+drop function if exists public.gpt_live_reserve(uuid, uuid, uuid, uuid, uuid, integer, integer, integer, integer, integer, boolean);
+
+create function public.gpt_live_reserve(
   p_reservation_id uuid,
   p_request_id uuid,
   p_company_id uuid,

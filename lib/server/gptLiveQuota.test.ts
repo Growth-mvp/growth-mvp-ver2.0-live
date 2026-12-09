@@ -6,9 +6,12 @@ import {
   bindLiveSession,
   extendLiveHeartbeat,
   findLiveReservation,
+  noteLiveCloseRefused,
+  provisionalLiveSeconds,
   readLiveLimits,
   reserveLiveSession,
   settleLiveSession,
+  settleLiveSessionProvisional,
 } from './gptLiveQuota';
 
 type Rpc = (name: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }>;
@@ -51,7 +54,7 @@ describe('extendLiveHeartbeat', () => {
     const write: Record<string, unknown> = {};
     for (const name of ['update', 'eq']) write[name] = jest.fn(() => write);
     write.select = jest.fn(async () => ({ data: updated, error: null }));
-    const from = jest.fn().mockReturnValueOnce(read).mockReturnValueOnce(write);
+    const from = jest.fn().mockReturnValueOnce(read).mockReturnValue(write);
     return { read, write, admin: { from } as unknown as Parameters<typeof extendLiveHeartbeat>[0] };
   };
   const secondsFromNow = (iso: unknown) => (Date.parse(String(iso)) - Date.now()) / 1000;
@@ -105,6 +108,7 @@ describe('reserveLiveSession', () => {
       p_max_company_open: 5,
       p_monthly_seconds_user: 3600,
       p_monthly_seconds_company: 36000,
+      p_allow_partial: true,
     });
   });
 
@@ -131,6 +135,43 @@ describe('reserveLiveSession', () => {
   it('fails closed on an unexpected result', async () => {
     const rpc = async () => ({ data: 'something_else', error: null });
     expect(await reserveLiveSession(clientWith(rpc), INPUT)).toEqual({ ok: false, reason: 'unavailable' });
+  });
+});
+
+describe('provisionalLiveSeconds（OpenAI の利用量を取得できない予約の保守的な秒数）', () => {
+  const created = new Date(Date.UTC(2026, 11, 9, 3, 0, 0)).toISOString();
+  it('counts from the start to the last heartbeat, plus one heartbeat interval of grace', () => {
+    const last = new Date(Date.UTC(2026, 11, 9, 3, 5, 0)).toISOString();
+    expect(provisionalLiveSeconds({ createdAt: created, lastHeartbeatAt: last, reservedSeconds: 1800 })).toBe(5 * 60 + 60);
+  });
+  it('uses the full reservation when no heartbeat was recorded, so nothing is under-counted', () => {
+    expect(provisionalLiveSeconds({ createdAt: created, lastHeartbeatAt: null, reservedSeconds: 1800 })).toBe(1800);
+  });
+  it('never exceeds the reservation', () => {
+    const last = new Date(Date.UTC(2026, 11, 9, 3, 40, 0)).toISOString();
+    expect(provisionalLiveSeconds({ createdAt: created, lastHeartbeatAt: last, reservedSeconds: 1800 })).toBe(1800);
+  });
+});
+
+describe('refusal note and provisional settlement', () => {
+  it('counts refusals and keeps the first refusal time', async () => {
+    const first = new Date(Date.UTC(2026, 11, 9, 4, 0, 0)).toISOString();
+    const chain: Record<string, unknown> = {};
+    chain.select = jest.fn(() => chain);
+    chain.eq = jest.fn(() => chain);
+    chain.in = jest.fn(() => chain);
+    chain.maybeSingle = jest.fn(async () => ({ data: { close_refused_count: 1, close_refused_first_at: first }, error: null }));
+    chain.update = jest.fn(() => chain);
+    const admin = { from: jest.fn(() => chain) } as unknown as Parameters<typeof noteLiveCloseRefused>[0];
+    expect(await noteLiveCloseRefused(admin, 'r1')).toEqual({ count: 2, firstAt: first });
+    expect(chain.update).toHaveBeenCalledWith({ close_refused_count: 2, close_refused_first_at: first });
+    expect(chain.in).toHaveBeenCalledWith('settlement', ['open', 'unconfirmed']);
+  });
+
+  it('calls the provisional settlement function and reports its result', async () => {
+    const rpc = jest.fn<ReturnType<Rpc>, Parameters<Rpc>>(async () => ({ data: 'settled_provisional', error: null }));
+    expect(await settleLiveSessionProvisional(clientWith(rpc), { reservationId: 'r1', userId: 'u1', provisionalSeconds: 300 })).toBe('settled_provisional');
+    expect(rpc).toHaveBeenCalledWith('gpt_live_settle_provisional', { p_reservation_id: 'r1', p_user_id: 'u1', p_provisional_seconds: 300 });
   });
 });
 
