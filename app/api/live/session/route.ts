@@ -1,8 +1,11 @@
 import 'server-only';
+import { randomUUID } from 'crypto';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAuthUserIdFromBearer, requireMembership, assertCompanyScopeByStrategyId } from '@/lib/server/rbacGuard';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { getLiveRedis, reserveLiveSession, settleLiveSession } from '@/lib/server/gptLiveQuota';
+import { logAuditEvent } from '@/lib/server/auditLog';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -45,6 +48,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
 
+  const reservationId = randomUUID();
+  const reservation = await reserveLiveSession({ companyId, userId, reservationId }, getLiveRedis());
+  if (!reservation.ok) {
+    const status = reservation.reason === 'unavailable' ? 503 : 429;
+    return NextResponse.json({ error: reservation.reason }, { status });
+  }
+
   try {
     const response = await fetch('https://api.openai.com/v1/live/sessions', {
       method: 'POST',
@@ -77,15 +87,29 @@ export async function POST(request: Request) {
     });
     if (!response.ok) {
       console.error('[live-session] upstream error', { status: response.status });
+      await settleLiveSession({ reservationId, userId });
       return NextResponse.json({ error: 'live_connection_failed' }, { status: 502 });
     }
     const result = await response.json() as { session?: { id?: string }; transport?: { sdp?: string } };
     if (typeof result.transport?.sdp !== 'string' || typeof result.session?.id !== 'string') {
+      await settleLiveSession({ reservationId, userId });
       return NextResponse.json({ error: 'live_connection_failed' }, { status: 502 });
     }
-    return NextResponse.json({ sdp: result.transport.sdp, sessionId: result.session.id }, { headers: { 'Cache-Control': 'no-store' } });
+    await logAuditEvent({
+      companyId,
+      actorUserId: userId,
+      action: 'GPT_LIVE_SESSION_START',
+      targetType: 'strategy',
+      targetId: strategyId,
+      metadata: { reservationId, liveSessionId: result.session.id },
+    });
+    return NextResponse.json(
+      { sdp: result.transport.sdp, sessionId: result.session.id, reservationId },
+      { headers: { 'Cache-Control': 'no-store' } },
+    );
   } catch (error) {
     console.error('[live-session] request failed', error);
+    await settleLiveSession({ reservationId, userId });
     return NextResponse.json({ error: 'live_connection_failed' }, { status: 502 });
   }
 }

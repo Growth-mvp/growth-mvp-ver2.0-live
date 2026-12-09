@@ -11,6 +11,14 @@ const SESSION_WARNING_MS = 60 * 1000;
 
 type LiveEvent = { type?: string; [key: string]: unknown };
 
+const DENY_MESSAGES: Record<string, string> = {
+  concurrency_user: '別の画面で音声対話が開いています。そちらを終了してから、もう一度お試しください。',
+  concurrency_company: '同じ企業の音声対話が上限に達しています。しばらくしてから、もう一度お試しください。',
+  quota_user: '今月の音声対話の利用上限に達しました。',
+  quota_company: '今月の企業の音声対話の利用上限に達しました。',
+  unavailable: '音声対話は現在利用できません。',
+};
+
 export function useGptLiveConversation(args: {
   companyId: string | null;
   strategyId: string | null;
@@ -32,6 +40,10 @@ export function useGptLiveConversation(args: {
   const generationRef = useRef(0);
   const startAbortRef = useRef<AbortController | null>(null);
   const lastActivityRef = useRef(0);
+  const reservationRef = useRef<string | null>(null);
+  const accessTokenRef = useRef<string | null>(null);
+  const userIdRef = useRef<string | null>(null);
+  const activeIdsRef = useRef<{ companyId: string; strategyId: string } | null>(null);
   const idsRef = useRef({ companyId: args.companyId, strategyId: args.strategyId });
   const handlersRef = useRef(args);
   handlersRef.current = args;
@@ -40,6 +52,19 @@ export function useGptLiveConversation(args: {
   const send = (event: Record<string, unknown>) => {
     if (channelRef.current?.readyState === 'open') channelRef.current.send(JSON.stringify(event));
   };
+
+  const releaseReservation = useCallback(() => {
+    const reservationId = reservationRef.current;
+    const accessToken = accessTokenRef.current;
+    reservationRef.current = null;
+    if (!reservationId || !accessToken) return;
+    void fetch('/api/live/session/close', {
+      method: 'POST',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ reservationId }),
+    }).catch(() => undefined);
+  }, []);
 
   const close = useCallback(async (message?: string) => {
     if (closingRef.current) return closingRef.current;
@@ -51,6 +76,7 @@ export function useGptLiveConversation(args: {
     timersRef.current = [];
     if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
     idleTimerRef.current = null;
+    releaseReservation();
     const channel = channelRef.current;
     if (channel?.readyState === 'open') {
       const confirmation = new Promise<void>((resolve) => { closedRef.current = resolve; });
@@ -78,7 +104,7 @@ export function useGptLiveConversation(args: {
     setStatus('off');
     if (message) setNotice(message);
     closingRef.current = null;
-  }, []);
+  }, [releaseReservation]);
 
   const armIdleTimer = useCallback(() => {
     if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
@@ -126,6 +152,7 @@ export function useGptLiveConversation(args: {
   const start = useCallback(async () => {
     if (activeRef.current || !idsRef.current.companyId || !idsRef.current.strategyId) return;
     activeRef.current = true;
+    activeIdsRef.current = { companyId: idsRef.current.companyId, strategyId: idsRef.current.strategyId };
     const generation = ++generationRef.current;
     setNotice(null);
     setStatus('connecting');
@@ -156,6 +183,8 @@ export function useGptLiveConversation(args: {
       if (generationRef.current !== generation) return;
       const accessToken = sessionData.session?.access_token;
       if (!accessToken) throw new Error('authentication_required');
+      accessTokenRef.current = accessToken;
+      userIdRef.current = sessionData.session?.user.id ?? null;
       const controller = new AbortController();
       startAbortRef.current = controller;
       const requestTimer = window.setTimeout(() => controller.abort(), 15_000);
@@ -169,12 +198,22 @@ export function useGptLiveConversation(args: {
         body: JSON.stringify({ companyId: idsRef.current.companyId, strategyId: idsRef.current.strategyId, sdp: offer.sdp, history: handlersRef.current.getHistory().slice(-9) }),
       }).finally(() => window.clearTimeout(requestTimer));
       if (generationRef.current !== generation) return;
-      if (!answer.ok) throw new Error('live_session_failed');
-      const payload = await answer.json() as { sdp?: string };
-      if (generationRef.current !== generation) return;
+      if (!answer.ok) {
+        const body = await answer.json().catch(() => ({})) as { error?: string };
+        throw new Error(body.error ?? 'live_session_failed');
+      }
+      const payload = await answer.json() as { sdp?: string; reservationId?: string };
+      if (payload.reservationId) reservationRef.current = payload.reservationId;
+      if (generationRef.current !== generation) {
+        releaseReservation();
+        return;
+      }
       if (!payload.sdp) throw new Error('live_answer_missing');
       await pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp });
-      if (generationRef.current !== generation) return;
+      if (generationRef.current !== generation) {
+        releaseReservation();
+        return;
+      }
       startAbortRef.current = null;
       lastActivityRef.current = Date.now();
       armIdleTimer();
@@ -186,10 +225,11 @@ export function useGptLiveConversation(args: {
     } catch (error) {
       if (generationRef.current !== generation) return;
       console.error('[gpt-live] connection failed', error);
-      close('音声対話を開始できませんでした。マイクの許可と接続設定を確認してください。');
+      const reason = error instanceof Error ? error.message : '';
+      close(DENY_MESSAGES[reason] ?? '音声対話を開始できませんでした。マイクの許可と接続設定を確認してください。');
       setStatus('error');
     }
-  }, [armIdleTimer, close, onData]);
+  }, [armIdleTimer, close, onData, releaseReservation]);
 
   useEffect(() => {
     const onVisibility = () => { if (document.hidden && activeRef.current) close('画面が非表示になったため音声対話を終了しました。'); };
@@ -199,7 +239,23 @@ export function useGptLiveConversation(args: {
     return () => { document.removeEventListener('visibilitychange', onVisibility); window.removeEventListener('pagehide', onPageHide); close(); };
   }, [close]);
 
-  useEffect(() => { if (!args.companyId || !args.strategyId) close('音声対話を終了しました。'); }, [args.companyId, args.strategyId, close]);
+  useEffect(() => {
+    const started = activeIdsRef.current;
+    if (!activeRef.current || !started) return;
+    if (args.companyId !== started.companyId || args.strategyId !== started.strategyId) {
+      void close('企業または戦略が変わったため音声対話を終了しました。');
+    }
+  }, [args.companyId, args.strategyId, close]);
+
+  useEffect(() => {
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!activeRef.current) return;
+      if (event === 'SIGNED_OUT' || session?.user.id !== userIdRef.current) {
+        void close('認証が変わったため音声対話を終了しました。');
+      }
+    });
+    return () => data.subscription.unsubscribe();
+  }, [close]);
 
   return { status, notice, start, stop: close };
 }
