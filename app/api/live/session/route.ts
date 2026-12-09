@@ -100,7 +100,7 @@ export async function POST(request: Request) {
       if (closed.closed) {
         await settleLiveSession(admin, { reservationId, userId, actualSeconds: closed.seconds });
       } else {
-        await recordUnconfirmedStart(companyId, userId, strategyId, reservationId, 'bind_failed_close_unconfirmed');
+        await recordUnconfirmedStart(companyId, userId, strategyId, reservationId, 'bind_failed_close_unconfirmed', liveSessionId);
       }
       return NextResponse.json({ error: 'live_connection_failed' }, { status: 503 });
     }
@@ -123,14 +123,21 @@ export async function POST(request: Request) {
   }
 }
 
-async function recordUnconfirmedStart(companyId: string, userId: string, strategyId: string, reservationId: string, reason: string) {
+async function recordUnconfirmedStart(
+  companyId: string,
+  userId: string,
+  strategyId: string,
+  reservationId: string,
+  reason: string,
+  liveSessionId?: string,
+) {
   await logAuditEvent({
     companyId,
     actorUserId: userId,
     action: 'GPT_LIVE_START_UNCONFIRMED',
     targetType: 'strategy',
     targetId: strategyId,
-    metadata: { reservationId, reason },
+    metadata: { reservationId, reason, ...(liveSessionId ? { liveSessionId } : {}) },
   });
 }
 

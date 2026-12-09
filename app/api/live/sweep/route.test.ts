@@ -73,6 +73,13 @@ describe('GPT-Live sweep endpoint', () => {
     expect(mockSettle).toHaveBeenCalledWith(mockAdmin, { reservationId: 'r1', userId: 'u1', actualSeconds: 120 });
   });
 
+  it('retries older unconfirmed reservations in a separate window, so they do not crowd out recent ones', async () => {
+    await POST(request(`Bearer ${SECRET}`));
+    expect(chain.lt).toHaveBeenCalledWith('created_at', expect.any(String));
+    expect(chain.limit).toHaveBeenCalledWith(10);
+    expect(chain.limit).toHaveBeenCalledWith(5);
+  });
+
   it('keeps the full reservation when OpenAI cannot confirm the close', async () => {
     mockRows.mockReturnValueOnce({
       data: [{ reservation_id: 'r2', user_id: 'u2', live_session_id: 'sess_2', settlement: 'open' }],
