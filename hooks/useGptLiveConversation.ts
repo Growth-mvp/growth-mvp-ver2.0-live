@@ -29,6 +29,8 @@ export function useGptLiveConversation(args: {
   const activeRef = useRef(false);
   const closedRef = useRef<(() => void) | null>(null);
   const closingRef = useRef<Promise<void> | null>(null);
+  const generationRef = useRef(0);
+  const startAbortRef = useRef<AbortController | null>(null);
   const lastActivityRef = useRef(0);
   const idsRef = useRef({ companyId: args.companyId, strategyId: args.strategyId });
   const handlersRef = useRef(args);
@@ -42,6 +44,9 @@ export function useGptLiveConversation(args: {
   const close = useCallback(async (message?: string) => {
     if (closingRef.current) return closingRef.current;
     activeRef.current = false;
+    generationRef.current += 1;
+    startAbortRef.current?.abort();
+    startAbortRef.current = null;
     timersRef.current.forEach((timer) => window.clearTimeout(timer));
     timersRef.current = [];
     if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
@@ -121,10 +126,15 @@ export function useGptLiveConversation(args: {
   const start = useCallback(async () => {
     if (activeRef.current || !idsRef.current.companyId || !idsRef.current.strategyId) return;
     activeRef.current = true;
+    const generation = ++generationRef.current;
     setNotice(null);
     setStatus('connecting');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (generationRef.current !== generation) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
       const pc = new RTCPeerConnection();
       pcRef.current = pc;
@@ -141,21 +151,31 @@ export function useGptLiveConversation(args: {
       channel.onerror = () => close('音声データの接続に失敗しました。');
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
+      if (generationRef.current !== generation) return;
       const { data: sessionData } = await supabase.auth.getSession();
+      if (generationRef.current !== generation) return;
       const accessToken = sessionData.session?.access_token;
       if (!accessToken) throw new Error('authentication_required');
+      const controller = new AbortController();
+      startAbortRef.current = controller;
+      const requestTimer = window.setTimeout(() => controller.abort(), 15_000);
       const answer = await fetch('/api/live/session', {
         method: 'POST',
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify({ companyId: idsRef.current.companyId, strategyId: idsRef.current.strategyId, sdp: offer.sdp, history: handlersRef.current.getHistory().slice(-9) }),
-      });
+      }).finally(() => window.clearTimeout(requestTimer));
+      if (generationRef.current !== generation) return;
       if (!answer.ok) throw new Error('live_session_failed');
       const payload = await answer.json() as { sdp?: string };
+      if (generationRef.current !== generation) return;
       if (!payload.sdp) throw new Error('live_answer_missing');
       await pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp });
+      if (generationRef.current !== generation) return;
+      startAbortRef.current = null;
       lastActivityRef.current = Date.now();
       armIdleTimer();
       timersRef.current.push(window.setTimeout(() => close('30分の利用上限に達したため音声対話を終了しました。'), MAX_SESSION_MS));
@@ -164,6 +184,7 @@ export function useGptLiveConversation(args: {
         if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected' || pc.connectionState === 'closed') close('通信が切断されたため音声対話を終了しました。');
       };
     } catch (error) {
+      if (generationRef.current !== generation) return;
       console.error('[gpt-live] connection failed', error);
       close('音声対話を開始できませんでした。マイクの許可と接続設定を確認してください。');
       setStatus('error');

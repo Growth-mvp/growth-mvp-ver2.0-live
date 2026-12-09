@@ -641,7 +641,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     setSpeaking(false);
   }, [pathname]);
   useEffect(() => {
-    liveVoice.stop('ログイン中のアカウントが切り替わったため、GPT-Liveを終了しました。');
+    if (liveVoice.status !== 'off') liveVoice.stop('ログイン中のアカウントが切り替わったため、GPT-Liveを終了しました。');
     voiceStopRef.current?.('ログイン中のアカウントが切り替わったため、会話を終了しました。');
     stopSpeaking();
     setSpeaking(false);
@@ -653,10 +653,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const attachedDocumentsRef = useRef<{ companyId: string; files: File[] } | null>(null);
   useEffect(() => {
-    liveVoice.stop('会社が切り替わったためGPT-Liveを終了しました。');
     const nextCompanyId = companyId ?? null;
     if (activeCompanyIdRef.current === nextCompanyId) return;
     activeCompanyIdRef.current = nextCompanyId;
+    if (liveVoice.status !== 'off') liveVoice.stop('会社が切り替わったためGPT-Liveを終了しました。');
     askAbortRef.current?.abort();
     askAbortRef.current = null;
     setNotice(null);
@@ -2285,7 +2285,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
               onStopReading={stopReadingAll}
               liveStatus={voiceOff ? 'off' : liveVoice.status}
               liveNotice={voiceOff ? 'この企業では音声機能が無効です。' : liveVoice.notice}
-              onLiveStart={() => { if (!voiceOff) void liveVoice.start(); }}
+              onLiveStart={() => {
+                if (voice.status !== 'off') voice.stop();
+                if (!voiceOff) void liveVoice.start();
+              }}
               onLiveStop={() => liveVoice.stop()}
             />
           ) : null}
