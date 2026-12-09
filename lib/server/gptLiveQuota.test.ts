@@ -11,7 +11,16 @@ import {
 } from './gptLiveQuota';
 
 type Rpc = (name: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }>;
-const clientWith = (rpc: Rpc) => ({ rpc }) as unknown as Parameters<typeof reserveLiveSession>[0];
+const clientWith = (rpc: Rpc, reservedSeconds: number | null = SESSION_MAX_SECONDS) => ({
+  rpc,
+  from: () => ({
+    select: () => ({
+      eq: () => ({
+        maybeSingle: async () => ({ data: reservedSeconds === null ? null : { reserved_seconds: reservedSeconds }, error: null }),
+      }),
+    }),
+  }),
+}) as unknown as Parameters<typeof reserveLiveSession>[0];
 
 const INPUT = { companyId: 'c1', userId: 'u1', strategyId: 's1', requestId: 'q1', reservationId: 'r1' };
 
@@ -20,16 +29,16 @@ describe('readLiveLimits', () => {
     expect(readLiveLimits({})).toEqual({
       maxConcurrentUser: 1,
       maxConcurrentCompany: 5,
-      monthlySecondsUser: 60 * 60,
-      monthlySecondsCompany: 600 * 60,
+      monthlySecondsUser: 300 * 60,
+      monthlySecondsCompany: 3000 * 60,
     });
   });
 
   it('reads positive integer overrides and ignores invalid values', () => {
     const limits = readLiveLimits({ GPT_LIVE_MAX_CONCURRENT_USER: '2', GPT_LIVE_MONTHLY_MINUTES_USER: 'abc', GPT_LIVE_MONTHLY_MINUTES_COMPANY: '0' });
     expect(limits.maxConcurrentUser).toBe(2);
-    expect(limits.monthlySecondsUser).toBe(60 * 60);
-    expect(limits.monthlySecondsCompany).toBe(600 * 60);
+    expect(limits.monthlySecondsUser).toBe(300 * 60);
+    expect(limits.monthlySecondsCompany).toBe(3000 * 60);
   });
 });
 
@@ -37,7 +46,7 @@ describe('reserveLiveSession', () => {
   it('passes the request id, fixed maximum length, and limits to the database function', async () => {
     const rpc = jest.fn<ReturnType<Rpc>, Parameters<Rpc>>(async () => ({ data: 'ok', error: null }));
     const result = await reserveLiveSession(clientWith(rpc), INPUT, readLiveLimits({}));
-    expect(result).toEqual({ ok: true, reservationId: 'r1' });
+    expect(result).toEqual({ ok: true, reservationId: 'r1', reservedSeconds: SESSION_MAX_SECONDS });
     expect(rpc).toHaveBeenCalledWith('gpt_live_reserve', {
       p_reservation_id: 'r1',
       p_request_id: 'q1',
@@ -47,9 +56,19 @@ describe('reserveLiveSession', () => {
       p_reserved_seconds: SESSION_MAX_SECONDS,
       p_max_user_open: 1,
       p_max_company_open: 5,
-      p_monthly_seconds_user: 3600,
-      p_monthly_seconds_company: 36000,
+      p_monthly_seconds_user: 18000,
+      p_monthly_seconds_company: 180000,
     });
+  });
+
+  it('returns the reserved seconds the database actually granted, which can be less than the maximum', async () => {
+    const rpc = async () => ({ data: 'ok', error: null });
+    expect(await reserveLiveSession(clientWith(rpc, 900), INPUT, readLiveLimits({}))).toEqual({ ok: true, reservationId: 'r1', reservedSeconds: 900 });
+  });
+
+  it('denies when the reserved seconds cannot be read back, instead of guessing', async () => {
+    const rpc = async () => ({ data: 'ok', error: null });
+    expect(await reserveLiveSession(clientWith(rpc, null), INPUT)).toEqual({ ok: false, reason: 'unavailable' });
   });
 
   it.each(['concurrency_user', 'concurrency_company', 'quota_user', 'quota_company', 'duplicate', 'forbidden'])('returns the denial reason %s', async (reason) => {

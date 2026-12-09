@@ -35,9 +35,17 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-const limiters: Record<'aiMinute' | 'aiDay' | 'aiApiMinute' | 'invite' | 'member' | 'ipUnauth' | 'ipAuth', RateLimiter> = {
+const limiters: Record<
+  | 'aiMinute' | 'aiDay' | 'consultMinute' | 'consultDay' | 'companionMinute' | 'companionDay'
+  | 'aiApiMinute' | 'invite' | 'member' | 'ipUnauth' | 'ipAuth',
+  RateLimiter
+> = {
   aiMinute: createRateLimiter({ name: 'ai_gen_min', redis, limit: RATE_LIMIT_RULES.aiGenerationPerMinute, window: '1 m', windowMs: MINUTE }),
   aiDay: createRateLimiter({ name: 'ai_gen_day', redis, limit: RATE_LIMIT_RULES.aiGenerationPerDay, window: '24 h', windowMs: DAY }),
+  consultMinute: createRateLimiter({ name: 'consult_min', redis, limit: RATE_LIMIT_RULES.aiConsultPerMinute, window: '1 m', windowMs: MINUTE }),
+  consultDay: createRateLimiter({ name: 'consult_day', redis, limit: RATE_LIMIT_RULES.aiConsultPerDay, window: '24 h', windowMs: DAY }),
+  companionMinute: createRateLimiter({ name: 'companion_min', redis, limit: RATE_LIMIT_RULES.aiCompanionPerMinute, window: '1 m', windowMs: MINUTE }),
+  companionDay: createRateLimiter({ name: 'companion_day', redis, limit: RATE_LIMIT_RULES.aiCompanionPerDay, window: '24 h', windowMs: DAY }),
   aiApiMinute: createRateLimiter({ name: 'ai_api_min', redis, limit: RATE_LIMIT_RULES.aiApiPerMinute, window: '1 m', windowMs: MINUTE }),
   invite: createRateLimiter({ name: 'invite_per_hour', redis, limit: RATE_LIMIT_RULES.invitePerHour, window: '1 h', windowMs: HOUR }),
   member: createRateLimiter({ name: 'member_per_hour', redis, limit: RATE_LIMIT_RULES.memberPerHour, window: '1 h', windowMs: HOUR }),
@@ -90,9 +98,9 @@ function clientIp(req: NextRequest): string {
   return ip || req.headers.get('x-real-ip') || req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '0.0.0.0';
 }
 
-function tooManyRequests(result: LimitResult): NextResponse {
+function tooManyRequests(result: LimitResult, limit?: string): NextResponse {
   return NextResponse.json(
-    { error: 'Too Many Requests' },
+    { error: 'Too Many Requests', ...(limit ? { limit } : {}) },
     {
       status: 429,
       headers: {
@@ -123,6 +131,16 @@ export async function middleware(req: NextRequest) {
       if (!minute.success) return tooManyRequests(minute);
       const day = await limiters.aiDay.limit(`user:${userId}:day`);
       if (!day.success) return tooManyRequests(day);
+    } else if (cls.kind === 'ai-consult') {
+      const minute = await limiters.consultMinute.limit(`user:${userId}:consult:min`);
+      if (!minute.success) return tooManyRequests(minute, 'consult_minute');
+      const day = await limiters.consultDay.limit(`user:${userId}:consult:day`);
+      if (!day.success) return tooManyRequests(day, 'consult_day');
+    } else if (cls.kind === 'ai-companion') {
+      const minute = await limiters.companionMinute.limit(`user:${userId}:companion:min`);
+      if (!minute.success) return tooManyRequests(minute, 'companion_minute');
+      const day = await limiters.companionDay.limit(`user:${userId}:companion:day`);
+      if (!day.success) return tooManyRequests(day, 'companion_day');
     } else if (cls.kind === 'ai-api') {
       const minute = await limiters.aiApiMinute.limit(`user:${userId}:api`);
       if (!minute.success) return tooManyRequests(minute);

@@ -55,7 +55,7 @@ beforeEach(() => {
   mockAuth.mockResolvedValue('user-1');
   mockMembership.mockResolvedValue({ companyId: 'company-1', role: 'admin' });
   mockScope.mockResolvedValue('company-1');
-  mockReserve.mockImplementation(async (_admin: unknown, input: { reservationId: string }) => ({ ok: true, reservationId: input.reservationId }));
+  mockReserve.mockImplementation(async (_admin: unknown, input: { reservationId: string }) => ({ ok: true, reservationId: input.reservationId, reservedSeconds: 1800 }));
   mockBind.mockResolvedValue(true);
   mockSideband.mockResolvedValue({ closed: true, seconds: 0 });
   mockSettle.mockResolvedValue('settled');
@@ -91,13 +91,13 @@ describe('GPT-Live session endpoint', () => {
     const response = await POST(request({ ...validBody, history: [{ role: 'user', content: '相談' }] }));
     expect(response.status).toBe(200);
     const payload = await response.json();
-    expect(payload).toEqual({ sdp: 'answer', reservationId: expect.any(String) });
+    expect(payload).toEqual({ sdp: 'answer', reservationId: expect.any(String), maxSeconds: 1800 });
     expect(mockReserve).toHaveBeenCalledWith(mockAdmin, expect.objectContaining({
       companyId: 'company-1',
       userId: 'user-1',
       strategyId: 'strategy-1',
       requestId: REQUEST_ID,
-    }), expect.objectContaining({ maxConcurrentUser: 1, monthlySecondsUser: 3600 }));
+    }), expect.objectContaining({ maxConcurrentUser: 1, monthlySecondsUser: 18000 }));
     expect(mockFetch).toHaveBeenCalledWith('https://api.openai.com/v1/live/sessions', expect.objectContaining({
       headers: { Authorization: 'Bearer test-api-key', 'Content-Type': 'application/json' },
     }));
@@ -109,13 +109,34 @@ describe('GPT-Live session endpoint', () => {
     expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'GPT_LIVE_SESSION_START', companyId: 'company-1' }));
   });
 
-  it('closes the OpenAI session on the server and fails when the reservation cannot be bound', async () => {
+  it('retries the bind once and succeeds without closing the OpenAI session', async () => {
     mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ session: { id: 'sess_live1' }, transport: { sdp: 'answer' } }), { status: 201 }));
-    mockBind.mockResolvedValueOnce(false);
+    mockBind.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const response = await POST(request(validBody));
+    expect(response.status).toBe(200);
+    expect(mockBind).toHaveBeenCalledTimes(2);
+    expect(mockSideband).not.toHaveBeenCalled();
+  });
+
+  it('closes the OpenAI session and settles it with the confirmed usage when the bind keeps failing', async () => {
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ session: { id: 'sess_live1' }, transport: { sdp: 'answer' } }), { status: 201 }));
+    mockBind.mockResolvedValue(false);
+    mockSideband.mockResolvedValueOnce({ closed: true, seconds: 42 });
     const response = await POST(request(validBody));
     expect(response.status).toBe(503);
     expect(mockSideband).toHaveBeenCalledWith({ liveSessionId: 'sess_live1', apiKey: 'test-api-key' });
+    expect(mockSettle).toHaveBeenCalledWith(mockAdmin, expect.objectContaining({ actualSeconds: 42 }));
     expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('leaves the reservation and records it for review when the close is not confirmed after a bind failure', async () => {
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ session: { id: 'sess_live1' }, transport: { sdp: 'answer' } }), { status: 201 }));
+    mockBind.mockResolvedValue(false);
+    mockSideband.mockResolvedValueOnce({ closed: false, reason: 'timeout' });
+    const response = await POST(request(validBody));
+    expect(response.status).toBe(503);
+    expect(mockSettle).not.toHaveBeenCalled();
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'GPT_LIVE_START_UNCONFIRMED' }));
   });
 
   it('serves every company when the allowlist is the wildcard, but not an emergency-disabled one', async () => {
@@ -183,6 +204,7 @@ describe('GPT-Live session endpoint', () => {
     expect(response.status).toBe(502);
     expect(mockReserve).toHaveBeenCalledTimes(1);
     expect(mockBind).not.toHaveBeenCalled();
-    expect(mockAudit).not.toHaveBeenCalled();
+    expect(mockSettle).not.toHaveBeenCalled();
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'GPT_LIVE_START_UNCONFIRMED' }));
   });
 });

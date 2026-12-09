@@ -2,8 +2,6 @@ import { classifyApiPath } from './rateLimitPolicy';
 
 // AI を呼び出す API ルート（import グラフで確認した 37 件）。生成系と、それ以外の AI 到達系に分ける
 const AI_GENERATION_ROUTES = [
-  '/api/ask-ceo-agent',
-  '/api/companion/risk-review',
   '/api/generate',
   '/api/generate-advice',
   '/api/generate-cascade',
@@ -45,6 +43,14 @@ const AI_API_ROUTES = [
 ];
 
 describe('classifyApiPath（API の分類）', () => {
+  it('相談は相談用の枠で数える（他の生成系と分ける）', () => {
+    expect(classifyApiPath('/api/ask-ceo-agent')).toEqual({ kind: 'ai-consult' });
+  });
+
+  it('経営点検は背景で呼ばれるため、相談とは別の枠で数える', () => {
+    expect(classifyApiPath('/api/companion/risk-review')).toEqual({ kind: 'ai-companion' });
+  });
+
   it.each(AI_GENERATION_ROUTES)('生成系（費用あり）: %s', (path) => {
     expect(classifyApiPath(path)).toEqual({ kind: 'ai-generation' });
   });

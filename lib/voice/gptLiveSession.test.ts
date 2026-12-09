@@ -4,6 +4,7 @@ import { createGptLiveSession, LIVE_DENY_MESSAGES, spokenSummary, type GptLiveDe
 
 type Env = {
   onHidden: () => void;
+  onVisible: () => void;
   onPageHide: () => void;
   onAuthChange: (event: string, userId: string | null) => void;
 };
@@ -209,6 +210,151 @@ describe('クライアント委譲', () => {
     await flush();
     expect(onConsult).not.toHaveBeenCalled();
     expect(channel.send).toHaveBeenCalledWith(expect.stringContaining('相談を処理できませんでした'));
+  });
+});
+
+describe('委譲と履歴の整合', () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const emitEvent = (channel: { onmessage: ((e: { data: unknown }) => void) | null }, payload: object) => {
+    channel.onmessage?.({ data: JSON.stringify(payload) });
+  };
+
+  it('同じ委譲IDは一度だけ既存AIへ渡す', async () => {
+    const { session, channel } = setup();
+    const onConsult = jest.fn(async () => '回答');
+    session.attach({ onTranscript: jest.fn(), onConsult, getHistory: () => [] });
+    await session.start(TARGET);
+    channel.readyState = 'open';
+    emitEvent(channel, { type: 'session.input_transcript.completed', item_id: 'in_1', transcript: '売上は' });
+    emitEvent(channel, { type: 'session.delegation.created', delegation: { id: 'del_1' } });
+    emitEvent(channel, { type: 'session.delegation.created', delegation: { id: 'del_1' } });
+    await flush();
+    expect(onConsult).toHaveBeenCalledTimes(1);
+  });
+
+  it('同じ発話項目は一度だけ画面に登録する', async () => {
+    const { session, channel } = setup();
+    const onTranscript = jest.fn();
+    session.attach({ onTranscript, onConsult: jest.fn(async () => null), getHistory: () => [] });
+    await session.start(TARGET);
+    channel.readyState = 'open';
+    emitEvent(channel, { type: 'session.input_transcript.completed', item_id: 'in_1', transcript: '売上は' });
+    emitEvent(channel, { type: 'session.input_transcript.completed', item_id: 'in_1', transcript: '売上は' });
+    expect(onTranscript).toHaveBeenCalledTimes(1);
+    expect(onTranscript).toHaveBeenCalledWith('user', '売上は');
+  });
+
+  it('読み上げ用の要約として話した応答は、回答として画面に二重登録しない', async () => {
+    const { session, channel } = setup();
+    const onTranscript = jest.fn();
+    session.attach({ onTranscript, onConsult: jest.fn(async () => '売上は増加しています。'), getHistory: () => [] });
+    await session.start(TARGET);
+    channel.readyState = 'open';
+    emitEvent(channel, { type: 'session.input_transcript.completed', item_id: 'in_1', transcript: '売上は' });
+    emitEvent(channel, { type: 'session.delegation.created', delegation: { id: 'del_1' } });
+    await flush();
+    emitEvent(channel, { type: 'response.created', response: { id: 'resp_c' } });
+    emitEvent(channel, { type: 'session.output_transcript.completed', item_id: 'out_1', response_id: 'resp_c', transcript: '売上は増加しています。' });
+    emitEvent(channel, { type: 'response.done', response: { id: 'resp_c' } });
+    expect(onTranscript).not.toHaveBeenCalledWith('assistant', expect.anything());
+  });
+
+  it('GPT-Live が直接話した応答は、一度だけ画面に登録する', async () => {
+    const { session, channel } = setup();
+    const onTranscript = jest.fn();
+    session.attach({ onTranscript, onConsult: jest.fn(async () => null), getHistory: () => [] });
+    await session.start(TARGET);
+    channel.readyState = 'open';
+    emitEvent(channel, { type: 'response.created', response: { id: 'resp_d' } });
+    emitEvent(channel, { type: 'session.output_transcript.completed', item_id: 'out_2', response_id: 'resp_d', transcript: 'こんにちは' });
+    emitEvent(channel, { type: 'session.output_transcript.completed', item_id: 'out_2', response_id: 'resp_d', transcript: 'こんにちは' });
+    emitEvent(channel, { type: 'response.done', response: { id: 'resp_d' } });
+    expect(onTranscript.mock.calls.filter((call) => call[0] === 'assistant')).toEqual([['assistant', 'こんにちは']]);
+  });
+
+  it('処理待ちの古い委譲は既存AIへ送らず、新しい委譲を先に処理する', async () => {
+    const { session, channel } = setup();
+    let releaseFirst: (answer: string) => void = () => undefined;
+    const onConsult = jest.fn((query: string) => (query === '一問目'
+      ? new Promise<string>((resolve) => { releaseFirst = resolve; })
+      : Promise.resolve('三問目の回答')));
+    session.attach({ onTranscript: jest.fn(), onConsult, getHistory: () => [] });
+    await session.start(TARGET);
+    channel.readyState = 'open';
+    emitEvent(channel, { type: 'session.input_transcript.completed', item_id: 'in_1', transcript: '一問目' });
+    emitEvent(channel, { type: 'session.delegation.created', delegation: { id: 'del_1' } });
+    await flush();
+    emitEvent(channel, { type: 'session.input_transcript.completed', item_id: 'in_2', transcript: '二問目' });
+    emitEvent(channel, { type: 'session.delegation.created', delegation: { id: 'del_2' } });
+    emitEvent(channel, { type: 'session.input_transcript.completed', item_id: 'in_3', transcript: '三問目' });
+    emitEvent(channel, { type: 'session.delegation.created', delegation: { id: 'del_3' } });
+    releaseFirst('一問目の回答');
+    await flush();
+    await flush();
+    expect(onConsult.mock.calls.map((call) => call[0])).toEqual(['一問目', '三問目']);
+    expect(channel.send).toHaveBeenCalledWith(expect.stringContaining('"delegation_id":"del_2"'));
+    expect(channel.send).toHaveBeenCalledWith(expect.stringContaining('"delegation_id":"del_3"'));
+  });
+});
+
+describe('実APIで観測した文字起こし（差分のみ・確定イベントなし）', () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const emitEvent = (channel: { onmessage: ((e: { data: unknown }) => void) | null }, payload: object) => {
+    channel.onmessage?.({ data: JSON.stringify(payload) });
+  };
+  const delta = (text: string, start: number, end: number) => ({ type: 'session.input_transcript.delta', start_ms: start, end_ms: end, delta: text });
+
+  it('音声の空白で発話を区切り、委譲の質問は直近の発話だけにする（過去の発話を混ぜない）', async () => {
+    const { session, channel } = setup();
+    const onTranscript = jest.fn();
+    const onConsult = jest.fn(async () => '回答');
+    session.attach({ onTranscript, onConsult, getHistory: () => [] });
+    await session.start(TARGET);
+    channel.readyState = 'open';
+    emitEvent(channel, delta('今期の', 0, 600));
+    emitEvent(channel, delta('売上は', 650, 1300));
+    emitEvent(channel, delta('去年は', 4000, 4600));
+    emitEvent(channel, { type: 'session.delegation.created', offset_ms: 5000, delegation: { id: 'item_1', type: 'delegation', target: 'client' } });
+    await flush();
+    expect(onTranscript).toHaveBeenCalledWith('user', '今期の売上は');
+    expect(onTranscript).toHaveBeenCalledWith('user', '去年は');
+    expect(onConsult).toHaveBeenCalledTimes(1);
+    expect(onConsult).toHaveBeenCalledWith('去年は');
+  });
+
+  it('同じ発話に対する再委譲では既存AIを呼び直さず、結果を共有して応答する', async () => {
+    const { session, channel } = setup();
+    const onConsult = jest.fn(async () => '売上は増加しています。');
+    session.attach({ onTranscript: jest.fn(), onConsult, getHistory: () => [] });
+    await session.start(TARGET);
+    channel.readyState = 'open';
+    emitEvent(channel, delta('今期の売上は', 0, 1200));
+    emitEvent(channel, { type: 'session.delegation.created', delegation: { id: 'item_1' } });
+    emitEvent(channel, { type: 'session.delegation.created', delegation: { id: 'item_2' } });
+    emitEvent(channel, { type: 'session.delegation.created', delegation: { id: 'item_3' } });
+    await flush();
+    await flush();
+    expect(onConsult).toHaveBeenCalledTimes(1);
+    expect(channel.send.mock.calls.filter((call) => String(call[0]).includes('session.commentary.append'))).toHaveLength(3);
+  });
+});
+
+describe('別タブ移動と利用時間', () => {
+  it('別のタブに移動しても音声対話は止めず、マイク使用中の表示を出す', async () => {
+    const { session, env } = setup();
+    session.installEnvironmentListeners();
+    await session.start(TARGET);
+    env.current?.onHidden();
+    expect(session.isActive()).toBe(true);
+    expect(session.getSnapshot().notice).toContain('マイク');
+    env.current?.onVisible();
+    expect(session.getSnapshot().notice).toBeNull();
+  });
+
+  it('サーバーが許可した時間（残り時間で短くなる場合を含む）で終了する', async () => {
+    const { session, deps } = setup({ postBody: { sdp: 'answer', reservationId: 'res-1', maxSeconds: 900 } });
+    await session.start(TARGET);
+    expect(deps.setTimer).toHaveBeenCalledWith(expect.any(Function), 900_000);
   });
 });
 

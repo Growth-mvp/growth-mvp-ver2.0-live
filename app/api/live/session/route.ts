@@ -81,17 +81,27 @@ export async function POST(request: Request) {
       // 5xx は作成された可能性を排除できないため、予約を残す（安全側）。
       if (response.status >= 400 && response.status < 500) {
         await settleLiveSession(admin, { reservationId, userId, actualSeconds: 0 });
+      } else {
+        await recordUnconfirmedStart(companyId, userId, strategyId, reservationId, 'upstream_error');
       }
       return NextResponse.json({ error: 'live_connection_failed' }, { status: 502 });
     }
     const result = await response.json() as { session?: { id?: string }; transport?: { sdp?: string } };
     if (typeof result.transport?.sdp !== 'string' || typeof result.session?.id !== 'string') {
+      await recordUnconfirmedStart(companyId, userId, strategyId, reservationId, 'invalid_response');
       return NextResponse.json({ error: 'live_connection_failed' }, { status: 502 });
     }
     const liveSessionId = result.session.id;
-    const bound = await bindLiveSession(admin, { reservationId, userId, liveSessionId });
+    let bound = await bindLiveSession(admin, { reservationId, userId, liveSessionId });
+    if (!bound) bound = await bindLiveSession(admin, { reservationId, userId, liveSessionId });
     if (!bound) {
-      await closeLiveSessionViaSideband({ liveSessionId, apiKey });
+      // OpenAI のセッションは確かに作られているため、閉じて確認できた利用量で精算する。確認できなければ予約を残す。
+      const closed = await closeLiveSessionViaSideband({ liveSessionId, apiKey });
+      if (closed.closed) {
+        await settleLiveSession(admin, { reservationId, userId, actualSeconds: closed.seconds });
+      } else {
+        await recordUnconfirmedStart(companyId, userId, strategyId, reservationId, 'bind_failed_close_unconfirmed');
+      }
       return NextResponse.json({ error: 'live_connection_failed' }, { status: 503 });
     }
     await logAuditEvent({
@@ -103,13 +113,25 @@ export async function POST(request: Request) {
       metadata: { reservationId },
     });
     return NextResponse.json(
-      { sdp: result.transport.sdp, reservationId },
+      { sdp: result.transport.sdp, reservationId, maxSeconds: reservation.reservedSeconds },
       { headers: { 'Cache-Control': 'no-store' } },
     );
   } catch (error) {
     console.error('[live-session] request failed', error);
+    await recordUnconfirmedStart(companyId, userId, strategyId, reservationId, 'request_failed');
     return NextResponse.json({ error: 'live_connection_failed' }, { status: 502 });
   }
+}
+
+async function recordUnconfirmedStart(companyId: string, userId: string, strategyId: string, reservationId: string, reason: string) {
+  await logAuditEvent({
+    companyId,
+    actorUserId: userId,
+    action: 'GPT_LIVE_START_UNCONFIRMED',
+    targetType: 'strategy',
+    targetId: strategyId,
+    metadata: { reservationId, reason },
+  });
 }
 
 function reservationStatus(reason: LiveDenyReason): number {

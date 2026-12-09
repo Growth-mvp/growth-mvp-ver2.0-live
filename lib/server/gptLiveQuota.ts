@@ -20,7 +20,7 @@ export type LiveDenyReason =
   | 'unavailable';
 
 export type LiveReserveResult =
-  | { ok: true; reservationId: string }
+  | { ok: true; reservationId: string; reservedSeconds: number }
   | { ok: false; reason: LiveDenyReason };
 
 const DENY_REASONS: ReadonlySet<string> = new Set<LiveDenyReason>([
@@ -37,13 +37,12 @@ function positiveInt(value: string | undefined, fallback: number): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-// 検証用の仮値。本番向けには未確定。
 export function readLiveLimits(env: Record<string, string | undefined> = process.env): LiveLimits {
   return {
     maxConcurrentUser: positiveInt(env.GPT_LIVE_MAX_CONCURRENT_USER, 1),
     maxConcurrentCompany: positiveInt(env.GPT_LIVE_MAX_CONCURRENT_COMPANY, 5),
-    monthlySecondsUser: positiveInt(env.GPT_LIVE_MONTHLY_MINUTES_USER, 60) * 60,
-    monthlySecondsCompany: positiveInt(env.GPT_LIVE_MONTHLY_MINUTES_COMPANY, 600) * 60,
+    monthlySecondsUser: positiveInt(env.GPT_LIVE_MONTHLY_MINUTES_USER, 300) * 60,
+    monthlySecondsCompany: positiveInt(env.GPT_LIVE_MONTHLY_MINUTES_COMPANY, 3000) * 60,
   };
 }
 
@@ -72,9 +71,18 @@ export async function reserveLiveSession(
     console.error('[gpt-live-quota] reserve failed', error.message);
     return { ok: false, reason: 'unavailable' };
   }
-  if (data === 'ok') return { ok: true, reservationId: input.reservationId };
   if (typeof data === 'string' && DENY_REASONS.has(data)) return { ok: false, reason: data as LiveDenyReason };
-  return { ok: false, reason: 'unavailable' };
+  if (data !== 'ok') return { ok: false, reason: 'unavailable' };
+  const { data: row, error: readError } = await admin
+    .from('gpt_live_sessions')
+    .select('reserved_seconds')
+    .eq('reservation_id', input.reservationId)
+    .maybeSingle();
+  if (readError || typeof row?.reserved_seconds !== 'number') {
+    console.error('[gpt-live-quota] reserved seconds lookup failed', readError?.message);
+    return { ok: false, reason: 'unavailable' };
+  }
+  return { ok: true, reservationId: input.reservationId, reservedSeconds: row.reserved_seconds as number };
 }
 
 export type LiveSettlement = 'open' | 'unconfirmed' | 'settled';

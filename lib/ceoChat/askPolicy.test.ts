@@ -3,6 +3,7 @@ import {
   classifyAskError,
   describeAskFailure,
   evaluateAskCompanyGate,
+  rateLimitReasonOf,
   sanitizeAskMessages,
 } from './askPolicy';
 
@@ -84,6 +85,27 @@ describe('describeAskFailure', () => {
     const message = describeAskFailure({ kind: 'network' });
     expect(message).toContain('通信');
     expect(message).not.toContain('ログイン');
+  });
+});
+
+describe('429 の理由に応じた案内', () => {
+  it('分単位の上限と日単位の上限では、原因と次の行動が違う文言になる', () => {
+    const minute = describeAskFailure({ kind: 'http', status: 429, rateLimit: 'consult_minute' });
+    const day = describeAskFailure({ kind: 'http', status: 429, rateLimit: 'consult_day' });
+    expect(minute).toContain('1分');
+    expect(day).toContain('24時間');
+    expect(minute).not.toBe(day);
+  });
+
+  it('理由が分からない 429 は、AI機能全体の上限として案内する', () => {
+    expect(describeAskFailure({ kind: 'http', status: 429, rateLimit: null })).toContain('AI機能');
+  });
+
+  it('本文から上限の種類を読む。不明な値は null', () => {
+    expect(rateLimitReasonOf('{"error":"Too Many Requests","limit":"consult_day"}')).toBe('consult_day');
+    expect(rateLimitReasonOf('{"error":"Too Many Requests","limit":"other"}')).toBeNull();
+    expect(rateLimitReasonOf('not json')).toBeNull();
+    expect(rateLimitReasonOf('')).toBeNull();
   });
 });
 

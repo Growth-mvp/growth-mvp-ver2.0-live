@@ -35,10 +35,24 @@ export function evaluateAskCompanyGate(
   return { ok: true };
 }
 
+export type AskRateLimitReason = 'consult_minute' | 'consult_day';
+
 export type AskFailure =
-  | { kind: 'http'; status: number }
+  | { kind: 'http'; status: number; rateLimit?: AskRateLimitReason | null }
   | { kind: 'network' }
   | { kind: 'timeout' };
+
+const RATE_LIMIT_REASONS: ReadonlySet<string> = new Set<AskRateLimitReason>(['consult_minute', 'consult_day']);
+
+/** 429 の本文に含まれる上限の種類。種類が分からなければ null */
+export function rateLimitReasonOf(raw: string): AskRateLimitReason | null {
+  try {
+    const limit = (JSON.parse(raw) as { limit?: unknown } | null)?.limit;
+    return typeof limit === 'string' && RATE_LIMIT_REASONS.has(limit) ? (limit as AskRateLimitReason) : null;
+  } catch {
+    return null;
+  }
+}
 
 export class AskFailureError extends Error {
   readonly failure: AskFailure;
@@ -73,7 +87,13 @@ export function describeAskFailure(failure: AskFailure): string {
     case 404:
       return '戦略データが見つかりません。画面を再読み込みしてください。';
     case 429:
-      return '利用上限に達しました。しばらく待ってから、もう一度お試しください。';
+      if (failure.rateLimit === 'consult_minute') {
+        return 'AI経営コンサルタントへの相談が短時間に集中したため、一時的に制限しています。1分ほど待ってから、もう一度お試しください。';
+      }
+      if (failure.rateLimit === 'consult_day') {
+        return '直近24時間のAI経営コンサルタントへの相談回数が上限に達しました。時間をおいてから、もう一度お試しください。';
+      }
+      return 'AI機能の利用回数が上限に達しました。しばらく待ってから、もう一度お試しください。';
     default:
       if (failure.status >= 500) {
         return 'サーバーで一時的なエラーが発生しました。しばらく待ってから、もう一度お試しください。';

@@ -37,6 +37,7 @@ export type GptLiveDeps = {
   logError: (error: unknown) => void;
   subscribeEnvironment: (handlers: {
     onHidden: () => void;
+    onVisible: () => void;
     onPageHide: () => void;
     onAuthChange: (event: string, userId: string | null) => void;
   }) => () => void;
@@ -47,6 +48,13 @@ const IDLE_SESSION_MS = 2 * 60 * 1000;
 const SESSION_WARNING_MS = 60 * 1000;
 const START_TIMEOUT_MS = 15_000;
 const RELEASE_WAIT_MS = 12_000;
+const BACKGROUND_NOTICE = '別のタブで表示中も音声対話は続いています。マイクを使用中です。';
+const SUPERSEDED_NOTE = '前の質問は、後の質問を優先して確認しています。';
+const UTTERANCE_GAP_MS = 1000;
+
+function numberOf(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
 
 export const LIVE_DENY_MESSAGES: Record<string, string> = {
   concurrency_user: '別の画面で音声対話が開いています。そちらを終了してから、もう一度お試しください。',
@@ -97,9 +105,19 @@ export function createGptLiveSession(deps: GptLiveDeps) {
   let closing: Promise<void> | null = null;
   let closedConfirmation: (() => void) | null = null;
   let unsubscribeEnvironment: (() => void) | null = null;
-  let recentUserTurns: string[] = [];
+  let latestUserTurn = '';
+  let latestUserTurnKey = '';
+  let turnSeq = 0;
   let pendingUser = '';
-  let pendingAssistant = '';
+  let pendingUserEnd: number | null = null;
+  let seenItems = new Set<string>();
+  let seenDelegations = new Set<string>();
+  let consultByTurn = new Map<string, Promise<string | null>>();
+  let delegationQueue: Array<{ id: string; query: string; turnKey: string }> = [];
+  let delegationDraining = false;
+  let commentaryPending = false;
+  let commentaryOpen = false;
+  let commentaryResponses = new Set<string>();
 
   function emit(patch: Partial<GptLiveSnapshot>) {
     snapshot = { ...snapshot, ...patch };
@@ -128,10 +146,26 @@ export function createGptLiveSession(deps: GptLiveDeps) {
     if (channel?.readyState === 'open') channel.send(JSON.stringify(event));
   }
 
+  function resetConversationState() {
+    latestUserTurn = '';
+    latestUserTurnKey = '';
+    turnSeq = 0;
+    pendingUser = '';
+    pendingUserEnd = null;
+    seenItems = new Set();
+    seenDelegations = new Set();
+    consultByTurn = new Map();
+    delegationQueue = [];
+    commentaryPending = false;
+    commentaryOpen = false;
+    commentaryResponses = new Set();
+  }
+
   async function stop(message?: string): Promise<void> {
     if (closing) return closing;
     active = false;
     generation += 1;
+    resetConversationState();
     requestAbort?.abort();
     requestAbort = null;
     clearTimers();
@@ -176,66 +210,148 @@ export function createGptLiveSession(deps: GptLiveDeps) {
     }, IDLE_SESSION_MS);
   }
 
+  function touchActivity() {
+    lastActivity = deps.now();
+    armIdleTimer();
+  }
+
+  /* 同じ項目の確定イベントを一度だけ扱う。項目IDが無い場合は通す。 */
+  function firstSeen(event: LiveEvent): boolean {
+    const item = typeof event.item_id === 'string' ? event.item_id : (event.item as { id?: unknown } | undefined)?.id;
+    if (typeof item !== 'string') return true;
+    if (seenItems.has(item)) return false;
+    seenItems.add(item);
+    return true;
+  }
+
+  function responseIdOf(event: LiveEvent): string | null {
+    if (typeof event.response_id === 'string') return event.response_id;
+    const id = (event.response as { id?: unknown } | undefined)?.id;
+    return typeof id === 'string' ? id : null;
+  }
+
+  /* 読み上げ用の要約（commentary）から生じた応答は、回答の再掲なので画面に登録しない。 */
+  function isCommentaryResponse(event: LiveEvent): boolean {
+    const id = responseIdOf(event);
+    return id ? commentaryResponses.has(id) : commentaryOpen;
+  }
+
   async function onData(raw: string) {
     let event: LiveEvent;
     try { event = JSON.parse(raw) as LiveEvent; } catch { return; }
     if (typeof event.type !== 'string') return;
     if (event.type.includes('input_transcript')) {
       if (typeof event.delta === 'string') {
+        const start = numberOf(event.start_ms);
+        if (pendingUser && start !== null && pendingUserEnd !== null && start - pendingUserEnd > UTTERANCE_GAP_MS) flushUserTurn();
         pendingUser += event.delta;
-      } else if (typeof event.transcript === 'string' && event.transcript.trim()) {
-        const finalText = event.transcript.trim();
-        pendingUser = '';
-        recentUserTurns = [...recentUserTurns, finalText].slice(-5);
-        currentHandlers()?.onTranscript('user', finalText);
+        pendingUserEnd = numberOf(event.end_ms) ?? pendingUserEnd;
+      } else if (typeof event.transcript === 'string' && event.transcript.trim() && firstSeen(event)) {
+        pendingUser = event.transcript.trim();
+        flushUserTurn();
       }
-      lastActivity = deps.now();
-      armIdleTimer();
+      touchActivity();
     }
     if (event.type.includes('output_transcript')) {
       if (typeof event.delta === 'string') {
-        pendingAssistant += event.delta;
         emit({ status: 'speaking' });
-      } else if (typeof event.transcript === 'string' && event.transcript.trim()) {
-        pendingAssistant = '';
+      } else if (typeof event.transcript === 'string' && event.transcript.trim() && firstSeen(event) && !isCommentaryResponse(event)) {
         currentHandlers()?.onTranscript('assistant', event.transcript.trim());
       }
-      lastActivity = deps.now();
-      armIdleTimer();
+      touchActivity();
     }
     if (event.type === 'session.started') emit({ status: 'listening' });
     if (event.type === 'session.closed') closedConfirmation?.();
-    if (event.type === 'response.created') emit({ status: 'processing' });
-    if (event.type === 'response.done' || event.type === 'response.completed') emit({ status: 'listening' });
+    if (event.type === 'response.created') {
+      emit({ status: 'processing' });
+      commentaryOpen = commentaryPending;
+      commentaryPending = false;
+      const id = responseIdOf(event);
+      if (commentaryOpen && id) commentaryResponses.add(id);
+    }
+    if (event.type === 'response.done' || event.type === 'response.completed') {
+      const id = responseIdOf(event);
+      if (id) commentaryResponses.delete(id);
+      commentaryOpen = false;
+      emit({ status: 'listening' });
+    }
     if (event.type === 'error') {
       void stop('音声対話でエラーが発生しました。接続を終了しました。');
       return;
     }
-    if (event.type === 'session.delegation.created') await handleDelegation(event);
+    if (event.type === 'session.delegation.created') {
+      enqueueDelegation((event.delegation as { id?: string } | undefined)?.id);
+    }
   }
 
-  /* クライアント委譲: GPT-Live は依頼内容を伝えず delegation.id だけを送るため、直近の利用者の発話から質問を作る。 */
-  async function handleDelegation(event: LiveEvent) {
-    const delegationId = (event.delegation as { id?: string } | undefined)?.id;
-    if (!delegationId) return;
-    const query = [...recentUserTurns, pendingUser.trim()].filter(Boolean).slice(-3).join('\n').trim();
-    const answer = query ? await currentHandlers()?.onConsult(query) ?? null : null;
+  /* 文字起こしは確定イベントではなく差分（delta）で届くため、音声の空白で発話を区切る。 */
+  function flushUserTurn() {
+    const text = pendingUser.trim();
+    pendingUser = '';
+    pendingUserEnd = null;
+    if (!text) return;
+    turnSeq += 1;
+    latestUserTurn = text;
+    latestUserTurnKey = `turn-${turnSeq}`;
+    currentHandlers()?.onTranscript('user', text);
+  }
+
+  function sendCommentary(delegationId: string, content: string) {
+    commentaryPending = true;
     send({
       type: 'session.commentary.append',
       event_id: deps.newId(),
       delegation_id: delegationId,
-      content: spokenSummary(answer),
+      content,
     });
+  }
+
+  /* 同じ委譲は一度だけ処理する。処理待ちの古い委譲は、新しい委譲に置き換えて遅延を防ぐ。 */
+  function enqueueDelegation(delegationId: string | undefined) {
+    if (!delegationId || seenDelegations.has(delegationId)) return;
+    seenDelegations.add(delegationId);
+    flushUserTurn();
+    const job = { id: delegationId, query: latestUserTurn, turnKey: latestUserTurnKey };
+    for (const superseded of delegationQueue.filter((waiting) => waiting.turnKey !== job.turnKey)) {
+      sendCommentary(superseded.id, SUPERSEDED_NOTE);
+    }
+    delegationQueue = delegationQueue.filter((waiting) => waiting.turnKey === job.turnKey);
+    delegationQueue.push(job);
+    if (!delegationDraining) void drainDelegations();
+  }
+
+  /* 同じ発話への委譲は既存AIを一度だけ呼び、結果を共有する。 */
+  function consultOnce(turnKey: string, query: string): Promise<string | null> {
+    const cached = consultByTurn.get(turnKey);
+    if (cached) return cached;
+    const pending = currentHandlers()?.onConsult(query) ?? Promise.resolve(null);
+    consultByTurn.set(turnKey, pending);
+    return pending;
+  }
+
+  /* クライアント委譲: 現在の質問だけを既存AIへ渡す。過去の質問や会話履歴は既存AIの履歴処理に任せる。 */
+  async function drainDelegations() {
+    const gen = generation;
+    delegationDraining = true;
+    try {
+      while (gen === generation && delegationQueue.length > 0) {
+        const job = delegationQueue.shift();
+        if (!job) break;
+        const answer = job.query ? await consultOnce(job.turnKey, job.query) : null;
+        if (gen !== generation) break;
+        sendCommentary(job.id, spokenSummary(answer));
+      }
+    } finally {
+      delegationDraining = false;
+    }
   }
 
   async function start(target: { companyId: string | null; strategyId: string | null }): Promise<void> {
     if (active || !target.companyId || !target.strategyId) return;
     active = true;
     started = { companyId: target.companyId, strategyId: target.strategyId, userId: null };
-    recentUserTurns = [];
-    pendingUser = '';
-    pendingAssistant = '';
     const gen = ++generation;
+    resetConversationState();
     emit({ notice: null, status: 'connecting' });
     try {
       const microphone = await deps.getMicrophone();
@@ -282,7 +398,7 @@ export function createGptLiveSession(deps: GptLiveDeps) {
         const body = await answer.json().catch(() => ({})) as { error?: string };
         throw new Error(body.error ?? 'live_session_failed');
       }
-      const payload = await answer.json() as { sdp?: string; reservationId?: string };
+      const payload = await answer.json() as { sdp?: string; reservationId?: string; maxSeconds?: number };
       if (payload.reservationId) reservationId = payload.reservationId;
       if (generation !== gen) {
         void releaseReservation();
@@ -297,8 +413,11 @@ export function createGptLiveSession(deps: GptLiveDeps) {
       requestAbort = null;
       lastActivity = deps.now();
       armIdleTimer();
-      timers.push(deps.setTimer(() => { void stop('30分の利用上限に達したため音声対話を終了しました。'); }, MAX_SESSION_MS));
-      timers.push(deps.setTimer(() => { if (active) emit({ notice: '音声対話は残り1分で終了します。' }); }, MAX_SESSION_MS - SESSION_WARNING_MS));
+      const maxMs = Math.min(MAX_SESSION_MS, Math.floor(payload.maxSeconds ?? MAX_SESSION_MS / 1000) * 1000);
+      timers.push(deps.setTimer(() => { void stop('利用できる時間の上限に達したため音声対話を終了しました。'); }, maxMs));
+      if (maxMs > SESSION_WARNING_MS) {
+        timers.push(deps.setTimer(() => { if (active) emit({ notice: '音声対話は残り1分で終了します。' }); }, maxMs - SESSION_WARNING_MS));
+      }
       connection.onconnectionstatechange = () => {
         if (['failed', 'disconnected', 'closed'].includes(connection.connectionState)) {
           void stop('通信が切断されたため音声対話を終了しました。');
@@ -343,7 +462,8 @@ export function createGptLiveSession(deps: GptLiveDeps) {
   function installEnvironmentListeners(): () => void {
     if (unsubscribeEnvironment) return unsubscribeEnvironment;
     unsubscribeEnvironment = deps.subscribeEnvironment({
-      onHidden: () => { if (active) void stop('画面が非表示になったため音声対話を終了しました。'); },
+      onHidden: () => { if (active) emit({ notice: BACKGROUND_NOTICE }); },
+      onVisible: () => { if (active && snapshot.notice === BACKGROUND_NOTICE) emit({ notice: null }); },
       onPageHide: () => { void stop(); },
       onAuthChange: (event, userId) => {
         if (!active) return;

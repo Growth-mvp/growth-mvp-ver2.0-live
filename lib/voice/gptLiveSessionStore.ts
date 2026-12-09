@@ -35,8 +35,8 @@ export const gptLiveSession = createGptLiveSession({
   clearTimer: (id) => window.clearTimeout(id),
   now: () => Date.now(),
   logError: (error) => console.error('[gpt-live] connection failed', error),
-  subscribeEnvironment: ({ onHidden, onPageHide, onAuthChange }) => {
-    const onVisibility = () => { if (document.hidden) onHidden(); };
+  subscribeEnvironment: ({ onHidden, onVisible, onPageHide, onAuthChange }) => {
+    const onVisibility = () => { if (document.hidden) onHidden(); else onVisible(); };
     const onPageHideEvent = () => onPageHide();
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onPageHideEvent);
