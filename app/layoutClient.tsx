@@ -5,6 +5,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import Sidebar from '@/components/Sidebar';
 import CEOChatPanel from '@/components/CEOChatPanel';
+import GptLiveLifecycle from '@/components/GptLiveLifecycle';
 import PersonalProfileIntro from '@/components/personalProfile/PersonalProfileIntro';
 import {
   supabase,
@@ -898,6 +899,7 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
 
   return (
     <CeoDrawerCloseContext.Provider value={drawerCloseControl}>
+    <GptLiveLifecycle />
     <div
       className={[
         'relative min-h-dvh overflow-hidden transition-[margin]',

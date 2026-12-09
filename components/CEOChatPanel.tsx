@@ -84,6 +84,8 @@ import {
 import { speakChunks, stopSpeaking } from '@/lib/voice/browserSpeech';
 import { toSpeakableChunks } from '@/lib/voice/speechText';
 import { useVoiceConversation } from '@/hooks/useVoiceConversation';
+import { useGptLiveConversation } from '@/hooks/useGptLiveConversation';
+import { gptLiveAllowedFor } from '@/lib/voice/gptLiveAvailability';
 import { keepsVoiceOnPathChange } from '@/lib/voice/conversationScope';
 import { isAttachmentRequest, isAutofillRequest, publicProfileQuery } from '@/lib/autofill/intent';
 import { describeDocumentCandidate } from '@/lib/autofill/documentSummary';
@@ -581,12 +583,42 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     const ok = await sendNow(text);
     return ok ? answerOfTurn(beforeCount) : null;
   });
+  const gptLiveAllowed = gptLiveAllowedFor(companyId);
+  const liveVoice = useGptLiveConversation({
+    companyId: companyId ?? null,
+    strategyId: strategyId ?? null,
+    getHistory: () => useCeoChatStore.getState().messages.map(({ role, content }) => ({ role, content })),
+    onTranscript: (role, content) => {
+      const ticket = openCeoChatRequest(useCeoChatStore.getState().ownerKey);
+      if (!ticket) return;
+      const messages = getCeoChatMessages(ticket);
+      const last = messages[messages.length - 1];
+      if (last?.role === role && last.content.trim() === content.trim()) return;
+      if (role === 'assistant' && last?.role === 'assistant' && last.content.includes(content.trim())) return;
+      updateCeoChatMessages(ticket, (current) => [...current, { role, content, ...(role === 'assistant' ? { answered: true } : {}) }]);
+    },
+    onConsult: async (text) => {
+      const sendNow = sendRef.current;
+      if (!sendNow) return null;
+      const ticket = openCeoChatRequest(useCeoChatStore.getState().ownerKey);
+      if (ticket) {
+        updateCeoChatMessages(ticket, (current) => {
+          const last = current[current.length - 1];
+          return last?.role === 'user' && last.content.trim() === text.trim() ? current.slice(0, -1) : current;
+        });
+      }
+      const beforeCount = useCeoChatStore.getState().messages.length;
+      const ok = await sendNow(text);
+      return ok ? answerOfTurn(beforeCount) : null;
+    },
+  });
   useEffect(() => {
     conversationActiveRef.current = voice.status !== 'off';
     voiceStopRef.current = voice.stop;
   }, [voice.status, voice.stop]);
   const stopReadingAll = () => {
     if (voice.status !== 'off') voice.stop();
+    if (liveVoice.status !== 'off') liveVoice.stop();
     stopSpeaking();
     setSpeaking(false);
   };
@@ -599,7 +631,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     applyReplyMode(mode);
     if (user?.id) writeReplyMode(window.localStorage, user.id, mode);
   };
-  // 同じ会社のSTAGE1〜4の間では会話を続ける。それ以外の画面へ移るとマイクと読み上げを止める
+  // 音声入力・読み上げは、従来どおりSTAGE1〜4の間だけ続ける。GPT-Liveの終了判定は GptLiveLifecycle が行う
   const prevPathnameRef = useRef(pathname);
   useEffect(() => {
     const from = prevPathnameRef.current;
@@ -2250,6 +2282,14 @@ export default function CEOChatPanel({ embedded = true }: Props) {
               onAutoReadChange={changeAutoRead}
               speaking={speaking}
               onStopReading={stopReadingAll}
+              liveAvailable={gptLiveAllowed && !voiceOff}
+              liveStatus={voiceOff ? 'off' : liveVoice.status}
+              liveNotice={voiceOff ? 'この企業では音声機能が無効です。' : liveVoice.notice}
+              onLiveStart={() => {
+                if (voice.status !== 'off') voice.stop();
+                if (!voiceOff) void liveVoice.start();
+              }}
+              onLiveStop={() => liveVoice.stop()}
             />
           ) : null}
           {showTextInput ? (

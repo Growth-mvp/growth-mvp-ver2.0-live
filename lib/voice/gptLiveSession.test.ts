@@ -1,0 +1,230 @@
+export {};
+
+import { createGptLiveSession, LIVE_DENY_MESSAGES, spokenSummary, type GptLiveDeps } from './gptLiveSession';
+
+type Env = {
+  onHidden: () => void;
+  onPageHide: () => void;
+  onAuthChange: (event: string, userId: string | null) => void;
+};
+
+function setup(overrides: Partial<{ postStatus: number; postBody: unknown; session: { accessToken: string; userId: string } | null }> = {}) {
+  const releases: Array<{ accessToken: string; reservationId: string }> = [];
+  const envRef: { current: Env | null } = { current: null };
+  const channel = {
+    readyState: 'closed' as string,
+    send: jest.fn(),
+    close: jest.fn(),
+    onmessage: null as null | ((e: { data: unknown }) => void),
+    onopen: null as null | (() => void),
+    onerror: null as null | (() => void),
+  };
+  const connection = {
+    connectionState: 'new',
+    ontrack: null,
+    onconnectionstatechange: null as null | (() => void),
+    addTrack: jest.fn(),
+    createDataChannel: jest.fn(() => channel),
+    createOffer: jest.fn(async () => ({ sdp: 'offer' })),
+    setLocalDescription: jest.fn(async () => undefined),
+    setRemoteDescription: jest.fn(async () => undefined),
+    getSenders: () => [],
+    close: jest.fn(),
+  };
+  const deps = {
+    getSession: jest.fn(async () => (overrides.session === undefined ? { accessToken: 'tok', userId: 'user-1' } : overrides.session)),
+    getMicrophone: jest.fn(async () => ({ getTracks: () => [], getAudioTracks: () => [] })),
+    createConnection: jest.fn(() => connection),
+    createAudioElement: jest.fn(() => ({ pause: jest.fn(), remove: jest.fn(), srcObject: null, autoplay: false, setAttribute: jest.fn() })),
+    postSession: jest.fn(async () => new Response(
+      JSON.stringify(overrides.postBody ?? { sdp: 'answer', reservationId: 'res-1' }),
+      { status: overrides.postStatus ?? 200 },
+    )),
+    releaseReservation: jest.fn((input: { accessToken: string; reservationId: string }) => { releases.push(input); }),
+    newId: () => 'req-1',
+    setTimer: jest.fn((_cb: () => void, _ms: number) => 1),
+    clearTimer: jest.fn(),
+    now: () => 0,
+    logError: jest.fn(),
+    subscribeEnvironment: jest.fn((handlers: Env) => { envRef.current = handlers; return () => undefined; }),
+  };
+  const session = createGptLiveSession(deps as unknown as GptLiveDeps);
+  return { session, deps, releases, env: envRef, channel, connection };
+}
+
+const TARGET = { companyId: 'co-1', strategyId: 'st-1' };
+const LOCATION = { userId: 'user-1', pathname: '/stage2' };
+
+describe('音声セッションの開始と予約の解放', () => {
+  it('starts, keeps the reservation, and releases it once when the user stops', async () => {
+    const { session, releases } = setup();
+    await session.start(TARGET);
+    expect(session.getSnapshot().status).toBe('connecting');
+    await session.stop();
+    expect(releases).toEqual([{ accessToken: 'tok', reservationId: 'res-1' }]);
+    expect(session.getSnapshot().status).toBe('off');
+  });
+
+  it('shows the plain limit message when the server denies the start', async () => {
+    const { session, releases } = setup({ postStatus: 429, postBody: { error: 'quota_user' } });
+    await session.start(TARGET);
+    expect(session.getSnapshot()).toEqual({ status: 'error', notice: LIVE_DENY_MESSAGES.quota_user });
+    expect(releases).toEqual([]);
+  });
+
+  it('reports a failed sign-in without contacting the server', async () => {
+    const { session, deps } = setup({ session: null });
+    await session.start(TARGET);
+    expect(deps.postSession).not.toHaveBeenCalled();
+    expect(session.getSnapshot().status).toBe('error');
+    expect(session.getSnapshot().notice).toContain('音声対話を開始できませんでした');
+  });
+
+  it('does not start without a company and a strategy', async () => {
+    const { session, deps } = setup();
+    await session.start({ companyId: null, strategyId: 'st-1' });
+    expect(deps.getMicrophone).not.toHaveBeenCalled();
+  });
+});
+
+describe('画面の再マウントから独立していること', () => {
+  it('keeps the session running when the UI detaches its handlers (unmount or re-mount)', async () => {
+    const { session } = setup();
+    const detachFirst = session.attach({ onTranscript: jest.fn(), onConsult: async () => null, getHistory: () => [] });
+    await session.start(TARGET);
+    detachFirst();
+    const detachSecond = session.attach({ onTranscript: jest.fn(), onConsult: async () => null, getHistory: () => [] });
+    detachSecond();
+    expect(session.isActive()).toBe(true);
+    expect(session.getSnapshot().status).toBe('connecting');
+  });
+
+  it('keeps the session across STAGE pages', async () => {
+    const { session } = setup();
+    await session.start(TARGET);
+    session.reconcile({ ...TARGET, ...LOCATION, pathname: '/stage2' });
+    session.reconcile({ ...TARGET, ...LOCATION, pathname: '/execution' });
+    session.reconcile({ ...TARGET, ...LOCATION, pathname: '/stage6' });
+    expect(session.isActive()).toBe(true);
+  });
+});
+
+describe('終了条件（企業・利用者・画面・認証）', () => {
+  it('stops when the company changes', async () => {
+    const { session, releases } = setup();
+    await session.start(TARGET);
+    session.reconcile({ ...LOCATION, companyId: 'co-2', strategyId: 'st-1' });
+    await Promise.resolve();
+    expect(session.isActive()).toBe(false);
+    expect(releases).toHaveLength(1);
+  });
+
+  it('stops when the strategy changes', async () => {
+    const { session } = setup();
+    await session.start(TARGET);
+    session.reconcile({ ...LOCATION, companyId: 'co-1', strategyId: 'st-2' });
+    expect(session.isActive()).toBe(false);
+  });
+
+  it('stops when the user on screen differs from the user who started the session', async () => {
+    const { session } = setup();
+    await session.start(TARGET);
+    session.reconcile({ ...TARGET, userId: 'user-2', pathname: '/stage2' });
+    expect(session.isActive()).toBe(false);
+  });
+
+  it('stops when leaving the STAGE pages, but not between them', async () => {
+    const { session } = setup();
+    await session.start(TARGET);
+    session.reconcile({ ...TARGET, userId: 'user-1', pathname: '/stage2' });
+    session.reconcile({ ...TARGET, userId: 'user-1', pathname: '/admin/members' });
+    expect(session.isActive()).toBe(false);
+  });
+
+  it('stops on sign-out and on an account switch, but not on a token refresh for the same user', async () => {
+    const { session, env } = setup();
+    session.installEnvironmentListeners();
+    await session.start(TARGET);
+    env.current?.onAuthChange('TOKEN_REFRESHED', 'user-1');
+    expect(session.isActive()).toBe(true);
+    env.current?.onAuthChange('SIGNED_IN', 'user-2');
+    expect(session.isActive()).toBe(false);
+
+    await session.start(TARGET);
+    env.current?.onAuthChange('SIGNED_OUT', null);
+    expect(session.isActive()).toBe(false);
+  });
+
+  it('installs the environment listeners only once', () => {
+    const { session, deps } = setup();
+    session.installEnvironmentListeners();
+    session.installEnvironmentListeners();
+    expect(deps.subscribeEnvironment).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('クライアント委譲', () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('answers a delegation with the consult result as commentary, using the latest user turns', async () => {
+    const { session, channel } = setup();
+    const onConsult = jest.fn(async () => '売上は前年比で増加しています。');
+    session.attach({ onTranscript: jest.fn(), onConsult, getHistory: () => [] });
+    await session.start(TARGET);
+    channel.readyState = 'open';
+    channel.onmessage?.({ data: JSON.stringify({ type: 'session.input_transcript.completed', transcript: '今期の売上はどうですか' }) });
+    channel.onmessage?.({ data: JSON.stringify({ type: 'session.delegation.created', delegation: { id: 'del_1', type: 'delegation', target: 'client' } }) });
+    await flush();
+    expect(onConsult).toHaveBeenCalledWith('今期の売上はどうですか');
+    expect(channel.send).toHaveBeenCalledWith(JSON.stringify({
+      type: 'session.commentary.append',
+      event_id: 'req-1',
+      delegation_id: 'del_1',
+      content: '売上は前年比で増加しています。',
+    }));
+  });
+
+  it('routes a delegation to the handlers attached most recently', async () => {
+    const { session, channel } = setup();
+    const first = jest.fn(async () => 'first');
+    const second = jest.fn(async () => 'second');
+    session.attach({ onTranscript: jest.fn(), onConsult: first, getHistory: () => [] });
+    session.attach({ onTranscript: jest.fn(), onConsult: second, getHistory: () => [] });
+    await session.start(TARGET);
+    channel.readyState = 'open';
+    channel.onmessage?.({ data: JSON.stringify({ type: 'session.input_transcript.completed', transcript: '売上は' }) });
+    channel.onmessage?.({ data: JSON.stringify({ type: 'session.delegation.created', delegation: { id: 'del_2' } }) });
+    await flush();
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledWith('売上は');
+  });
+
+  it('answers without consulting when no user turn was heard', async () => {
+    const { session, channel } = setup();
+    const onConsult = jest.fn(async () => 'x');
+    session.attach({ onTranscript: jest.fn(), onConsult, getHistory: () => [] });
+    await session.start(TARGET);
+    channel.readyState = 'open';
+    channel.onmessage?.({ data: JSON.stringify({ type: 'session.delegation.created', delegation: { id: 'del_3' } }) });
+    await flush();
+    expect(onConsult).not.toHaveBeenCalled();
+    expect(channel.send).toHaveBeenCalledWith(expect.stringContaining('相談を処理できませんでした'));
+  });
+});
+
+describe('読み上げ用の要約', () => {
+  it('uses a fallback when the consult produced no answer', () => {
+    expect(spokenSummary(null)).toBe('相談を処理できませんでした。画面の表示をご確認ください。');
+  });
+
+  it('keeps short answers as they are', () => {
+    expect(spokenSummary('短い回答です。')).toBe('短い回答です。');
+  });
+
+  it('cuts long answers at a sentence boundary and points to the screen', () => {
+    const long = '売上は前年比で増加しています。'.repeat(20);
+    const spoken = spokenSummary(long);
+    expect(spoken.length).toBeLessThanOrEqual(260);
+    expect(spoken.endsWith('詳しくは画面の回答をご覧ください。')).toBe(true);
+  });
+});

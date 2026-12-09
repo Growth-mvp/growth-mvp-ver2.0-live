@@ -18,7 +18,12 @@ jest.mock('@/utils/supabase/client', () => {
   const actual = jest.requireActual('@/utils/supabase/client');
   return {
     ...actual,
-    supabase: { auth: { getSession: (...args: unknown[]) => mockGetSession(...args) } },
+    supabase: {
+      auth: {
+        getSession: (...args: unknown[]) => mockGetSession(...args),
+        onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => undefined } } }),
+      },
+    },
     safeGetSession: async () => ({ error: null, data: { session: { user: { id: 'user-1' } } } }),
   };
 });

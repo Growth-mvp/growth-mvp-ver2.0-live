@@ -1,0 +1,141 @@
+import 'server-only';
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+export const SESSION_MAX_SECONDS = 30 * 60;
+
+export type LiveLimits = {
+  maxConcurrentUser: number;
+  maxConcurrentCompany: number;
+  monthlySecondsUser: number;
+  monthlySecondsCompany: number;
+};
+
+export type LiveDenyReason =
+  | 'concurrency_user'
+  | 'concurrency_company'
+  | 'quota_user'
+  | 'quota_company'
+  | 'duplicate'
+  | 'forbidden'
+  | 'unavailable';
+
+export type LiveReserveResult =
+  | { ok: true; reservationId: string }
+  | { ok: false; reason: LiveDenyReason };
+
+const DENY_REASONS: ReadonlySet<string> = new Set<LiveDenyReason>([
+  'concurrency_user',
+  'concurrency_company',
+  'quota_user',
+  'quota_company',
+  'duplicate',
+  'forbidden',
+]);
+
+function positiveInt(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+// 検証用の仮値。本番向けには未確定。
+export function readLiveLimits(env: Record<string, string | undefined> = process.env): LiveLimits {
+  return {
+    maxConcurrentUser: positiveInt(env.GPT_LIVE_MAX_CONCURRENT_USER, 1),
+    maxConcurrentCompany: positiveInt(env.GPT_LIVE_MAX_CONCURRENT_COMPANY, 5),
+    monthlySecondsUser: positiveInt(env.GPT_LIVE_MONTHLY_MINUTES_USER, 60) * 60,
+    monthlySecondsCompany: positiveInt(env.GPT_LIVE_MONTHLY_MINUTES_COMPANY, 600) * 60,
+  };
+}
+
+/**
+ * 開始時に最大時間を予約する。返金はしない。判定と記録は DB 関数（gpt_live_reserve）が1トランザクションで行う。
+ * requestId は開始要求ごとに利用者（クライアント）が発行し、再送を一度だけ計上するために使う。
+ */
+export async function reserveLiveSession(
+  admin: SupabaseClient,
+  input: { companyId: string; userId: string; strategyId: string; requestId: string; reservationId: string },
+  limits: LiveLimits = readLiveLimits(),
+): Promise<LiveReserveResult> {
+  const { data, error } = await admin.rpc('gpt_live_reserve', {
+    p_reservation_id: input.reservationId,
+    p_request_id: input.requestId,
+    p_company_id: input.companyId,
+    p_user_id: input.userId,
+    p_strategy_id: input.strategyId,
+    p_reserved_seconds: SESSION_MAX_SECONDS,
+    p_max_user_open: limits.maxConcurrentUser,
+    p_max_company_open: limits.maxConcurrentCompany,
+    p_monthly_seconds_user: limits.monthlySecondsUser,
+    p_monthly_seconds_company: limits.monthlySecondsCompany,
+  });
+  if (error) {
+    console.error('[gpt-live-quota] reserve failed', error.message);
+    return { ok: false, reason: 'unavailable' };
+  }
+  if (data === 'ok') return { ok: true, reservationId: input.reservationId };
+  if (typeof data === 'string' && DENY_REASONS.has(data)) return { ok: false, reason: data as LiveDenyReason };
+  return { ok: false, reason: 'unavailable' };
+}
+
+export type LiveSettlement = 'open' | 'unconfirmed' | 'settled';
+
+export type LiveReservationRecord = {
+  companyId: string;
+  liveSessionId: string | null;
+  settlement: LiveSettlement;
+};
+
+/** OpenAI のセッションIDを予約に結び付ける。結び付けに失敗したら false（この予約は精算できない扱いになる）。 */
+export async function bindLiveSession(
+  admin: SupabaseClient,
+  input: { reservationId: string; userId: string; liveSessionId: string },
+): Promise<boolean> {
+  const { data, error } = await admin.rpc('gpt_live_bind_session', {
+    p_reservation_id: input.reservationId,
+    p_user_id: input.userId,
+    p_live_session_id: input.liveSessionId,
+  });
+  if (error) {
+    console.error('[gpt-live-quota] bind failed', error.message);
+    return false;
+  }
+  return data === true;
+}
+
+/** 利用者本人の予約を読む。他人の予約は見えない。 */
+export async function findLiveReservation(
+  admin: SupabaseClient,
+  input: { reservationId: string; userId: string },
+): Promise<LiveReservationRecord | null> {
+  const { data, error } = await admin
+    .from('gpt_live_sessions')
+    .select('company_id, live_session_id, settlement')
+    .eq('reservation_id', input.reservationId)
+    .eq('user_id', input.userId)
+    .maybeSingle();
+  if (error || !data) {
+    if (error) console.error('[gpt-live-quota] lookup failed', error.message);
+    return null;
+  }
+  return { companyId: data.company_id as string, liveSessionId: data.live_session_id as string | null, settlement: data.settlement as LiveSettlement };
+}
+
+/**
+ * 精算する。actualSeconds は OpenAI の session.closed から得た値、確認できなければ null。
+ * 戻り値は DB 関数の結果（settled / unconfirmed / already_settled / not_found）。
+ */
+export async function settleLiveSession(
+  admin: SupabaseClient,
+  input: { reservationId: string; userId: string; actualSeconds: number | null },
+): Promise<string> {
+  const { data, error } = await admin.rpc('gpt_live_settle', {
+    p_reservation_id: input.reservationId,
+    p_user_id: input.userId,
+    p_actual_seconds: input.actualSeconds,
+  });
+  if (error) {
+    console.error('[gpt-live-quota] settle failed', error.message);
+    return 'error';
+  }
+  return typeof data === 'string' ? data : 'error';
+}

@@ -2,10 +2,11 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Keyboard, Mic, Square, Volume2, VolumeX } from 'lucide-react';
+import { Keyboard, Mic, Square, Volume2, VolumeX, Radio } from 'lucide-react';
 import { getRecognitionCtor, isSpeechOutputSupported } from '@/lib/voice/browserSpeech';
 import type { ConversationStatus } from '@/lib/voice/conversation';
 import type { ReplyMode } from '@/lib/voice/voiceSettings';
+import type { GptLiveStatus } from '@/hooks/useGptLiveConversation';
 
 export type InputMode = 'voice' | 'text';
 
@@ -24,6 +25,11 @@ type Props = {
   onAutoReadChange: (on: boolean) => void;
   speaking: boolean;
   onStopReading: () => void;
+  liveAvailable: boolean;
+  liveStatus: GptLiveStatus;
+  liveNotice: string | null;
+  onLiveStart: () => void;
+  onLiveStop: () => void;
 };
 
 const STATUS_LABEL: Record<ConversationStatus, string> = {
@@ -69,6 +75,11 @@ export default function CEOChatVoiceControls({
   onAutoReadChange,
   speaking,
   onStopReading,
+  liveAvailable,
+  liveStatus,
+  liveNotice,
+  onLiveStart,
+  onLiveStop,
 }: Props) {
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [outputSupported, setOutputSupported] = useState(false);
@@ -149,6 +160,7 @@ export default function CEOChatVoiceControls({
       </div>
 
       {inVoice ? (
+        <>
         <div className="flex flex-col items-center gap-3 rounded-2xl border border-zinc-200 bg-white px-4 py-4">
           <div role="status" aria-live="polite" className="flex items-center gap-2 text-[14px] font-medium text-zinc-800">
             <span className={`h-2.5 w-2.5 rounded-full ${STATUS_DOT[status]}`} aria-hidden />
@@ -188,6 +200,26 @@ export default function CEOChatVoiceControls({
             </button>
           )}
         </div>
+        {liveAvailable || liveStatus !== 'off' ? (
+        <div className="flex flex-col items-center gap-2 rounded-2xl border border-indigo-100 bg-indigo-50/50 px-4 py-3">
+          <div role="status" aria-live="polite" className="text-[12px] font-medium text-indigo-900">
+            {liveStatus === 'off' ? 'GPT-Live音声対話はオフです' : liveStatus === 'connecting' ? 'GPT-Liveに接続しています' : liveStatus === 'listening' ? 'GPT-Liveがお話を聞いています' : liveStatus === 'speaking' ? 'GPT-Liveが話しています' : liveStatus === 'processing' ? 'GPT-Liveが考えています' : 'GPT-Liveの接続に失敗しました'}
+          </div>
+          {liveStatus === 'off' || liveStatus === 'error' ? (
+            <button type="button" onClick={onLiveStart} disabled={disabled} className={PRIMARY}>
+              <Radio size={17} aria-hidden />
+              GPT-Liveで会話を始める
+            </button>
+          ) : (
+            <button type="button" onClick={onLiveStop} className={SECONDARY}>
+              <Square size={15} aria-hidden />
+              GPT-Liveを終了する
+            </button>
+          )}
+          {liveNotice ? <p role="status" className="text-center text-[11px] leading-5 text-indigo-800">{liveNotice}</p> : null}
+        </div>
+        ) : null}
+        </>
       ) : null}
 
       {speaking && status === 'off' ? (
