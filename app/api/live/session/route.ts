@@ -12,6 +12,7 @@ const requestSchema = z.object({
   companyId: z.string().trim().min(1).max(100),
   strategyId: z.string().trim().min(1).max(100),
   sdp: z.string().min(1).max(100_000),
+  history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(8_000) })).max(9).optional(),
 });
 
 function featureEnabledFor(companyId: string): boolean {
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
 
   const parsed = requestSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: 'invalid_payload' }, { status: 400 });
-  const { companyId, strategyId, sdp } = parsed.data;
+  const { companyId, strategyId, sdp, history = [] } = parsed.data;
   if (!featureEnabledFor(companyId)) return NextResponse.json({ error: 'voice_unavailable' }, { status: 403 });
 
   const admin = getSupabaseAdmin();
@@ -51,8 +52,24 @@ export async function POST(request: Request) {
       body: JSON.stringify({
         session: {
           model,
-          instructions: 'あなたはGROWTH SHIFTのAI経営コンサルタントです。経営判断や自社情報の確認が必要な相談は、既存の相談バックエンドに委譲してください。自社固有の数値や登録情報を推測で答えないでください。',
+          idle_timeout_s: 30,
+          wake_policy: { type: 'speech' },
+          instructions: [
+            'あなたはGROWTH SHIFTのAI経営コンサルタントです。短い相づちと自然な日本語で会話してください。経営判断、自社情報、操作方法に関する相談は consult_existing_ai を必ず使い、結果が返るまで回答を作らないでください。自社固有の数値や登録情報を推測しないでください。画面表示やデータ変更が必要なときは既存アプリの機能に案内し、自分で保存したと伝えないでください。',
+            history.length ? `直近のテキスト対話です。文脈の理解に使い、利用者が新しい質問をするまでは繰り返さないでください。\n${history.map((message) => `${message.role === 'user' ? '利用者' : 'AI'}: ${message.content}`).join('\n')}` : '',
+          ].filter(Boolean).join('\n\n'),
           delegation: { type: 'client' },
+          tools: [{
+            type: 'function',
+            name: 'consult_existing_ai',
+            description: 'GROWTH SHIFTの既存AI経営コンサルタントへ相談し、認証済みの会社情報を踏まえた回答を得ます。',
+            parameters: {
+              type: 'object',
+              properties: { query: { type: 'string', description: '利用者の相談内容と必要な会話文脈' } },
+              required: ['query'],
+              additionalProperties: false,
+            },
+          }],
         },
         transport: { type: 'webrtc', sdp },
       }),

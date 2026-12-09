@@ -84,6 +84,7 @@ import {
 import { speakChunks, stopSpeaking } from '@/lib/voice/browserSpeech';
 import { toSpeakableChunks } from '@/lib/voice/speechText';
 import { useVoiceConversation } from '@/hooks/useVoiceConversation';
+import { useGptLiveConversation } from '@/hooks/useGptLiveConversation';
 import { keepsVoiceOnPathChange } from '@/lib/voice/conversationScope';
 import { isAttachmentRequest, isAutofillRequest, publicProfileQuery } from '@/lib/autofill/intent';
 import { describeDocumentCandidate } from '@/lib/autofill/documentSummary';
@@ -581,12 +582,41 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     const ok = await sendNow(text);
     return ok ? answerOfTurn(beforeCount) : null;
   });
+  const liveVoice = useGptLiveConversation({
+    companyId: companyId ?? null,
+    strategyId: strategyId ?? null,
+    getHistory: () => useCeoChatStore.getState().messages.map(({ role, content }) => ({ role, content })),
+    onTranscript: (role, content) => {
+      const ticket = openCeoChatRequest(useCeoChatStore.getState().ownerKey);
+      if (!ticket) return;
+      const messages = getCeoChatMessages(ticket);
+      const last = messages[messages.length - 1];
+      if (last?.role === role && last.content.trim() === content.trim()) return;
+      if (role === 'assistant' && last?.role === 'assistant' && last.content.includes(content.trim())) return;
+      updateCeoChatMessages(ticket, (current) => [...current, { role, content, ...(role === 'assistant' ? { answered: true } : {}) }]);
+    },
+    onConsult: async (text) => {
+      const sendNow = sendRef.current;
+      if (!sendNow) return null;
+      const ticket = openCeoChatRequest(useCeoChatStore.getState().ownerKey);
+      if (ticket) {
+        updateCeoChatMessages(ticket, (current) => {
+          const last = current[current.length - 1];
+          return last?.role === 'user' && last.content.trim() === text.trim() ? current.slice(0, -1) : current;
+        });
+      }
+      const beforeCount = useCeoChatStore.getState().messages.length;
+      const ok = await sendNow(text);
+      return ok ? answerOfTurn(beforeCount) : null;
+    },
+  });
   useEffect(() => {
     conversationActiveRef.current = voice.status !== 'off';
     voiceStopRef.current = voice.stop;
   }, [voice.status, voice.stop]);
   const stopReadingAll = () => {
     if (voice.status !== 'off') voice.stop();
+    if (liveVoice.status !== 'off') liveVoice.stop();
     stopSpeaking();
     setSpeaking(false);
   };
@@ -605,11 +635,13 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     const from = prevPathnameRef.current;
     prevPathnameRef.current = pathname;
     if (from === pathname || keepsVoiceOnPathChange(from, pathname)) return;
+    liveVoice.stop('画面が切り替わったためGPT-Liveを終了しました。');
     voiceStopRef.current?.('画面が切り替わったため、会話を終了しました。');
     stopSpeaking();
     setSpeaking(false);
   }, [pathname]);
   useEffect(() => {
+    liveVoice.stop('ログイン中のアカウントが切り替わったため、GPT-Liveを終了しました。');
     voiceStopRef.current?.('ログイン中のアカウントが切り替わったため、会話を終了しました。');
     stopSpeaking();
     setSpeaking(false);
@@ -621,6 +653,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const attachedDocumentsRef = useRef<{ companyId: string; files: File[] } | null>(null);
   useEffect(() => {
+    liveVoice.stop('会社が切り替わったためGPT-Liveを終了しました。');
     const nextCompanyId = companyId ?? null;
     if (activeCompanyIdRef.current === nextCompanyId) return;
     activeCompanyIdRef.current = nextCompanyId;
@@ -2250,6 +2283,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
               onAutoReadChange={changeAutoRead}
               speaking={speaking}
               onStopReading={stopReadingAll}
+              liveStatus={voiceOff ? 'off' : liveVoice.status}
+              liveNotice={voiceOff ? 'この企業では音声機能が無効です。' : liveVoice.notice}
+              onLiveStart={() => { if (!voiceOff) void liveVoice.start(); }}
+              onLiveStop={() => liveVoice.stop()}
             />
           ) : null}
           {showTextInput ? (
