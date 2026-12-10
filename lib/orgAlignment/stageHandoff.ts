@@ -7,6 +7,18 @@ export type HandoffDestination = {
   departmentName: string;
 };
 
+export type HandoffDisposition = 'settled' | 'routine' | 'deferred' | 'other' | 'not_reflected';
+
+export const dispositionLabels: Record<HandoffDisposition, string> = {
+  settled: 'すり合わせによって解決済み',
+  routine: '通常業務の中で対応する',
+  deferred: '現時点では対応を見送る',
+  other: 'その他',
+  not_reflected: '実行計画に反映しない',
+};
+
+export const stage3Dispositions: HandoffDisposition[] = ['settled', 'routine', 'deferred', 'other'];
+
 export type StageHandoff = {
   id: string;
   shared_topic_id: string;
@@ -15,9 +27,14 @@ export type StageHandoff = {
   summary: string;
   owner: string | null;
   due_date: string | null;
-  status: 'pending' | 'accepted';
+  status: 'pending' | 'accepted' | 'closed';
   source_published_at: string;
   adopted_destination: HandoffDestination | null;
+  disposition: HandoffDisposition | null;
+  disposition_reason: string | null;
+  disposition_owner: string | null;
+  disposition_due_date: string | null;
+  decided_at: string | null;
   org_alignment_shared_topics: { title: string; published_at: string };
 };
 

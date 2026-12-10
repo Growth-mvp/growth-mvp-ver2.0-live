@@ -252,9 +252,9 @@ describe('操作登録簿：権限情報の整合性', () => {
     }
   });
 
-  it('全社すり合わせルームでは、公開済みの論点を送る操作だけが管理者向けに登録される', () => {
+  it('全社すり合わせルームでは、論点を送る操作と処理済みの候補を戻す操作だけが管理者向けに登録される', () => {
     const adminOrg = OPERATIONS.filter((o) => o.screenIds.includes('org-shared') && o.permission.minRole === 'admin');
-    expect(adminOrg.map((op) => op.operationId)).toEqual(['org.send-stage-handoff']);
+    expect(adminOrg.map((op) => op.operationId)).toEqual(['org.send-stage-handoff', 'org.reopen-stage-handoff']);
   });
 });
 
