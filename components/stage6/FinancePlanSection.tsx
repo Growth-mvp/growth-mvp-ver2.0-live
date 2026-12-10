@@ -44,13 +44,13 @@ import { PlanActualByProject } from './PlanActualByProject';
 import { buildOutlookCharts } from './financeOutlookChartModel';
 import { FundingDemandSection } from './FundingDemandSection';
 import { BaseScenarioPanel } from './BaseScenarioPanel';
-import { PerformanceBarChart, formatBarMillion } from './PerformanceBarChart';
+import { formatBarMillion } from './PerformanceBarChart';
 import { CashBalanceChart } from './CashBalanceChart';
+import { PerformanceMonthlyChart } from './PerformanceMonthlyChart';
 import { planActualProjectsOf } from '@/utils/stage6/planActualComparison';
 import {
   currentFiscalYearOf,
   fiscalPeriodLabel,
-  type PerformanceView,
   type ProjectPerformanceRow,
   projectPerformanceTableOf,
   type PerformanceMetric,
@@ -392,28 +392,7 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
     projects: planActualProjects,
     departments,
   }), [perfMetric, perfYear, fiscalYearEnd, performanceTrial.projects, planActualProjects, departments]);
-  const periodLabel = perfYear === null ? '決算月未設定' : fiscalPeriodLabel(perfYear, endMonth);
   const total = perfTable.total;
-  const perfView: PerformanceView = {
-    metric: perfMetric,
-    endMonth,
-    targetFiscalYear: perfYear,
-    currentFiscalYear: perfYear,
-    bars: [
-      { id: 'PROJECT_TARGET', group: 'PROJECT', label: '計画', periodLabel: '', yen: total.targetYen, unknownText: total.targetLabel, note: null },
-      { id: 'PROJECT_ACTUAL', group: 'PROJECT', label: '実績', periodLabel: '', yen: total.actualYen, unknownText: total.actualLabel, note: total.actualNote },
-    ],
-    current: {
-      periodLabel,
-      targetYen: total.targetYen,
-      targetUnknownText: total.targetLabel,
-      actualYen: total.actualYen,
-      actualUnknownText: total.actualLabel,
-      actualNote: total.actualNote,
-      achievement: total.achievement,
-    },
-  };
-
   const currentMeta: CalcSnapshotMeta = useMemo(
     () => ({
       calcVersion: FINANCE_PLAN_CALC_VERSION,
@@ -643,17 +622,15 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
         )}
 
         <div className="space-y-6">
-          <h3 className="text-base font-semibold tracking-tight text-slate-900">① 現場はどれだけ成果を上げているか</h3>
-          <PerformanceBarChart
-            view={perfView}
-            onMetricChange={setPerfMetric}
-            projectPeriods={fiscalYears.map((year) => ({ year, label: fiscalPeriodLabel(year, endMonth) }))}
-            onPeriodChange={setSelectedFiscalYear}
-          />
+          <h3 className="text-base font-semibold tracking-tight text-slate-900">① 会社は目標に向かって成長しているか</h3>
+          <FinanceOutlookCharts charts={outlookCharts} active={perfMetric === 'REVENUE' ? 'revenue' : 'operatingIncome'} onMetricChange={(metric) => setPerfMetric(metric === 'revenue' ? 'REVENUE' : 'OPERATING_INCOME')} />
+          <h3 className="pt-3 text-base font-semibold tracking-tight text-slate-900">② プロジェクトは成果を上げているか</h3>
+          <div className="flex justify-end"><label className="text-xs text-slate-600">年度<select value={perfYear ?? ''} aria-label="プロジェクト年度" onChange={(e) => setSelectedFiscalYear(Number(e.target.value))} className="ml-2 rounded-lg border border-slate-200 bg-white px-2 py-1">{fiscalYears.map((year) => <option key={year} value={year}>{fiscalPeriodLabel(year, endMonth)}</option>)}</select></label></div>
+          <PerformanceMonthlyChart projects={planActualProjects} fiscalYearEnd={fiscalYearEnd} fiscalYear={perfYear} metric={perfMetric} />
           <div className="space-y-4">
             {perfTable.groups.map((group) => (
-              <div key={group.deptIndex} className="min-w-0 overflow-x-auto">
-                <div className="text-sm font-semibold text-slate-900">{group.deptName}</div>
+              <details key={group.deptIndex} className="min-w-0 overflow-x-auto rounded-xl bg-slate-50 px-3">
+                <summary className="cursor-pointer py-3 text-sm font-semibold text-slate-900">{group.deptName}<span className="ml-3 text-xs font-normal text-slate-500">計画 {group.subtotal.targetYen === null ? group.subtotal.targetLabel : formatBarMillion(group.subtotal.targetYen)}　実績 {group.subtotal.actualYen === null ? group.subtotal.actualLabel : formatBarMillion(group.subtotal.actualYen)}　達成率 {group.subtotal.achievement.pct === null ? '—' : `${group.subtotal.achievement.pct.toFixed(1)}%`}</span></summary>
                 <table className="mt-2 w-full table-fixed text-sm">
                   <PerformanceColumns />
                   <thead>
@@ -671,7 +648,7 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
                     {group.rows.length > 1 && <PerformanceRow name="部門小計" row={group.subtotal} total />}
                   </tbody>
                 </table>
-              </div>
+              </details>
             ))}
             <table aria-label="全社のプロジェクト増分合計" className="w-full table-fixed border-t-2 border-slate-900 text-sm">
               <PerformanceColumns />
@@ -685,11 +662,6 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
               <PlanActualByProject departments={departments} fiscalYearEnd={fiscalYearEnd} selectedFiscalYear={perfYear} />
             </div>
           </details>
-        </div>
-
-        <div className="space-y-3">
-          <h3 className="text-base font-semibold tracking-tight text-slate-900">② 経営目標は実現できそうか</h3>
-          <FinanceOutlookCharts charts={outlookCharts} />
         </div>
 
         <div className="space-y-3">

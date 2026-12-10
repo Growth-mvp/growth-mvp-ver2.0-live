@@ -1,7 +1,9 @@
 'use client';
 
+
 import {
   CartesianGrid,
+  Bar,
   ComposedChart,
   Legend,
   Line,
@@ -25,6 +27,7 @@ function ChartCard({ metric }: { metric: OutlookChartMetric }) {
     plan: p.planMil,
     reference: p.referenceMil,
     target: metric.targetInRange && p.fiscalYear === metric.targetFiscalYear ? metric.targetMil : null,
+    actual: p.actualMil ?? null,
   }));
   const improvedYears = metric.points.filter((p) => p.kind === 'FORECAST' && (p.improvementMil ?? 0) !== 0);
   return (
@@ -48,6 +51,8 @@ function ChartCard({ metric }: { metric: OutlookChartMetric }) {
             <YAxis tick={{ fontSize: 11, fill: CHART_COLORS.axis }} width={56} domain={['auto', 'auto']} />
             <Tooltip formatter={(v) => (typeof v === 'number' ? formatMil(v * 1_000_000) : '未算定')} />
             <Legend iconSize={10} wrapperStyle={{ fontSize: 12 }} />
+            <Bar dataKey="baseline" name="既存事業" fill="#CBD5E1" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="improvement" name="プロジェクト計画" fill="#64A8D6" stackId="outlook" radius={[4, 4, 0, 0]} />
             <Line
               type="linear"
               dataKey="baseline"
@@ -68,6 +73,7 @@ function ChartCard({ metric }: { metric: OutlookChartMetric }) {
               connectNulls={false}
               isAnimationActive={false}
             />
+            <Line type="linear" dataKey="actual" name="直近決算実績" stroke="#64748B" strokeWidth={2.5} connectNulls={false} dot={{ r: 3 }} isAnimationActive={false} />
             <Line
               type="linear"
               dataKey="target"
@@ -112,16 +118,24 @@ function ChartCard({ metric }: { metric: OutlookChartMetric }) {
   );
 }
 
-export function FinanceOutlookCharts({ charts }: { charts: OutlookCharts }) {
+export function FinanceOutlookCharts({ charts, active = 'revenue', onMetricChange = () => undefined }: { charts: OutlookCharts; active?: 'revenue' | 'operatingIncome'; onMetricChange?: (metric: 'revenue' | 'operatingIncome') => void }) {
+  const metric = charts[active];
+  const latest = metric.points.find((p) => p.kind === 'ACTUAL');
+  const finalPoint = metric.points.at(-1);
   return (
     <section aria-label="売上高と営業利益の経年グラフ" className="space-y-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {[
+          ['直近決算実績', latest?.baselineMil ?? null],
+          ['最終年度の経営目標', metric.targetMil],
+          ['最終年度の業績見通し', finalPoint?.planMil ?? null],
+        ].map(([label, value]) => <div key={String(label)} className="rounded-xl bg-slate-50 px-4 py-3"><div className="text-xs text-slate-500">{label}</div><div className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">{typeof value === 'number' ? formatMil(value * 1_000_000) : '未算定'}<span className="ml-1 text-xs font-normal text-slate-500">百万円</span></div>{label === '最終年度の業績見通し' && metric.achievementPct !== null && <div className="text-xs text-slate-600">目標達成見込み {metric.achievementPct.toLocaleString('ja-JP', { maximumFractionDigits: 1 })}%</div>}</div>)}
+      </div>
+      <div className="flex justify-end"><div role="tablist" aria-label="全社業績指標" className="inline-flex rounded-full bg-slate-100 p-0.5">{([['revenue','売上高'],['operatingIncome','営業利益']] as const).map(([key,label])=><button key={key} role="tab" aria-selected={active===key} onClick={()=>onMetricChange(key)} className={`rounded-full px-4 py-1 text-xs font-semibold ${active===key?'bg-white text-slate-900 shadow-sm':'text-slate-500'}`}>{label}</button>)}</div></div>
       <p className="text-[11px] leading-5 text-slate-500">
         {charts.basisText}。確認済みの施策効果のみを加算（確定予測ではありません）
       </p>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <ChartCard metric={charts.revenue} />
-        <ChartCard metric={charts.operatingIncome} />
-      </div>
+      <ChartCard metric={metric} />
     </section>
   );
 }
