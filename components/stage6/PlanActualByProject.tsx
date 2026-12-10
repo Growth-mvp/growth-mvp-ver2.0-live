@@ -5,7 +5,7 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 import type { Department } from '@/types/strategy';
 import { fiscalYearOf, parseFiscalYearEndMonth } from '@/utils/stage6/investmentDemand';
 import { financeActualMonthsOf } from '@/lib/stage5/financeActualResults';
-import { CHART_COLORS } from '@/lib/ui/tokens';
+import { STAGE6_COLORS as C } from './stage6Palette';
 import {
   planActualItemsForMode,
   planActualProjectsOf,
@@ -197,13 +197,13 @@ export function PlanActualByProject({ departments, fiscalYearEnd, selectedFiscal
                         }))}
                         margin={{ top: 8, right: 16, left: 0, bottom: 0 }}
                       >
-                        <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.grid} />
+                        <CartesianGrid vertical={false} stroke={C.border} strokeOpacity={0.7} />
                         <XAxis dataKey="name" tick={{ fontSize: 12 }} />
                         <YAxis tick={{ fontSize: 12 }} tickFormatter={(v: number) => `${v}`} label={{ value: '百万円', angle: -90, position: 'insideLeft', fontSize: 11 }} />
                         <Tooltip formatter={(v) => (typeof v === 'number' ? `${v.toFixed(2)}百万円` : '未登録')} />
                         <Legend />
-                        <Bar dataKey="計画" fill={CHART_COLORS.projectTarget} />
-                        <Bar dataKey="登録済み実績" fill={CHART_COLORS.actual} />
+                        <Bar dataKey="計画" fill={C.baseline} radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="登録済み実績" fill={C.actual} radius={[4, 4, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>

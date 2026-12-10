@@ -14,6 +14,7 @@ export type OutlookChartPoint = {
   improvementMil: number | null;
   /** 算定済み分の参考値（既存事業＋確認済みの改善、百万円）。未算定の項目は含まず、全体の確定見通しではない */
   referenceMil: number | null;
+  actualMil?: number | null;
 };
 
 export type OutlookChartMetric = {
@@ -96,6 +97,7 @@ export function buildOutlookCharts(outlook: FinanceOutlook, targetSummary: Targe
         planMil: mil(actual.revenue.value),
         improvementMil: null,
         referenceMil: null,
+        actualMil: mil(actual.revenue.value),
       }
     : null;
   const forecastRows = outlook.unifiedPl.years;
@@ -108,6 +110,7 @@ export function buildOutlookCharts(outlook: FinanceOutlook, targetSummary: Targe
       planMil: mil(r.plan.revenueYen),
       improvementMil: null,
       referenceMil: null,
+      actualMil: null,
     })),
   ];
   const operatingPoints: OutlookChartPoint[] = [
@@ -120,6 +123,7 @@ export function buildOutlookCharts(outlook: FinanceOutlook, targetSummary: Targe
             planMil: mil(actual.operatingIncome.value),
             improvementMil: 0,
             referenceMil: mil(actual.operatingIncome.value),
+            actualMil: mil(actual.operatingIncome.value),
           },
         ]
       : []),
@@ -130,6 +134,7 @@ export function buildOutlookCharts(outlook: FinanceOutlook, targetSummary: Targe
       planMil: mil(r.plan.operatingIncomeYen),
       improvementMil: mil(r.confirmedOperatingImprovementYen),
       referenceMil: r.baseline.operatingIncomeYen === null ? null : mil(r.baseline.operatingIncomeYen + r.confirmedOperatingImprovementYen),
+      actualMil: null,
     })),
   ];
   const reasonsOf = (pick: (r: (typeof forecastRows)[number]) => number | null) =>

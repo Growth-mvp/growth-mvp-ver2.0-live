@@ -121,7 +121,7 @@ describe('STAGE6 経年グラフ：共通の財務試算と同じ値を示す', 
     expect(fy26.planMil).toBeNull();
     expect(c.operatingIncome.unknownYears).toContain(2026);
     expect(c.operatingIncome.headline).toContain('未算定');
-    expect(renderToStaticMarkup(<FinanceOutlookCharts charts={c} />)).toContain('参考値は、未算定の項目');
+    expect(renderToStaticMarkup(<FinanceOutlookCharts charts={c} active="operatingIncome" />)).toContain('参考値は、未算定の項目');
   });
 
   it('横ばい仮定は、設定がないことを明示する', () => {
@@ -158,11 +158,14 @@ describe('STAGE6 経年グラフ：共通の財務試算と同じ値を示す', 
 
   it('グラフ部品は、売上・営業利益それぞれの見通しと、単位・未算定の注記を描く', () => {
     const o = outlookOf({ departments: [dept([{ id: 'p', title: '新規開拓', financeEffect: confirmedUp({ operatingIncomeEffectYen: undefined }) }])] });
-    const html = renderToStaticMarkup(<FinanceOutlookCharts charts={chartsOf(o)} />);
+    const charts = chartsOf(o);
+    const html = renderToStaticMarkup(<FinanceOutlookCharts charts={charts} />);
     expect(html).toContain('売上高の見通し');
-    expect(html).toContain('営業利益の見通し');
+    expect(html).not.toContain('営業利益の見通し');
+    expect(renderToStaticMarkup(<FinanceOutlookCharts charts={charts} active="operatingIncome" />)).toContain('営業利益の見通し');
     expect(html).toContain('単位：百万円');
-    expect(html).toContain('未算定：2026年、2027年');
+    const operatingHtml = renderToStaticMarkup(<FinanceOutlookCharts charts={charts} active="operatingIncome" />);
+    expect(operatingHtml).toContain('未算定：2026年、2027年');
     expect(html).toContain('横ばい仮定');
   });
 });
