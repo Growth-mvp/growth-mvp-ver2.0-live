@@ -1,13 +1,15 @@
 'use client';
 
 import { useMemo } from 'react';
-import { CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { CartesianGrid, ComposedChart, LabelList, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { financeActualMonthsOf } from '@/lib/stage5/financeActualResults';
+import { CHART_COLORS } from '@/lib/ui/tokens';
 import type { PerformanceMetric } from '@/utils/stage6/performanceView';
 import type { PlanActualProject } from '@/utils/stage6/planActualComparison';
 import { parseFiscalYearEndMonth, fiscalYearOf } from '@/utils/stage6/investmentDemand';
 
 const MILLION = 1_000_000;
+const PLAN_COLOR = '#2875B8';
 const monthsForYear = (year: number, endMonth: number) => Array.from({ length: 12 }, (_, i) => {
   const m = ((endMonth + i) % 12) + 1;
   const y = m > endMonth ? year - 1 : year;
@@ -40,20 +42,24 @@ export function PerformanceMonthlyChart({ projects, fiscalYearEnd, fiscalYear, m
     }
     let planCum = 0;
     let actualCum = 0;
-    return months.map((month, index) => {
+    return months.map((month) => {
       planCum += planned.get(month) ?? 0;
       if (registered.has(month)) actualCum += registered.get(month)!;
       return { month: `${Number(month.slice(5))}月`, plan: planCum / MILLION, actual: registered.has(month) ? actualCum / MILLION : null };
     });
   }, [projects, fiscalYear, endMonth, metric]);
-  const planFinal = data.at(-1)?.plan ?? 0;
-  const actualFinal = [...data].reverse().find((row) => row.actual !== null)?.actual ?? null;
-  const pct = planFinal !== 0 && actualFinal !== null ? actualFinal / planFinal * 100 : null;
-  return <div className="space-y-3">
-    <div className="grid grid-cols-3 gap-3 text-center">{[['年度計画', planFinal], ['実績累計', actualFinal], ['年度計画達成率', pct]].map(([label, value]) => <div key={String(label)} className="rounded-xl bg-slate-50 px-3 py-2"><div className="text-xs text-slate-500">{label}</div><div className="mt-1 text-xl font-semibold tabular-nums text-slate-900">{typeof value === 'number' ? `${value.toLocaleString('ja-JP', { maximumFractionDigits: 1 })}${label === '年度計画達成率' ? '%' : ''}` : '未登録'}</div></div>)}</div>
-    <div className="h-64 w-full" role="img" aria-label="プロジェクトの月次累計推移">
-      <ResponsiveContainer width="100%" height="100%"><ComposedChart data={data} margin={{ top: 12, right: 16, left: 4, bottom: 4 }}><CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0"/><XAxis dataKey="month" tick={{ fontSize: 11 }}/><YAxis tick={{ fontSize: 11 }} width={54}/><Tooltip formatter={(v) => typeof v === 'number' ? `${v.toLocaleString('ja-JP', { maximumFractionDigits: 1 })}百万円` : '未登録'}/><Line dataKey="plan" name="計画累計" stroke="#2875B8" strokeDasharray="6 4" dot={false} connectNulls={false}/><Line dataKey="actual" name="実績累計" stroke="#159C89" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false}/></ComposedChart></ResponsiveContainer>
+  const lastActualIndex = data.reduce((last, row, index) => (row.actual === null ? last : index), -1);
+  const finalActualLabel = ({ x, y, value, index }: { x?: number | string; y?: number | string; value?: unknown; index?: number }) => {
+    const px = Number(x);
+    const py = Number(y);
+    return index === lastActualIndex && typeof value === 'number' && Number.isFinite(px) && Number.isFinite(py)
+      ? <text x={px} y={py - 12} textAnchor="middle" fontSize={13} fontWeight={700} fill={CHART_COLORS.actualTeal}>{value.toLocaleString('ja-JP', { maximumFractionDigits: 1 })}</text>
+      : null;
+  };
+  return <div className="space-y-2">
+    <div className="h-72 w-full" role="img" aria-label="プロジェクトの月次累計推移">
+      <ResponsiveContainer width="100%" height="100%"><ComposedChart data={data} margin={{ top: 16, right: 16, left: 4, bottom: 4 }}><CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.grid}/><XAxis dataKey="month" tick={{ fontSize: 13, fill: CHART_COLORS.axis }} tickLine={false}/><YAxis tick={{ fontSize: 13, fill: CHART_COLORS.axis }} width={56}/><Tooltip formatter={(v) => typeof v === 'number' ? `${v.toLocaleString('ja-JP', { maximumFractionDigits: 1 })}百万円` : '未登録'}/><Legend iconSize={12} wrapperStyle={{ fontSize: 13 }}/><Line dataKey="plan" name="計画累計" stroke={PLAN_COLOR} strokeWidth={2.5} strokeDasharray="6 4" dot={false} connectNulls={false} isAnimationActive={false}/><Line dataKey="actual" name="実績累計" stroke={CHART_COLORS.actualTeal} strokeWidth={3} dot={{ r: 3.5 }} connectNulls={false} isAnimationActive={false}><LabelList dataKey="actual" content={finalActualLabel}/></Line></ComposedChart></ResponsiveContainer>
     </div>
-    <span className="text-[11px] text-slate-500">単位：百万円。実績未登録月は線を描画していません。</span>
+    <span className="text-xs text-slate-500">単位：百万円。実績未登録月は線を描画していません。</span>
   </div>;
 }

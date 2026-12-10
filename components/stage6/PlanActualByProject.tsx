@@ -203,7 +203,7 @@ export function PlanActualByProject({ departments, fiscalYearEnd, selectedFiscal
                         <Tooltip formatter={(v) => (typeof v === 'number' ? `${v.toFixed(2)}百万円` : '未登録')} />
                         <Legend />
                         <Bar dataKey="計画" fill={CHART_COLORS.projectTarget} />
-                        <Bar dataKey="登録済み実績" fill={CHART_COLORS.actual} />
+                        <Bar dataKey="登録済み実績" fill={CHART_COLORS.actualTeal} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>

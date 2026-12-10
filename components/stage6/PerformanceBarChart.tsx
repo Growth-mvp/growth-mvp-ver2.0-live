@@ -13,7 +13,7 @@ const BAR_COLOR: Record<PerformanceBarId, string> = {
   COMPANY_CURRENT: CHART_COLORS.current,
   COMPANY_TARGET: CHART_COLORS.companyTarget,
   PROJECT_TARGET: CHART_COLORS.projectTarget,
-  PROJECT_ACTUAL: CHART_COLORS.actual,
+  PROJECT_ACTUAL: CHART_COLORS.actualTeal,
 };
 
 export function formatBarMillion(yen: number): string {
