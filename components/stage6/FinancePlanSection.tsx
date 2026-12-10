@@ -626,7 +626,7 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
           <FinanceOutlookCharts charts={outlookCharts} active={perfMetric === 'REVENUE' ? 'revenue' : 'operatingIncome'} onMetricChange={(metric) => setPerfMetric(metric === 'revenue' ? 'REVENUE' : 'OPERATING_INCOME')} contribution={total} fiscalYear={perfYear} />
           <h3 className="pt-3 text-base font-semibold tracking-tight text-slate-900">② プロジェクトは成果を上げているか</h3>
           <div className="flex justify-end"><label className="text-xs text-slate-600">年度<select value={perfYear ?? ''} aria-label="プロジェクト年度" onChange={(e) => setSelectedFiscalYear(Number(e.target.value))} className="ml-2 rounded-lg border border-slate-200 bg-white px-2 py-1">{fiscalYears.map((year) => <option key={year} value={year}>{fiscalPeriodLabel(year, endMonth)}</option>)}</select></label></div>
-          <PerformanceMonthlyChart projects={planActualProjects} fiscalYearEnd={fiscalYearEnd} fiscalYear={perfYear} metric={perfMetric} />
+          <PerformanceMonthlyChart projects={planActualProjects} fiscalYearEnd={fiscalYearEnd} fiscalYear={perfYear} metric={perfMetric} planKnown={total.targetYen !== null} />
           <div className="space-y-4">
             {perfTable.groups.map((group) => (
               <details key={group.deptIndex} className="min-w-0 overflow-x-auto rounded-xl bg-slate-50 px-3">

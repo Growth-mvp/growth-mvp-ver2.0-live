@@ -9,8 +9,6 @@ export const CHART_COLORS = {
   projectTarget: '#b8c9d9',
   /* 実績（濃いグレー） */
   actual: '#3a3a3c',
-  /* STAGE6の実績（ティールグリーン）。計画の青と対になる */
-  actualTeal: '#159C89',
   /* 経営目標の点（濃いブルーグレー） */
   targetPoint: '#3e6185',
   /* マイナス値（赤は負の数値だけに使う） */

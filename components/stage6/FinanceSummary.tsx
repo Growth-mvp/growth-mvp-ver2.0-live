@@ -3,12 +3,12 @@
 import { Bar, BarChart, Cell, LabelList, Legend, ReferenceLine, ResponsiveContainer, XAxis, YAxis } from 'recharts';
 import { moveLabelOf, type FinanceTab } from './financePlanStatus';
 import { cashChartOf, type CashSummary, type FundingStatus } from './financeSummaryModel';
-import { CHART_COLORS } from '@/lib/ui/tokens';
+import { STAGE6_COLORS as C } from './stage6Palette';
 
-const PLAN_COLOR = CHART_COLORS.companyTarget;
-const BASELINE_COLOR = CHART_COLORS.baseline;
-const NEGATIVE_COLOR = CHART_COLORS.negative;
-const LABEL_COLOR = '#0f172a';
+const PLAN_COLOR = C.plan;
+const BASELINE_COLOR = C.baseline;
+const NEGATIVE_COLOR = C.negative;
+const LABEL_COLOR = C.text;
 
 type Props = {
   cash: CashSummary;
@@ -53,9 +53,9 @@ function CashCard({ cash }: { cash: CashSummary }) {
                 data={chart.rows.map((r) => ({ name: r.name, mil: r.mil, ...withSignedLabels(r, 'value') }))}
                 margin={{ top: 20, right: 4, left: 4, bottom: 22 }}
               >
-                <XAxis dataKey="name" interval={0} tick={{ fontSize: 12, fill: '#334155' }} tickLine={false} />
+                <XAxis dataKey="name" interval={0} tick={{ fontSize: 12, fill: C.muted }} tickLine={false} />
                 <YAxis hide domain={['auto', 'auto']} />
-                <ReferenceLine y={0} stroke={CHART_COLORS.zeroLine} />
+                <ReferenceLine y={0} stroke={C.muted} />
                 <Bar dataKey="mil" isAnimationActive={false}>
                   {chart.rows.map((r) => (
                     <Cell key={r.name} fill={r.mil < 0 ? NEGATIVE_COLOR : PLAN_COLOR} />
@@ -81,10 +81,10 @@ function CashCard({ cash }: { cash: CashSummary }) {
                 }))}
                 margin={{ top: 20, right: 4, left: 4, bottom: 22 }}
               >
-                <XAxis dataKey="name" interval={0} tick={{ fontSize: 12, fill: '#334155' }} tickLine={false} />
+                <XAxis dataKey="name" interval={0} tick={{ fontSize: 12, fill: C.muted }} tickLine={false} />
                 <YAxis hide domain={['auto', 'auto']} />
                 <Legend iconSize={10} wrapperStyle={{ fontSize: 12 }} />
-                <ReferenceLine y={0} stroke={CHART_COLORS.zeroLine} />
+                <ReferenceLine y={0} stroke={C.muted} />
                 <Bar dataKey="baseline" name="横ばい" fill={BASELINE_COLOR} isAnimationActive={false}>
                   {valueLabels('baseline')}
                 </Bar>

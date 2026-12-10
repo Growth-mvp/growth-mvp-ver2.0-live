@@ -2,7 +2,7 @@
 
 import type { Achievement, PerformanceBar, PerformanceBarId, PerformanceMetric, PerformanceView } from '@/utils/stage6/performanceView';
 import { METRIC_LABEL } from '@/utils/stage6/performanceView';
-import { CHART_COLORS } from '@/lib/ui/tokens';
+import { STAGE6_COLORS as C } from './stage6Palette';
 
 /* 縦棒：上部はラベル用の余白、下部は名前と対象年度の余白。ゼロ基準線と棒は同じ座標系で描く（底辺を一致させる） */
 const LABEL_SPACE = 22;
@@ -10,10 +10,10 @@ const LABEL_BOTTOM = 46;
 const PLOT_HEIGHT = 124;
 
 const BAR_COLOR: Record<PerformanceBarId, string> = {
-  COMPANY_CURRENT: CHART_COLORS.current,
-  COMPANY_TARGET: CHART_COLORS.companyTarget,
-  PROJECT_TARGET: CHART_COLORS.projectTarget,
-  PROJECT_ACTUAL: CHART_COLORS.actualTeal,
+  COMPANY_CURRENT: C.baseline,
+  COMPANY_TARGET: C.plan,
+  PROJECT_TARGET: C.baseline,
+  PROJECT_ACTUAL: C.actual,
 };
 
 export function formatBarMillion(yen: number): string {
@@ -42,20 +42,24 @@ function BarPlot({ bars, compact }: { bars: PerformanceBar[]; compact: boolean }
 
   return (
     <div className="w-full">
-      <div className={`mb-2 flex text-[11px] font-medium text-slate-500 ${gap}`}>
+      <div className={`mb-2 flex text-[11px] font-medium ${gap}`} style={{ color: C.muted }}>
         {groups.map((g, i) => (
-          <div key={`${g.group}-${i}`} className="min-w-0 border-b border-slate-200 pb-1 text-center" style={{ flex: g.count }}>
+          <div key={`${g.group}-${i}`} className="min-w-0 pb-1 text-center" style={{ flex: g.count, borderBottom: `1px solid ${C.border}` }}>
             {g.group === 'COMPANY' ? '全社' : 'プロジェクト'}
           </div>
         ))}
       </div>
       <div className="relative w-full" style={{ height }}>
-        <div className="absolute inset-x-0 h-px bg-slate-200" style={{ top: zeroY }} aria-hidden />
+        <div className="absolute inset-x-0 h-px" style={{ top: zeroY, background: `${C.muted}55` }} aria-hidden />
         <div className={`absolute inset-0 flex items-stretch ${gap}`}>
           {bars.map((bar, i) => {
             const startsProject = bar.group === 'PROJECT' && i > 0 && bars[i - 1].group === 'COMPANY';
             return (
-              <div key={bar.id} className={`relative min-w-0 flex-1 ${startsProject ? 'ml-2 border-l border-slate-100 pl-3 sm:ml-3 sm:pl-6' : ''}`}>
+              <div
+                key={bar.id}
+                className={`relative min-w-0 flex-1 rounded-xl transition-colors hover:bg-[#F5F5F7] ${startsProject ? 'ml-2 pl-3 sm:ml-3 sm:pl-6' : ''}`}
+                style={startsProject ? { borderLeft: `1px solid ${C.border}` } : undefined}
+              >
                 {bar.yen !== null && bar.yen !== 0 && (
                   <div
                     className={`absolute left-1/2 -translate-x-1/2 ${compact ? 'w-[52%]' : 'w-[58%]'}`}
@@ -65,26 +69,26 @@ function BarPlot({ bars, compact }: { bars: PerformanceBar[]; compact: boolean }
                       backgroundColor: BAR_COLOR[bar.id],
                       borderRadius: compact
                         ? bar.yen > 0 ? '10px 10px 0 0' : '0 0 10px 10px'
-                        : bar.yen > 0 ? '6px 6px 0 0' : '0 0 6px 6px',
+                        : bar.yen > 0 ? '8px 8px 0 0' : '0 0 8px 8px',
                     }}
                   />
                 )}
                 {bar.yen !== null && (
                   <div
-                    className="absolute inset-x-0 text-center text-[13px] font-semibold tabular-nums text-slate-900"
-                    style={bar.yen >= 0 ? { top: yOf(bar.yen) - LABEL_SPACE + 2 } : { top: yOf(bar.yen) + 4 }}
+                    className="absolute inset-x-0 text-center text-[13px] font-semibold tabular-nums"
+                    style={{ color: C.text, top: bar.yen >= 0 ? yOf(bar.yen) - LABEL_SPACE + 2 : yOf(bar.yen) + 4 }}
                   >
                     {signedText(bar.yen)}
                   </div>
                 )}
                 {bar.yen === null && (
-                  <div className="absolute inset-x-1 text-center text-[11px] leading-4 text-slate-500" style={{ top: zeroY - 34 }}>
+                  <div className="absolute inset-x-1 text-center text-[11px] leading-4" style={{ top: zeroY - 34, color: C.muted }}>
                     {bar.unknownText ?? '未算定'}
                   </div>
                 )}
                 <div className="absolute inset-x-0 px-0.5 text-center" style={{ top: height - LABEL_BOTTOM + 8 }}>
-                  <div className="text-[12px] font-medium leading-4 text-slate-800">{bar.label}</div>
-                  <div className="mt-0.5 whitespace-nowrap text-[10px] leading-4 text-slate-500">{bar.periodLabel}</div>
+                  <div className="text-[12px] font-medium leading-4" style={{ color: C.text }}>{bar.label}</div>
+                  <div className="mt-0.5 whitespace-nowrap text-[10px] leading-4" style={{ color: C.muted }}>{bar.periodLabel}</div>
                 </div>
               </div>
             );
@@ -96,12 +100,12 @@ function BarPlot({ bars, compact }: { bars: PerformanceBar[]; compact: boolean }
 }
 
 function AchievementText({ a }: { a: Achievement }) {
-  if (a.pct === null) return <span className="text-[13px] font-medium text-slate-500">{a.text}</span>;
+  if (a.pct === null) return <span className="text-[13px] font-medium" style={{ color: C.muted }}>{a.text}</span>;
   return (
-    <span className="text-lg font-semibold tabular-nums text-slate-900">
+    <span className="text-lg font-semibold tabular-nums" style={{ color: C.text }}>
       {a.pct.toLocaleString('ja-JP', { maximumFractionDigits: 1 })}
-      <span className="ml-0.5 text-xs font-medium text-slate-500">%</span>
-      {a.reference && <span className="ml-1.5 rounded-full bg-bluegray-mist px-1.5 py-0.5 align-middle text-[10px] font-medium text-bluegray-deep">参考</span>}
+      <span className="ml-0.5 text-xs font-medium" style={{ color: C.muted }}>%</span>
+      {a.reference && <span className="ml-1.5 rounded-full bg-[#EAF3FD] px-1.5 py-0.5 align-middle text-[10px] font-medium text-[#0071E3]">参考</span>}
     </span>
   );
 }
@@ -124,12 +128,14 @@ export function PerformanceBarChart({
 }) {
   const cur = view.current;
   const yenText = (yen: number | null, unknown: string | null) =>
-    yen === null ? <span className="text-[13px] font-medium text-slate-500">{unknown ?? '未算定'}</span> : <span className="text-lg font-semibold tabular-nums text-slate-900">{formatBarMillion(yen)}</span>;
+    yen === null
+      ? <span className="text-[13px] font-medium" style={{ color: C.muted }}>{unknown ?? '未算定'}</span>
+      : <span className="text-lg font-semibold tabular-nums" style={{ color: C.text }}>{formatBarMillion(yen)}</span>;
 
   return (
     <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="tablist" aria-label="指標の切り替え" className="inline-flex rounded-full bg-slate-100 p-0.5">
+        <div role="tablist" aria-label="指標の切り替え" className="inline-flex rounded-full p-1" style={{ background: '#E8E8ED' }}>
           {METRIC_ORDER.map((m) => (
             <button
               key={m}
@@ -137,9 +143,8 @@ export function PerformanceBarChart({
               role="tab"
               aria-selected={view.metric === m}
               onClick={() => onMetricChange(m)}
-              className={`rounded-full px-4 py-1 text-xs font-semibold transition-colors ${
-                view.metric === m ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-              }`}
+              className="rounded-full px-4 py-1.5 text-sm font-medium transition-colors"
+              style={view.metric === m ? { background: '#FFFFFF', color: C.text, boxShadow: '0 1px 3px rgba(0,0,0,0.12)' } : { color: C.muted }}
             >
               {METRIC_LABEL[m]}
             </button>
@@ -150,12 +155,13 @@ export function PerformanceBarChart({
             value={view.currentFiscalYear ?? ''}
             aria-label="対象年度"
             onChange={(e) => onPeriodChange?.(Number(e.target.value))}
-            className="w-auto rounded-lg border border-slate-200 bg-white pl-2 pr-8 py-1 text-xs text-slate-700"
+            className="w-auto rounded-lg bg-white py-1 pl-2 pr-8 text-xs"
+            style={{ border: `1px solid ${C.border}`, color: C.text }}
           >
             {projectPeriods.map(({ year, label }) => <option value={year} key={year}>{label}</option>)}
           </select>
-        ) : <span className="text-xs text-slate-500">決算月未設定</span>)}
-        <span className="text-[11px] text-slate-500">単位：百万円</span>
+        ) : <span className="text-xs" style={{ color: C.muted }}>決算月未設定</span>)}
+        <span className="text-[11px]" style={{ color: C.muted }}>単位：百万円</span>
       </div>
 
       <div role="img" aria-label={`${METRIC_LABEL[view.metric]}の${projectPeriods ? 'プロジェクト増分' : '全社とプロジェクトの成果'}`} className="min-w-0 overflow-x-auto">
@@ -165,31 +171,31 @@ export function PerformanceBarChart({
       </div>
 
       {!compact && !projectPeriods && (
-        <div className="rounded-xl bg-white/70 px-3 py-2.5 ring-1 ring-slate-200/70">
-          <div className="mb-1.5 text-[11px] text-slate-500">
+        <div className="border-t pt-4" style={{ borderColor: C.border }}>
+          <div className="mb-2 text-[11px]" style={{ color: C.muted }}>
             当会計年度（{cur.periodLabel}）のプロジェクト　単位：百万円
           </div>
-          <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="grid grid-cols-3 gap-3 text-left">
             <div className="min-w-0">
-              <div className="text-[10px] text-slate-500">目標</div>
+              <div className="text-[11px]" style={{ color: C.muted }}>目標</div>
               <div className="mt-0.5">{yenText(cur.targetYen, cur.targetUnknownText)}</div>
             </div>
             <div className="min-w-0">
-              <div className="text-[10px] text-slate-500">実績{cur.actualNote ? '（参考）' : ''}</div>
+              <div className="text-[11px]" style={{ color: C.muted }}>実績{cur.actualNote ? '（参考）' : ''}</div>
               <div className="mt-0.5">{yenText(cur.actualYen, cur.actualUnknownText)}</div>
             </div>
             <div className="min-w-0">
-              <div className="text-[10px] text-slate-500">達成率</div>
+              <div className="text-[11px]" style={{ color: C.muted }}>達成率</div>
               <div className="mt-0.5">
                 {cur.achievement.pct === null ? (
-                  <span className="text-[12px] font-medium leading-snug text-slate-500">{cur.achievement.text}</span>
+                  <span className="text-[12px] font-medium leading-snug" style={{ color: C.muted }}>{cur.achievement.text}</span>
                 ) : (
                   <AchievementText a={cur.achievement} />
                 )}
               </div>
             </div>
           </div>
-          {cur.actualNote && <div className="mt-1.5 text-[11px] text-slate-500">実績：{cur.actualNote}。確定した達成率ではありません。</div>}
+          {cur.actualNote && <div className="mt-2 text-[11px]" style={{ color: C.muted }}>実績：{cur.actualNote}。確定した達成率ではありません。</div>}
         </div>
       )}
     </div>
