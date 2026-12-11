@@ -70,7 +70,7 @@
 - 実装コミット: `bcab0a0932695ad24addf427b5df446f1fe2b41a`
 - Draft PR: #79 — https://github.com/Growth-mvp/growth-mvp-ver2.0-live/pull/79
 - この資料を追加した後の最終ブランチSHAは、push後に `git rev-parse HEAD` とPRのhead SHAで確定してください。SHAを自己参照する文書には固定値を埋め込めないため、上記は実装コミットとして記録しています。
-- GitHubはPR作成時に `mergeable=false` を返しました。これは作成直後の状態であり、競合の有無は未確定扱いです。Claude CodeはPR・最新mainを再取得して確認してください。マージはしないでください。
+- GitHubはPR作成直後に `mergeable=false` を返しましたが、PR情報を再取得した最終確認では `mergeable=true` です。base SHAは引き続き上記main SHAです。Claude Codeは統合作業の直前にも最新main・PR状態を再取得してください。マージはしないでください。
 
 別のローカル環境への取り込み:
 
