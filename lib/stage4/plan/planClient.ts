@@ -204,8 +204,8 @@ export type GenerateResult =
 export type ListResult = { status: 'FOUND'; records: PlanDocRecord[] } | { status: 'DISABLED' | 'DENIED' | 'FAILED' };
 
 export type PreviewResult =
-  | { status: 'PREVIEW'; draft: Record<string, unknown>; previewToken: string }
-  | { status: 'DISABLED' | 'NOT_FOUND' | 'DENIED' | 'FAILED' | 'NOT_CONFIGURED' }
+  | { status: 'PREVIEW'; draft: Record<string, unknown>; expectedVersion: number; previewToken: string }
+  | { status: 'DISABLED' | 'NOT_FOUND' | 'DENIED' | 'FAILED' | 'NOT_CONFIGURED' | 'CONFLICT' }
   | { status: 'INVALID'; messages: string[] }
   | { status: 'MODEL_FAILED'; message: string };
 
@@ -258,8 +258,11 @@ export function createRemotePlanOps(o: ApiOptions) {
       if (!r) return { status: 'FAILED' };
       const body = r.json as Record<string, unknown>;
       if (r.status === 200 && body.status === 'PREVIEW') {
-        return { status: 'PREVIEW', draft: body.draft as Record<string, unknown>, previewToken: String(body.previewToken ?? '') };
+        const expectedVersion = Number(body.expectedVersion);
+        if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) return { status: 'FAILED' };
+        return { status: 'PREVIEW', draft: body.draft as Record<string, unknown>, expectedVersion, previewToken: String(body.previewToken ?? '') };
       }
+      if (r.status === 409 && body.status === 'CONFLICT') return { status: 'CONFLICT' };
       if (r.status === 422) return { status: 'INVALID', messages: (body.messages as string[]) ?? [] };
       if (r.status === 502) return { status: 'MODEL_FAILED', message: String(body.message ?? '') };
       if (r.status === 503 && body.reason === 'PREVIEW_NOT_CONFIGURED') return { status: 'NOT_CONFIGURED' };

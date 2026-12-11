@@ -189,7 +189,8 @@ async function useDraftStored(
   ctx: ServiceContext,
   key: PlanDocKey,
   expectedVersion: number,
-  aiDraft: Record<string, unknown>
+  aiDraft: Record<string, unknown>,
+  previewToken: string
 ): Promise<TransitionOutcome> {
   const access = await allowed(ctx, key.companyId);
   if (access === 'DENIED') return { status: 'DENIED' };
@@ -208,7 +209,7 @@ async function useDraftStored(
   if (structure.blockers.length > 0) return { status: 'BLOCKED', blockers: structure.blockers };
 
   const { kept } = editsAfterReplace(record.userEdits, record.aiDraft, aiDraft);
-  const out = await ctx.gateway.replaceDraft(key, expectedVersion, { aiDraft, userEdits: kept }, ctx.userId);
+  const out = await ctx.gateway.replaceDraft(key, expectedVersion, { aiDraft, userEdits: kept }, ctx.userId, previewToken);
   if (!out.ok) return { status: 'FAILED', message: FAILED };
   const result = out.value;
   switch (result.status) {
@@ -235,11 +236,11 @@ export async function transitionPlan(
   key: PlanDocKey,
   expectedVersion: number,
   action: TransitionAction,
-  args: { regulatory?: unknown; now: string; aiDraft?: Record<string, unknown> }
+  args: { regulatory?: unknown; now: string; aiDraft?: Record<string, unknown>; previewToken?: string }
 ): Promise<TransitionOutcome> {
   if (action === 'USE_DRAFT') {
     if (!args.aiDraft) return { status: 'INVALID', message: '新しい案がありません' };
-    return useDraftStored(ctx, key, expectedVersion, args.aiDraft);
+    return useDraftStored(ctx, key, expectedVersion, args.aiDraft, args.previewToken ?? '');
   }
   const out = await transitionStored(ctx, key, expectedVersion, action, { regulatory: args.regulatory, now: args.now });
   if (out.status !== 'OK') return out;

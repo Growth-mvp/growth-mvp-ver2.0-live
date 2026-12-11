@@ -82,7 +82,7 @@ export const WRITING_STYLE_RULES = `## 文章の書き方（社員が読んで�
 ### 第3章（具体的な実施事項）：最も重視する
 - title：何を行うかを端的に示す名称（目安40文字程度）。例：「取引先との成果条件の合意」「配送ルート別の作業時間の集計」。
 - stateChange（主な実施内容）：具体的に何をするかを「〜する」の行動文で書く。その行動で何がどう変わるかは、文末に短く添える。例：「受注前に、対象範囲、比較条件、成果指標、測定期間、データの定義と取得方法を取引先と合意する。」
-- ownerRole（担当者）：部門名と役割だけを書く。
+- ownerRole（担当者）：必須の文字列。1〜40文字で、部門名と役割だけを書く（例：「営業部・提案担当」）。空文字、null、省略は不可。
 - deliverable（成果物）：作成・取得する文書やデータの名称を書く（例：「成果条件合意書」）。
 - exitCondition（完了条件）：何を確認できれば完了かを、確認できる事実で「〜していること」の形に書く（例：「上記の条件について、取引先との文書による合意が完了していること」）。
 - 1つの行動の中で、title・stateChange・exitCondition の内容を繰り返さない（title は名称、stateChange は行動、exitCondition は完了の確認）。
@@ -97,56 +97,56 @@ export const WRITING_STYLE_RULES = `## 文章の書き方（社員が読んで�
 - risk は「起きると困ること」（事象）、countermeasure は「取る対策」（行動文）として分けて書く。同じ文を両方に使わない。
 - 規制・法令・安全上の確認事項と重要なリスクは、文章を短くしても削らない。`;
 
-const OUTPUT_SHAPE = `{
+export const OUTPUT_SHAPE = `{
   "provisionalPeriod": null,
   "section1": {
-    "customerProblem": { "text": "", "basis": "", "sourceRefs": [] },
-    "problemCause": { "text": "", "basis": "", "sourceRefs": [] },
-    "ourValue": { "text": "", "basis": "", "sourceRefs": [] },
-    "whyChosen": { "text": "", "basis": "", "sourceRefs": [] },
-    "customerOutcome": { "text": "", "basis": "", "sourceRefs": [] },
-    "companyResult": { "text": "", "basis": "", "sourceRefs": [] },
-    "goalState": { "text": "", "basis": "", "sourceRefs": [] },
+    "customerProblem": { "text": "顧客が解決したい課題", "basis": "STAGE_DATA", "sourceRefs": [] },
+    "problemCause": { "text": "課題が起きる理由", "basis": "DERIVED", "sourceRefs": [] },
+    "ourValue": { "text": "自社が提供する価値", "basis": "STAGE_DATA", "sourceRefs": [] },
+    "whyChosen": { "text": "この戦略を選ぶ理由", "basis": "PROPOSAL", "sourceRefs": [] },
+    "customerOutcome": { "text": "顧客に起きる成果", "basis": "PROPOSAL", "sourceRefs": [] },
+    "companyResult": { "text": "自社に起きる成果", "basis": "PROPOSAL", "sourceRefs": [] },
+    "goalState": { "text": "目指す成果", "basis": "PROPOSAL", "sourceRefs": [] },
     "obstacles": [
-      { "text": "何が成果を妨げているか", "basis": "", "verifyBy": "その原因をどう検証するか", "sourceRefs": [] }
+      { "text": "成果を妨げる要因", "basis": "HYPOTHESIS", "verifyBy": "要因を確かめる方法", "sourceRefs": [] }
     ]
   },
   "section2": { "actions": [
     {
-      "order": 1, "title": "", "ownerRole": "", "dueYm": "YYYY-MM", "dependsOn": [], "basis": "", "sourceRefs": [],
-      "supportsKpiKeys": ["S1 または A1"],
-      "mechanism": { "obstacleRefs": [1], "stateChange": "どの状態がどう変わるか", "whyItMatters": "なぜ顧客価値や業績につながるか" },
-      "deliverable": "この行動で残す成果物（文書・試作仕様書・見積書など）",
-      "exitCondition": "次の工程へ進む判断条件（数値・状態で書く）",
-      "valueStage": "ORDER_INTENT | PAID_CONTRACT | VALIDATION | MASS_PRODUCTION_DECISION | MASS_ORDER | OTHER"
+      "order": 1, "title": "顧客課題と提案条件を確認する", "ownerRole": "営業部・提案担当", "dueYm": "2027-01", "dependsOn": [], "basis": "PROPOSAL", "sourceRefs": [],
+      "supportsKpiKeys": [],
+      "mechanism": { "obstacleRefs": [1], "stateChange": "課題の原因を確認できる", "whyItMatters": "原因に合う対応を選べる" },
+      "deliverable": "顧客課題の確認記録",
+      "exitCondition": "記録に課題と原因が整理されていること",
+      "valueStage": "VALIDATION"
     }
   ] },
   "section3": {
     "kpis": [
-      { "key": "A1", "kind": "CUSTOMER_OUTCOME | COMPANY_RESULT | LEADING", "label": "", "target": null, "unit": "", "targetBasis": "AI_PROVISIONAL | null", "due": "YYYY-MM", "owner": null, "measurement": "", "supportsActionOrders": [] }
+      { "key": "A1", "kind": "LEADING", "label": "顧客課題の確認件数", "target": null, "unit": "件", "targetBasis": null, "due": "2027-01", "owner": null, "measurement": "確認記録の件数を数える", "supportsActionOrders": [1] }
     ],
-    "stage3Review": [ { "stage3KpiId": "", "concern": "", "sourceRefs": [] } ]
+    "stage3Review": []
   },
   "section4": { "financeItems": [
     {
-      "key": "F1", "label": "", "kind": "REVENUE_UP | COST_REDUCTION | COST_INCREASE | NOT_FINANCIAL",
-      "method": "FUNNEL | QUANTITY_UNIT_PRICE | DIRECT_AMOUNT | FREE",
+      "key": "F1", "label": "試験費用の確認", "kind": "COST_INCREASE",
+      "method": "FREE",
       "inputs": [
-        { "role": "MEETINGS", "label": "商談数", "value": null, "unit": "件", "basis": "", "confirmState": "UNCONFIRMED", "sourceRefs": [] }
+        { "role": "OTHER", "label": "試験費用", "value": null, "unit": "円", "basis": "UNCONFIRMED", "confirmState": "UNCONFIRMED", "sourceRefs": [] }
       ],
-      "amountBasis": "TOTAL | MONTHLY | ANNUAL", "startYm": "YYYY-MM", "endYm": null,
-      "sourceNote": "", "basedOnKpiKeys": ["S1 または A1"], "freeNote": null
+      "amountBasis": "TOTAL", "startYm": "2027-01", "endYm": null,
+      "sourceNote": "実額は見積後に確認する", "basedOnKpiKeys": [], "freeNote": "見積が未確認のため金額を算定しない"
     }
   ] },
   "section5": {
-    "responsible": { "name": null, "basis": "", "note": null },
-    "roles": [ { "unit": "", "role": "", "actionOrders": [] } ],
+    "responsible": { "name": null, "basis": "UNCONFIRMED", "note": null },
+    "roles": [ { "unit": "営業部", "role": "顧客課題の確認", "actionOrders": [1] } ],
     "budget": null,
-    "risks": [ { "risk": "", "countermeasure": "", "confirmBy": "YYYY-MM", "basis": "", "sourceRefs": [] } ],
+    "risks": [ { "risk": "費用が想定を超える", "countermeasure": "実施前に見積を確認する", "confirmBy": "2027-01", "basis": "HYPOTHESIS", "sourceRefs": [] } ],
     "preconditions": []
   },
   "verificationItems": [
-    { "item": "確認すること", "priority": "BEFORE_START | DETAIL", "confirmBy": "YYYY-MM", "sourceRefs": [] }
+    { "item": "試験費用の見積を確認する", "priority": "DETAIL", "confirmBy": "2027-01", "sourceRefs": [] }
   ]
 }`;
 

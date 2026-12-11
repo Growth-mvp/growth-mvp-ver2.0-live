@@ -38,7 +38,8 @@ export type GenerateOutcome =
   | { status: 'FAILED'; message: string };
 
 export type PreviewOutcome =
-  | { status: 'PREVIEW'; draft: Record<string, unknown> }
+  | { status: 'PREVIEW'; draft: Record<string, unknown>; version: number }
+  | { status: 'CONFLICT' }
   | { status: 'NOT_FOUND' }
   | { status: 'DENIED' }
   | { status: 'INVALID'; messages: string[]; cause: InvalidCause }
@@ -272,6 +273,11 @@ export async function previewPlanDraft(
   const found = await targetOf(ctx, args, deps);
   if (!found.ok) return found.refusal;
   const { key, raw, departmentName } = found.target;
+  const before = await ctx.gateway.findPlan(key);
+  if (!before.ok) return { status: 'FAILED', message: FAILED };
+  if (!before.value || (before.value.status ?? 'DRAFT') !== 'DRAFT'
+      || !Number.isSafeInteger(before.value.version) || before.value.version < 1) return { status: 'NOT_FOUND' };
+  const version = before.value.version;
   try {
     const { result, reply } = await draftWithModel(raw, deps);
     if (!result.ok || !result.plan) {
@@ -287,7 +293,11 @@ export async function previewPlanDraft(
       companyName: args.companyName,
       departmentName,
     });
-    return { status: 'PREVIEW', draft };
+    const after = await ctx.gateway.findPlan(key);
+    if (!after.ok) return { status: 'FAILED', message: FAILED };
+    if (!after.value || (after.value.status ?? 'DRAFT') !== 'DRAFT') return { status: 'NOT_FOUND' };
+    if (after.value.version !== version) return { status: 'CONFLICT' };
+    return { status: 'PREVIEW', draft, version };
   } catch (e) {
     if (e instanceof ZodError) return { status: 'INVALID', messages: inputMessages(e), cause: 'INPUT' };
     console.error('[stage4-preview] draft failed', describeError(e));

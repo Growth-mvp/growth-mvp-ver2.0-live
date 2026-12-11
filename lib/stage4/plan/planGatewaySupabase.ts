@@ -1,10 +1,11 @@
-/* PlanGateway の Supabase 実装。利用者のトークンを付けたクライアントで読み書きするので、行単位の権限は DB 側で強制される。
- * ここはこの環境では実DBに接続して検証していない（未検証）。動作は検証用のDB（eval/db）の同じ契約で確かめている。 */
+/* 通常の読み書きは利用者のトークンを付けたクライアントで行い、行単位の権限をDB側で強制する。
+ * 署名検証済みの草案置換だけは、server-onlyなservice_roleクライアントから専用RPCを呼ぶ。 */
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { PlanDocEvent, PlanDocKey, PlanDocRecord } from './planDocumentStore';
 import { patchColumns, rowToEvent, rowToRecord } from './planRecordMapping';
 import type { ClaimResult, DraftReplaceResult, GatewayFailure, GatewayResult, IdentityRpcResult, PlanGateway, PlanPatch } from './planService';
+import { verifyPreview } from './previewToken';
 
 type DbError = { code?: string };
 
@@ -15,7 +16,11 @@ const failure = (err: DbError): GatewayFailure => {
   return 'ERROR';
 };
 
-export function createSupabasePlanGateway(client: SupabaseClient): PlanGateway {
+export function createSupabasePlanGateway(
+  client: SupabaseClient,
+  draftReplacementClient: SupabaseClient,
+  previewSecret: string,
+): PlanGateway {
   const table = () => client.from('stage4_plan_documents');
   const keyFilter = <T extends { eq: (c: string, v: string) => T }>(q: T, key: PlanDocKey): T =>
     q.eq('company_id', key.companyId).eq('strategy_id', key.strategyId).eq('project_id', key.projectId);
@@ -127,12 +132,19 @@ export function createSupabasePlanGateway(client: SupabaseClient): PlanGateway {
       return { ok: true, value: data ? rowToRecord(data as Record<string, unknown>) : null };
     },
 
-    async replaceDraft(key, expectedVersion, args, _userId): Promise<GatewayResult<DraftReplaceResult>> {
-      const { data, error } = await client.rpc('stage4_use_draft', {
+    async replaceDraft(key, expectedVersion, args, userId, previewToken): Promise<GatewayResult<DraftReplaceResult>> {
+      // This client is server-only and uses service_role. It is intentionally used
+      // for this single operation after the API has authenticated the user and
+      // verified the signed preview. All other gateway operations use the user's JWT.
+      if (!previewSecret || !verifyPreview(previewSecret, previewToken, key, args.aiDraft, expectedVersion, Date.now())) {
+        return { ok: false, code: 'FORBIDDEN' };
+      }
+      const { data, error } = await draftReplacementClient.rpc('stage4_use_draft_verified', {
         p_company_id: key.companyId,
         p_strategy_id: key.strategyId,
         p_project_id: key.projectId,
         p_expected_version: expectedVersion,
+        p_actor_user_id: userId,
         p_ai_draft: args.aiDraft,
         p_user_edits: args.userEdits,
       });

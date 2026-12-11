@@ -2,6 +2,7 @@ import { EMPTY_REGULATORY } from '../planView/model';
 import { applyDraftReplacement, applyStoredPatch } from './dbGuard';
 import { STAGE3_SNAPSHOT_STRATEGIES } from '@/lib/stage4/planView/fixtures/stage3Snapshot';
 import { generateMockExecutionPlan } from './mockGenerate';
+import { verifyPreview } from './previewToken';
 import { createPlanApi, type PlanApiDeps } from './planApi';
 import type { GatewayResult, PlanGateway } from './planService';
 import type { PlanDocRecord } from './planDocumentStore';
@@ -307,6 +308,7 @@ describe('再生成のプレビュー（POST …/preview）', () => {
         completeGeneration: count as never,
         failGeneration: count as never,
         updatePlan: count as never,
+      findPlan: async () => ok(rec(1)),
       }),
     };
   };
@@ -358,8 +360,20 @@ describe('再生成のプレビュー（POST …/preview）', () => {
     const body = await res.json();
     expect(body.status).toBe('PREVIEW');
     expect(body.draft.generatedBy).toBe('SERVER');
+    expect(body.expectedVersion).toBe(1);
     expect(typeof body.previewToken).toBe('string');
     expect(w.calls.n).toBe(0);
+  });
+
+  it('生成中に計画書versionが変わった場合は、署名を発行せず409にする', async () => {
+    let reads = 0;
+    const g = gateway({ findPlan: async () => ok(rec(++reads === 1 ? 1 : 2)) });
+    const res = await api(g, {
+      generation: { currentYm: () => '2026-11', mapStrategy: (row) => row as never, modelFor: mockModelFor as never },
+    }).preview(previewReq());
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ status: 'CONFLICT' });
+    expect(reads).toBe(2);
   });
 
   it('入力が正しくなければ 400', async () => {
@@ -651,6 +665,7 @@ describe('再生成の案：プレビューの署名と「この案を使う」�
 
   function holder(initial: PlanDocRecord) {
     let current = initial;
+    let replacementActor: string | null = null;
     const g = gateway({
       findPlan: async () => ok(current),
       updatePlan: async (_key, expected, patch) => {
@@ -660,14 +675,15 @@ describe('再生成の案：プレビューの署名と「この案を使う」�
         current = stored.record;
         return ok(current);
       },
-      replaceDraft: async (_key, expected, args) => {
+      replaceDraft: async (_key, expected, args, userId) => {
+        replacementActor = userId;
         const out = applyDraftReplacement(current, { expectedVersion: expected, aiDraft: args.aiDraft, userEdits: args.userEdits }, USER);
         if (out.status !== 'REPLACED') return ok({ status: out.status });
         current = out.record;
         return ok({ status: 'REPLACED' as const, record: out.record });
       },
     });
-    return { g, state: () => current };
+    return { g, state: () => current, replacementActor: () => replacementActor };
   }
   const base = (): PlanDocRecord => ({ ...rec(1), key: k, aiDraft: bundle, userEdits: { responsible: '佐藤（仮）', 'action:1:title': '利用者の修正' } });
 
@@ -677,13 +693,16 @@ describe('再生成の案：プレビューの署名と「この案を使う」�
     expect(previewed.status).toBe(200);
     const body = await previewed.json();
     const used = await api(h.g, { generation }).useDraft(
-      req('POST', 'plan-documents/use-draft', { ...k, expectedVersion: 1, draft: body.draft, previewToken: body.previewToken })
+      req('POST', 'plan-documents/use-draft', {
+        ...k, expectedVersion: 1, draft: body.draft, previewToken: body.previewToken, actorUserId: 'forged-user-id',
+      })
     );
     expect(used.status).toBe(200);
     expect((await used.json()).status).toBe('OK');
     expect(h.state().aiDraft).toEqual(body.draft);
     expect(h.state().version).toBe(2);
     expect(h.state().userEdits.responsible).toBe('佐藤（仮）');
+    expect(h.replacementActor()).toBe(USER);
   });
 
   it('案の内容を書き換えた場合や、別の署名の場合は使えない（409 PREVIEW_EXPIRED・計画書は変わらない）', async () => {
@@ -695,6 +714,19 @@ describe('再生成の案：プレビューの署名と「この案を使う」�
     );
     expect(res.status).toBe(409);
     expect((await res.json()).status).toBe('PREVIEW_EXPIRED');
+    expect(h.state().aiDraft).toBe(bundle);
+  });
+
+  it('version 1で発行した署名に最新version 2を指定しても使えない', async () => {
+    const h = holder(base());
+    const body = await (await api(h.g, { generation }).preview(previewReq())).json();
+    expect(body.expectedVersion).toBe(1);
+    const res = await api(h.g, { generation }).useDraft(
+      req('POST', 'plan-documents/use-draft', { ...k, expectedVersion: 2, draft: body.draft, previewToken: body.previewToken })
+    );
+    expect(res.status).toBe(409);
+    expect((await res.json()).status).toBe('PREVIEW_EXPIRED');
+    expect(h.state().version).toBe(1);
     expect(h.state().aiDraft).toBe(bundle);
   });
 
@@ -727,9 +759,11 @@ describe('AI承認による実施事項追加', () => {
   const append = JSON.stringify({ title: '追加の顧客ヒアリング', ownerRole: '営業部長', dueYm: '2027-01' });
   it('既存事項・編集を保持して版付きで追加する', async () => {
     let saved: PlanDocRecord | null = null;
+    let signedToken = '';
     const current = rec(1);
-    const g = gateway({ membershipRole: async () => ok('manager'), findPlan: async () => ok(current), replaceDraft: async (_key, version, args) => {
+    const g = gateway({ membershipRole: async () => ok('manager'), findPlan: async () => ok(current), replaceDraft: async (_key, version, args, _userId, previewToken) => {
       expect(version).toBe(1); expect(args.userEdits).toEqual({});
+      signedToken = previewToken;
       saved = { ...current, version: 2, aiDraft: args.aiDraft };
       return ok({ status: 'REPLACED', record: saved });
     } });
@@ -738,6 +772,7 @@ describe('AI承認による実施事項追加', () => {
     const record = (await response.json()).record;
     expect(record.aiDraft.plan.section2.actions.at(-1)).toMatchObject({ title: '追加の顧客ヒアリング', ownerRole: '営業部長' });
     expect(record.aiDraft.plan.section2.actions.slice(0, -1)).toEqual((bundle as any).plan.section2.actions);
+    expect(verifyPreview('test-secret-for-api', signedToken, key, record.aiDraft, 1, Date.parse('2026-11-10T00:00:00.000Z'))).toBe(true);
   });
   it('一般社員、古い版、採用済み、他編集の混在を拒否する', async () => {
     const replace = jest.fn();

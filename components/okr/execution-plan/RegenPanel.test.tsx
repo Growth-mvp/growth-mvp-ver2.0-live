@@ -28,7 +28,7 @@ const handlers = () => ({ onUse: jest.fn(), onCancel: jest.fn() });
 
 describe('新しいAI案：文書をそのまま見せ、選べるのは2つだけ', () => {
   it('比較の表やチェックボックスは出さず、文書と「この案を使う」「元の計画に戻る」だけを出す', () => {
-    const state: RegenState = { status: 'READY', draft, previewToken: 't', notice: null };
+    const state: RegenState = { status: 'READY', draft, expectedVersion: 1, previewToken: 't', notice: null };
     render(<RegenPanel state={state} {...handlers()} />);
     expect(screen.getByRole('heading', { name: '新しいAI案' })).not.toBeNull();
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
@@ -42,7 +42,7 @@ describe('新しいAI案：文書をそのまま見せ、選べるのは2つだ�
 
   it('「この案を使う」と「元の計画に戻る」は、それぞれの操作だけを呼ぶ', () => {
     const h = handlers();
-    render(<RegenPanel state={{ status: 'READY', draft, previewToken: 't', notice: null }} {...h} />);
+    render(<RegenPanel state={{ status: 'READY', draft, expectedVersion: 1, previewToken: 't', notice: null }} {...h} />);
     fireEvent.click(screen.getByRole('button', { name: 'この案を使う' }));
     expect(h.onUse).toHaveBeenCalledTimes(1);
     expect(h.onCancel).not.toHaveBeenCalled();
@@ -52,7 +52,7 @@ describe('新しいAI案：文書をそのまま見せ、選べるのは2つだ�
 
   it('送信中は「この案を使う」を押せない（二重に差し替えない）', () => {
     const h = handlers();
-    render(<RegenPanel state={{ status: 'READY', draft, previewToken: 't', notice: null, saving: true }} {...h} />);
+    render(<RegenPanel state={{ status: 'READY', draft, expectedVersion: 1, previewToken: 't', notice: null, saving: true }} {...h} />);
     const use = screen.getByRole('button', { name: 'この案を使う' }) as HTMLButtonElement;
     expect(use.disabled).toBe(true);
     fireEvent.click(use);
@@ -60,7 +60,7 @@ describe('新しいAI案：文書をそのまま見せ、選べるのは2つだ�
   });
 
   it('案を使えなかった理由は、ボタンの近くに出す', () => {
-    render(<RegenPanel state={{ status: 'READY', draft, previewToken: 't', notice: '新しい案の有効期限が切れました。' }} {...handlers()} />);
+    render(<RegenPanel state={{ status: 'READY', draft, expectedVersion: 1, previewToken: 't', notice: '新しい案の有効期限が切れました。' }} {...handlers()} />);
     expect(screen.getByText('新しい案の有効期限が切れました。')).not.toBeNull();
   });
 

@@ -33,6 +33,23 @@ function extractJson(text: string): unknown {
   return JSON.parse(text.slice(start, end + 1));
 }
 
+function valueAtPath(value: unknown, path: PropertyKey[]): unknown {
+  let current = value;
+  for (const key of path) {
+    if (current === null || typeof current !== 'object') return undefined;
+    current = (current as Record<PropertyKey, unknown>)[key];
+  }
+  return current;
+}
+
+function safeTypeSummary(value: unknown): { receivedType: string; characterLength?: number } {
+  if (value === undefined) return { receivedType: 'missing' };
+  if (value === null) return { receivedType: 'null' };
+  if (typeof value === 'string') return { receivedType: 'string', characterLength: value.length };
+  if (Array.isArray(value)) return { receivedType: 'array' };
+  return { receivedType: typeof value };
+}
+
 const hasReferenceError = (issues: PlanIssue[]): boolean => issues.some((i) => i.severity === 'error' && i.code === 'SOURCE_REF_UNKNOWN');
 
 export async function runExecutionPlanEngine(args: {
@@ -118,10 +135,18 @@ function evaluateOutput(text: string, ctx0: PlanContext, normalizations: Normali
 
   const parsed = PlanDraftSchema.safeParse(json);
   if (!parsed.success) {
+    const firstIssue = parsed.error.issues[0];
+    const path = firstIssue?.path.map(String).join('.') ?? '$';
+    const summary = safeTypeSummary(firstIssue ? valueAtPath(json, firstIssue.path) : json);
+    console.error('[stage4-generate] schema-invalid-field', JSON.stringify({
+      path,
+      ...summary,
+      reason: firstIssue?.code ?? 'unknown',
+    }));
     return fail({
       severity: 'error',
       code: 'SCHEMA_INVALID',
-      path: parsed.error.issues[0]?.path.join('.') ?? '$',
+      path,
       message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join(' / '),
     });
   }

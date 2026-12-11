@@ -55,7 +55,11 @@ async function openAiCall(prompt: string): Promise<ModelReply> {
 
 export const stage4PlanApi = createPlanApi({
   verifyUser: (req) => getAuthUserIdFromBearer(getSupabaseAdmin(), req),
-  gatewayFor: (req) => createSupabasePlanGateway(userScopedClient(req)),
+  gatewayFor: (req) => createSupabasePlanGateway(
+    userScopedClient(req),
+    getSupabaseAdmin(),
+    process.env.STAGE4_PREVIEW_SECRET || '',
+  ),
   enabled: process.env.STAGE4_PLAN_API_ENABLED === 'true',
   previewSecret: process.env.STAGE4_PREVIEW_SECRET || null,
   storeAvailable: async (req) => {

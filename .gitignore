@@ -34,6 +34,9 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 
+# Encrypted STAGE4 staging-fixture credentials and private run manifests
+.stage4-test-runs/
+
 # vercel
 .vercel
 

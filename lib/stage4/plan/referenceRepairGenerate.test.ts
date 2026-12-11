@@ -33,6 +33,7 @@ function gateway() {
   const ok = <T,>(value: T): GatewayResult<T> => ({ ok: true, value });
   const g = {
     membershipRole: async () => ok('member'),
+    findPlan: async () => ok(rec('DRAFT')),
     readStrategyRow: async () => ok(strategyRow()),
     claimGeneration: async () => {
       calls.claim += 1;

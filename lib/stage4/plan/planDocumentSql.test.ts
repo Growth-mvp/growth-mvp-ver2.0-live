@@ -4,6 +4,8 @@ import path from 'path';
 const root = path.join(__dirname, '..', '..', '..');
 const sqlPath = path.join(root, 'supabase', 'pending', '20261110_stage4_plan_documents.sql');
 const sql = fs.readFileSync(sqlPath, 'utf8');
+const hardeningPath = path.join(root, 'supabase', 'migrations', '20261211000100_stage4_use_draft_service_rpc.sql');
+const hardening = fs.readFileSync(hardeningPath, 'utf8').replace(/\s+/g, ' ').toLowerCase();
 const active = sql
   .split('\n')
   .filter((line) => !line.trim().startsWith('--'))
@@ -83,12 +85,17 @@ describe('実行計画書の保存テーブル（未適用のSQL）', () => {
     expect(fn).toContain('v_row.version <> p_expected_version');
   });
 
-  it('差し替えの関数は、利用者にだけ実行を許し、既存の修正に無い値・項目を入れさせない', () => {
-    expect(active).toContain('revoke all on function public.stage4_use_draft(uuid, uuid, text, integer, jsonb, jsonb) from public;');
-    expect(active).toContain('grant execute on function public.stage4_use_draft(uuid, uuid, text, integer, jsonb, jsonb) to authenticated;');
-    const fn = active.slice(active.indexOf('create or replace function public.stage4_use_draft'));
+  it('旧RPCを閉じ、新RPCはservice_roleだけに許可して、認証済みactorと編集値を検査する', () => {
+    expect(hardening).toContain('revoke all on function public.stage4_use_draft(uuid, uuid, text, integer, jsonb, jsonb) from public, anon, authenticated, service_role;');
+    expect(hardening).toContain('create or replace function public.stage4_use_draft_verified(');
+    expect(hardening).toContain('grant execute on function public.stage4_use_draft_verified(uuid, uuid, text, integer, uuid, jsonb, jsonb) to service_role;');
+    expect(hardening).not.toContain('grant execute on function public.stage4_use_draft_verified(uuid, uuid, text, integer, uuid, jsonb, jsonb) to authenticated;');
+    const fn = hardening.slice(hardening.indexOf('create or replace function public.stage4_use_draft_verified('), hardening.indexOf('$$;'));
+    expect(fn).toContain('cm.user_id = v_uid');
+    expect(fn).toContain("cm.role in ('admin', 'manager')");
     expect(fn).toContain("'invalid'");
     expect(fn).toContain('not (v_row.user_edits ? n.key)');
+    expect(fn).toContain('d.version = p_expected_version');
   });
 
   it('差し替えでは採用・開始・規制の判断を解除し、前の原案と修正を履歴に残す', () => {

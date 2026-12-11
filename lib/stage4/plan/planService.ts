@@ -47,7 +47,7 @@ export type DraftReplaceResult =
   | { status: 'DENIED' }
   | { status: 'INVALID' };
 
-/** 利用者の権限のもとで行う読み書き。実装は、Supabase（本番）や検証用のデータベースなど */
+/** 通常の読み書きは利用者の権限で行う。草案置換だけは署名検証後にserver-only RPCを使う。 */
 export interface PlanGateway {
   membershipRole(userId: string, companyId: string): Promise<GatewayResult<string | null>>;
   findPlan(key: PlanDocKey): Promise<GatewayResult<PlanDocRecord | null>>;
@@ -61,12 +61,13 @@ export interface PlanGateway {
   failGeneration(key: PlanDocKey, userId: string): Promise<GatewayResult<PlanDocRecord | null>>;
   /** 版番号と状態（草案）が一致した時だけ更新する。一致しなければ value が null */
   updatePlan(key: PlanDocKey, expectedVersion: number, patch: PlanPatch, userId: string): Promise<GatewayResult<PlanDocRecord | null>>;
-  /* 「この案を使う」専用：AI原案と修正を、版番号・状態・開始の有無を保存先の中で確かめてから差し替える（通常の更新では原案を変えられない） */
+  /* APIが署名済みプレビューを検証した後だけ呼ぶ専用操作。版・状態・開始の有無は保存先でも検査する。 */
   replaceDraft(
     key: PlanDocKey,
     expectedVersion: number,
     args: { aiDraft: Record<string, unknown>; userEdits: UserEdits },
-    userId: string
+    userId: string,
+    previewToken: string
   ): Promise<GatewayResult<DraftReplaceResult>>;
   readStrategyRow(companyId: string, strategyId: string): Promise<GatewayResult<Record<string, unknown> | null>>;
   assignIdentity(args: {
