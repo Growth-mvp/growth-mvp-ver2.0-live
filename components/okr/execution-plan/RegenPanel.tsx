@@ -5,7 +5,7 @@ import PlanDocument from './PlanDocument';
 export type RegenState =
   | { status: 'BUSY' }
   | { status: 'FAILED'; message: string }
-  | { status: 'READY'; draft: Record<string, unknown>; previewToken: string; notice: string | null; saving?: boolean };
+  | { status: 'READY'; draft: Record<string, unknown>; expectedVersion: number; previewToken: string; notice: string | null; saving?: boolean };
 
 const noop = () => {};
 

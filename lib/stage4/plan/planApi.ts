@@ -161,7 +161,12 @@ export function createPlanApi(deps: PlanApiDeps) {
         if (JSON.stringify(Object.entries(otherEdits).sort()) !== JSON.stringify(Object.entries(loaded.record.userEdits ?? {}).sort())) return json(400, { status: 'INVALID' });
         try {
           const draft = appendActionToBundle(loaded.record.aiDraft, JSON.parse(String(command)));
-          const out = await transitionPlan(ctx, key, expectedVersion, 'USE_DRAFT', { aiDraft: draft, now: now() });
+          if (!deps.previewSecret) return json(503, { status: 'DISABLED' });
+          // This is a server-validated transformation of the stored draft, not an
+          // arbitrary client replacement. Sign the resulting bundle before it
+          // reaches the same service-only persistence path.
+          const previewToken = signPreview(deps.previewSecret, key, draft, expectedVersion, Date.parse(now()));
+          const out = await transitionPlan(ctx, key, expectedVersion, 'USE_DRAFT', { aiDraft: draft, previewToken, now: now() });
           return out.status === 'OK' ? json(200, { status: 'SAVED', record: out.record }) : transitionResponse(out);
         } catch { return json(400, { status: 'INVALID', message: '実施事項の内容・件数・計画期間を確認してください' }); }
       }
@@ -250,9 +255,11 @@ export function createPlanApi(deps: PlanApiDeps) {
     switch (out.status) {
       case 'PREVIEW': {
         const key = { companyId, strategyId, projectId };
-        const previewToken = signPreview(deps.previewSecret, key, out.draft, Date.parse(now()));
-        return json(200, { status: 'PREVIEW', draft: out.draft, previewToken });
+        const previewToken = signPreview(deps.previewSecret, key, out.draft, out.version, Date.parse(now()));
+        return json(200, { status: 'PREVIEW', draft: out.draft, expectedVersion: out.version, previewToken });
       }
+      case 'CONFLICT':
+        return json(409, { status: 'CONFLICT' });
       case 'NOT_FOUND':
         return json(404, { status: 'NOT_FOUND' });
       case 'DENIED':
@@ -295,10 +302,10 @@ export function createPlanApi(deps: PlanApiDeps) {
     const denied = await requireWriter(auth.ctx, companyId);
     if (denied) return denied;
     const key = { companyId, strategyId, projectId };
-    if (!verifyPreview(deps.previewSecret, previewToken, key, draft, Date.parse(now()))) {
+    if (!verifyPreview(deps.previewSecret, previewToken, key, draft, expectedVersion, Date.parse(now()))) {
       return json(409, { status: 'PREVIEW_EXPIRED' });
     }
-    const out = await transitionPlan(auth.ctx, key, expectedVersion, 'USE_DRAFT', { now: now(), aiDraft: draft });
+    const out = await transitionPlan(auth.ctx, key, expectedVersion, 'USE_DRAFT', { now: now(), aiDraft: draft, previewToken });
     return transitionResponse(out);
   }
 

@@ -2,8 +2,10 @@ import { COMMERCIAL_INPUT } from '@/eval/plan/fixtures/commercial';
 import { HIRE_INPUT } from '@/eval/plan/fixtures/hire';
 import { COMMERCIAL_GOLDEN_DRAFT } from '@/eval/plan/fixtures/commercial.golden';
 import { runExecutionPlanEngine } from './generate';
+import { OUTPUT_SHAPE } from './prompt';
 import { PlanScopeError } from './scope';
 import type { RawPlanInput } from './source';
+import { PlanDraftSchema } from './types';
 
 const golden = () => JSON.parse(JSON.stringify(COMMERCIAL_GOLDEN_DRAFT));
 const respond = (d: unknown) => async () => JSON.stringify(d);
@@ -21,6 +23,12 @@ function withoutPeriodBasis(raw: RawPlanInput): RawPlanInput {
 }
 
 describe('runExecutionPlanEngine', () => {
+  it('プロンプトのJSON例は出力スキーマを満たす', () => {
+    const parsed = JSON.parse(OUTPUT_SHAPE);
+    expect(PlanDraftSchema.safeParse(parsed).success).toBe(true);
+    expect(parsed.section2.actions[0].ownerRole).toBe('営業部・提案担当');
+  });
+
   it('期待出力を返すと、エラーなしで通り、財務は未確認の試算になる', async () => {
     const r = await runExecutionPlanEngine({ raw: COMMERCIAL_INPUT, callModel: respond(golden()) });
     expect(errorsOf(r)).toEqual([]);
@@ -39,6 +47,38 @@ describe('runExecutionPlanEngine', () => {
     expect(prompt).toContain('計画期間：2026-12 〜 2027-05');
     expect(prompt).toContain('budget は必ず null');
     expect(prompt).toContain('STAGE3入力KPIは出力に含めない');
+    expect(prompt).toContain('ownerRole（担当者）：必須の文字列。1〜40文字');
+    expect(prompt).toContain('"ownerRole": "営業部・提案担当"');
+    expect(prompt).not.toContain('"ownerRole": ""');
+  });
+
+  it('ownerRoleは必須の非空文字列、最大40文字のスキーマ条件を維持する', async () => {
+    for (const value of ['', '担当'.repeat(21)]) {
+      const d = golden();
+      d.section2.actions[0].ownerRole = value;
+      const r = await runExecutionPlanEngine({ raw: COMMERCIAL_INPUT, callModel: respond(d) });
+      expect(r.ok).toBe(false);
+      expect(r.issues[0]).toMatchObject({ code: 'SCHEMA_INVALID', path: 'section2.actions.0.ownerRole' });
+    }
+    const valid = await runExecutionPlanEngine({ raw: COMMERCIAL_INPUT, callModel: respond(golden()) });
+    expect(valid.ok).toBe(true);
+  });
+
+  it('スキーマ失敗ログは項目・型・文字数だけを記録し、値は出さない', async () => {
+    const d = golden();
+    d.section2.actions[0].ownerRole = 'SYNTHETIC_PRIVATE_VALUE'.repeat(2);
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const r = await runExecutionPlanEngine({ raw: COMMERCIAL_INPUT, callModel: respond(d) });
+      expect(r.ok).toBe(false);
+      const text = log.mock.calls.map((args) => args.map(String).join(' ')).join('\n');
+      expect(text).toContain('section2.actions.0.ownerRole');
+      expect(text).toContain('"receivedType":"string"');
+      expect(text).toContain('characterLength');
+      expect(text).not.toContain('SYNTHETIC_PRIVATE_VALUE');
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('AIが確定KPIを出力した場合は、契約違反（SCHEMA_INVALID）で失敗する', async () => {

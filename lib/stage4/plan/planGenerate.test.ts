@@ -27,12 +27,13 @@ function strategyRow(overrides: Record<string, unknown> = {}): Record<string, un
 }
 
 type Calls = { claim: number; complete: number; fail: number };
-function gateway(opts: { role?: string | null; row?: Record<string, unknown> | null; claim?: 'claimed' | GatewayResult<never> | { existing: PlanDocRecord }; claimSeq?: Array<'claimed' | { existing: PlanDocRecord }>; complete?: PlanDocRecord | null } = {}) {
+function gateway(opts: { role?: string | null; row?: Record<string, unknown> | null; findPlan?: PlanGateway['findPlan']; claim?: 'claimed' | GatewayResult<never> | { existing: PlanDocRecord }; claimSeq?: Array<'claimed' | { existing: PlanDocRecord }>; complete?: PlanDocRecord | null } = {}) {
   const calls: Calls = { claim: 0, complete: 0, fail: 0 };
   let completed: Record<string, unknown> | null = null;
   const ok = <T,>(value: T): GatewayResult<T> => ({ ok: true, value });
   const g = {
     membershipRole: async () => ok(opts.role === undefined ? 'member' : opts.role),
+    findPlan: opts.findPlan ?? (async () => ok(rec('DRAFT'))),
     readStrategyRow: async () => ok(opts.row === undefined ? strategyRow() : opts.row),
     claimGeneration: async () => {
       calls.claim += 1;
@@ -226,6 +227,14 @@ describe('再生成のプレビュー（保存しない）', () => {
     expect(out.status).toBe('INVALID');
     expect(t.calls.claim).toBe(0);
     expect(t.calls.fail).toBe(0);
+  });
+
+  it('生成中に計画書versionが変わったら、古い内容に署名せずCONFLICTを返す', async () => {
+    let reads = 0;
+    const t = gateway({ findPlan: async () => ({ ok: true, value: rec('DRAFT', ++reads === 1 ? 1 : 2) }) });
+    const out = await previewPlanDraft(ctxOf(t.g), args, deps());
+    expect(out).toEqual({ status: 'CONFLICT' });
+    expect(reads).toBe(2);
   });
 
   it('所属していなければ DENIED（AIも呼ばない）', async () => {

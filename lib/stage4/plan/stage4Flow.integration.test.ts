@@ -154,7 +154,8 @@ describe('STAGE4 の一連の操作（生成 → 保存 → 再読み込み → 
     const preview = await w.ops.preview(KEY);
     expect(preview.status).toBe('PREVIEW');
     if (preview.status !== 'PREVIEW') throw new Error('preview');
-    const useResult = await w.ops.useDraft(KEY, 2, preview.draft, preview.previewToken);
+    expect(preview.expectedVersion).toBe(2);
+    const useResult = await w.ops.useDraft(KEY, preview.expectedVersion, preview.draft, preview.previewToken);
     expect(useResult.status).toBe('OK');
     expect(JSON.stringify(w.record()?.aiDraft)).toBe(JSON.stringify(preview.draft));
     expect(JSON.stringify(w.record()?.aiDraft)).not.toBe(originalDraft);

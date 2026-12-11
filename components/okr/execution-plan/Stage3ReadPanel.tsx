@@ -584,7 +584,7 @@ function Stage3ProjectBrowser({
       const report = editsAfterReplace(entry.plan.committed, entry.aiDraft, out.draft);
       return setRegen((p) => ({
         ...p,
-        [id]: { status: 'READY', draft: out.draft, previewToken: out.previewToken, notice: droppedNotice(report.dropped, 'この案にすると、') },
+        [id]: { status: 'READY', draft: out.draft, expectedVersion: out.expectedVersion, previewToken: out.previewToken, notice: droppedNotice(report.dropped, 'この案にすると、') },
       }));
     }
     const message =
@@ -598,6 +598,8 @@ function Stage3ProjectBrowser({
               ? '新しい案の作成は現在利用できません。'
               : out.status === 'DENIED'
                 ? 'この計画を作り直す権限がありません。'
+          : out.status === 'CONFLICT'
+            ? 'プレビュー作成中に計画書が更新されました。最新の計画書からもう一度作り直してください。'
                 : '新しい案を作れませんでした。現在の計画書はそのままです。';
     setRegen((p) => ({ ...p, [id]: { status: 'FAILED', message } }));
   };
@@ -617,7 +619,7 @@ function Stage3ProjectBrowser({
       });
     if (isBodyDirty(entry)) return note('計画書の本文に未保存の修正があります。先に「計画を保存」してください。');
     setRegen((p) => (p[id]?.status === 'READY' ? { ...p, [id]: { ...p[id], saving: true } } : p));
-    const out = await ops.useDraft(key, entry.stored.version, current.draft, current.previewToken);
+    const out = await ops.useDraft(key, current.expectedVersion, current.draft, current.previewToken);
     if (out.status === 'OK') {
       const report = editsAfterReplace(entry.plan.committed, entry.aiDraft, current.draft);
       const notice = droppedNotice(report.dropped, '新しい案にしました。採用と開始は解除されています。') ?? '新しい案を現在の計画書にしました。採用と開始は解除されています。';

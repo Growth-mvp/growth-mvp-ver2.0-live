@@ -76,6 +76,21 @@ describe('再生成のプレビューの503（理由で区別する）', () => {
     const off = createRemotePlanOps({ baseUrl: 'http://x', getToken: TOKEN, fetchFn: fetchOf(503, { status: 'DISABLED' }) as never });
     expect((await off.preview(KEY)).status).toBe('DISABLED');
   });
+
+  it('プレビューは署名versionを返し、同時更新409を画面に返す', async () => {
+    const ready = createRemotePlanOps({
+      baseUrl: 'http://x', getToken: TOKEN,
+      fetchFn: fetchOf(200, { status: 'PREVIEW', draft: { ok: true }, expectedVersion: 4, previewToken: 'signed' }) as never,
+    });
+    expect(await ready.preview(KEY)).toEqual({ status: 'PREVIEW', draft: { ok: true }, expectedVersion: 4, previewToken: 'signed' });
+    const changed = createRemotePlanOps({ baseUrl: 'http://x', getToken: TOKEN, fetchFn: fetchOf(409, { status: 'CONFLICT' }) as never });
+    expect(await changed.preview(KEY)).toEqual({ status: 'CONFLICT' });
+    const legacy = createRemotePlanOps({
+      baseUrl: 'http://x', getToken: TOKEN,
+      fetchFn: fetchOf(200, { status: 'PREVIEW', draft: { ok: true }, previewToken: 'old-format' }) as never,
+    });
+    expect(await legacy.preview(KEY)).toEqual({ status: 'FAILED' });
+  });
 });
 
 describe('API経由の保存先（結果を画面の型に変える）', () => {
