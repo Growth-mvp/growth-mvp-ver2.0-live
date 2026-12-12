@@ -30,6 +30,7 @@ describe('InviteAcceptClient（StrictMode）', () => {
 
   beforeEach(() => {
     getSession.mockResolvedValue({ data: { session: null } });
+    window.history.replaceState(null, '', '/invite/accept');
   });
 
   afterEach(() => {
@@ -72,6 +73,31 @@ describe('InviteAcceptClient（StrictMode）', () => {
     await waitFor(() => expect(screen.queryByText('招待内容を確認しています...')).toBeNull());
     expect(screen.getByText('テスト株式会社')).toBeTruthy();
     expect((global.fetch as jest.Mock).mock.calls.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('新しいfragmentリンクはトークンをURLから消してsame-origin POSTでcookie交換してから招待情報を読む', async () => {
+    const token = 'b2'.repeat(32);
+    window.history.replaceState(null, '', `/invite/accept#token=${token}`);
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(jsonResponse({ ok: true }, 200))
+      .mockResolvedValueOnce(jsonResponse({ ok: true,
+        email: 'invitee@example.com',
+        companyId: 'c1',
+        companyName: 'テスト株式会社',
+        role: 'member',
+        expiresAt: '2099-01-01T00:00:00Z',
+      }, 200));
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<InviteAcceptClient />);
+
+    await waitFor(() => expect(screen.getByText('テスト株式会社')).toBeTruthy());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/invites/handoff');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST' });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ token });
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/invites/info');
+    expect(window.location.hash).toBe('');
   });
 
   it('セッション確認が応答しなくても、無限にスピナーを表示しない', async () => {

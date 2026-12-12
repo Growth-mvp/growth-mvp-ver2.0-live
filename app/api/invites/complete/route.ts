@@ -108,7 +108,7 @@ async function lookupExisting(admin: Admin, inviteEmail: string): Promise<Existi
   try {
     return (await findAuthUserByEmail(admin, inviteEmail)) as ExistingUser | null;
   } catch (e) {
-    const reason = e instanceof AuthUserLookupError ? e.message : 'unknown';
+    const reason = e instanceof AuthUserLookupError ? 'auth_user_lookup_failed' : 'unknown';
     console.error('[invites/complete] user lookup failed:', { reason });
     return 'error';
   }

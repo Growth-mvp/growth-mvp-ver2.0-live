@@ -2,7 +2,7 @@
 jest.mock('server-only', () => ({}));
 jest.mock('@/lib/supabaseAdmin', () => ({ getSupabaseAdmin: jest.fn() }));
 
-import { GET } from './route';
+import { GET, POST } from './route';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 
 const TOKEN = 'b2'.repeat(32);
@@ -21,6 +21,12 @@ function setupAdmin(invite: { expires_at: string; accepted_at: string | null } |
 
 const handoff = (token: string | null) =>
   GET(new Request(`http://localhost/api/invites/handoff${token === null ? '' : `?token=${token}`}`));
+
+const handoffPost = (token: string, origin = 'http://localhost') => POST(new Request('http://localhost/api/invites/handoff', {
+  method: 'POST',
+  headers: { origin, 'content-type': 'application/json' },
+  body: JSON.stringify({ token }),
+}));
 
 const setCookies = (res: Response): string => {
   const h: any = res.headers;
@@ -110,5 +116,39 @@ describe('GET /api/invites/handoff', () => {
     } finally {
       spies.forEach((s) => s.mockRestore());
     }
+  });
+});
+
+describe('POST /api/invites/handoff（URL fragment交換）', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('同一オリジンのJSON本文からトークンをHttpOnly cookieへ移し、応答・URLに含めない', async () => {
+    setupAdmin({ expires_at: FUTURE, accepted_at: null });
+    const res = await handoffPost(TOKEN);
+    const cookie = setCookies(res);
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json).toEqual({ ok: true });
+    expect(cookie).toContain(`gs_invite=${TOKEN}`);
+    expect(cookie).toContain('HttpOnly');
+    expect(JSON.stringify(json)).not.toContain(TOKEN);
+    expect(res.headers.get('cache-control')).toContain('no-store');
+  });
+
+  it('同一オリジン以外からの交換を拒否し、DBを読まない', async () => {
+    const { from } = setupAdmin({ expires_at: FUTURE, accepted_at: null });
+    const res = await handoffPost(TOKEN, 'https://attacker.example');
+
+    expect(res.status).toBe(403);
+    expect(from).not.toHaveBeenCalled();
+    expect(JSON.stringify(await res.json())).not.toContain(TOKEN);
+  });
+
+  it('期限切れトークンは汎用エラーで拒否する', async () => {
+    setupAdmin({ expires_at: PAST, accepted_at: null });
+    const res = await handoffPost(TOKEN);
+    expect(res.status).toBe(410);
+    expect(await res.json()).toEqual({ error: 'invite_expired' });
   });
 });

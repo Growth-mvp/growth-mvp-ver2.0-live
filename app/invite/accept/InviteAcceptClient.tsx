@@ -139,6 +139,13 @@ export default function InviteAcceptClient() {
       return;
     }
 
+    const fragmentToken = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('token')?.trim() ?? '';
+    if (fragmentToken) {
+      // URL fragments are not sent in HTTP requests. Remove it before exchanging
+      // the token for an HttpOnly cookie, then continue through the usual flow.
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    }
+
     const urlError = searchParams?.get('error') ?? '';
     if (urlError) {
       setError(inviteErrorMessage({ error: urlError }));
@@ -151,6 +158,22 @@ export default function InviteAcceptClient() {
     // StrictMode は effect を二重に実行する。結果を捨てる cleanup は置かず、初回の実行で必ず画面を確定させる
     (async () => {
       try {
+        if (fragmentToken) {
+          const { ok: handoffOk, data: handoffData } = await fetchJson(
+            '/api/invites/handoff',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token: fragmentToken }),
+            },
+            LOAD_TIMEOUT_MS
+          );
+          if (!handoffOk) {
+            setError(inviteErrorMessage(handoffData));
+            return;
+          }
+        }
+
         const { ok, data } = await fetchJson('/api/invites/info', { cache: 'no-store' }, LOAD_TIMEOUT_MS);
 
         if (!ok) {

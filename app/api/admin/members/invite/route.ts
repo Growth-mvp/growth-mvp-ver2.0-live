@@ -63,13 +63,13 @@ export async function POST(req: Request) {
     let body: Body;
     try {
       body = (await req.json()) as Body;
-    } catch (e: any) {
-      console.error('[admin/members/invite] invalid json:', e?.message);
+    } catch {
+      console.error('[admin/members/invite] invalid json');
       return NextResponse.json(
         {
           error: 'invalid_json',
           message: 'Request body must be valid JSON',
-          detail: e?.message || 'JSON parse failed',
+          detail: 'JSON parse failed',
         },
         { status: 400 }
       );
@@ -77,7 +77,7 @@ export async function POST(req: Request) {
 
     const email = normalizeEmail(body.email || '');
     if (!email) {
-      console.error('[admin/members/invite] email missing:', { callerId });
+      console.error('[admin/members/invite] email missing');
       return NextResponse.json(
         {
           error: 'email_required',
@@ -101,10 +101,7 @@ export async function POST(req: Request) {
       .maybeSingle();
 
     if (memErr || !membership?.company_id) {
-      console.error('[admin/members/invite] caller is not admin:', {
-        callerId,
-        error: memErr?.message,
-      });
+      console.error('[admin/members/invite] caller is not admin:', { code: memErr?.code ?? null });
       return NextResponse.json(
         {
           error: 'admin_only',
@@ -122,11 +119,6 @@ export async function POST(req: Request) {
       process.env.NEXT_PUBLIC_APP_URL ||
       new URL(req.url).origin;
 
-    console.log('[admin/members/invite] App URL resolved:', {
-      configured: process.env.NEXT_PUBLIC_APP_URL,
-      resolved: appUrl,
-    });
-
     // 4) 同じ会社・同じメールの未受諾の旧招待は、件数に関係なくすべて無効化する。
     // 無効化できなければ新しい招待も作らない（旧リンクで受諾できる状態を残さない）
     const { error: invalidateErr } = await admin
@@ -138,7 +130,6 @@ export async function POST(req: Request) {
 
     if (invalidateErr) {
       console.error('[admin/members/invite] Failed to invalidate old invites:', {
-        error: invalidateErr.message,
         code: invalidateErr.code,
       });
       return NextResponse.json(
@@ -171,16 +162,12 @@ export async function POST(req: Request) {
 
     if (insertErr) {
       console.error('[admin/members/invite] insert failed:', {
-        error: insertErr.message,
         code: insertErr.code,
-        email,
-        companyId,
       });
       return NextResponse.json(
         {
           error: 'invite_creation_failed',
           message: 'Failed to create invitation record',
-          detail: insertErr.message,
         },
         { status: 500 }
       );
@@ -192,26 +179,14 @@ export async function POST(req: Request) {
     //   - That button goes through Supabase's auth flow, not our custom /invite/accept flow
     //   - Users end up at /auth/welcome without company membership
     // ✅ Solution: Use our own invite token system + Resend for email
-    const inviteLink = `${appUrl}/invite/accept?token=${encodeURIComponent(token)}`;
-
-    console.log('[admin/members/invite] Generated custom invite link:', { email });
+    const inviteLink = `${appUrl}/invite/accept#token=${encodeURIComponent(token)}`;
 
     // 9) Send invitation email via Resend
     let emailSent = false;
     let emailError: string | null = null;
 
-    // ✅ Debug log: Check Resend configuration before sending
-    console.log('[admin/members/invite] Checking Resend configuration:', {
-      resendClientLoaded: !!ResendClient,
-      hasResendApiKey: !!process.env.RESEND_API_KEY,
-      hasEmailFrom: !!process.env.INVITE_EMAIL_FROM,
-      inviteLink: inviteLink.substring(0, 80) + '...',
-      toEmail: email,
-    });
-
     if (ResendClient && process.env.RESEND_API_KEY) {
       try {
-        console.log('[admin/members/invite] Attempting to send email via Resend...');
         const resend = new ResendClient(process.env.RESEND_API_KEY);
 
         const emailFromAddress = process.env.INVITE_EMAIL_FROM || 'GROWTH SHIFT <no-reply@growthshift.jp>';
@@ -232,41 +207,22 @@ ${inviteLink}
           text: emailContent,
         });
 
-        console.log('[admin/members/invite] Resend API response:', {
-          hasError: !!result.error,
-          messageId: result.data?.id,
-        });
-
         if (result.error) {
-          console.error('[admin/members/invite] Resend error:', result.error);
-          emailError = result.error.message || 'Failed to send email';
+          console.error('[admin/members/invite] email delivery failed');
+          emailError = 'Email delivery failed';
         } else {
           emailSent = true;
-          console.log('[admin/members/invite] Email sent successfully:', {
-            email,
-            messageId: result.data?.id,
-          });
+          console.log('[admin/members/invite] Email sent successfully');
         }
-      } catch (err: any) {
-        console.error('[admin/members/invite] Email sending exception:', err);
-        emailError = err?.message || 'Email sending failed';
+      } catch (err: unknown) {
+        console.error('[admin/members/invite] Email sending exception:', err instanceof Error ? err.name : 'unknown');
+        emailError = 'Email delivery failed';
       }
     } else {
-      console.warn('[admin/members/invite] Resend not configured:', {
-        resendClientLoaded: !!ResendClient,
-        hasResendApiKey: !!process.env.RESEND_API_KEY,
-        reason: !ResendClient ? 'ResendClient not loaded' : 'RESEND_API_KEY not set',
-      });
+      console.warn('[admin/members/invite] email delivery is not configured');
     }
 
-    console.log('[admin/members/invite] Invite process completed:', {
-      email,
-      role: inviteRole,
-      companyId,
-      expiresAt: expiresAt.toISOString(),
-      emailSent,
-      emailError,
-    });
+    console.log('[admin/members/invite] Invite process completed');
 
     // 10) Return success with email status and invite link as backup
     const responseBody: any = {
@@ -283,7 +239,7 @@ ${inviteLink}
       responseBody.message = `${email} に招待メールを送信しました。`;
     } else if (emailError) {
       responseBody.message = `メール送信に失敗しました。以下の招待リンクをコピーして共有してください。`;
-      responseBody.warning = `エラー: ${emailError}`;
+      responseBody.warning = 'メール送信に失敗しました。';
     } else {
       responseBody.message = '招待リンクを生成しました。このリンクをメールなどで先方に共有してください。';
     }
@@ -292,9 +248,8 @@ ${inviteLink}
       status: 200,
       headers: { 'Cache-Control': 'no-store, max-age=0' },
     });
-  } catch (e: any) {
-    console.error('[admin/members/invite] failed:', e?.message || e);
-    console.error('[admin/members/invite] Error stack:', e?.stack);
+  } catch (e: unknown) {
+    console.error('[admin/members/invite] failed:', e instanceof Error ? e.name : 'unknown');
 
     // Try to clean up the created invite record if something goes wrong
     try {
@@ -303,15 +258,14 @@ ${inviteLink}
         .delete()
         .eq('token_hash', tokenHash)
         .throwOnError();
-    } catch (cleanupErr: any) {
-      console.warn('[admin/members/invite] Could not clean up failed invite record:', cleanupErr?.message);
+    } catch (cleanupErr: unknown) {
+      console.warn('[admin/members/invite] Could not clean up failed invite record:', cleanupErr instanceof Error ? cleanupErr.name : 'unknown');
     }
 
     return NextResponse.json(
       {
         error: 'invite_failed',
         message: 'Invitation process failed',
-        detail: e?.message || 'unknown error',
       },
       { status: 500 }
     );

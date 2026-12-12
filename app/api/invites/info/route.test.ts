@@ -63,6 +63,7 @@ describe('GET /api/invites/info（Cookie から読む）', () => {
 
   it('有効な Cookie なら招待の概要を返す（トークンは返さない）', async () => {
     setupAdmin(invite());
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
 
     const res = await get(`gs_invite=${TOKEN}`);
     const json = await res.json();
@@ -70,6 +71,25 @@ describe('GET /api/invites/info（Cookie から読む）', () => {
     expect(res.status).toBe(200);
     expect(json).toMatchObject({ ok: true, email: 'invitee@example.com', companyId: COMPANY, role: 'manager' });
     expect(JSON.stringify(json)).not.toContain(TOKEN);
+    expect(JSON.stringify(log.mock.calls)).not.toContain('invitee@example.com');
+    expect(res.headers.get('cache-control')).toContain('no-store');
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    log.mockRestore();
+  });
+
+  it('予期しない内部エラーの詳細を応答やログへ含めない', async () => {
+    const error = new Error('database internal detail');
+    (getSupabaseAdmin as jest.Mock).mockReturnValue({ from: () => { throw error; } });
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const res = await get(`gs_invite=${TOKEN}`);
+    const json = await res.json();
+
+    expect(res.status).toBe(500);
+    expect(json).not.toHaveProperty('detail');
+    expect(JSON.stringify(errorLog.mock.calls)).not.toContain('database internal detail');
+    expect(res.headers.get('cache-control')).toContain('no-store');
+    errorLog.mockRestore();
   });
 
   it('消化済みの招待は 400 で、Cookie を消す', async () => {

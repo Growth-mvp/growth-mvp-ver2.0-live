@@ -1979,7 +1979,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.accept-invite',
     screenIds: ['invite-accept'],
     label: '招待を受け入れる',
-    source: { file: 'app/invite/accept/InviteAcceptClient.tsx', line: 289 },
+    source: { file: 'app/invite/accept/InviteAcceptClient.tsx', line: 312 },
     purpose: '管理者から届いた招待メールのリンクから、会社への所属を登録する。',
     steps: [
       '招待メールのリンクを開く（招待の内容が表示される）',

@@ -173,11 +173,16 @@ describe('POST /api/invites/accept（department_id を消さない）', () => {
 
   it('招待と別のメールのユーザーは 403 で、所属を作らない（従来の本人確認を維持）', async () => {
     const { state } = setupAdmin({ invite: invite(), email: 'someone-else@example.com' });
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
     const res = await POST(req({ token: TOKEN }));
+    const json = await res.json();
 
     expect(res.status).toBe(403);
+    expect(JSON.stringify(json)).not.toContain(INVITEE);
+    expect(JSON.stringify(errorLog.mock.calls)).not.toContain(INVITEE);
     expect(state.rpcCalls).toHaveLength(0);
+    errorLog.mockRestore();
   });
 
   it('期限切れの招待は所属を作らない', async () => {
