@@ -6,6 +6,7 @@
 - 基準: `59868bd7`（PR #79・#80を含むとユーザー提供）
 - 本番DB、growth-staging、main、Vercel本番には接続・変更していない。
 - migrationは作成済みだが未適用。実DBの事後確認は未実施。
+- 以前共有されたgrowth-stagingの棚卸しでは、基礎publicテーブルはcompanies、company_members、strategy_data、company_invites、audit_logsの5件で、その後STAGE4専用オブジェクトが追加された。org_alignment_%はその棚卸しに含まれていない。ただし、このターンでは現行stagingを再照会していないため、現在の実在状態とは区別する。実DBアクセス制御の最小隔離検証としてPGlite合成スキーマを用いた。migrationは対象オブジェクトが見つからない場合に停止する。
 
 ## 根拠となる本番実測
 
