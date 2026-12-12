@@ -61,7 +61,7 @@ function resolveOrigin(req: Request): string {
  * 招待URLを生成
  */
 function generateInviteUrl(origin: string, token: string): string {
-  return `${origin}/invite/accept?token=${encodeURIComponent(token)}`;
+  return `${origin}/invite/accept#token=${encodeURIComponent(token)}`;
 }
 
 export async function POST(req: Request) {
@@ -124,7 +124,7 @@ export async function POST(req: Request) {
 
     if (chk.error || !chk.data?.company_id) {
       return NextResponse.json(
-        { error: 'admin_only', detail: chk.error?.message },
+        { error: 'admin_only' },
         { status: 403 }
       );
     }
@@ -157,7 +157,7 @@ export async function POST(req: Request) {
       .is('accepted_at', null);
 
     if (invalidateErr) {
-      console.error('[invites/create] failed to invalidate old invites:', invalidateErr.message);
+      console.error('[invites/create] failed to invalidate old invites:', { code: invalidateErr.code ?? null });
       return NextResponse.json(
         { error: 'invite_invalidation_failed', detail: '既存の招待を無効化できなかったため、新しい招待は作成しませんでした' },
         { status: 500 }
@@ -177,8 +177,7 @@ export async function POST(req: Request) {
       });
 
     if (insertErr) {
-      console.error('[invites/create] insert failed:', insertErr);
-      console.error('[INVITE_TOKEN_ERROR] Failed to create invite token for:', email);
+      console.error('[invites/create] insert failed:', { code: insertErr.code ?? null });
 
       // token_hash unique など
       if (insertErr.code === '23505' || insertErr.message?.toLowerCase().includes('duplicate')) {
@@ -189,7 +188,7 @@ export async function POST(req: Request) {
       }
 
       return NextResponse.json(
-        { error: 'invite_creation_failed', detail: insertErr.message },
+        { error: 'invite_creation_failed' },
         { status: 500 }
       );
     }
@@ -198,12 +197,7 @@ export async function POST(req: Request) {
     const origin = resolveOrigin(req);
     const inviteUrl = generateInviteUrl(origin, token);
 
-    console.log('[INVITE_TOKEN_CREATED] New invitation created:', {
-      email,
-      role: nextRole,
-      companyId,
-      expiresAt: expiresAt.toISOString(),
-    });
+    console.log('[INVITE_TOKEN_CREATED] New invitation created');
 
     const { ip, userAgent } = extractAuditMetadata(req);
     await logAuditEvent({
@@ -226,9 +220,9 @@ export async function POST(req: Request) {
       companyId,
     });
   } catch (e: any) {
-    console.error('[invites/create] failed:', e?.message || e);
+    console.error('[invites/create] failed:', e instanceof Error ? e.name : 'unknown');
     return NextResponse.json(
-      { error: 'invite_failed', detail: e?.message || 'unknown error' },
+      { error: 'invite_failed' },
       { status: 500 }
     );
   }

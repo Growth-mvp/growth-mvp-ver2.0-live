@@ -8,6 +8,11 @@ import { createHash } from 'crypto';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { readInviteCookie, clearInviteCookieHeader } from '@/lib/server/inviteCookie';
 
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'private, no-store, max-age=0',
+  'Referrer-Policy': 'no-referrer',
+};
+
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
@@ -25,7 +30,7 @@ export async function GET(req: Request) {
           error: 'token_required',
           message: 'Token is required',
         },
-        { status: 400, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+        { status: 400, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -39,13 +44,13 @@ export async function GET(req: Request) {
       .maybeSingle();
 
     if (lookupErr || !invite) {
-      console.error('[invites/info] invite not found:', { error: lookupErr?.message });
+      console.error('[invites/info] invite lookup failed:', { code: lookupErr?.code ?? null });
       return NextResponse.json(
         {
           error: 'invite_not_found',
           message: '招待が見つかりません',
         },
-        { status: 404, headers: { 'Set-Cookie': clearInviteCookieHeader() } }
+        { status: 404, headers: { ...NO_STORE_HEADERS, 'Set-Cookie': clearInviteCookieHeader() } }
       );
     }
 
@@ -59,7 +64,7 @@ export async function GET(req: Request) {
           error: 'invite_already_used',
           message: 'この招待は既に使用されています',
         },
-        { status: 400, headers: { 'Set-Cookie': clearInviteCookieHeader() } }
+        { status: 400, headers: { ...NO_STORE_HEADERS, 'Set-Cookie': clearInviteCookieHeader() } }
       );
     }
 
@@ -76,7 +81,7 @@ export async function GET(req: Request) {
           error: 'invite_expired',
           message: '招待の有効期限が切れています',
         },
-        { status: 400, headers: { 'Set-Cookie': clearInviteCookieHeader() } }
+        { status: 400, headers: { ...NO_STORE_HEADERS, 'Set-Cookie': clearInviteCookieHeader() } }
       );
     }
 
@@ -88,19 +93,11 @@ export async function GET(req: Request) {
       .maybeSingle();
 
     if (compErr || !company) {
-      console.warn('[invites/info] company not found:', {
-        companyId: invite.company_id,
-        error: compErr?.message,
-      });
+      console.warn('[invites/info] company lookup failed:', { code: compErr?.code ?? null });
       // 継続可能：会社名なしで返す
     }
 
-    console.log('[invites/info] Found valid invite:', {
-      inviteId: invite.id,
-      inviteEmail: invite.email,
-      companyId: invite.company_id,
-      role: invite.role,
-    });
+    console.log('[invites/info] Found valid invite');
 
     // 6) Return invite info
     return NextResponse.json(
@@ -115,20 +112,18 @@ export async function GET(req: Request) {
       },
       {
         status: 200,
-        headers: { 'Cache-Control': 'no-store, max-age=0' },
+        headers: NO_STORE_HEADERS,
       }
     );
   } catch (e: any) {
-    console.error('[invites/info] failed:', e?.message || e);
-    console.error('[invites/info] Error stack:', e?.stack);
+    console.error('[invites/info] failed:', e instanceof Error ? e.name : 'unknown');
 
     return NextResponse.json(
       {
         error: 'invite_lookup_failed',
         message: 'Invite lookup failed',
-        detail: e?.message || 'unknown error',
       },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

@@ -56,12 +56,12 @@ export async function POST(req: Request) {
     try {
       body = (await req.json()) as Body;
     } catch (e: any) {
-      console.error('[invites/accept] invalid json:', e?.message);
+      console.error('[invites/accept] invalid json');
       return NextResponse.json(
         {
           error: 'invalid_json',
           message: 'Request body must be valid JSON',
-          detail: e?.message || 'JSON parse failed',
+          detail: 'JSON parse failed',
         },
         { status: 400 }
       );
@@ -69,7 +69,7 @@ export async function POST(req: Request) {
 
     const token = body.token?.trim() || '';
     if (!token) {
-      console.error('[invites/accept] token missing:', { userId });
+      console.error('[invites/accept] token missing');
       return NextResponse.json(
         {
           error: 'token_required',
@@ -82,9 +82,7 @@ export async function POST(req: Request) {
 
     // ざっくり防衛（hex 64文字=32byte想定。違っても弾きたい）
     if (!/^[0-9a-f]{32,256}$/i.test(token)) {
-      console.error('[invites/accept] token invalid format:', {
-        userId,
-      });
+      console.error('[invites/accept] token invalid format');
       return NextResponse.json(
         {
           error: 'token_invalid_format',
@@ -105,16 +103,12 @@ export async function POST(req: Request) {
       .maybeSingle();
 
     if (findErr) {
-      console.error('[invites/accept] find failed:', {
-        userId,
-        error: findErr.message,
-        code: findErr.code,
-      });
+      console.error('[invites/accept] find failed:', { code: findErr.code });
       return NextResponse.json(
         {
           error: 'invite_lookup_failed',
           message: 'Failed to look up invitation',
-          detail: findErr.message,
+          detail: 'Invitation lookup failed',
         },
         { status: 500 }
       );
@@ -122,9 +116,7 @@ export async function POST(req: Request) {
 
     // 4) 招待が見つからない
     if (!invite) {
-      console.error('[invites/accept] invite not found:', {
-        userId,
-      });
+      console.error('[invites/accept] invite not found');
       return NextResponse.json(
         {
           error: 'invite_not_found',
@@ -137,10 +129,7 @@ export async function POST(req: Request) {
 
     // 5) 期限チェック
     if (!invite.accepted_at && new Date(invite.expires_at) < new Date()) {
-      console.error('[invites/accept] invite expired:', {
-        userId,
-        expiresAt: invite.expires_at,
-      });
+      console.error('[invites/accept] invite expired');
       return NextResponse.json(
         {
           error: 'invite_expired',
@@ -153,11 +142,7 @@ export async function POST(req: Request) {
 
     // 6) 使用済みチェック
     if (invite.accepted_at && invite.accepted_by !== userId) {
-      console.warn('[invites/accept] invite already used:', {
-        userId,
-        acceptedAt: invite.accepted_at,
-        acceptedBy: invite.accepted_by,
-      });
+      console.warn('[invites/accept] invite already used');
       return NextResponse.json(
         {
           error: 'invite_already_used',
@@ -171,15 +156,12 @@ export async function POST(req: Request) {
     // 7) メール一致チェック（乗っ取り防止）
     const { data: authUser, error: authErr } = await admin.auth.admin.getUserById(userId);
     if (authErr || !authUser?.user) {
-      console.error('[invites/accept] auth user lookup failed:', {
-        userId,
-        error: authErr?.message,
-      });
+      console.error('[invites/accept] auth user lookup failed');
       return NextResponse.json(
         {
           error: 'user_lookup_failed',
           message: 'Failed to verify your account',
-          detail: authErr?.message || 'Could not retrieve user information',
+          detail: 'Could not retrieve user information',
         },
         { status: 500 }
       );
@@ -193,16 +175,12 @@ export async function POST(req: Request) {
     const inviteEmail = normalizeEmail(invite.email || '');
 
     if (!userEmail || userEmail !== inviteEmail) {
-      console.error('[invites/accept] email mismatch:', {
-        userId,
-        userEmail: userEmail || '(no email)',
-        inviteEmail,
-      });
+      console.error('[invites/accept] email mismatch');
       return NextResponse.json(
         {
           error: 'email_mismatch',
           message: 'Email address mismatch',
-          detail: `This invitation is for ${inviteEmail}, but you are logged in as ${userEmail || '(no email)'}`,
+          detail: 'The invitation is not available for this account',
         },
         { status: 403 }
       );
@@ -236,12 +214,10 @@ export async function POST(req: Request) {
     const isRecentlyCreated = userCreatedTime > oneHourAgo;
 
     console.log('[invites/accept] password status check:', {
-      userId,
       hasPassword,
       hasEmailPasswordIdentity,
       hasPasswordInMetadata,
       needsPasswordSetup,
-      createdAt: authUser.user.created_at,
       isRecentlyCreated,
       identitiesCount: (authUser.user.identities || []).length,
     });
@@ -288,9 +264,9 @@ export async function POST(req: Request) {
       needsPasswordSetup,
     });
   } catch (e: any) {
-    console.error('[invites/accept] failed:', e?.message || e);
+    console.error('[invites/accept] failed:', e instanceof Error ? e.name : 'unknown');
     return NextResponse.json(
-      { error: 'invite_acceptance_failed', detail: e?.message || 'unknown error' },
+      { error: 'invite_acceptance_failed', detail: 'Invitation acceptance failed' },
       { status: 500 }
     );
   }

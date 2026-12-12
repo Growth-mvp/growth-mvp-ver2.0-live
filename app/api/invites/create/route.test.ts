@@ -154,8 +154,11 @@ describe('POST /api/invites/create（旧招待の無効化）', () => {
     const calls = recordingAdmin({});
 
     const res = await POST(req('t'));
+    const response = await res.json();
 
     expect(res.status).toBe(200);
+    expect(response.inviteUrl).toMatch(/^http:\/\/localhost(?::\d+)?\/invite\/accept#token=[0-9a-f]{64}$/i);
+    expect(new URL(response.inviteUrl).search).toBe('');
     const invalidate = calls.find((c) => c.op === 'update');
     expect(invalidate?.table).toBe('company_invites');
     expect(invalidate?.patch).toEqual({ expires_at: new Date(0).toISOString() });
