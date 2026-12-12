@@ -3,7 +3,19 @@ import path from 'node:path';
 
 type PGliteType = import('@electric-sql/pglite').PGlite;
 const MIGRATION = fs.readFileSync(path.join(__dirname, '20261212000100_api_role_privilege_hardening.sql'), 'utf8');
+const POSTCHECK = fs.readFileSync(path.join(__dirname, '../manual/20261212_api_role_acl_postcheck.sql'), 'utf8');
 const describeDb = process.env.DB_MIGRATION_TEST === '1' ? describe : describe.skip;
+const MEASURED_TRIGGER_FUNCTIONS = [
+  'set_updated_at', 'touch_updated_at', 'forbid_delete_companies',
+  'set_company_id_from_strategy', 'propagate_company_change', 'guard_block_story_erase',
+  'bump_strategy_data_revision', 'update_org_alignment_stage_reflection_candidates_updated_at',
+  'generated_plans_guard', 'company_members_guard', 'stage4_plan_documents_guard',
+  'stage4_plan_documents_audit', 'stage3_strategy_books_check_scope',
+  'stage4_plan_documents_draft_guard', 'org_alignment_cases_anonymity_guard',
+  'org_alignment_requests_requester_guard', 'stage5_guard_finance_actual_entries',
+  'guard_ambiguous_story_answers2_empty', 'phase1_progress_logs_identity_guard',
+  'guard_stage6_new_loan_draw_month',
+];
 
 describeDb('API role privilege hardening', () => {
   let db: PGliteType;
@@ -43,6 +55,7 @@ describeDb('API role privilege hardening', () => {
       GRANT SELECT (private_value) ON public.org_alignment_cases TO anon;
 
       CREATE SEQUENCE public.org_alignment_cases_id_seq;
+      ALTER SEQUENCE public.org_alignment_cases_id_seq OWNED BY public.org_alignment_cases.id;
       GRANT ALL ON SEQUENCE public.org_alignment_cases_id_seq TO anon, authenticated, service_role;
       CREATE TABLE public.unrelated_public_table (id integer);
       GRANT SELECT ON public.unrelated_public_table TO anon;
@@ -55,12 +68,12 @@ describeDb('API role privilege hardening', () => {
         public.org_alignment_requests, public.org_alignment_shared_topics,
         public.org_alignment_stage_reflection_candidates TO anon, authenticated, service_role;
 
-      CREATE FUNCTION public.org_alignment_test_trigger()
+      CREATE FUNCTION public.org_alignment_cases_anonymity_guard()
       RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN NEW.body := NEW.body || ':triggered'; RETURN NEW; END $$;
-      GRANT EXECUTE ON FUNCTION public.org_alignment_test_trigger() TO PUBLIC, anon, authenticated, service_role;
-      CREATE TRIGGER org_alignment_test_trigger BEFORE UPDATE ON public.org_alignment_cases
-        FOR EACH ROW EXECUTE FUNCTION public.org_alignment_test_trigger();
+      GRANT EXECUTE ON FUNCTION public.org_alignment_cases_anonymity_guard() TO PUBLIC, anon, authenticated, service_role;
+      CREATE TRIGGER org_alignment_cases_anonymity_guard BEFORE UPDATE ON public.org_alignment_cases
+        FOR EACH ROW EXECUTE FUNCTION public.org_alignment_cases_anonymity_guard();
 
       CREATE FUNCTION public.org_alignment_service_rpc()
       RETURNS text LANGUAGE sql AS $$ SELECT 'ok'::text $$;
@@ -84,6 +97,15 @@ describeDb('API role privilege hardening', () => {
       ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
       ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
     `);
+
+    for (const functionName of MEASURED_TRIGGER_FUNCTIONS.filter((name) => name !== 'org_alignment_cases_anonymity_guard')) {
+      await db.exec(`
+        CREATE FUNCTION public.${functionName}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+        GRANT EXECUTE ON FUNCTION public.${functionName}() TO PUBLIC, anon, authenticated, service_role;
+        CREATE TRIGGER ${functionName} BEFORE UPDATE ON public.org_alignment_cases
+          FOR EACH ROW EXECUTE FUNCTION public.${functionName}();
+      `);
+    }
 
     await db.exec(MIGRATION);
   }, 120_000);
@@ -130,7 +152,7 @@ describeDb('API role privilege hardening', () => {
     await db.exec(`SET ROLE service_role; SELECT * FROM public.org_alignment_cases; RESET ROLE`);
   });
 
-  it('clears anonymous column and sequence grants and prevents future anon defaults', async () => {
+  it('clears direct anonymous column/sequence defaults while documenting PostgreSQL PUBLIC function defaults as deferred', async () => {
     const current = await db.query<{ anon_column: boolean; anon_sequence: boolean }>(`
       SELECT has_column_privilege('anon', 'public.org_alignment_cases', 'private_value', 'SELECT') AS anon_column,
         has_sequence_privilege('anon', 'public.org_alignment_cases_id_seq', 'USAGE') AS anon_sequence
@@ -142,15 +164,17 @@ describeDb('API role privilege hardening', () => {
       CREATE SEQUENCE public.future_org_alignment_seq;
       CREATE FUNCTION public.future_org_alignment_function() RETURNS text LANGUAGE sql AS $$ SELECT 'ok'::text $$;
     `);
-    const future = await db.query<{ anon_table: boolean; anon_sequence: boolean; anon_execute: boolean; auth_execute: boolean; service_execute: boolean }>(`
+    const future = await db.query<{ anon_table: boolean; anon_sequence: boolean; anon_execute: boolean; anon_direct_acl: boolean; auth_execute: boolean; service_execute: boolean }>(`
       SELECT has_table_privilege('anon', 'public.future_org_alignment_table', 'SELECT') AS anon_table,
         has_sequence_privilege('anon', 'public.future_org_alignment_seq', 'USAGE') AS anon_sequence,
         has_function_privilege('anon', 'public.future_org_alignment_function()', 'EXECUTE') AS anon_execute,
+        EXISTS (SELECT 1 FROM aclexplode((SELECT proacl FROM pg_proc WHERE oid = 'public.future_org_alignment_function()'::regprocedure)) a
+          WHERE a.grantee = to_regrole('anon')::oid AND a.privilege_type = 'EXECUTE') AS anon_direct_acl,
         has_function_privilege('authenticated', 'public.future_org_alignment_function()', 'EXECUTE') AS auth_execute,
         has_function_privilege('service_role', 'public.future_org_alignment_function()', 'EXECUTE') AS service_execute
     `);
     expect(future.rows[0]).toEqual({
-      anon_table: false, anon_sequence: false, anon_execute: false,
+      anon_table: false, anon_sequence: false, anon_execute: true, anon_direct_acl: false,
       auth_execute: true, service_execute: true,
     });
 
@@ -159,19 +183,21 @@ describeDb('API role privilege hardening', () => {
       CREATE SEQUENCE public.future_admin_org_alignment_seq;
       CREATE FUNCTION public.future_admin_org_alignment_function() RETURNS text LANGUAGE sql AS $$ SELECT 'ok'::text $$;
       RESET ROLE`);
-    const futureAdmin = await db.query<{ anon_table: boolean; anon_sequence: boolean; anon_execute: boolean }>(`
+    const futureAdmin = await db.query<{ anon_table: boolean; anon_sequence: boolean; anon_execute: boolean; anon_direct_acl: boolean }>(`
       SELECT has_table_privilege('anon', 'public.future_admin_org_alignment_table', 'SELECT') AS anon_table,
         has_sequence_privilege('anon', 'public.future_admin_org_alignment_seq', 'USAGE') AS anon_sequence,
-        has_function_privilege('anon', 'public.future_admin_org_alignment_function()', 'EXECUTE') AS anon_execute
+        has_function_privilege('anon', 'public.future_admin_org_alignment_function()', 'EXECUTE') AS anon_execute,
+        EXISTS (SELECT 1 FROM aclexplode((SELECT proacl FROM pg_proc WHERE oid = 'public.future_admin_org_alignment_function()'::regprocedure)) a
+          WHERE a.grantee = to_regrole('anon')::oid AND a.privilege_type = 'EXECUTE') AS anon_direct_acl
     `);
-    expect(futureAdmin.rows[0]).toEqual({ anon_table: false, anon_sequence: false, anon_execute: false });
+    expect(futureAdmin.rows[0]).toEqual({ anon_table: false, anon_sequence: false, anon_execute: true, anon_direct_acl: false });
   });
 
   it('removes API-role EXECUTE from trigger-only functions without disabling trigger firing or service RPCs', async () => {
     const triggerAcl = await db.query<{ anon: boolean; authenticated: boolean; service_role: boolean }>(`
-      SELECT has_function_privilege('anon', 'public.org_alignment_test_trigger()', 'EXECUTE') AS anon,
-        has_function_privilege('authenticated', 'public.org_alignment_test_trigger()', 'EXECUTE') AS authenticated,
-        has_function_privilege('service_role', 'public.org_alignment_test_trigger()', 'EXECUTE') AS service_role
+      SELECT has_function_privilege('anon', 'public.org_alignment_cases_anonymity_guard()', 'EXECUTE') AS anon,
+        has_function_privilege('authenticated', 'public.org_alignment_cases_anonymity_guard()', 'EXECUTE') AS authenticated,
+        has_function_privilege('service_role', 'public.org_alignment_cases_anonymity_guard()', 'EXECUTE') AS service_role
     `);
     expect(triggerAcl.rows[0]).toEqual({ anon: false, authenticated: false, service_role: false });
     await db.exec(`SET ROLE service_role; UPDATE public.org_alignment_cases SET body = 'changed' WHERE id = 1; RESET ROLE`);
@@ -189,5 +215,18 @@ describeDb('API role privilege hardening', () => {
         has_function_privilege('authenticated', 'rls_private.role_probe(uuid)', 'EXECUTE') AS authenticated
     `);
     expect(result.rows[0]).toEqual({ anon: false, authenticated: true });
+  });
+
+  it('runs the read-only postcheck against the measured allowlist', async () => {
+    const result = await db.query<{ check_name: string; result: string; detail: string }>(POSTCHECK);
+    const byName = Object.fromEntries(result.rows.map((row) => [row.check_name, row]));
+    expect(byName.org_alignment_relations.result).toBe('PASS');
+    expect(byName.org_alignment_columns.result).toBe('PASS');
+    expect(byName.org_alignment_sequences.result).toBe('PASS');
+    expect(byName.trigger_function_execute.result).toBe('PASS');
+    expect(byName.public_default_anon.result).toBe('PASS');
+    expect(byName.future_function_PUBLIC_default.result).toBe('INFO');
+    expect(byName.rls_private_access.result).toBe('INFO');
+    expect(byName.trigger_function_execute.detail).toContain('public_trigger_functions=20/20');
   });
 });
