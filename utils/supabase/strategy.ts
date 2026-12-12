@@ -2600,7 +2600,9 @@ export async function saveStrategyData(...args: any[]): Promise<WriteResult> {
     // ★ 修正：financeBS/segmentPL/segmentBS/hqAdjustment* を csv_finance_data に格納
     // financePL は finance_pl に格納（既存カラム）
     // ★ 多重ネスト防止：unwrapCsvFinanceData で正規化
+    const incomingCsv = unwrapCsvFinanceData((mergedState as any).csvFinanceData);
     const insertCsv = unwrapCsvFinanceData({
+      ...incomingCsv,
       ...buildFinanceCsvUnitMeta(mergedState as FinanceUnitMetaSource),
       financeBS: (mergedState as any).financeBS,
       segmentPL: (mergedState as any).segmentPL,

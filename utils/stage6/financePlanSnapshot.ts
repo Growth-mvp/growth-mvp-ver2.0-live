@@ -21,6 +21,7 @@ export function saveAvailability(): SaveAvailability {
 export type StoredFinancePlan = SavedFinancePlanV1 & {
   companyId: string;
   savedAt: string;
+  updatedBy?: string | null;
   meta: CalcSnapshotMeta;
 };
 
@@ -29,8 +30,9 @@ export function buildStoredFinancePlan(args: {
   companyId: string;
   meta: CalcSnapshotMeta;
   savedAt: string;
+  updatedBy?: string | null;
 }): StoredFinancePlan {
-  return { ...toSavedFinancePlan(args.domain), companyId: args.companyId, savedAt: args.savedAt, meta: args.meta };
+  return { ...toSavedFinancePlan(args.domain), companyId: args.companyId, savedAt: args.savedAt, updatedBy: args.updatedBy, meta: args.meta };
 }
 
 export type StoredReadResult =
@@ -380,6 +382,45 @@ export function workingHashOf(csv: unknown): string | undefined {
 export function applyWorkingSnapshot(csv: unknown, snapshot: unknown): Record<string, unknown> {
   const base = csv && typeof csv === 'object' && !Array.isArray(csv) ? (csv as Record<string, unknown>) : {};
   return { ...base, financePlanAssumptions: snapshot };
+}
+
+export type FinancePlanChange = {
+  changedAt: string;
+  changedBy: string | null;
+  previousHash: string;
+  nextHash: string;
+  previousSnapshot: unknown;
+};
+
+/** Persist a bounded actor/time/content history when saved finance assumptions change. */
+export function applySavedFinancePlan(
+  csv: unknown,
+  snapshot: StoredFinancePlan,
+  changedBy: string | null,
+): Record<string, unknown> {
+  const base = csv && typeof csv === 'object' && !Array.isArray(csv) ? (csv as Record<string, unknown>) : {};
+  const previous = base.financePlanAssumptions as StoredFinancePlan | undefined;
+  const oldHash = previous?.meta?.assumptionsHash;
+  const nextHash = snapshot.meta.assumptionsHash;
+  const existingHistory = Array.isArray(base.financePlanAssumptionsHistory)
+    ? (base.financePlanAssumptionsHistory as FinancePlanChange[])
+    : [];
+  const changed = !!previous && !!oldHash && !!nextHash && oldHash !== nextHash;
+  const history = changed
+    ? [...existingHistory, {
+        changedAt: snapshot.savedAt,
+        changedBy,
+        previousHash: oldHash,
+        nextHash,
+        previousSnapshot: previous,
+      }].slice(-20)
+    : existingHistory;
+
+  return {
+    ...base,
+    financePlanAssumptions: { ...snapshot, updatedBy: changedBy },
+    financePlanAssumptionsHistory: history,
+  };
 }
 
 export function pickFinancePlanForSave(incoming: unknown, existing: unknown): unknown {

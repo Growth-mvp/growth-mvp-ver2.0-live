@@ -52,19 +52,28 @@ export function readOperatingIncome(row: unknown): number | undefined {
 
 type CompanyYearAgg = {
   year: number;
-  revenue: number;
+  revenue: number | undefined;
   operatingIncome: number;
   operatingMarginPct: number | undefined;
 };
 
+function readRevenue(row: unknown): number | undefined {
+  const value = (row as Record<string, unknown> | null | undefined)?.revenue;
+  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) return undefined;
+  const n = typeof value === 'number' ? value : Number(String(value).replace(/,/g, '').trim());
+  return Number.isFinite(n) ? n : undefined;
+}
+
 function buildCompanyAgg(rows: FinanceSummaryRow[]): CompanyYearAgg[] {
-  const byYear = new Map<number, { revenue: number; op: number; missingOp: boolean }>();
+  const byYear = new Map<number, { revenue: number; op: number; missingRevenue: boolean; missingOp: boolean }>();
 
   for (const r of rows) {
     const y = Number((r as any)?.year);
     if (!Number.isFinite(y)) continue;
-    const prev = byYear.get(y) ?? { revenue: 0, op: 0, missingOp: false };
-    prev.revenue += toNumber((r as any)?.revenue);
+    const prev = byYear.get(y) ?? { revenue: 0, op: 0, missingRevenue: false, missingOp: false };
+    const revenue = readRevenue(r);
+    if (revenue === undefined) prev.missingRevenue = true;
+    else prev.revenue += revenue;
     const op = readOperatingIncome(r);
     if (op === undefined) prev.missingOp = true;
     else prev.op += op;
@@ -74,10 +83,11 @@ function buildCompanyAgg(rows: FinanceSummaryRow[]): CompanyYearAgg[] {
   const years = Array.from(byYear.keys()).sort((a, b) => a - b);
   return years.map((y) => {
     const v = byYear.get(y)!;
-    const margin = !v.missingOp && v.revenue !== 0 ? (v.op / v.revenue) * 100 : undefined;
+    const revenue = v.missingRevenue ? undefined : v.revenue;
+    const margin = !v.missingOp && revenue !== undefined && revenue !== 0 ? (v.op / revenue) * 100 : undefined;
     return {
       year: y,
-      revenue: v.revenue,
+      revenue,
       operatingIncome: v.op,
       operatingMarginPct: margin,
     };
@@ -112,7 +122,9 @@ export function computeValueAnalysisFromSummary(
 
   const revenueCagrPct =
     first && last && firstY != null && lastY != null && lastY > firstY
-      ? calcCagrPct(first.revenue, last.revenue, lastY - firstY)
+      ? first.revenue !== undefined && last.revenue !== undefined
+        ? calcCagrPct(first.revenue, last.revenue, lastY - firstY)
+        : undefined
       : undefined;
 
   const pbrManual = opts?.pbrManual?.trim();

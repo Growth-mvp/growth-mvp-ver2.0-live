@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- テストのモックとテストデータは型を緩くしている */
 jest.mock('server-only', () => ({}));
 
-import { buildFinanceCsvUnitMeta, buildStateFromDbRow } from './strategy';
+import { buildDbRowFromState, buildFinanceCsvUnitMeta, buildStateFromDbRow } from './strategy';
 
 const YEN_CONFIRMED_CSV = {
   financeUnitConfirmed: { pl: [2024, 2025, 2026] },
@@ -186,6 +186,38 @@ describe('旧年度の読込で欠損項目を0円に補完しない', () => {
       csv_finance_data: { financeUnitConfirmed: { pl: [2025] } },
     }) as any;
     expect(state.financePL[0]).toStrictEqual({ year: 2025, revenue: 500_000, cogs: 300_000 });
+  });
+});
+
+describe('STAGE6財務計画の保存・再読込履歴', () => {
+  it('財務計画と変更履歴をDB行の作成・再読込で維持する', () => {
+    const csvFinanceData = {
+      financeBS: [{ year: 2025, cash: 100 }],
+      financePlanAssumptions: {
+        formatVersion: 1,
+        companyId: 'company-a',
+        savedAt: '2026-12-12T00:00:00.000Z',
+        updatedBy: 'user-manager',
+        meta: { assumptionsHash: 'new-hash' },
+        cashFlow: { targetRevenueYen: 120 },
+      },
+      financePlanAssumptionsHistory: [{
+        changedAt: '2026-12-12T00:00:00.000Z',
+        changedBy: 'user-manager',
+        previousHash: 'old-hash',
+        nextHash: 'new-hash',
+        previousSnapshot: { cashFlow: { targetRevenueYen: 100 } },
+      }],
+    };
+    const row = buildDbRowFromState({
+      id: 'strategy-a', company_id: 'company-a', csvFinanceData,
+      financePL: [], financeBS: csvFinanceData.financeBS,
+    } as any) as any;
+    const reloaded = buildStateFromDbRow(JSON.parse(JSON.stringify(row))) as any;
+
+    expect(row.csv_finance_data.financePlanAssumptionsHistory).toEqual(csvFinanceData.financePlanAssumptionsHistory);
+    expect(reloaded.csvFinanceData.financePlanAssumptionsHistory).toEqual(csvFinanceData.financePlanAssumptionsHistory);
+    expect(reloaded.csvFinanceData.financePlanAssumptions.updatedBy).toBe('user-manager');
   });
 });
 

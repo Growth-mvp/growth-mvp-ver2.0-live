@@ -40,6 +40,10 @@ export function ProjectEditor({ current, onChange, disabled }: ProjectEditorProp
     onChange(updated);
   };
 
+  const removeProject = (index: number) => {
+    onChange({ ...current, projects: current.projects.filter((_, projectIndex) => projectIndex !== index) });
+  };
+
   const addKpiTarget = (projectIndex: number) => {
     const proj = current.projects[projectIndex];
     const kpiTargets = { ...(proj.kpiTargets || {}), [`新規KPI${Object.keys(proj.kpiTargets || {}).length + 1}`]: 0 };
@@ -167,14 +171,33 @@ export function ProjectEditor({ current, onChange, disabled }: ProjectEditorProp
         return (
           <div key={pIdx} className="border border-gray-200 rounded-lg">
             {/* プロジェクトヘッダー */}
-            <button
-              onClick={() => toggleProject(proj.title)}
-              disabled={disabled}
-              className="w-full flex items-center justify-between p-4 hover:bg-gray-50 transition-colors disabled:opacity-50"
-            >
-              <h4 className="font-medium text-gray-900">{proj.title}</h4>
-              {isExpanded ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
-            </button>
+            <div className="flex items-center gap-3 p-4">
+              <button
+                onClick={() => toggleProject(proj.title)}
+                disabled={disabled}
+                className="flex flex-1 items-center justify-between text-left hover:bg-gray-50 transition-colors disabled:opacity-50"
+              >
+                <div>
+                  <h4 className="font-medium text-gray-900">{proj.title}</h4>
+                  {proj.sourceProjectRemoved && (
+                    <span className="text-xs text-amber-700">STAGE3から削除済み。入力内容は保持されています</span>
+                  )}
+                </div>
+                {isExpanded ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
+              </button>
+              {proj.sourceProjectRemoved && (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => removeProject(pIdx)}
+                  className="flex items-center gap-1 text-xs text-red-700 hover:text-red-900 disabled:opacity-50"
+                  aria-label={`${proj.title}の保持した入力を破棄`}
+                >
+                  <Trash2 className="w-4 h-4" />
+                  破棄
+                </button>
+              )}
+            </div>
 
             {isExpanded && (
               <div className="p-4 border-t border-gray-200 space-y-6">
