@@ -11,6 +11,11 @@ DECLARE
   v_public_schema oid := to_regnamespace('public');
   v_anon oid := to_regrole('anon');
   v_actual_trigger_count integer;
+  v_connected_trigger_count integer;
+  v_private_guard_count integer;
+  v_enabled_private_guard_count integer;
+  v_touch_updated_at_count integer;
+  v_enabled_public_function_count integer;
   v_expected_trigger_functions text[] := ARRAY[
     'set_updated_at', 'touch_updated_at', 'forbid_delete_companies',
     'set_company_id_from_strategy', 'propagate_company_change',
@@ -39,6 +44,14 @@ BEGIN
       ]) AND c.relkind = 'r') <> 6 THEN
     RAISE EXCEPTION 'The six measured public org_alignment relations are not present; stop and compare the live schema';
   END IF;
+  IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relname = ANY(ARRAY[
+        'org_alignment_cases', 'org_alignment_insight_sources', 'org_alignment_insights',
+        'org_alignment_requests', 'org_alignment_shared_topics',
+        'org_alignment_stage_reflection_candidates'
+      ]) AND c.relowner <> current_user::regrole::oid) THEN
+    RAISE EXCEPTION 'A measured public org_alignment table is not owned by postgres; stop and review';
+  END IF;
   -- A schema-local REVOKE cannot undo a global default GRANT. Do not broaden
   -- the migration across every schema if one is found; require a separate review.
   IF EXISTS (
@@ -50,41 +63,70 @@ BEGIN
     RAISE EXCEPTION 'Global anon default ACL exists; scope and review it before applying';
   END IF;
 
-  -- Production inventory contained exactly twenty public-table trigger functions.
-  -- Fail closed on any drift instead of changing a newly added routine implicitly.
-  SELECT count(DISTINCT p.oid) INTO v_actual_trigger_count
-  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-  JOIN pg_namespace tn ON tn.oid = c.relnamespace
-  JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_namespace pn ON pn.oid = p.pronamespace
-  WHERE NOT t.tgisinternal AND tn.nspname = 'public'
-    AND pn.nspname = 'public' AND p.prorettype = 'trigger'::regtype;
+  -- Validate the fixed 20-function inventory from pg_proc. Do not infer the
+  -- ACL target set from pg_trigger: touch_updated_at() is intentionally unused.
+  SELECT count(*) INTO v_actual_trigger_count
+  FROM pg_proc p JOIN pg_namespace pn ON pn.oid = p.pronamespace
+  WHERE pn.nspname = 'public' AND p.prorettype = 'trigger'::regtype;
   IF v_actual_trigger_count <> cardinality(v_expected_trigger_functions)
      OR EXISTS (
-       SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-       JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
-       JOIN pg_namespace pn ON pn.oid = p.pronamespace
-       WHERE NOT t.tgisinternal AND tn.nspname = 'public'
-         AND pn.nspname = 'public' AND p.prorettype = 'trigger'::regtype AND p.pronargs = 0
-         AND NOT (p.proname = ANY(v_expected_trigger_functions))
+       SELECT 1 FROM pg_proc p JOIN pg_namespace pn ON pn.oid = p.pronamespace
+       WHERE pn.nspname = 'public' AND p.prorettype = 'trigger'::regtype
+         AND (p.pronargs <> 0 OR NOT (p.proname = ANY(v_expected_trigger_functions)))
      ) OR EXISTS (
-       SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-       JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
-       JOIN pg_namespace pn ON pn.oid = p.pronamespace
-       WHERE NOT t.tgisinternal AND tn.nspname = 'public'
-         AND pn.nspname = 'public' AND p.prorettype = 'trigger'::regtype
-         AND p.proname = ANY(v_expected_trigger_functions) AND p.pronargs <> 0
+       SELECT 1 FROM pg_proc p JOIN pg_namespace pn ON pn.oid = p.pronamespace
+       WHERE pn.nspname = 'public' AND p.prorettype = 'trigger'::regtype
+         AND p.proname = ANY(v_expected_trigger_functions)
+         AND p.proowner <> current_user::regrole::oid
      ) OR EXISTS (
        SELECT 1 FROM unnest(v_expected_trigger_functions) expected(name)
-       WHERE NOT EXISTS (
-         SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-         JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
-         JOIN pg_namespace pn ON pn.oid = p.pronamespace
-         WHERE NOT t.tgisinternal AND tn.nspname = 'public'
-           AND pn.nspname = 'public' AND p.prorettype = 'trigger'::regtype AND p.pronargs = 0
-           AND p.proname = expected.name
-       )
+       WHERE (SELECT count(*) FROM pg_proc p JOIN pg_namespace pn ON pn.oid = p.pronamespace
+         WHERE pn.nspname = 'public' AND p.proname = expected.name
+           AND p.pronargs = 0 AND p.prorettype = 'trigger'::regtype
+           AND p.proowner = current_user::regrole::oid) <> 1
      ) THEN
-    RAISE EXCEPTION 'The measured trigger-function inventory changed; stop and review before applying';
+    RAISE EXCEPTION 'The measured public trigger-function inventory or signature changed; stop and review before applying';
+  END IF;
+
+  -- The 19 connected public functions and the unrelated private trigger are
+  -- checked separately from the 20-function ACL target set.
+  SELECT count(DISTINCT p.oid) INTO v_connected_trigger_count
+  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+  JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+  JOIN pg_namespace pn ON pn.oid = p.pronamespace
+  WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND pn.nspname = 'public'
+    AND p.prorettype = 'trigger'::regtype AND p.proname = ANY(v_expected_trigger_functions);
+  SELECT count(*) INTO v_touch_updated_at_count
+  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+  JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+  JOIN pg_namespace pn ON pn.oid = p.pronamespace
+  WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND pn.nspname = 'public'
+    AND p.proname = 'touch_updated_at' AND p.prorettype = 'trigger'::regtype;
+  SELECT count(*) INTO v_private_guard_count
+  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+  JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+  JOIN pg_namespace pn ON pn.oid = p.pronamespace
+  WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND pn.nspname = 'rls_private'
+    AND p.proname = 'progress_logs_guard_identity' AND p.pronargs = 0
+    AND p.prorettype = 'trigger'::regtype;
+  SELECT count(*) INTO v_enabled_private_guard_count
+  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+  JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+  JOIN pg_namespace pn ON pn.oid = p.pronamespace
+  WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND pn.nspname = 'rls_private'
+    AND p.proname = 'progress_logs_guard_identity' AND p.pronargs = 0
+    AND p.prorettype = 'trigger'::regtype AND t.tgenabled = 'O';
+  SELECT count(DISTINCT p.oid) INTO v_enabled_public_function_count
+  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+  JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+  JOIN pg_namespace pn ON pn.oid = p.pronamespace
+  WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND pn.nspname = 'public'
+    AND p.prorettype = 'trigger'::regtype AND p.proname = ANY(v_expected_trigger_functions)
+    AND t.tgenabled <> 'D';
+  IF v_connected_trigger_count <> 19 OR v_enabled_public_function_count <> 19
+     OR v_touch_updated_at_count <> 0
+     OR v_private_guard_count <> 1 OR v_enabled_private_guard_count <> 1 THEN
+    RAISE EXCEPTION 'Measured trigger attachment state changed; stop and review before applying';
   END IF;
 
 END
@@ -96,6 +138,16 @@ SELECT unnest(ARRAY[
   'org_alignment_requests', 'org_alignment_shared_topics',
   'org_alignment_stage_reflection_candidates'
 ])::text AS relname;
+
+-- Capture every non-internal trigger on public tables, including the one
+-- attached to rls_private.progress_logs_guard_identity(). ACL edits must not
+-- alter trigger definitions, attachment, or enabled state.
+CREATE TEMP TABLE _trigger_state_before ON COMMIT DROP AS
+SELECT t.oid, t.tgrelid, t.tgname, t.tgfoid, t.tgenabled, t.tgtype,
+       t.tgargs, pg_get_triggerdef(t.oid, true) AS trigger_definition
+FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE NOT t.tgisinternal AND n.nspname = 'public';
 
 -- Preserve authenticated and service_role effective rights on org_alignment
 -- relations while removing anonymous ACLs below. This is an assertion snapshot,
@@ -192,30 +244,26 @@ $revoke_org_alignment$;
 DO $revoke_trigger_functions$
 DECLARE
   v_function record;
+  v_expected_trigger_functions text[] := ARRAY[
+    'set_updated_at', 'touch_updated_at', 'forbid_delete_companies',
+    'set_company_id_from_strategy', 'propagate_company_change',
+    'guard_block_story_erase', 'bump_strategy_data_revision',
+    'update_org_alignment_stage_reflection_candidates_updated_at',
+    'generated_plans_guard', 'company_members_guard',
+    'stage4_plan_documents_guard', 'stage4_plan_documents_audit',
+    'stage3_strategy_books_check_scope', 'stage4_plan_documents_draft_guard',
+    'org_alignment_cases_anonymity_guard', 'org_alignment_requests_requester_guard',
+    'stage5_guard_finance_actual_entries', 'guard_ambiguous_story_answers2_empty',
+    'phase1_progress_logs_identity_guard', 'guard_stage6_new_loan_draw_month'
+  ];
 BEGIN
   FOR v_function IN
-    SELECT DISTINCT p.oid::regprocedure AS signature
-    FROM pg_trigger t
-    JOIN pg_class c ON c.oid = t.tgrelid
-    JOIN pg_namespace table_schema ON table_schema.oid = c.relnamespace
-    JOIN pg_proc p ON p.oid = t.tgfoid
-    JOIN pg_namespace function_schema ON function_schema.oid = p.pronamespace
-    WHERE NOT t.tgisinternal AND table_schema.nspname = 'public'
-      AND function_schema.nspname = 'public'
+    SELECT p.oid::regprocedure AS signature
+    FROM pg_proc p JOIN pg_namespace function_schema ON function_schema.oid = p.pronamespace
+    WHERE function_schema.nspname = 'public'
       AND p.prorettype = 'trigger'::regtype
       AND p.pronargs = 0
-      AND p.proname IN (
-        'set_updated_at', 'touch_updated_at', 'forbid_delete_companies',
-        'set_company_id_from_strategy', 'propagate_company_change',
-        'guard_block_story_erase', 'bump_strategy_data_revision',
-        'update_org_alignment_stage_reflection_candidates_updated_at',
-        'generated_plans_guard', 'company_members_guard',
-        'stage4_plan_documents_guard', 'stage4_plan_documents_audit',
-        'stage3_strategy_books_check_scope', 'stage4_plan_documents_draft_guard',
-        'org_alignment_cases_anonymity_guard', 'org_alignment_requests_requester_guard',
-        'stage5_guard_finance_actual_entries', 'guard_ambiguous_story_answers2_empty',
-        'phase1_progress_logs_identity_guard', 'guard_stage6_new_loan_draw_month'
-      )
+      AND p.proname = ANY(v_expected_trigger_functions)
   LOOP
     EXECUTE format('REVOKE ALL PRIVILEGES ON FUNCTION %s FROM PUBLIC, anon, authenticated, service_role',
       v_function.signature);
@@ -282,16 +330,9 @@ BEGIN
     RAISE EXCEPTION 'anon retains effective privileges on an org_alignment sequence';
   END IF;
   IF EXISTS (
-    SELECT 1 FROM pg_trigger t
-    JOIN pg_class c ON c.oid = t.tgrelid
-    JOIN pg_namespace tn ON tn.oid = c.relnamespace
-    JOIN pg_proc p ON p.oid = t.tgfoid
-    JOIN pg_namespace pn ON pn.oid = p.pronamespace
-    WHERE NOT t.tgisinternal AND tn.nspname = 'public'
-      AND pn.nspname = 'public'
-      AND p.prorettype = 'trigger'::regtype
-      AND p.pronargs = 0
-      AND p.proname IN (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace pn ON pn.oid = p.pronamespace
+    WHERE pn.nspname = 'public' AND p.prorettype = 'trigger'::regtype
+      AND p.pronargs = 0 AND p.proname IN (
         'set_updated_at', 'touch_updated_at', 'forbid_delete_companies',
         'set_company_id_from_strategy', 'propagate_company_change',
         'guard_block_story_erase', 'bump_strategy_data_revision',
@@ -302,12 +343,28 @@ BEGIN
         'org_alignment_cases_anonymity_guard', 'org_alignment_requests_requester_guard',
         'stage5_guard_finance_actual_entries', 'guard_ambiguous_story_answers2_empty',
         'phase1_progress_logs_identity_guard', 'guard_stage6_new_loan_draw_month'
-      )
-      AND (has_function_privilege('anon', p.oid, 'EXECUTE')
+      ) AND (has_function_privilege('anon', p.oid, 'EXECUTE')
         OR has_function_privilege('authenticated', p.oid, 'EXECUTE')
         OR has_function_privilege('service_role', p.oid, 'EXECUTE'))
   ) THEN
-    RAISE EXCEPTION 'An API role retains EXECUTE on a public-table trigger function';
+    RAISE EXCEPTION 'An API role retains EXECUTE on a measured public trigger function';
+  END IF;
+  IF EXISTS (
+    (SELECT oid, tgrelid, tgname, tgfoid, tgenabled, tgtype, tgargs, pg_get_triggerdef(oid, true)
+     FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN (
+       SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'
+     )
+     EXCEPT
+     SELECT oid, tgrelid, tgname, tgfoid, tgenabled, tgtype, tgargs, trigger_definition FROM _trigger_state_before)
+    UNION ALL
+    (SELECT oid, tgrelid, tgname, tgfoid, tgenabled, tgtype, tgargs, trigger_definition FROM _trigger_state_before
+     EXCEPT
+     SELECT oid, tgrelid, tgname, tgfoid, tgenabled, tgtype, tgargs, pg_get_triggerdef(oid, true)
+     FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN (
+       SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'
+     ))
+  ) THEN
+    RAISE EXCEPTION 'A public-table trigger attachment or definition changed; transaction rolled back';
   END IF;
   IF EXISTS (
     SELECT 1 FROM pg_default_acl d

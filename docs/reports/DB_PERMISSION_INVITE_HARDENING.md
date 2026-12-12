@@ -35,11 +35,15 @@ publicの既定ACLは作成者`postgres`と`supabase_admin`に、anon・authenti
 
 - 表・ビュー等: 本番で実効anon権限が確認された6件のみ（上表）。同じ名前のpublicオブジェクトが6件そろわない場合は停止する。
 - シーケンス: 上記6 relationの列に所有関係（`serial`/identity dependency）があるpublicシーケンスのみ。名前の接頭辞による対象拡張はしない。
-- trigger function: 本番実測20件のうち、publicテーブルに付いたpublicスキーマのtrigger functionだけ。20件の集合が実測と異なる場合は停止する。関数名、引数なし、schemaは実測と照合し、同名の別関数を推測で対象にしない。6 relationも本番で確認された通常テーブルであることを要求する。
+- trigger function: 本番実測20件のpublic-schema routine全て。`pg_proc`から関数名・引数なし・schema・戻り値`trigger`・owner postgresを確認し、対象集合が異なる場合は停止する。19件の接続状態と未接続の`touch_updated_at()`は別に確認する。6 relationも本番で確認された通常テーブルであることを要求する。
 - default ACL: public内のanon向け直接default grantは`postgres`所有分だけを変更する。事前実測ではpostgresがsupabase_adminのメンバーではなく、publicにsupabase_admin所有オブジェクトも0件だったため、supabase_adminのdefault ACLは変更しない。
 - `rls_private`関数・権限・ポリシーは変更しない。既存のauthenticated向けRLS補助権限を維持する。
 
 supabase_adminのpublic既定ACLと、postgres / supabase_adminの全スキーマにまたがるPUBLIC関数既定EXECUTEは今回変更しない。前者はpostgresがそのロールのメンバーではなく、publicに同ロール所有オブジェクトもないため対象外とする。後者は影響範囲が広く、作成される関数のRPC公開性や将来のmigration運用を変えるため、別途設計・承認する将来課題とする。いずれも残存課題として記録する。PUBLIC既定EXECUTE由来の将来関数の実効権限が自動で消えるわけではない。今回のmigrationが保証するのは実測対象とpostgres所有分のpublic anon向け直接default grantであり、すべての将来RPCではない。
+
+トリガー関数の追加確認: 20件は`pg_proc`から検証し、接続状態とは独立して権限を整理する。接続実測はpublic関数19件、`touch_updated_at()`未接続、`rls_private.progress_logs_guard_identity()`がpublicテーブルへ1件接続。migrationは後者を変更せず、publicテーブル上のトリガー定義・関数接続先・有効状態を適用前後で比較する。PGliteでこの構成のmigration/Postcheckとトリガー発火を検証した。PGliteのbootstrap `postgres`はSUPERUSER属性を外せないため、非superuser状態そのものは再現不可だった。PostgreSQL固有の実行可否はClaude Codeの隔離PostgreSQL 17検証で補完する。
+
+他の停止条件との照合: 実測で確認済みなのは6テーブルと20関数の存在、所有者postgres、対象関数接続19件、touch未接続、rls_private guard接続1件、postgresが非superuserかつsupabase_adminの非メンバーであること。migrationはpostgres自身が所有するテーブル・関数・default ACLだけを変えるため、superuser権限やsupabase_admin membershipを要求しない。global anon default ACLの有無は共有された実測表では独立に判定できないため、migrationのfail-closed条件として維持し、実行前SQLで確認する。
 
 ## 実装
 
@@ -79,7 +83,7 @@ supabase_adminのpublic既定ACLと、postgres / supabase_adminの全スキー�
 - `npm run type-check`: PASS。
 - `npm run build`: PASS（Next.js build compile・静的ページ生成完了）。既存の`@upstash/redis/nodejs.mjs` Edge Runtime warningあり。
 - PR #81最終整理後の関連テスト: migration PGliteと招待リンク/APIの11 suites、84 tests PASS。招待テストには新fragmentリンクの作成、fragment→cookie handoff、info/accept/complete、旧query形式handoff、失敗系を含む。
-- PR #81の実行ロール調整後（Codexで今回実施）: migration/PGliteの5 tests PASS。事前・事後確認SQLもテスト内で実行し、supabase_admin所有のpublic anon default ACLが不変で残存INFOとして表示され、postgres所有分のみが合格判定対象であることを確認。
+- PR #81のトリガー事前チェック修正後（Codexで今回実施）: migration/PGliteの6 tests PASS、型チェックPASS。事前・事後SQLで20関数の一覧と接続状態を分離して検証し、未接続のtouch関数もEXECUTE剥奪、既存トリガーの状態・接続先不変、private guard ACL不変を確認。事前・事後SQLはテスト内で実行済み。
 - 今回ユーザーから共有されたClaude Code結果（Windows環境、Codexでは再実行せず）: ESM関連17 suites / 288 tests PASS、招待・migration関連18 suites / 713 tests PASS、型チェックPASS。本番DB事前確認では、postgres非superuser・supabase_admin非member・public内supabase_admin所有オブジェクト0件・6対象テーブルと20トリガー関数の一致を確認済みとの報告。
 - 以前の全体JestではCodex実行環境のsymlink先`/workspace/growth-shift-audit/node_modules`にあるESM依存をCommonJSとして読み込んだ`ReferenceError: exports is not defined`により、次の17 suiteが失敗した履歴がある。今回Claude Codeから、この17 suiteを含むESM対象17 suites / 288 tests PASSとの後続結果が共有されたため、これらを現在の未解決失敗とは扱わない。
   1. `lib/plans/bankFinancialText.test.ts`

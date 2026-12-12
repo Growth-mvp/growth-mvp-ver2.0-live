@@ -47,22 +47,47 @@ org_sequences AS (
   GROUP BY c.oid, c.relname
 ),
 trigger_functions AS (
-  SELECT DISTINCT p.oid, format('%I.%I(%s)', pn.nspname, p.proname,
+  SELECT p.oid, format('%I.%I(%s)', pn.nspname, p.proname,
     pg_get_function_identity_arguments(p.oid)) AS signature,
     p.proname AS function_name,
     p.pronargs AS argument_count,
+    p.prorettype::regtype::text AS return_type,
+    pg_get_userbyid(p.proowner) AS function_owner,
     has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_exec,
     has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth_exec,
     has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_exec,
     EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
       WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_exec,
-    bool_and(t.tgenabled <> 'D') AS trigger_enabled
-  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-  JOIN pg_namespace tn ON tn.oid = c.relnamespace
-  JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_namespace pn ON pn.oid = p.pronamespace
-  WHERE NOT t.tgisinternal AND tn.nspname = 'public'
-    AND pn.nspname = 'public' AND p.prorettype = 'trigger'::regtype
-  GROUP BY p.oid, pn.nspname, p.proname
+    (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace tn ON tn.oid = c.relnamespace
+      WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND t.tgfoid = p.oid) AS public_trigger_count,
+    coalesce((SELECT bool_and(t.tgenabled <> 'D') FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace tn ON tn.oid = c.relnamespace
+      WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND t.tgfoid = p.oid), false) AS triggers_enabled
+  FROM pg_proc p JOIN pg_namespace pn ON pn.oid = p.pronamespace
+  WHERE pn.nspname = 'public' AND p.prorettype = 'trigger'::regtype
+),
+trigger_attachment_state AS (
+  SELECT
+    (SELECT count(*) FROM trigger_functions WHERE public_trigger_count > 0) AS public_connected_functions,
+    (SELECT count(*) FROM trigger_functions WHERE public_trigger_count > 0 AND triggers_enabled) AS public_enabled_functions,
+    (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+      JOIN pg_namespace pn ON pn.oid = p.pronamespace
+      WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND pn.nspname = 'public'
+        AND p.proname = 'touch_updated_at' AND p.prorettype = 'trigger'::regtype) AS touch_updated_at_connections,
+    (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+      JOIN pg_namespace pn ON pn.oid = p.pronamespace
+      WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND pn.nspname = 'rls_private'
+        AND p.proname = 'progress_logs_guard_identity' AND p.pronargs = 0
+        AND p.prorettype = 'trigger'::regtype) AS private_progress_guard_connections,
+    (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+      JOIN pg_namespace pn ON pn.oid = p.pronamespace
+      WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND pn.nspname = 'rls_private'
+        AND p.proname = 'progress_logs_guard_identity' AND p.pronargs = 0
+        AND p.prorettype = 'trigger'::regtype AND t.tgenabled = 'O') AS private_progress_guard_enabled
 ),
 default_acl_inventory AS (
   SELECT d.defaclrole, d.defaclobjtype,
@@ -106,10 +131,10 @@ report AS (
         'org_alignment_requests_requester_guard', 'stage5_guard_finance_actual_entries',
         'guard_ambiguous_story_answers2_empty', 'phase1_progress_logs_identity_guard',
         'guard_stage6_new_loan_draw_month'
-      ) OR argument_count <> 0) = 0
+      ) OR argument_count <> 0 OR return_type <> 'trigger' OR function_owner <> 'postgres') = 0
       AND count(*) FILTER (WHERE anon_exec OR auth_exec OR service_exec OR public_exec) = 0
       THEN 'PASS' ELSE 'FAIL' END,
-    format('public_trigger_functions=%s/20; unexpected_signature_count=%s; functions_with_api_or_public_execute=%s; disabled_triggers=%s',
+    format('public_trigger_functions=%s/20; unexpected_signature_count=%s; functions_with_api_or_public_execute=%s; unconnected_public_functions=%s',
       count(*), count(*) FILTER (WHERE function_name NOT IN (
         'set_updated_at', 'touch_updated_at', 'forbid_delete_companies',
         'set_company_id_from_strategy', 'propagate_company_change', 'guard_block_story_erase',
@@ -120,10 +145,19 @@ report AS (
         'org_alignment_requests_requester_guard', 'stage5_guard_finance_actual_entries',
         'guard_ambiguous_story_answers2_empty', 'phase1_progress_logs_identity_guard',
         'guard_stage6_new_loan_draw_month'
-      ) OR argument_count <> 0),
+      ) OR argument_count <> 0 OR return_type <> 'trigger' OR function_owner <> 'postgres'),
       count(*) FILTER (WHERE anon_exec OR auth_exec OR service_exec OR public_exec),
-      count(*) FILTER (WHERE NOT trigger_enabled))
+      count(*) FILTER (WHERE public_trigger_count = 0))
   FROM trigger_functions
+  UNION ALL
+  SELECT 'trigger_attachment_state',
+    CASE WHEN public_connected_functions = 19 AND public_enabled_functions = 19
+      AND touch_updated_at_connections = 0 AND private_progress_guard_connections = 1
+      AND private_progress_guard_enabled = 1 THEN 'PASS' ELSE 'FAIL' END,
+    format('public_connected_functions=%s/19; public_enabled_functions=%s/19; touch_updated_at_connections=%s; rls_private.progress_logs_guard_identity_connections=%s; enabled=%s',
+      public_connected_functions, public_enabled_functions, touch_updated_at_connections,
+      private_progress_guard_connections, private_progress_guard_enabled)
+  FROM trigger_attachment_state
   UNION ALL
   SELECT 'public_default_anon',
     CASE WHEN count(*) = 0 THEN 'PASS' ELSE 'FAIL' END,

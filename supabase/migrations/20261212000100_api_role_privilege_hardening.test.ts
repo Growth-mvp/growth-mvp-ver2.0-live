@@ -87,6 +87,13 @@ describeDb('API role privilege hardening', () => {
       RETURNS text LANGUAGE sql SECURITY DEFINER AS $$ SELECT p_actor::text $$;
       REVOKE ALL ON FUNCTION rls_private.role_probe(uuid) FROM PUBLIC, anon;
       GRANT EXECUTE ON FUNCTION rls_private.role_probe(uuid) TO authenticated;
+      CREATE FUNCTION rls_private.progress_logs_guard_identity()
+      RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+      REVOKE ALL ON FUNCTION rls_private.progress_logs_guard_identity() FROM PUBLIC, anon, authenticated, service_role;
+      CREATE TRIGGER progress_logs_guard_identity BEFORE UPDATE ON public.org_alignment_cases
+        FOR EACH ROW EXECUTE FUNCTION rls_private.progress_logs_guard_identity();
+      CREATE TEMP TABLE _progress_logs_guard_acl_before AS
+        SELECT oid, proacl FROM pg_proc WHERE oid = 'rls_private.progress_logs_guard_identity()'::regprocedure;
 
       ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO anon;
       ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON SEQUENCES TO anon;
@@ -103,8 +110,8 @@ describeDb('API role privilege hardening', () => {
       await db.exec(`
         CREATE FUNCTION public.${functionName}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
         GRANT EXECUTE ON FUNCTION public.${functionName}() TO PUBLIC, anon, authenticated, service_role;
-        CREATE TRIGGER ${functionName} BEFORE UPDATE ON public.org_alignment_cases
-          FOR EACH ROW EXECUTE FUNCTION public.${functionName}();
+        ${functionName === 'touch_updated_at' ? '' : `CREATE TRIGGER ${functionName} BEFORE UPDATE ON public.org_alignment_cases
+          FOR EACH ROW EXECUTE FUNCTION public.${functionName}();`}
       `);
     }
 
@@ -114,6 +121,15 @@ describeDb('API role privilege hardening', () => {
   afterAll(async () => { await db.close(); });
 
   it('removes anon effective access from org_alignment tables and preserves logged-in and service-role access', async () => {
+    const principal = await db.query<{ rolsuper: boolean; admin_member: boolean; supabase_admin_owned_public_objects: number }>(`
+      SELECT r.rolsuper, EXISTS (SELECT 1 FROM pg_auth_members m
+        WHERE m.member = 'postgres'::regrole::oid AND m.roleid = 'supabase_admin'::regrole::oid) AS admin_member,
+        (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'public' AND c.relowner = 'supabase_admin'::regrole::oid) AS supabase_admin_owned_public_objects
+      FROM pg_roles r WHERE r.rolname = 'postgres'
+    `);
+    expect(principal.rows[0]).toEqual({ rolsuper: true, admin_member: false, supabase_admin_owned_public_objects: 0 });
+
     const privileges = await db.query<{ anon_select: boolean; auth_select: boolean; service_select: boolean; unrelated_anon_select: boolean }>(`
       SELECT has_table_privilege('anon', 'public.org_alignment_cases', 'SELECT') AS anon_select,
         has_table_privilege('authenticated', 'public.org_alignment_cases', 'SELECT') AS auth_select,
@@ -210,6 +226,44 @@ describeDb('API role privilege hardening', () => {
     await db.exec('RESET ROLE');
   });
 
+  it('revokes EXECUTE from all twenty public routines including unconnected touch_updated_at without changing trigger attachments', async () => {
+    const inventory = await db.query<{
+      routine_count: number; connected_public_functions: number; touch_exists: boolean; touch_attached: number;
+      touch_anon: boolean; touch_authenticated: boolean; touch_service_role: boolean;
+      private_guard_attached: number; private_guard_acl_unchanged: boolean;
+    }>(`
+      SELECT
+        (SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public' AND p.prorettype = 'trigger'::regtype) AS routine_count,
+        (SELECT count(DISTINCT p.oid)::int FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+          JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+          JOIN pg_namespace pn ON pn.oid = p.pronamespace
+          WHERE NOT t.tgisinternal AND n.nspname = 'public' AND pn.nspname = 'public'
+            AND p.prorettype = 'trigger'::regtype) AS connected_public_functions,
+        EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public' AND p.proname = 'touch_updated_at'
+            AND p.pronargs = 0 AND p.prorettype = 'trigger'::regtype) AS touch_exists,
+        (SELECT count(*)::int FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+          JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE NOT t.tgisinternal AND n.nspname = 'public' AND p.proname = 'touch_updated_at') AS touch_attached,
+        has_function_privilege('anon', 'public.touch_updated_at()', 'EXECUTE') AS touch_anon,
+        has_function_privilege('authenticated', 'public.touch_updated_at()', 'EXECUTE') AS touch_authenticated,
+        has_function_privilege('service_role', 'public.touch_updated_at()', 'EXECUTE') AS touch_service_role,
+        (SELECT count(*)::int FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+          JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+          JOIN pg_namespace pn ON pn.oid = p.pronamespace
+          WHERE NOT t.tgisinternal AND n.nspname = 'public' AND pn.nspname = 'rls_private'
+            AND p.proname = 'progress_logs_guard_identity') AS private_guard_attached,
+        (SELECT b.proacl IS NOT DISTINCT FROM p.proacl
+          FROM _progress_logs_guard_acl_before b JOIN pg_proc p ON p.oid = b.oid) AS private_guard_acl_unchanged
+    `);
+    expect(inventory.rows[0]).toEqual({
+      routine_count: 20, connected_public_functions: 19, touch_exists: true, touch_attached: 0,
+      touch_anon: false, touch_authenticated: false, touch_service_role: false,
+      private_guard_attached: 1, private_guard_acl_unchanged: true,
+    });
+  });
+
   it('leaves the authenticated RLS helper grant intact', async () => {
     const result = await db.query<{ anon: boolean; authenticated: boolean }>(`
       SELECT has_function_privilege('anon', 'rls_private.role_probe(uuid)', 'EXECUTE') AS anon,
@@ -219,10 +273,15 @@ describeDb('API role privilege hardening', () => {
   });
 
   it('runs the read-only postcheck against the measured allowlist', async () => {
-    const precheck = await db.query<{ section: string; object_name: string; expected: string }>(PRECHECK);
+    const precheck = await db.query<{ section: string; object_name: string; observed: string; expected: string }>(PRECHECK);
     const supabaseAdminDefault = precheck.rows.find((row) => row.section === 'default_acl'
       && row.object_name.startsWith('supabase_admin / public /'));
     expect(supabaseAdminDefault?.expected).toContain('residual: not changed');
+    const touchInventory = precheck.rows.find((row) => row.section === 'trigger_function'
+      && row.object_name === 'public.touch_updated_at()');
+    expect(touchInventory?.expected).toContain('attachment separately');
+    const attachmentInventory = precheck.rows.find((row) => row.section === 'trigger_attachment_state');
+    expect(attachmentInventory?.observed).toContain('public_connected_functions=19');
 
     const result = await db.query<{ check_name: string; result: string; detail: string }>(POSTCHECK);
     const byName = Object.fromEntries(result.rows.map((row) => [row.check_name, row]));
@@ -230,6 +289,8 @@ describeDb('API role privilege hardening', () => {
     expect(byName.org_alignment_columns.result).toBe('PASS');
     expect(byName.org_alignment_sequences.result).toBe('PASS');
     expect(byName.trigger_function_execute.result).toBe('PASS');
+    expect(byName.trigger_attachment_state.result).toBe('PASS');
+    expect(byName.trigger_attachment_state.detail).toContain('touch_updated_at_connections=0');
     expect(byName.public_default_anon.result).toBe('PASS');
     expect(byName.supabase_admin_public_anon_default.result).toBe('INFO');
     expect(byName.supabase_admin_public_anon_default.detail).not.toContain('none recorded');

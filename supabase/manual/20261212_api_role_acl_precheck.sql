@@ -66,7 +66,12 @@ default_inventory AS (
 trigger_inventory AS (
   SELECT p.oid,
     format('%I.%I(%s)', pn.nspname, p.proname, pg_get_function_identity_arguments(p.oid)) AS signature,
-    string_agg(DISTINCT format('%I.%I', tn.nspname, c.relname), ', ' ORDER BY format('%I.%I', tn.nspname, c.relname)) AS tables,
+    p.pronargs AS argument_count,
+    p.prorettype::regtype::text AS return_type,
+    pg_get_userbyid(p.proowner) AS function_owner,
+    count(DISTINCT t.oid) FILTER (WHERE tn.nspname = 'public') AS public_table_trigger_count,
+    string_agg(DISTINCT format('%I.%I', tn.nspname, c.relname), ', ' ORDER BY format('%I.%I', tn.nspname, c.relname))
+      FILTER (WHERE tn.nspname = 'public') AS tables,
     p.prosecdef AS security_definer,
     coalesce(array_to_string(p.proconfig, ', '), '') AS function_settings,
     has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_execute,
@@ -76,14 +81,42 @@ trigger_inventory AS (
       SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
       WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'
     ) AS public_execute
-  FROM pg_trigger t
-  JOIN pg_class c ON c.oid = t.tgrelid
-  JOIN pg_namespace tn ON tn.oid = c.relnamespace
-  JOIN pg_proc p ON p.oid = t.tgfoid
-  JOIN pg_namespace pn ON pn.oid = p.pronamespace
-  WHERE NOT t.tgisinternal AND tn.nspname = 'public'
-    AND pn.nspname IN ('public', 'rls_private') AND p.prorettype = 'trigger'::regtype
-  GROUP BY p.oid, pn.nspname, p.proname, p.prosecdef, p.proconfig
+  FROM pg_proc p JOIN pg_namespace pn ON pn.oid = p.pronamespace
+  LEFT JOIN pg_trigger t ON t.tgfoid = p.oid AND NOT t.tgisinternal
+  LEFT JOIN pg_class c ON c.oid = t.tgrelid
+  LEFT JOIN pg_namespace tn ON tn.oid = c.relnamespace AND tn.nspname = 'public'
+  WHERE pn.nspname = 'public' AND p.prorettype = 'trigger'::regtype
+  GROUP BY p.oid, pn.nspname, p.proname, p.pronargs, p.prosecdef, p.proconfig
+),
+trigger_attachment_inventory AS (
+  SELECT
+    (SELECT count(DISTINCT p.oid) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+      JOIN pg_namespace pn ON pn.oid = p.pronamespace
+      WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND pn.nspname = 'public'
+        AND p.prorettype = 'trigger'::regtype) AS public_connected_function_count,
+    (SELECT count(DISTINCT p.oid) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+      JOIN pg_namespace pn ON pn.oid = p.pronamespace
+      WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND pn.nspname = 'public'
+        AND p.prorettype = 'trigger'::regtype AND t.tgenabled <> 'D') AS public_enabled_function_count,
+    (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+      JOIN pg_namespace pn ON pn.oid = p.pronamespace
+      WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND pn.nspname = 'public'
+        AND p.proname = 'touch_updated_at' AND p.prorettype = 'trigger'::regtype) AS touch_updated_at_connections,
+    (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+      JOIN pg_namespace pn ON pn.oid = p.pronamespace
+      WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND pn.nspname = 'rls_private'
+        AND p.proname = 'progress_logs_guard_identity' AND p.pronargs = 0
+        AND p.prorettype = 'trigger'::regtype) AS private_progress_guard_connections,
+    (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace tn ON tn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+      JOIN pg_namespace pn ON pn.oid = p.pronamespace
+      WHERE NOT t.tgisinternal AND tn.nspname = 'public' AND pn.nspname = 'rls_private'
+        AND p.proname = 'progress_logs_guard_identity' AND p.pronargs = 0
+        AND p.prorettype = 'trigger'::regtype AND t.tgenabled <> 'D') AS private_progress_guard_enabled
 ),
 rls_private_inventory AS (
   SELECT p.oid,
@@ -125,11 +158,18 @@ report AS (
   FROM default_inventory
   UNION ALL
   SELECT 'trigger_function', signature,
-         format('tables=%s; security_definer=%s; settings=%s; anon/authenticated/service_role/PUBLIC=%s/%s/%s/%s',
-           tables, security_definer::text, coalesce(function_settings, ''), anon_execute::text,
+         format('arguments=%s; return=%s; owner=%s; public_trigger_count=%s; tables=%s; security_definer=%s; settings=%s; anon/authenticated/service_role/PUBLIC=%s/%s/%s/%s',
+           argument_count, return_type, function_owner, public_table_trigger_count, coalesce(tables, 'none'), security_definer::text, coalesce(function_settings, ''), anon_execute::text,
            authenticated_execute::text, service_role_execute::text, public_execute::text),
-         'anon/authenticated/service_role/PUBLIC EXECUTE false; trigger remains enabled'::text
+         'target public trigger-returning routine; verify grants and attachment separately'::text
   FROM trigger_inventory
+  UNION ALL
+  SELECT 'trigger_attachment_state', 'public and rls_private measured routines',
+         format('public_connected_functions=%s/19; public_enabled_functions=%s/19; touch_updated_at_connections=%s; rls_private.progress_logs_guard_identity_connections=%s; enabled=%s',
+           public_connected_function_count, public_enabled_function_count, touch_updated_at_connections,
+           private_progress_guard_connections, private_progress_guard_enabled),
+         'expected before migration: 19/19 connected+enabled public functions; touch_updated_at unconnected; rls_private guard attached and enabled once'
+  FROM trigger_attachment_inventory
   UNION ALL
   SELECT 'rls_private_function', signature,
          format('security_definer=%s; settings=%s; anon/authenticated/service_role=%s/%s/%s',
