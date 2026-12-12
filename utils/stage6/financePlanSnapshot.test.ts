@@ -10,6 +10,7 @@ import {
   hashOf,
   judgeFreshness,
   parseSavedFinancePlan,
+  applySavedFinancePlan,
   applyWorkingSnapshot,
   financePlanUnsaved,
   pickFinancePlanForSave,
@@ -442,6 +443,35 @@ describe('全体保存との連携（作業コピー・保存済み版の扱い�
     const workingCsv = applyWorkingSnapshot(dbCsv, makeSnapshot(0.25));
     const toSave = pickFinancePlanForSave(workingCsv, dbCsv) as { cashFlow: { taxRate: number } };
     expect(toSave.cashFlow.taxRate).toBe(0.25);
+  });
+
+  it('借入・財務前提の変更時に変更者、時刻、変更前内容を記録し、初回保存は履歴にしない', () => {
+    const first = makeSnapshot(0.3);
+    const firstCsv = applySavedFinancePlan({}, first as any, 'user-admin');
+    expect(firstCsv.financePlanAssumptionsHistory).toEqual([]);
+
+    const next = { ...makeSnapshot(0.25), savedAt: '2026-12-11T12:00:00.000Z' };
+    const updatedCsv = applySavedFinancePlan(firstCsv, next as any, 'user-manager');
+    const history = updatedCsv.financePlanAssumptionsHistory as Array<Record<string, unknown>>;
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      changedAt: '2026-12-11T12:00:00.000Z',
+      changedBy: 'user-manager',
+      previousSnapshot: { ...first, updatedBy: 'user-admin' },
+    });
+    expect((updatedCsv.financePlanAssumptions as any).updatedBy).toBe('user-manager');
+  });
+
+  it('借入・財務前提の履歴を最新20件に制限する', () => {
+    const oldHistory = Array.from({ length: 20 }, (_, i) => ({ changedAt: `t${i}` }));
+    const previous = makeSnapshot(0.3);
+    const csv = { financePlanAssumptions: previous, financePlanAssumptionsHistory: oldHistory };
+    const next = { ...makeSnapshot(0.25), savedAt: '2026-12-11T12:00:00.000Z' };
+    const updated = applySavedFinancePlan(csv, next as any, null);
+    const history = updated.financePlanAssumptionsHistory as Array<Record<string, unknown>>;
+    expect(history).toHaveLength(20);
+    expect(history[0]).toEqual({ changedAt: 't1' });
+    expect(history.at(-1)).toMatchObject({ changedBy: null, previousHash: previous.meta.assumptionsHash });
   });
 
   it('作業コピーがない場合は、既存の保存版を引き継ぐ', () => {

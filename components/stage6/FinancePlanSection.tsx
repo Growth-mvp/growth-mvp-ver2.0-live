@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from
 import { stage6PlanDepartments } from '@/lib/cascade/projectLifecycle';
 import type { Department, FinanceBSRow, FinancePLRow } from '@/types/strategy';
 import { COMPANY_SWITCH_SAVE_MESSAGE, useStrategyStore, type StrategyState } from '@/store/strategyStore';
+import { supabase } from '@/utils/supabase/client';
 import { buildInvestmentDemandSummary, fiscalYearOf, parseFiscalYearEndMonth } from '@/utils/stage6/investmentDemand';
 import { buildFinanceEffectTrial, financeEffectPlanSource, opexHashInputFor } from '@/utils/stage6/financeEffectPlan';
 import { buildCashFlowPlan } from '@/utils/stage6/cashflow';
@@ -15,6 +16,7 @@ import { UnifiedPlPanel } from './UnifiedPlPanel';
 import { ConditionalCfPanel } from './ConditionalCfPanel';
 import {
   FINANCE_PLAN_CALC_VERSION,
+  applySavedFinancePlan,
   applyWorkingSnapshot,
   buildStoredFinancePlan,
   describeSaveError,
@@ -494,17 +496,28 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
       setSaveMessage(`「${invalidMonthName}」の実行月が不正です。1〜12の整数を入力してから保存してください。`);
       return;
     }
+    let changedBy: string;
+    try {
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError || !authData.user?.id) throw new Error('auth_missing');
+      changedBy = authData.user.id;
+    } catch {
+      setSaveFailed(true);
+      setSavedPlanHash(null);
+      setSaveMessage('認証ユーザーを確認できないため、財務計画を保存しませんでした。再ログインしてください。');
+      return;
+    }
     setSaving(true);
     setSaveMessage(null);
     setSaveFailed(false);
     const savedAt = new Date().toISOString();
     const meta: CalcSnapshotMeta = { ...currentMeta, computedAt: savedAt };
-    const snapshot = buildStoredFinancePlan({ domain: currentDomain, companyId, meta, savedAt });
+    const snapshot = buildStoredFinancePlan({ domain: currentDomain, companyId, meta, savedAt, updatedBy: changedBy });
     try {
       const res = (await saveStrategyData({
         reason: 'manual', force: true, conflictRetry: false,
         expectedScope: { companyId, strategyId, revision: latest.revision },
-        patch: { csvFinanceData: applyWorkingSnapshot(latest.csvFinanceData, snapshot) as StrategyState['csvFinanceData'] },
+        patch: { csvFinanceData: applySavedFinancePlan(latest.csvFinanceData, snapshot, changedBy) as StrategyState['csvFinanceData'] },
       })) as {
         ok?: boolean;
         skipped?: boolean;

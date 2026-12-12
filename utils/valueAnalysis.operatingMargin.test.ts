@@ -43,6 +43,37 @@ describe('営業利益の表記と欠損（0円と区別する）', () => {
     expect(computeValueAnalysisFromSummary(zero as any).operatingMarginPctLatest).toBe(0);
   });
 
+  it.each([undefined, null, '', '   ', 'not-a-number'])(
+    '旧financeSummaryで売上が %p の年はCAGRと営業利益率を未算定にする',
+    (revenue) => {
+    const rows = [
+      { year: 2023, business_unit: '本体', revenue: 100, operating_income: 10 },
+      { year: 2024, business_unit: '本体', revenue, operating_income: 12 },
+    ];
+    const result = computeValueAnalysisFromSummary(rows as any);
+    expect(result.revenueCagrPct).toBeUndefined();
+    expect(result.operatingMarginPctLatest).toBeUndefined();
+    },
+  );
+
+  it('売上0円は欠損と区別し、正常な0円の計算結果を維持する', () => {
+    const rows = [
+      { year: 2023, business_unit: '本体', revenue: 100, operating_income: 10 },
+      { year: 2024, business_unit: '本体', revenue: 0, operating_income: 0 },
+    ];
+    const result = computeValueAnalysisFromSummary(rows as any);
+    expect(result.revenueCagrPct).toBeUndefined();
+    expect(result.operatingMarginPctLatest).toBeUndefined();
+  });
+
+  it('一部事業の売上0円は有効値として全社合算に含める', () => {
+    const rows = [
+      { year: 2025, business_unit: 'A', revenue: 0, operating_income: 0 },
+      { year: 2025, business_unit: 'B', revenue: 100, operating_income: 10 },
+    ];
+    expect(computeValueAnalysisFromSummary(rows as any).operatingMarginPctLatest).toBe(10);
+  });
+
   it('PL の営業利益が欠損なら未算定、0円なら 0%', () => {
     expect(computeOperatingMarginFromPL([{ year: 2025, revenue: 2_000_000_000 }] as any)).toBeUndefined();
     expect(computeOperatingMarginFromPL([{ year: 2025, revenue: 2_000_000_000, operatingIncome: 0 }] as any)).toBe(0);
