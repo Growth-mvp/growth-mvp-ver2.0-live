@@ -17,28 +17,31 @@ type DiffResult = {
 function computeDiff(baseline: Stage4Baseline, current: Stage4Current): DiffResult {
   const result: DiffResult = { added: [], removed: [], changed: [] };
 
-  // プロジェクトタイトルでマッチング
-  const baseProjects = new Map(baseline.projects.map((p) => [p.title, p]));
-  const currProjects = new Map(current.projects.map((p) => [p.title, p]));
+  // Stable project IDs keep edits attached across renames and reordering.
+  // Legacy snapshots without IDs continue to match by title.
+  const keyOf = (p: Stage4Baseline['projects'][number]) => p.projectId ? `id:${p.projectId}` : `title:${p.title}`;
+  const baseProjects = new Map(baseline.projects.map((p) => [keyOf(p), p]));
+  const currProjects = new Map(current.projects.map((p) => [keyOf(p), p]));
 
   // Added projects
-  for (const [title] of currProjects) {
-    if (!baseProjects.has(title)) {
-      result.added.push({ type: 'プロジェクト', title });
+  for (const [key, project] of currProjects) {
+    if (!baseProjects.has(key)) {
+      result.added.push({ type: 'プロジェクト', title: project.title });
     }
   }
 
   // Removed projects
-  for (const [title] of baseProjects) {
-    if (!currProjects.has(title)) {
-      result.removed.push({ type: 'プロジェクト', title });
+  for (const [key, project] of baseProjects) {
+    if (!currProjects.has(key)) {
+      result.removed.push({ type: 'プロジェクト', title: project.title });
     }
   }
 
   // Changed projects (KPI/スキル/投資)
-  for (const [title, currProj] of currProjects) {
-    const baseProj = baseProjects.get(title);
+  for (const [key, currProj] of currProjects) {
+    const baseProj = baseProjects.get(key);
     if (!baseProj) continue;
+    const title = currProj.title;
 
     // KPIターゲット比較
     const baseKpis = baseProj.kpiTargets || {};

@@ -1690,8 +1690,10 @@ export type Stage4Plan = {
  * - プロジェクト単位で最小限のデータを保持
  */
 export type Stage4Baseline = {
-  /** プロジェクト一覧（タイトル、KPI、スキル、人的投資のみ） */
+  /** プロジェクト一覧（IDは後方互換のため任意） */
   projects: Array<{
+    projectId?: string;
+    sourceProjectRemoved?: boolean;
     title: string;
     /** KPIターゲット（差分対象） */
     kpiTargets?: Record<string, number>;

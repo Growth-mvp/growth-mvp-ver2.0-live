@@ -22,12 +22,14 @@ import { useConsultFocus } from '@/hooks/useConsultFocus';
 import { legacyDeptPlanConsultFocus } from '@/components/okr/execution-plan/planConsult';
 import SaveStatusIndicator from '@/components/SaveStatusIndicator';
 import type { Stage4Plan, Stage4Baseline, Stage4Current, Department, Project, HumanInvestment } from '@/types/strategy';
+import { rebaseLegacyStage4Current } from '@/lib/stage4/legacyPlanSync';
 
 /* =========================
  * STAGE3データからbaselineを生成
  * ======================= */
 function createBaselineFromStage3(dept: Department): Stage4Baseline {
   const projects = (dept.projects || []).map((p: Project) => ({
+    ...(p.id != null ? { projectId: String(p.id) } : {}),
     title: p.title,
     kpiTargets: extractKpiTargets(p),
     skillRequirements: (p as { skillRequirements?: { roleSkills?: string[]; executionSkills?: string[] } }).skillRequirements,
@@ -259,17 +261,8 @@ export default function Stage4Page() {
     const hashObj = {
       id: selectedDept.id,
       name: selectedDept.name,
-      projectCount: selectedDept.projects?.length ?? 0,
-      projectTitles: selectedDept.projects?.map((p: Project) => p.title) ?? [],
-      // KPI count（okrsV2 / okrs から count）
-      kpiCount:
-        (selectedDept.projects ?? []).reduce((sum: number, p: any) => {
-          return (
-            sum +
-            ((p.okrsV2?.length ?? 0) + (p.okrs?.length ?? 0)) +
-            (p.kpis?.length ?? 0)
-          );
-        }, 0),
+      // Include stable identity and every upstream field copied into the STAGE4 baseline.
+      projects: createBaselineFromStage3(selectedDept).projects,
     };
     // 簡易 hash（本番なら crypto.subtle.digest を使う）
     return JSON.stringify(hashObj);
@@ -290,7 +283,7 @@ export default function Stage4Page() {
       const updatedPlan: Stage4Plan = {
         ...existingPlan,
         baseline: newBaseline,
-        current: JSON.parse(JSON.stringify(newBaseline)), // 編集をリセット
+        current: rebaseLegacyStage4Current(existingPlan.baseline, existingPlan.current, newBaseline),
         deptHashAtCreation: deptHash, // hash を更新
         updatedAt: new Date().toISOString(),
       };
