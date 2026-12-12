@@ -2,6 +2,7 @@
 import React from 'react';
 import { AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import type { Stage4Current } from '@/types/strategy';
+import { activeStage4Projects } from '@/lib/stage4/legacyPlanSync';
 
 type AlignmentPreviewProps = {
   current: Stage4Current;
@@ -37,7 +38,7 @@ function checkAlignment(
 
   const kpiIds = new Set(valueDriverKPIs.map((k) => k.id));
 
-  for (const proj of current.projects) {
+  for (const proj of activeStage4Projects(current)) {
     const linkedKpis = proj.valueDriverLinks ?? [];
 
     if (linkedKpis.length === 0) {

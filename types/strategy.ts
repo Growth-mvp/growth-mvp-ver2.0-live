@@ -1689,28 +1689,36 @@ export type Stage4Plan = {
  * Stage4Baseline: STAGE3完了時点のスナップショット（差分表示用）
  * - プロジェクト単位で最小限のデータを保持
  */
+export type Stage4ProjectSnapshot = {
+  projectId?: string;
+  title: string;
+  /** KPIターゲット（差分対象） */
+  kpiTargets?: Record<string, number>;
+  /** スキル要件（差分対象） */
+  skillRequirements?: SkillRequirements;
+  /** 人的投資（差分対象） */
+  humanInvestments?: HumanInvestment[];
+  /** 価値指標リンク（差分対象） */
+  valueDriverLinks?: string[];
+};
+
+export type Stage4CurrentProject = Stage4ProjectSnapshot & {
+  /** STAGE3から削除された後、手入力保全のために一時保持している項目 */
+  sourceProjectRemoved?: boolean;
+  /** 復活時の三者マージに使う削除前baseline（旧保存形式との互換用に任意） */
+  removedBaseline?: Stage4ProjectSnapshot;
+};
+
 export type Stage4Baseline = {
   /** プロジェクト一覧（IDは後方互換のため任意） */
-  projects: Array<{
-    projectId?: string;
-    sourceProjectRemoved?: boolean;
-    title: string;
-    /** KPIターゲット（差分対象） */
-    kpiTargets?: Record<string, number>;
-    /** スキル要件（差分対象） */
-    skillRequirements?: SkillRequirements;
-    /** 人的投資（差分対象） */
-    humanInvestments?: HumanInvestment[];
-    /** 価値指標リンク（差分対象） */
-    valueDriverLinks?: string[];
-  }>;
+  projects: Stage4ProjectSnapshot[];
 };
 
 /**
  * Stage4Current: STAGE4での編集内容
  * - baseline と同じ構造で、編集後の値を保持
  */
-export type Stage4Current = Stage4Baseline;
+export type Stage4Current = { projects: Stage4CurrentProject[] };
 
 /* =========================================================
  * 進捗ログ（OKRModal 用）

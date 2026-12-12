@@ -132,4 +132,20 @@ describe('旧画面（app/stage4）の相談文脈', () => {
     const focus = legacyDeptPlanConsultFocus({ department, plan, unsaved: false });
     expect(focus.items!.every((i) => i.saved === true)).toBe(true);
   });
+
+  it('STAGE3から削除された保持データをAI相談文脈に含めない', () => {
+    const focus = legacyDeptPlanConsultFocus({
+      department,
+      plan: {
+        ...plan,
+        current: { projects: [
+          { title: 'P1', kpiTargets: { 'KPI A': 120 } },
+          { title: '削除済み', sourceProjectRemoved: true, kpiTargets: { '削除対象': 999 } },
+        ] },
+      } as Stage4Plan,
+      unsaved: false,
+    });
+    expect(focus.items?.map((item) => item.label)).not.toContain('削除済み');
+    expect(JSON.stringify(focus)).not.toContain('削除対象');
+  });
 });

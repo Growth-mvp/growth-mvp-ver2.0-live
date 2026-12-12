@@ -7,6 +7,7 @@ import type { DocModel } from '@/lib/stage4/planView/documentModel';
 import type { FinanceLine } from '@/lib/stage4/planView/financeBridge';
 import type { InvestmentRowDraft } from '@/lib/stage4/planView/investmentRows';
 import type { Department, ExecutionHumanInvestment, Stage4Plan } from '@/types/strategy';
+import { activeStage4Projects } from '@/lib/stage4/legacyPlanSync';
 import { formatYenScaled } from '@/utils/yenScale';
 import type { PlanDocEntry } from './planDocEntry';
 
@@ -137,7 +138,7 @@ export function legacyDeptPlanConsultFocus(args: { department: Department; plan:
   const saved = !args.unsaved;
   const before = args.plan.baseline.projects;
   const items: ConsultItem[] = [item('ステータス', LEGACY_STATUS_TEXT[args.plan.status] ?? args.plan.status, saved)];
-  for (const p of args.plan.current.projects.slice(0, MAX_ITEMS - 1)) {
+  for (const p of activeStage4Projects(args.plan.current).slice(0, MAX_ITEMS - 1)) {
     const targets = p.kpiTargets ?? {};
     const changed = JSON.stringify(before.find((b) => b.title === p.title)?.kpiTargets ?? {}) !== JSON.stringify(targets);
     const text = Object.entries(targets)
