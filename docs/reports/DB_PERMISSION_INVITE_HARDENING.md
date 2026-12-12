@@ -36,10 +36,10 @@ publicの既定ACLは作成者`postgres`と`supabase_admin`に、anon・authenti
 - 表・ビュー等: 本番で実効anon権限が確認された6件のみ（上表）。同じ名前のpublicオブジェクトが6件そろわない場合は停止する。
 - シーケンス: 上記6 relationの列に所有関係（`serial`/identity dependency）があるpublicシーケンスのみ。名前の接頭辞による対象拡張はしない。
 - trigger function: 本番実測20件のうち、publicテーブルに付いたpublicスキーマのtrigger functionだけ。20件の集合が実測と異なる場合は停止する。関数名、引数なし、schemaは実測と照合し、同名の別関数を推測で対象にしない。6 relationも本番で確認された通常テーブルであることを要求する。
-- default ACL: 実測された作成者`postgres`と`supabase_admin`のpublicスキーマに対するanon向け表・シーケンス・関数の直接default grantだけ。
+- default ACL: public内のanon向け直接default grantは`postgres`所有分だけを変更する。事前実測ではpostgresがsupabase_adminのメンバーではなく、publicにsupabase_admin所有オブジェクトも0件だったため、supabase_adminのdefault ACLは変更しない。
 - `rls_private`関数・権限・ポリシーは変更しない。既存のauthenticated向けRLS補助権限を維持する。
 
-postgres / supabase_adminの全スキーマにまたがるPUBLIC関数既定EXECUTEは今回変更しない。目的に対し影響範囲が広く、作成される関数のRPC公開性や将来のmigration運用を変えるため、別途設計・承認する将来課題とする。このため、PUBLIC既定EXECUTE由来の将来関数の実効権限が自動で消えるわけではない。今回のmigrationが保証するのは実測された対象とpublic内のanon向け直接default grantであり、すべての将来RPCではない。
+supabase_adminのpublic既定ACLと、postgres / supabase_adminの全スキーマにまたがるPUBLIC関数既定EXECUTEは今回変更しない。前者はpostgresがそのロールのメンバーではなく、publicに同ロール所有オブジェクトもないため対象外とする。後者は影響範囲が広く、作成される関数のRPC公開性や将来のmigration運用を変えるため、別途設計・承認する将来課題とする。いずれも残存課題として記録する。PUBLIC既定EXECUTE由来の将来関数の実効権限が自動で消えるわけではない。今回のmigrationが保証するのは実測対象とpostgres所有分のpublic anon向け直接default grantであり、すべての将来RPCではない。
 
 ## 実装
 
@@ -50,12 +50,12 @@ postgres / supabase_adminの全スキーマにまたがるPUBLIC関数既定EXEC
 - 対象は上記の実測allowlistのみ。別のorg_alignment名、未計測シーケンス、rls_private関数は変更しない。
 - 対象オブジェクトからanonの表・列・シーケンス権限を剥奪。
 - APIロール（anon/authenticated/service_role）およびPUBLICから、対象trigger functionの直接EXECUTEを剥奪。トリガー自体は変更・無効化しない。
-- `postgres`と`supabase_admin`がpublic内に作る表・シーケンス・関数に対するanon向け直接既定ACLを剥奪する。
+- `postgres`がpublic内に作る表・シーケンス・関数に対するanon向け直接既定ACLを剥奪する。supabase_admin分は権限昇格なしには変更できないため、そのまま残す。
 - PUBLIC関数既定EXECUTEは全スキーマで維持し、今回のmigrationでは変更しない（将来課題）。
 - authenticated/service_roleのorg_alignment実効権限を適用前後で比較し、減少があればtransactionを失敗させる。
 - グローバルanon default ACL、継承PUBLIC等により対象権限を確実に除去できない場合は、transaction内で停止する。権限を広げたり推測で別オブジェクトを変更しない。
 
-合成DBによるPGlite試験では、anon拒否、authenticated/service_roleの権限維持、2社のRLS分離、列・シーケンス権限、将来作成オブジェクトの既定ACL、トリガー発火、service_role RPC、rls_privateヘルパー維持を検証した。これは本番スキーマ全量の証明ではない。
+合成DBによるPGlite試験では、anon拒否、authenticated/service_roleの権限維持、2社のRLS分離、列・シーケンス権限、postgres/supabase_adminそれぞれの将来オブジェクトACL（postgresのanon直接grantは除去、supabase_adminのACLは維持）、トリガー発火、service_role RPC、rls_privateヘルパー維持を検証した。これは本番スキーマ全量の証明ではない。
 
 ### 招待処理
 
@@ -79,7 +79,9 @@ postgres / supabase_adminの全スキーマにまたがるPUBLIC関数既定EXEC
 - `npm run type-check`: PASS。
 - `npm run build`: PASS（Next.js build compile・静的ページ生成完了）。既存の`@upstash/redis/nodejs.mjs` Edge Runtime warningあり。
 - PR #81最終整理後の関連テスト: migration PGliteと招待リンク/APIの11 suites、84 tests PASS。招待テストには新fragmentリンクの作成、fragment→cookie handoff、info/accept/complete、旧query形式handoff、失敗系を含む。
-- 以前の全体Jestで失敗した17 suite（WindowsローカルでClaude Codeが個別再確認すること）。共通原因はCodex環境のJestがsymlink先`/workspace/growth-shift-audit/node_modules`のESM依存をCommonJSとして読み込んだ`ReferenceError: exports is not defined`であり、Codex環境を修復しない。
+- PR #81の実行ロール調整後（Codexで今回実施）: migration/PGliteの5 tests PASS。事前・事後確認SQLもテスト内で実行し、supabase_admin所有のpublic anon default ACLが不変で残存INFOとして表示され、postgres所有分のみが合格判定対象であることを確認。
+- 今回ユーザーから共有されたClaude Code結果（Windows環境、Codexでは再実行せず）: ESM関連17 suites / 288 tests PASS、招待・migration関連18 suites / 713 tests PASS、型チェックPASS。本番DB事前確認では、postgres非superuser・supabase_admin非member・public内supabase_admin所有オブジェクト0件・6対象テーブルと20トリガー関数の一致を確認済みとの報告。
+- 以前の全体JestではCodex実行環境のsymlink先`/workspace/growth-shift-audit/node_modules`にあるESM依存をCommonJSとして読み込んだ`ReferenceError: exports is not defined`により、次の17 suiteが失敗した履歴がある。今回Claude Codeから、この17 suiteを含むESM対象17 suites / 288 tests PASSとの後続結果が共有されたため、これらを現在の未解決失敗とは扱わない。
   1. `lib/plans/bankFinancialText.test.ts`
   2. `components/CEOChatPanel.companion.test.tsx`
   3. `app/api/plans/[audience]/generate/route.bankFinancial.test.ts`
@@ -104,9 +106,9 @@ postgres / supabase_adminの全スキーマにまたがるPUBLIC関数既定EXEC
 
 1. 対象DB名・Project refを人手で確認し、本番GROWTHとgrowth-stagingを取り違えていないことを確認する。
 2. `supabase/manual/20261212_api_role_acl_precheck.sql`を対象DBのSQL Editorで読み取り専用実行する。publicのorg_alignment接頭辞とtrigger inventoryは棚卸し用途で表示されるが、変更対象はこの報告書の明示allowlistのみ。
-3. 共有された本番実測と差分があれば停止する。migrationは6 relation、20 public trigger function、owner/role構成の一致を要求する。対象外のtrigger functionが増減した場合も停止する。global anon default ACLが検出された場合も停止する。
+3. 共有された本番実測と差分があれば停止する。migrationは6 relationと20 public trigger functionの一致を要求する。対象外のtrigger functionが増減した場合も停止する。global anon default ACLが検出された場合も停止する。既定ACLはpostgres所有分のみを変更し、supabase_admin分は事後確認でINFOとして記録する。
 4. 承認された環境でmigrationを単一transactionとして適用する。失敗・postcheck例外時はtransaction全体がrollbackされる。
-5. `supabase/manual/20261212_api_role_acl_postcheck.sql`を実行する。6 relation/所有シーケンスのanon実効権限なし、20 trigger functionのAPI/PUBLIC EXECUTEなし、public anon直接default grantなしを確認する。PUBLIC関数既定EXECUTEはINFOとして表示し、このmigrationのPASS条件に含めない。rls_privateは情報表示だけで、既存のPGRST106公開スキーマ確認を別途維持する。
+5. `supabase/manual/20261212_api_role_acl_postcheck.sql`を実行する。6 relation/所有シーケンスのanon実効権限なし、20 trigger functionのAPI/PUBLIC EXECUTEなし、postgres所有のpublic anon直接default grantなしを確認する。supabase_adminのpublic anon default ACLとPUBLIC関数既定EXECUTEはINFOとして表示し、このmigrationのPASS条件に含めない。rls_privateは情報表示だけで、既存のPGRST106公開スキーマ確認を別途維持する。
 6. authenticatedとservice_roleの組織変革ルーム正常系、企業A/B拒否、trigger発火、対象API経路を環境固有JWTで確認する。機密データを使わず、既存データを変更しない試験データを用いる。
 7. 招待はテスト招待でfragmentリンク→cookie交換→情報表示→受諾の正常系、期限切れ/改ざん/別Originの拒否、ログにPII/トークン/内部詳細がないことを確認する。
 

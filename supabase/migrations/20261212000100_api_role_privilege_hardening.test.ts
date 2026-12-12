@@ -3,6 +3,7 @@ import path from 'node:path';
 
 type PGliteType = import('@electric-sql/pglite').PGlite;
 const MIGRATION = fs.readFileSync(path.join(__dirname, '20261212000100_api_role_privilege_hardening.sql'), 'utf8');
+const PRECHECK = fs.readFileSync(path.join(__dirname, '../manual/20261212_api_role_acl_precheck.sql'), 'utf8');
 const POSTCHECK = fs.readFileSync(path.join(__dirname, '../manual/20261212_api_role_acl_postcheck.sql'), 'utf8');
 const describeDb = process.env.DB_MIGRATION_TEST === '1' ? describe : describe.skip;
 const MEASURED_TRIGGER_FUNCTIONS = [
@@ -152,7 +153,7 @@ describeDb('API role privilege hardening', () => {
     await db.exec(`SET ROLE service_role; SELECT * FROM public.org_alignment_cases; RESET ROLE`);
   });
 
-  it('clears direct anonymous column/sequence defaults while documenting PostgreSQL PUBLIC function defaults as deferred', async () => {
+  it('clears postgres-owned public anon defaults while preserving supabase_admin and PUBLIC defaults', async () => {
     const current = await db.query<{ anon_column: boolean; anon_sequence: boolean }>(`
       SELECT has_column_privilege('anon', 'public.org_alignment_cases', 'private_value', 'SELECT') AS anon_column,
         has_sequence_privilege('anon', 'public.org_alignment_cases_id_seq', 'USAGE') AS anon_sequence
@@ -190,7 +191,7 @@ describeDb('API role privilege hardening', () => {
         EXISTS (SELECT 1 FROM aclexplode((SELECT proacl FROM pg_proc WHERE oid = 'public.future_admin_org_alignment_function()'::regprocedure)) a
           WHERE a.grantee = to_regrole('anon')::oid AND a.privilege_type = 'EXECUTE') AS anon_direct_acl
     `);
-    expect(futureAdmin.rows[0]).toEqual({ anon_table: false, anon_sequence: false, anon_execute: true, anon_direct_acl: false });
+    expect(futureAdmin.rows[0]).toEqual({ anon_table: true, anon_sequence: true, anon_execute: true, anon_direct_acl: true });
   });
 
   it('removes API-role EXECUTE from trigger-only functions without disabling trigger firing or service RPCs', async () => {
@@ -218,6 +219,11 @@ describeDb('API role privilege hardening', () => {
   });
 
   it('runs the read-only postcheck against the measured allowlist', async () => {
+    const precheck = await db.query<{ section: string; object_name: string; expected: string }>(PRECHECK);
+    const supabaseAdminDefault = precheck.rows.find((row) => row.section === 'default_acl'
+      && row.object_name.startsWith('supabase_admin / public /'));
+    expect(supabaseAdminDefault?.expected).toContain('residual: not changed');
+
     const result = await db.query<{ check_name: string; result: string; detail: string }>(POSTCHECK);
     const byName = Object.fromEntries(result.rows.map((row) => [row.check_name, row]));
     expect(byName.org_alignment_relations.result).toBe('PASS');
@@ -225,6 +231,8 @@ describeDb('API role privilege hardening', () => {
     expect(byName.org_alignment_sequences.result).toBe('PASS');
     expect(byName.trigger_function_execute.result).toBe('PASS');
     expect(byName.public_default_anon.result).toBe('PASS');
+    expect(byName.supabase_admin_public_anon_default.result).toBe('INFO');
+    expect(byName.supabase_admin_public_anon_default.detail).not.toContain('none recorded');
     expect(byName.future_function_PUBLIC_default.result).toBe('INFO');
     expect(byName.rls_private_access.result).toBe('INFO');
     expect(byName.trigger_function_execute.detail).toContain('public_trigger_functions=20/20');

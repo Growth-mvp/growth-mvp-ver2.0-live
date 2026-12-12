@@ -1,6 +1,6 @@
--- Tighten anonymous privileges on the six measured organization-alignment
--- relations, their owned sequences, two measured owners' public defaults, and
--- the twenty measured trigger-only functions.
+-- Tighten anonymous privileges on six measured organization-alignment
+-- relations and their owned sequences, remove postgres-owned public anon
+-- defaults, and remove API EXECUTE from twenty measured trigger-only functions.
 --
 -- This migration does not change RLS policies, authenticated/service_role
 -- grants on organization-alignment relations, or any row data.
@@ -10,8 +10,6 @@ DO $precheck$
 DECLARE
   v_public_schema oid := to_regnamespace('public');
   v_anon oid := to_regrole('anon');
-  v_owner text;
-  v_current_is_superuser boolean;
   v_actual_trigger_count integer;
   v_expected_trigger_functions text[] := ARRAY[
     'set_updated_at', 'touch_updated_at', 'forbid_delete_companies',
@@ -41,8 +39,6 @@ BEGIN
       ]) AND c.relkind = 'r') <> 6 THEN
     RAISE EXCEPTION 'The six measured public org_alignment relations are not present; stop and compare the live schema';
   END IF;
-  SELECT rolsuper INTO v_current_is_superuser FROM pg_roles WHERE rolname = current_user;
-
   -- A schema-local REVOKE cannot undo a global default GRANT. Do not broaden
   -- the migration across every schema if one is found; require a separate review.
   IF EXISTS (
@@ -91,13 +87,6 @@ BEGIN
     RAISE EXCEPTION 'The measured trigger-function inventory changed; stop and review before applying';
   END IF;
 
-  -- Only the two production-measured public object owners are in scope.
-  FOREACH v_owner IN ARRAY ARRAY['postgres', 'supabase_admin'] LOOP
-    IF v_owner <> current_user AND NOT coalesce(v_current_is_superuser, false)
-       AND NOT pg_has_role(current_user, v_owner, 'MEMBER') THEN
-      RAISE EXCEPTION 'Cannot safely change default ACLs owned by role %', v_owner;
-    END IF;
-  END LOOP;
 END
 $precheck$;
 
@@ -234,23 +223,13 @@ BEGIN
 END
 $revoke_trigger_functions$;
 
--- Remove only direct anon defaults in public for the two measured owners.
+-- Remove only direct anon defaults in public for the executing postgres owner.
 -- Global PUBLIC function defaults are intentionally left unchanged and deferred.
 DO $revoke_defaults$
-DECLARE
-  v_owner text;
-  v_current_is_superuser boolean;
 BEGIN
-  SELECT rolsuper INTO v_current_is_superuser FROM pg_roles WHERE rolname = current_user;
-  FOREACH v_owner IN ARRAY ARRAY['postgres', 'supabase_admin'] LOOP
-    IF v_owner <> current_user AND NOT coalesce(v_current_is_superuser, false)
-       AND NOT pg_has_role(current_user, v_owner, 'MEMBER') THEN
-      RAISE EXCEPTION 'Cannot safely change default ACLs owned by role %', v_owner;
-    END IF;
-    EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON TABLES FROM anon', v_owner);
-    EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon', v_owner);
-    EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM anon', v_owner);
-  END LOOP;
+  ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM anon;
+  ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon;
+  ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM anon;
 END
 $revoke_defaults$;
 
@@ -334,7 +313,7 @@ BEGIN
     SELECT 1 FROM pg_default_acl d
     CROSS JOIN LATERAL aclexplode(d.defaclacl) a
     WHERE d.defaclnamespace = to_regnamespace('public')
-      AND d.defaclrole IN (to_regrole('postgres'), to_regrole('supabase_admin'))
+      AND d.defaclrole = to_regrole('postgres')
       AND a.grantee = to_regrole('anon')::oid
   ) THEN
     RAISE EXCEPTION 'anon default privileges remain for objects created in public';

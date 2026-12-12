@@ -115,7 +115,13 @@ report AS (
   UNION ALL
   SELECT 'default_acl', creator || ' / ' || schema_name || ' / ' || object_type || ' / ' || grantee,
          format('privileges=%s; grantable=%s', privileges, grantable::text),
-         CASE WHEN schema_name = 'public' AND grantee = 'anon' THEN 'remove for the measured public defaults' ELSE 'inventory only' END
+         CASE
+           WHEN schema_name = 'public' AND creator = 'postgres' AND grantee = 'anon'
+             THEN 'migration removes postgres-owned public anon defaults'
+           WHEN schema_name = 'public' AND creator = 'supabase_admin' AND grantee = 'anon'
+             THEN 'residual: not changed; postgres is not a member of supabase_admin'
+           ELSE 'inventory only'
+         END
   FROM default_inventory
   UNION ALL
   SELECT 'trigger_function', signature,

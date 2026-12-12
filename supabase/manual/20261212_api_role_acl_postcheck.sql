@@ -128,7 +128,11 @@ report AS (
   SELECT 'public_default_anon',
     CASE WHEN count(*) = 0 THEN 'PASS' ELSE 'FAIL' END,
     coalesce(string_agg(creator || ' / ' || object_type || ' / ' || privileges, '; '), 'no public anon defaults')
-  FROM default_acl_inventory WHERE schema_name = 'public' AND grantee = 'anon'
+  FROM default_acl_inventory WHERE schema_name = 'public' AND creator = 'postgres' AND grantee = 'anon'
+  UNION ALL
+  SELECT 'supabase_admin_public_anon_default', 'INFO',
+    coalesce(string_agg(object_type || ' / ' || privileges, '; '), 'none recorded') || ' (not changed: postgres cannot alter these defaults)'
+  FROM default_acl_inventory WHERE schema_name = 'public' AND creator = 'supabase_admin' AND grantee = 'anon'
   UNION ALL
   SELECT 'future_function_PUBLIC_default', 'INFO',
     coalesce(string_agg(creator || ' / ' || schema_name || ' / ' || privileges, '; '), 'none recorded') || ' (not changed by this migration; future issue)'
