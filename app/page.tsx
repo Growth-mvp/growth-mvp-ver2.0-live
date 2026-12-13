@@ -30,34 +30,37 @@ export default function Home() {
     <main className="min-h-screen bg-zinc-50 text-zinc-900">
       {/* ===== Hero ===== */}
       <section className="border-b border-zinc-200 bg-zinc-50 xl:dark:border-neutral-900 xl:dark:bg-neutral-950">
-        <div className="container mx-auto px-6 pt-10 pb-8 sm:pt-12 sm:pb-10 lg:pt-14 lg:pb-12">
-          <div className="mx-auto max-w-3xl text-center">
+        <div className="container mx-auto px-6 py-8 sm:py-10">
+          <div className="mx-auto max-w-3xl text-left [container-type:inline-size]">
             <motion.h1
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6 }}
-              className="text-[28px] font-bold tracking-[-0.04em] text-zinc-900 sm:text-[36px] lg:text-[44px] xl:dark:text-white"
+              className="text-[clamp(1.25rem,5.4cqi,2.5rem)] font-bold leading-[1.38] tracking-[-0.03em] text-zinc-900 xl:dark:text-white"
             >
-              戦略を行動へ。行動を成果へ。
+              <span className="inline-block">戦略を縦につなぎ、</span><span className="inline-block">組織を横につなぐ。</span>
+              <span className="block">部分最適から全体最適へ。</span>
             </motion.h1>
 
-            <motion.div
+            <motion.p
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6, delay: 0.08 }}
-              className="mt-2 text-[15px] font-semibold tracking-[0.06em] text-zinc-800 sm:text-[17px] lg:text-[20px] xl:dark:text-neutral-100"
+              className="mt-5 text-[clamp(0.9375rem,3.25cqi,1.25rem)] leading-relaxed text-zinc-700 xl:dark:text-neutral-300"
             >
-            GROWTH SHIFT｜AI経営コンサルティング
-            </motion.div>
+              <span className="inline-block">自社を深く理解したAIが、</span><span className="inline-block">経営の考えと勝ち筋を</span>
+              <br />
+              <span className="inline-block">現場の行動に変え、</span><span className="inline-block">会社全体の成果につなぎます。</span>
+            </motion.p>
 
             <motion.p
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6, delay: 0.16 }}
-              className="mt-2 text-[14px] font-medium leading-relaxed text-zinc-700 sm:text-[15px] lg:text-[16px] xl:dark:text-neutral-300"
-            >自社を深く理解したAIが、戦略づくりから実行まで伴走し、企業の成長を支えます。
-              
-
+              className="mt-5 text-[clamp(0.8125rem,3.8cqi,1.0625rem)] font-semibold text-zinc-800 xl:dark:text-neutral-100"
+            >
+              <span className="inline-block">GROWTH <span className="text-[#2b55a2] xl:dark:text-blue-400">SHIFT</span></span>
+              <span className="inline-block"><span className="text-zinc-500">｜</span>AI経営コンサルティング</span>
             </motion.p>
           </div>
         </div>

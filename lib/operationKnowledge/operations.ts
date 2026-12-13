@@ -1914,7 +1914,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     source: { file: 'components/home/ExecutionPanel.tsx', line: 419 },
     purpose: 'トップ画面の成果グラフ（売上高・営業利益の目標に対する実績）を、STAGE6で詳しく確かめる。',
     steps: [
-      'トップ画面の成果グラフの欄で「STAGE6｜成果を確かめる」を押す（STAGE6へ移動する）',
+      'トップ画面の「戦略を動かす」で、成果グラフの上の「STAGE6｜成果を確かめる」を押す（STAGE6へ移動する）',
       'STAGE6で、売上高・営業利益の切り替えで指標を変える',
     ],
     conditions: '目標が0円・未登録の項目や、実績が未登録の項目は、達成率を出さない（値の代わりに理由を示す）。登録途中の実績は参考値として表示される',

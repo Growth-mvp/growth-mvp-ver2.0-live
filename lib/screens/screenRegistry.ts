@@ -26,7 +26,7 @@ export type ScreenEntry = {
 };
 
 export const SCREENS: readonly ScreenEntry[] = [
-  { id: 'home', helpEnabled: true, pathname: '/', label: 'トップページ', area: 'home', navVisible: true, status: 'active' },
+  { id: 'home', helpEnabled: true, pathname: '/', label: 'トップページ', area: 'home', navVisible: true, status: 'active', note: '「戦略を縦につなぎ、組織を横につなぐ。部分最適から全体最適へ。」の下に「戦略をつくる」「戦略を動かす」を表示する' },
 
   { id: 'stage0', helpEnabled: true, pathname: '/stage0', label: 'STAGE0 アイスブレイク', area: 'stage', stage: 0, navVisible: true, status: 'active' },
   { id: 'stage1', helpEnabled: true, pathname: '/stage1', label: 'STAGE1 会社の現状はどうか', area: 'stage', stage: 1, navVisible: true, status: 'active' },
