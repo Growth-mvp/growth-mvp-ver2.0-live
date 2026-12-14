@@ -1,0 +1,87 @@
+/** @jest-environment jsdom */
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useSelectedProjectStore } from '@/lib/stage5/selectedProjectStore';
+
+jest.mock('@/utils/supabase/client', () => ({
+  supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'token' } } }) } },
+}));
+const { ProjectMeetings } = require('./ProjectMeetings') as typeof import('./ProjectMeetings');
+
+const props = {
+  companyId: '00000000-0000-4000-8000-000000000001',
+  strategyId: '00000000-0000-4000-8000-000000000002',
+  departmentId: 'dept-1', projectId: 'project-1',
+  onDirtyChange: jest.fn(), onHelpRequest: jest.fn(),
+};
+const minutes = { progress: '進捗', decisions: '決定', nextActions: '担当A・期限3月', helpRequest: '物流部に作業を依頼' };
+const response = (body: unknown, ok = true, status = 200) => ({ ok, status, json: async () => body });
+const mockFetch = jest.fn();
+const open = async () => fireEvent.click(await screen.findByRole('button', { name: '会議メモを開く' }));
+
+describe('プロジェクトミーティング', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    global.fetch = mockFetch;
+    useSelectedProjectStore.getState().setMeetingCapture(null);
+    window.confirm = jest.fn(() => true);
+  });
+
+  it('会議メモを追記、AIで生成、下書きを保存して再読込できる。協力依頼は共有欄に渡すだけ', async () => {
+    const drafts: unknown[] = [];
+    mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/generate')) return response({ minutes });
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        const row = {
+          id: body.meetingId, meeting_date: body.meetingDate, participants: body.participants,
+          participant_ids: body.participantIds, notes: body.notes, minutes: body.minutes,
+          version: 1, status: body.status, updated_at: '2026-12-14T04:00:00Z',
+        };
+        drafts.push(row);
+        return response({ meeting: row });
+      }
+      return response({ published: [], drafts, canManage: true });
+    });
+
+    const result = render(<ProjectMeetings {...props} />);
+    await open();
+    act(() => { expect(useSelectedProjectStore.getState().meetingCapture?.note('試験完了')).toBe(true); });
+    fireEvent.click(screen.getByRole('button', { name: '議事録を作る' }));
+    await waitFor(() => expect((screen.getByLabelText('進捗・課題') as HTMLTextAreaElement).value).toBe('進捗'));
+    fireEvent.click(screen.getByRole('button', { name: '協力依頼を共有欄に下書き' }));
+    expect(props.onHelpRequest).toHaveBeenCalledWith(minutes.helpRequest);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: '下書き保存' }));
+    await screen.findByText(/下書き保存済み/);
+    expect((screen.getByLabelText('会議メモ') as HTMLTextAreaElement).value).toBe('試験完了');
+    result.unmount();
+
+    render(<ProjectMeetings {...props} />);
+    fireEvent.click(await screen.findByRole('button', { name: /・下書き/ }));
+    expect((screen.getByLabelText('決定事項') as HTMLTextAreaElement).value).toBe('決定');
+  });
+
+  it('生成失敗後に会議メモを保持し、会議を変えた後に古い生成結果を反映しない', async () => {
+    let complete: ((result: ReturnType<typeof response>) => void) | undefined;
+    mockFetch.mockImplementation((url: string) => url.endsWith('/generate')
+      ? new Promise((resolve) => { complete = resolve; })
+      : Promise.resolve(response({ published: [], drafts: [], canManage: true })));
+
+    render(<ProjectMeetings {...props} />);
+    await open();
+    fireEvent.change(screen.getByLabelText('会議メモ'), { target: { value: '残すメモ' } });
+    fireEvent.click(screen.getByRole('button', { name: '議事録を作る' }));
+    await waitFor(() => expect(complete).toBeDefined());
+    await act(async () => complete?.(response({}, false, 502)));
+    await screen.findByRole('alert');
+    expect((screen.getByLabelText('会議メモ') as HTMLTextAreaElement).value).toBe('残すメモ');
+
+    complete = undefined;
+    fireEvent.click(screen.getByRole('button', { name: '議事録を作る' }));
+    await waitFor(() => expect(complete).toBeDefined());
+    await open();
+    await act(async () => complete?.(response({ minutes })));
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('未保存'));
+    expect((screen.getByLabelText('決定事項') as HTMLTextAreaElement).value).toBe('');
+  });
+});

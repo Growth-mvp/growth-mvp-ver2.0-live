@@ -45,6 +45,7 @@ import { planActualProjectsOf, type PlanActualItem } from '@/utils/stage6/planAc
 import { saveKrActualAt } from '@/lib/stage5/krActualSave';
 import type { KRStructured, KrActual } from '@/types/strategy';
 import { stage5NextActionLine } from '@/lib/nextAction';
+import { ProjectMeetings } from '@/components/stage5/ProjectMeetings';
 
 const NO_KRS: KRStructured[] = [];
 
@@ -335,6 +336,7 @@ function ModalShell(props: {
 function ExecPanel(props: {
   open: boolean;
   onClose: () => void;
+  onMeetingDirtyChange: (dirty: boolean) => void;
   userId?: string;
   deptName: string;
   projectTitle: string;
@@ -369,6 +371,7 @@ function ExecPanel(props: {
   const {
     open,
     onClose,
+    onMeetingDirtyChange,
     userId,
     deptName,
     projectTitle,
@@ -1415,6 +1418,24 @@ function ExecPanel(props: {
         </button>
       </header>
 
+      {process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS === 'true' && companyId && strategyId && departmentId && projectId && userId && (
+        <ProjectMeetings
+          key={JSON.stringify([userId, companyId, strategyId, departmentId, projectId])}
+          companyId={companyId} strategyId={strategyId} departmentId={departmentId} projectId={projectId}
+          onDirtyChange={onMeetingDirtyChange}
+          onHelpRequest={(text) => {
+            setShareOpen(true);
+            if (shareEditing) {
+              setNotice('編集中の投稿があります。編集を終えてから協力依頼を反映してください。');
+              return;
+            }
+            setShareDraft((old) => appendDraftText(old, text));
+            setNotice('協力依頼を下書きしました。内容を確認してから共有してください。');
+            window.setTimeout(() => shareSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
+          }}
+        />
+      )}
+
       {/* 計画：責任者・PDF・今、困っていること・次にやること */}
       <ProjectPlanSection
         companyId={companyId ?? ''}
@@ -1550,7 +1571,7 @@ function ExecPanel(props: {
             value={shareDraft}
             onChange={(e) => setShareDraft(e.target.value)}
           />
-          <p className="mt-2 text-[13px] text-zinc-600">この投稿は社内に共有されます。トップ画面の「最近動きのあったプロジェクト」に表示されます。</p>
+          <p className="mt-2 text-[13px] text-zinc-600">この投稿は全社に共有されます。トップ画面の「最近動きのあったプロジェクト」に表示されます。</p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <button
               type="button"
@@ -2337,6 +2358,9 @@ function ExecutionPageContent() {
 
   // ===== 選択（実行支援：OKR）=====
   const [selected, setSelected] = useState<SelectedExecutionItem | null>(null);
+  const meetingDirty = useRef(false);
+  const onMeetingDirtyChange = useCallback((dirty: boolean) => { meetingDirty.current = dirty; }, []);
+  const allowLeavingMeeting = () => !meetingDirty.current || window.confirm('未保存の会議メモがあります。閉じますか？');
   const setSelectedProject = useSelectedProjectStore((st) => st.setSelection);
   useEffect(() => {
     if (!selected || !selected.projectId || !selected.departmentId || !selected.companyId || !selected.strategyId) {
@@ -2478,6 +2502,9 @@ function ExecutionPageContent() {
   const openExecutionSelection = useCallback(
     async (baseSel: SelectedExecutionItem) => {
       const sel = await resolveSelectionToDbBacked(baseSel);
+      const current = useSelectedProjectStore.getState().selection;
+      if (current && (current.projectId !== sel.projectId || current.departmentId !== sel.departmentId) &&
+        meetingDirty.current && !window.confirm('未保存の会議メモがあります。別の施策を開きますか？')) return sel;
       setSelected((prev) => {
         if (
           prev &&
@@ -3037,7 +3064,8 @@ function ExecutionPageContent() {
             : 'no-selection'
         }
         open={!!selected}
-        onClose={() => setSelected(null)}
+        onClose={() => { if (allowLeavingMeeting()) setSelected(null); }}
+        onMeetingDirtyChange={onMeetingDirtyChange}
         userId={user?.id}
         deptName={selected?.deptName ?? ''}
         projectTitle={selected?.projectTitle ?? ''}

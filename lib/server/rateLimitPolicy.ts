@@ -30,7 +30,7 @@ const AI_GENERATION_PATTERNS: RegExp[] = [
   /^\/api\/stage2\/(?:consult-intent|deep-dive|generate-[^/]+)$/,
   /^\/api\/stage3\/(?:adjustment\/(?:analyze|propose|regenerate|verify)|generate-strategy-bridge)$/,
   /^\/api\/stage4\/(?:generate-execution-draft|plan-documents\/generate)$/,
-  /^\/api\/stage5\/(?:assist-execution|consult-draft)$/,
+  /^\/api\/stage5\/(?:assist-execution|consult-draft|project-meetings\/generate)$/,
 ];
 
 // 生成ではないが、AI の呼び出しに到達しうる API（一覧・表示・状態遷移）

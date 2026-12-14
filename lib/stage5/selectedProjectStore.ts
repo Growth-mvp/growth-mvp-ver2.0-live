@@ -18,7 +18,15 @@ export type ConsultRequest = { text: string; nonce: number };
 /** 相談から作られ、利用者が反映を選んだ入力案。反映先の案件が変わると破棄する */
 export type DraftCandidate = { target: DraftTarget; text: string; nonce: number };
 
+export type MeetingCapture = {
+  target: DraftTarget;
+  note: (text: string) => boolean;
+  generate: () => Promise<boolean>;
+};
+
 type State = {
+  meetingCapture: MeetingCapture | null;
+  setMeetingCapture: (capture: MeetingCapture | null) => void;
   selection: SelectedProject | null;
   consult: ConsultRequest | null;
   draft: DraftCandidate | null;
@@ -29,6 +37,8 @@ type State = {
 };
 
 export const useSelectedProjectStore = create<State>((set, get) => ({
+  meetingCapture: null,
+  setMeetingCapture: (meetingCapture) => set({ meetingCapture }),
   selection: null,
   consult: null,
   draft: null,
@@ -41,7 +51,7 @@ export const useSelectedProjectStore = create<State>((set, get) => ({
       set({ selection: { ...cur, ...s }, draft: keptDraft });
       return;
     }
-    set({ selection: s, draft: keptDraft });
+    set({ selection: s, draft: keptDraft, meetingCapture: null });
   },
   requestConsult: (text) => set({ consult: { text, nonce: (get().consult?.nonce ?? 0) + 1 } }),
   setDraft: (target, text) => set({ draft: { target, text, nonce: (get().draft?.nonce ?? 0) + 1 } }),

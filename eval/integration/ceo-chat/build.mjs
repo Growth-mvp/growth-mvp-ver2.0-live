@@ -27,6 +27,9 @@ const plugin = {
     b.onResolve({ filter: /^@\/utils\/supabase\/client$/ }, () => ({ path: stub('supabase.ts') }));
     b.onResolve({ filter: /^@\/utils\/supabase\/strategyPartial$/ }, () => ({ path: stub('strategyPartial.ts') }));
     b.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: stub('navigation.ts') }));
+    b.onResolve({ filter: /^\.\/client$/ }, (args) => (
+      args.importer.replace(/\\/g, '/').includes('/utils/supabase/') ? { path: stub('supabase.ts') } : undefined
+    ));
     b.onResolve({ filter: /^server-only$/ }, () => ({ path: 'empty', namespace: 'empty' }));
     b.onLoad({ filter: /.*/, namespace: 'empty' }, () => ({ contents: '', loader: 'js' }));
   },
@@ -39,13 +42,16 @@ const browserOptions = {
   format: 'iife',
   platform: 'browser',
   target: 'es2020',
-  define: { 'process.env': '{"NODE_ENV":"development"}', 'process.env.NODE_ENV': '"development"' },
+  define: { 'process.env': '{"NODE_ENV":"development"}', 'process.env.NODE_ENV': '"development"', 'process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS': '"true"' },
   plugins: [plugin],
   logLevel: 'warning',
 };
 
 await esbuild.build({ ...browserOptions, entryPoints: [path.join(here, 'entry.tsx')], outfile: path.join(outDir, 'bundle.js') });
-await esbuild.build({ ...browserOptions, entryPoints: [path.join(here, 'entry-exec.tsx')], outfile: path.join(outDir, 'exec.js') });
+const documentScreenDefine = { ...browserOptions.define, 'process.env.NEXT_PUBLIC_STAGE4_DOCUMENT_SCREEN': '"true"' };
+await esbuild.build({ ...browserOptions, define: documentScreenDefine, entryPoints: [path.join(here, 'entry-exec.tsx')], outfile: path.join(outDir, 'exec.js') });
+await esbuild.build({ ...browserOptions, define: documentScreenDefine, entryPoints: [path.join(here, 'entry-home.tsx')], outfile: path.join(outDir, 'home.js') });
+writeFileSync(path.join(outDir, 'home.html'), '<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>トップ（検証）</title></head><body><div id="root"></div><script src="home.js"></script></body></html>');
 writeFileSync(
   path.join(outDir, 'index.html'),
   '<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>CEOチャット（検証）</title></head><body><div id="root"></div><script src="bundle.js"></script></body></html>',
@@ -65,6 +71,32 @@ await esbuild.build({
   target: 'node20',
   packages: 'external',
   plugins: [serverOnlyPlugin],
+  logLevel: 'warning',
+});
+const meetingDir = path.join(here, '..', 'meeting-api');
+const meetingStub = (f) => path.join(meetingDir, 'stubs', f);
+await esbuild.build({
+  entryPoints: [path.join(meetingDir, 'harness-api.ts')],
+  outfile: path.join(outDir, 'harness-api.cjs'),
+  bundle: true,
+  tsconfig: path.join(root, 'tsconfig.json'),
+  format: 'cjs',
+  platform: 'node',
+  target: 'node22',
+  packages: 'external',
+  define: { 'process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS': '"true"' },
+  plugins: [{
+    name: 'meeting-harness-stubs',
+    setup(b) {
+      b.onResolve({ filter: /^@\/lib\/supabaseAdmin$/ }, () => ({ path: meetingStub('supabaseAdmin.ts') }));
+      b.onResolve({ filter: /^@\/lib\/server\/rbacGuard$/ }, () => ({ path: meetingStub('rbacGuard.ts') }));
+      b.onResolve({ filter: /^@\/lib\/openai$/ }, () => ({ path: meetingStub('openai.ts') }));
+      b.onResolve({ filter: /^@\/lib\/modelConfig$/ }, () => ({ path: meetingStub('modelConfig.ts') }));
+      b.onResolve({ filter: /^@supabase\/supabase-js$/ }, () => ({ path: meetingStub('supabaseJs.ts') }));
+      b.onResolve({ filter: /^next\/headers$/ }, () => ({ path: meetingStub('nextHeaders.ts') }));
+      b.onResolve({ filter: /^server-only$/ }, () => ({ path: path.join(meetingDir, 'stubs', 'empty.ts') }));
+    },
+  }],
   logLevel: 'warning',
 });
 console.log('built', outDir);
