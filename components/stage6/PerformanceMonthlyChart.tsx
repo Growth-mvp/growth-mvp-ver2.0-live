@@ -5,51 +5,41 @@ import { Area, CartesianGrid, ComposedChart, LabelList, Legend, Line, Responsive
 import { financeActualMonthsOf } from '@/lib/stage5/financeActualResults';
 import type { PerformanceMetric } from '@/utils/stage6/performanceView';
 import type { PlanActualProject } from '@/utils/stage6/planActualComparison';
-import { parseFiscalYearEndMonth, fiscalYearOf } from '@/utils/stage6/investmentDemand';
+import type { FinanceEffectPlanMonth } from '@/utils/stage6/financeEffectPlan';
 import { STAGE6_COLORS as C } from './stage6Palette';
 
 const MILLION = 1_000_000;
 const GRADIENT_ID = 'stage6-actual-fill';
-const monthsForYear = (year: number, endMonth: number) => Array.from({ length: 12 }, (_, i) => {
-  const m = ((endMonth + i) % 12) + 1;
-  const y = m > endMonth ? year - 1 : year;
-  return `${y}-${String(m).padStart(2, '0')}`;
-});
-
-export function PerformanceMonthlyChart({ projects, fiscalYearEnd, fiscalYear, metric, planKnown }: {
-  projects: PlanActualProject[]; fiscalYearEnd: string | undefined; fiscalYear: number | null; metric: PerformanceMetric;
+export function PerformanceMonthlyChart({ projects, monthlyPlan, metric, planKnown }: {
+  projects: PlanActualProject[];
+  monthlyPlan: readonly FinanceEffectPlanMonth[];
+  metric: PerformanceMetric;
   /** 年度計画が算定済みか（既存の集計の未算定判定）。未算定なら計画線を描かない */
   planKnown: boolean;
 }) {
-  const endMonth = parseFiscalYearEndMonth(fiscalYearEnd);
   const data = useMemo(() => {
-    if (fiscalYear === null || endMonth === null) return [];
-    const months = monthsForYear(fiscalYear, endMonth);
-    const planned = new Map<string, number>();
-    for (const project of projects) for (const item of project.items) {
-      const plan = item.plan.find((p) => p.fiscalYear === fiscalYear);
-      if (!plan || plan.months.length === 0) continue;
-      const planValue = metric === 'REVENUE' ? item.kind === 'REVENUE_UP' ? plan.amountYen : 0
-        : item.kind === 'REVENUE_UP' ? 0 : plan.amountYen * (item.operatingState === 'SUBTRACTS' ? -1 : 1);
-      const each = planValue / plan.months.length;
-      plan.months.forEach((month) => planned.set(month, (planned.get(month) ?? 0) + each));
-    }
     const registered = new Map<string, number>();
     for (const project of projects) {
       for (const month of financeActualMonthsOf(project.items)) {
-        if (fiscalYearOf(month.ym, endMonth) !== fiscalYear) continue;
+        if (!monthlyPlan.some(({ ym }) => ym === month.ym)) continue;
         const value = metric === 'REVENUE' ? month.revenueYen : month.operatingIncomeYen;
         if (value !== null) registered.set(month.ym, (registered.get(month.ym) ?? 0) + value);
       }
     }
-    let planCum = 0;
+    let planCum: number | null = 0;
     let actualCum = 0;
-    return months.map((month) => {
-      planCum += planned.get(month) ?? 0;
-      if (registered.has(month)) actualCum += registered.get(month)!;
-      return { month: `${Number(month.slice(5))}月`, plan: planCum / MILLION, actual: registered.has(month) ? actualCum / MILLION : null };
+    return monthlyPlan.map(({ ym, revenueYen, operatingIncomeYen }) => {
+      const plan = metric === 'REVENUE' ? revenueYen : operatingIncomeYen;
+      planCum = planCum === null || plan === null ? null : planCum + plan;
+      const actual = registered.get(ym);
+      if (actual !== undefined) actualCum += actual;
+      return {
+        month: `${Number(ym.slice(5))}月`,
+        plan: planCum === null ? null : planCum / MILLION,
+        actual: actual === undefined ? null : actualCum / MILLION,
+      };
     });
-  }, [projects, fiscalYear, endMonth, metric]);
+  }, [projects, monthlyPlan, metric]);
   const lastActualIndex = data.reduce((last, row, index) => (row.actual === null ? last : index), -1);
   const finalActualLabel = ({ x, y, value, index }: { x?: number | string; y?: number | string; value?: unknown; index?: number }) => {
     const px = Number(x);

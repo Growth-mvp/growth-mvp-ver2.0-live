@@ -26,7 +26,26 @@ export const OTHER_COMPANY = 'FICTIONAL-OTHER';
 export const storageKey = (companyId: string): string => `flow:${companyId}`;
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
 
+function performanceFixture(): any[] {
+  const sales = {
+    id: 'perf-sales', title: '販路開拓',
+    financeEffect: { kind: 'REVENUE_UP', method: 'DIRECT_AMOUNT', confirmed: true, sourceNote: '架空', amountBasis: 'TOTAL', directAmountYen: 1_000_000, startYm: '2026-05', endYm: '2026-05' },
+    financeActuals: [
+      { itemKey: 'EFFECT:REVENUE_UP', ym: '2026-05', amountYen: 800_000 },
+      { itemKey: 'EFFECT:REVENUE_UP', ym: '2026-06', amountYen: 400_000 },
+    ],
+  };
+  const months = ['2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12', '2027-01', '2027-02', '2027-03'];
+  const cost = {
+    id: 'perf-cost', title: 'コスト削減',
+    financeEffect: { kind: 'COST_REDUCTION', method: 'DIRECT_AMOUNT', confirmed: true, sourceNote: '架空', amountBasis: 'TOTAL', directAmountYen: 6_000_000, startYm: '2026-04', endYm: '2027-03' },
+    financeActuals: months.map((ym) => ({ itemKey: 'EFFECT:COST_REDUCTION', ym, amountYen: 500_000 })),
+  };
+  return [{ id: 'perf-dept', name: '営業部', projects: [sales, cost] }];
+}
+
 function fixtureDepartments(companyId: string): any[] {
+  if ((globalThis as any).__PERF === true && companyId !== OTHER_COMPANY) return performanceFixture();
   if (companyId === OTHER_COMPANY) {
     return [{ id: 'other-dept', name: '他社の部門（架空）', projects: [{ id: 'other-proj', title: '他社の施策（架空）', planStatus: 'draft' }] }];
   }
