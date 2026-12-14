@@ -247,6 +247,31 @@ describe('質問に応じた参照（関係する年度と区画だけを出す�
     expect(text).toContain('登録済みの実績と達成率（STAGE5・当会計年度');
   });
 
+  it('未保存の財務計画でも指定年度・施策の営業利益実績を参照する', () => {
+    const dept = (name: string, id: string, firstYearYen: number) => ({ name, projects: [{
+      id, title: '工数削減',
+      financeEffect: { kind: 'COST_REDUCTION', method: 'DIRECT_AMOUNT', confirmed: true, sourceNote: '架空', amountBasis: 'MONTHLY', directAmountYen: 1_000_000, startYm: '2025-04', endYm: '2027-03' },
+      financeActuals: [
+        { itemKey: 'EFFECT:COST_REDUCTION', ym: '2025-05', amountYen: firstYearYen },
+        { itemKey: 'EFFECT:COST_REDUCTION', ym: '2026-05', amountYen: 700_000 },
+      ],
+    }] });
+    const args = {
+      csvFinanceData: {}, departments: [dept('営業部', 'sales', 400_000), dept('物流部', 'logistics', 800_000)],
+      now: new Date(2026, 11, 14),
+    };
+    const text = block({ ...args, question: '2026年3月期の物流部の工数削減の営業利益実績は？' });
+    expect(text).toMatch(/2026年3月期・営業利益.*物流部／工数削減.*年度実績 800千円/);
+    expect(text).not.toMatch(/2027年3月期・営業利益|営業部／工数削減/);
+    const ambiguous = block({ ...args, question: '2026年3月期の工数削減の営業利益実績は？' });
+    expect(ambiguous).toContain('対象施策を一意に特定できません');
+    const focused = block({
+      ...args, question: 'この年度のこの施策の実績は？', focusedProjectId: 'sales',
+      performanceFocus: { fiscalYear: 2026, metric: 'OPERATING_INCOME' },
+    });
+    expect(focused).toMatch(/2026年3月期・営業利益.*営業部／工数削減.*年度実績 400千円/);
+  });
+
   it('年度の表記（2027年3月期・2030年度）を質問から読む', () => {
     expect(yearsMentionedIn('2027年3月期の実績は？')).toEqual([2027]);
     expect(yearsMentionedIn('2030年度の見込み、2028年の現預金')).toEqual([2028, 2030]);
