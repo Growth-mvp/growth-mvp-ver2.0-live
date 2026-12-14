@@ -6,6 +6,20 @@ import CEOChatPanel from '@/components/CEOChatPanel';
 import { useAutoSave } from '@/hooks/useAutoSave';
 import GlobalSidebarSaveStatus from '@/components/GlobalSidebarSaveStatus';
 import { useStrategyStore } from '@/store/strategyStore';
+import { useConsultFocusStore } from '@/store/consultFocusStore';
+
+type Viewed = { companyId: string; strategyId: string; departmentId: string; departmentName: string; projectId: string; projectTitle: string };
+(window as unknown as Record<string, unknown>).__harnessSetViewed = (v: Viewed) => {
+  useConsultFocusStore.getState().setEntry('stage4-plan-document', {
+    pathname: '/okr',
+    stage: 4,
+    section: '実行計画書',
+    departmentName: v.departmentName,
+    projectId: v.projectId,
+    projectTitle: v.projectTitle,
+    strategyId: v.strategyId,
+  });
+};
 
 function AutoSaveHost() {
   useAutoSave({ enabled: true, requireHydrated: true, requireSession: true, debounceMs: 1200, minIntervalMs: 1500, mode: 'payload' });

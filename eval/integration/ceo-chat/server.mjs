@@ -56,7 +56,7 @@ export async function startServer(port = 0, opts = {}) {
       return buf.length ? JSON.parse(buf.toString('utf8')) : {};
     };
     try {
-      if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+      if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/okr' || url.pathname === '/stage2')) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(fs.readFileSync(path.join(BUILD, 'index.html')));
       }

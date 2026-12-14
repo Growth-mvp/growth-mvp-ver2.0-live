@@ -3,6 +3,8 @@
  * 保存（saveStrategyData）は、テスト用の保存先（検証サーバーの記録）へ送る。実DBには接続しない。 */
 import { create } from 'zustand';
 
+export const SAME_ITEM_CONFLICT_MESSAGE = '他のユーザーが同じ項目を更新しました。最新の内容を確認してから、もう一度保存してください。';
+
 export const useStrategyStore = create<any>((set, get) => ({
   companyId: '00000000-0000-4000-8000-00000000c0de',
   strategyId: '00000000-0000-4000-8000-0000000057a1',
