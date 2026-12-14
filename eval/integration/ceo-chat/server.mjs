@@ -23,6 +23,9 @@ export const SCRIPT = {
 const DEFAULT = { content: '承知しました。' };
 
 const COMPANY_A = '00000000-0000-4000-8000-00000000c0de';
+const IDS_ALICE = '00000000-0000-4000-8000-00000000a11c';
+const IDS_BOB = '00000000-0000-4000-8000-00000000b0b0';
+const IDS_MANAGER = '00000000-0000-4000-8000-00000000d00d';
 const STRATEGY_A = '00000000-0000-4000-8000-0000000057a1';
 
 export async function startServer(port = 0, opts = {}) {
@@ -30,6 +33,14 @@ export async function startServer(port = 0, opts = {}) {
   if (opts.planApi) {
     const mod = await import(pathToFileURL(path.join(BUILD, 'plan-api.mjs')).href);
     state.plan = await mod.startPlanApi({ started: opts.started === true, twoProjects: opts.twoProjects === true });
+  }
+  let meetingApi = null;
+  if (opts.meetings && state.plan) {
+    const { createRequire } = await import('module');
+    const req = createRequire(import.meta.url);
+    meetingApi = req(path.join(BUILD, 'harness-api.cjs'));
+    await meetingApi.prepareDb(state.plan.env.sql, [IDS_ALICE, IDS_BOB, IDS_MANAGER]);
+    meetingApi.initHarnessApi(state.plan.env.sql);
   }
   // 画面の店舗は、隔離DBの現在の内容から作る（案件は、計画の案件の1件だけ。再読み込みで保存後の値が見える）
   const storeDepartmentsNow = async () => {
@@ -90,6 +101,30 @@ export async function startServer(port = 0, opts = {}) {
           if (!check.ok) return json(403, { error: 'forbidden', reason: check.reason });
         }
         return json(200, { ok: true, revision: state.revision });
+      }
+      if (url.pathname.startsWith('/api/stage5/project-meetings') && meetingApi) {
+        const buf = await rawBody();
+        const headers = new Headers();
+        for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
+        const request = new Request(url.toString(), {
+          method: req.method,
+          headers,
+          body: req.method !== 'GET' && req.method !== 'HEAD' && buf.length ? buf : undefined,
+        });
+        const out = await meetingApi.handleMeetingApi(request);
+        if (out) {
+          res.writeHead(out.status, { 'content-type': out.headers.get('content-type') ?? 'application/json' });
+          return res.end(Buffer.from(await out.arrayBuffer()));
+        }
+      }
+      if (req.method === 'POST' && url.pathname === '/__gate') {
+        const body = await readBody();
+        if (body.release) return json(200, { released: meetingApi.releaseGenerate() });
+        meetingApi.setGenerateHold(body.hold === true);
+        return json(200, { hold: body.hold === true });
+      }
+      if (req.method === 'GET' && url.pathname === '/__generate-requests') {
+        return json(200, meetingApi ? meetingApi.generateRequests() : []);
       }
       if (url.pathname.startsWith('/api/stage4/') && state.plan) {
         const buf = await rawBody();

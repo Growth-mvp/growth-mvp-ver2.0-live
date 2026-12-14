@@ -39,7 +39,7 @@ const browserOptions = {
   format: 'iife',
   platform: 'browser',
   target: 'es2020',
-  define: { 'process.env': '{"NODE_ENV":"development"}', 'process.env.NODE_ENV': '"development"' },
+  define: { 'process.env': '{"NODE_ENV":"development"}', 'process.env.NODE_ENV': '"development"', 'process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS': '"true"' },
   plugins: [plugin],
   logLevel: 'warning',
 };
@@ -65,6 +65,30 @@ await esbuild.build({
   target: 'node20',
   packages: 'external',
   plugins: [serverOnlyPlugin],
+  logLevel: 'warning',
+});
+const meetingDir = path.join(here, '..', 'meeting-api');
+const meetingStub = (f) => path.join(meetingDir, 'stubs', f);
+await esbuild.build({
+  entryPoints: [path.join(meetingDir, 'harness-api.ts')],
+  outfile: path.join(outDir, 'harness-api.cjs'),
+  bundle: true,
+  tsconfig: path.join(root, 'tsconfig.json'),
+  format: 'cjs',
+  platform: 'node',
+  target: 'node22',
+  packages: 'external',
+  define: { 'process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS': '"true"' },
+  plugins: [{
+    name: 'meeting-harness-stubs',
+    setup(b) {
+      b.onResolve({ filter: /^@\/lib\/supabaseAdmin$/ }, () => ({ path: meetingStub('supabaseAdmin.ts') }));
+      b.onResolve({ filter: /^@\/lib\/server\/rbacGuard$/ }, () => ({ path: meetingStub('rbacGuard.ts') }));
+      b.onResolve({ filter: /^@\/lib\/openai$/ }, () => ({ path: meetingStub('openai.ts') }));
+      b.onResolve({ filter: /^@\/lib\/modelConfig$/ }, () => ({ path: meetingStub('modelConfig.ts') }));
+      b.onResolve({ filter: /^server-only$/ }, () => ({ path: path.join(meetingDir, 'stubs', 'empty.ts') }));
+    },
+  }],
   logLevel: 'warning',
 });
 console.log('built', outDir);
