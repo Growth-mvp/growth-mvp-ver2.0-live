@@ -87,7 +87,7 @@ export async function startPlanApi(opts: StartOptions = {}) {
   }
 
   if (opts.started) {
-    await startPlanOf(env, project.id, headers);
+    await startPlanOf(env, project.id, writerHeaders);
   }
 
   const visibleIds = second ? [project.id, second.id] : [project.id];

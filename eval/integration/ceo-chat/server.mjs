@@ -38,6 +38,8 @@ export async function startServer(port = 0, opts = {}) {
   if (opts.meetings && state.plan) {
     const { createRequire } = await import('module');
     const req = createRequire(import.meta.url);
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://harness.invalid';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'harness-service-key';
     meetingApi = req(path.join(BUILD, 'harness-api.cjs'));
     await meetingApi.prepareDb(state.plan.env.sql, [IDS_ALICE, IDS_BOB, IDS_MANAGER]);
     meetingApi.initHarnessApi(state.plan.env.sql);
@@ -79,6 +81,18 @@ export async function startServer(port = 0, opts = {}) {
         res.writeHead(200, { 'content-type': 'application/javascript' });
         return res.end(fs.readFileSync(path.join(BUILD, 'exec.js')));
       }
+      if (req.method === 'GET' && (url.pathname === '/home' || url.pathname === '/home.html')) {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(fs.readFileSync(path.join(BUILD, 'home.html')));
+      }
+      if (req.method === 'GET' && url.pathname === '/home.js') {
+        res.writeHead(200, { 'content-type': 'application/javascript' });
+        return res.end(fs.readFileSync(path.join(BUILD, 'home.js')));
+      }
+      if (req.method === 'POST' && url.pathname === '/__sb' && meetingApi) {
+        const body = await readBody();
+        return json(200, await meetingApi.handleSupabase(body));
+      }
       if (req.method === 'GET' && url.pathname === '/bundle.js') {
         res.writeHead(200, { 'content-type': 'application/javascript' });
         return res.end(fs.readFileSync(path.join(BUILD, 'bundle.js')));
@@ -102,7 +116,7 @@ export async function startServer(port = 0, opts = {}) {
         }
         return json(200, { ok: true, revision: state.revision });
       }
-      if (url.pathname.startsWith('/api/stage5/project-meetings') && meetingApi) {
+      if ((url.pathname.startsWith('/api/stage5/project-meetings') || url.pathname === '/api/stage5/execution-summary') && meetingApi) {
         const buf = await rawBody();
         const headers = new Headers();
         for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
