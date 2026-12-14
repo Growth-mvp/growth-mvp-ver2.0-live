@@ -145,6 +145,8 @@ export type OperationProposal =
       projectId: string;
       departmentName: string;
       projectTitle: string;
+      /** 表示中の施策を参照して作成した提案。適用時に現在選択との一致を必須にする */
+      viewedProjectId?: string;
       expectedVersion: number;
       changes: Array<{ itemId: string; label: string; before: string; after: string }>;
       edits: Record<string, string | number>;
@@ -157,6 +159,7 @@ export type OperationProposal =
       projectId: string;
       departmentName: string;
       projectTitle: string;
+      viewedProjectId?: string;
       expectedVersion: number;
     }
   | {
