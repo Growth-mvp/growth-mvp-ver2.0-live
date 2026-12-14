@@ -85,9 +85,9 @@ export default function Sidebar({ onMobileClose }: { onMobileClose?: () => void 
         <div className="shrink-0 overflow-visible border-b border-zinc-200 px-1 py-3">
           <Link href="/" aria-label="トップページへ" className="flex justify-center no-underline">
             <img
-              src="/GROWTH SHIFT.png"
-              alt="GROWTH Logo"
-              className="block h-auto w-[235px] max-w-none object-contain transition-transform hover:scale-[1.02]"
+              src="/growth-shift-alignment.png"
+              alt="GROWTH SHIFT"
+              className="block h-auto w-[235px] max-w-full object-contain transition-transform hover:scale-[1.02]"
             />
           </Link>
         </div>
