@@ -1,5 +1,3 @@
--- STAGE5 プロジェクト議事録の保存先の提案。既存のマイグレーション履歴の対象外。
--- 適用前に docs/stage5/project-meetings.md の権限と検証条件を確認する。
 BEGIN;
 
 CREATE TABLE public.stage5_project_meetings (
