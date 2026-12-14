@@ -62,6 +62,7 @@ function html(title, bundleName) {
     outfile: path.join(outDir, 'stage6-flow-bundle.js'),
   });
   fs.writeFileSync(path.join(outDir, 'stage6-flow.html'), html('STAGE6 財務計画 実ブラウザ検証', 'stage6-flow-bundle.js'));
+  fs.writeFileSync(path.join(outDir, 'stage6-perf.html'), html('STAGE6 年度実績・月次累計 実ブラウザ検証', 'stage6-flow-bundle.js').replace('<script src=', '<style>.h-72{height:18rem}.w-full{width:100%}</style><script>globalThis.__PERF = true;</script><script src='));
   await esbuild.build({
     bundle: true,
     tsconfig: path.join(root, 'tsconfig.json'),
