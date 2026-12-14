@@ -445,7 +445,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.attach-documents',
     screenIds: ['stage1'],
     label: '資料を添付',
-    source: { file: 'components/CEOChatPanel.tsx', line: 2347 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 2352 },
     purpose:
       'AI経営コンサルタントのチャット欄の「資料を添付」から、会社案内や決算書（PDF・Excel・CSV）を読み込み、会社の基本情報・直近5期のPL/BS・事業別財務の候補を作る。金額は、単位（円・千円・百万円）が確認できたものだけ円に換算する。',
     steps: [
@@ -753,7 +753,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
     label: 'KPI目標値の変更案を作成する',
     source: { file: 'lib/aiOperations/stage4.ts', line: 35 },
-    purpose: 'AI経営コンサルタントに「KPI『顧客継続率』の目標を25％に変更して」と頼むと、対象KPIの目標値の変更案を作る。承認後にSTAGE4の計画書へ保存する。',
+    purpose: 'AI経営コンサルタントに「KPI『顧客継続率』の目標を25％に変更して」と頼むと、表示中の施策の対象KPIの目標値の変更案を作る。「このKPIの目標を10件に変えて」は、表示中の施策のKPIが1件ならそのKPIを対象にし、複数なら名前を聞き返す。承認後にSTAGE4の計画書へ保存する。',
     steps: [
       '対象の計画書を開いていることを確認し、AI経営コンサルタントの入力欄にKPI名と変更後の目標値・単位を指定して送信する',
       '変更前後と対象のKPIを確かめ、「承認して保存」を押す',
@@ -1681,7 +1681,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.companion-toggle',
     screenIds: [],
     label: '積極支援モード',
-    source: { file: 'components/CEOChatPanel.tsx', line: 2171 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 2176 },
     purpose: 'AI経営コンサルタントから必要に応じて提案するか（積極支援モード）、相談や依頼にだけ応じるか（相談対応モード）を切り替える。相談対応モードでも、通常の相談や操作支援は使える。',
     steps: ['AI経営コンサルタントのパネル上部の「積極支援モード（オン）」を押す', 'もう一度押すと「相談対応モード（オフ）」になる。相談対応モードでは、提案は出ない'],
     conditions: '既定は積極支援モード（管理者・管理職・一般利用者）。全社向けの進行案内と節目の助言は管理者だけ。管理職と一般利用者への提案は担当の範囲（所属部門・担当プロジェクト）に限る。担当プロジェクトが無い一般利用者には、業務の相談を申し出る案内を1回だけ出す。設定はブラウザごとに記録され、利用者が選んだ設定は既定より優先する。提案は全種類を合わせて原則1日1件。同じ提案は状況が変わるまで出さない。相談の送信中や入力中、未保存の編集中は出さない',

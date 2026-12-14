@@ -203,13 +203,14 @@ export async function requestStage4(args: {
   }
   const viewedProjectId = args.viewedProjectCompanyId === args.companyId && args.viewedProjectStrategyId === args.strategyId
     ? args.selectedProjectId : null;
-  const project = resolveProjectTarget({
+  const resolved = resolveProjectTarget({
     text: args.text,
     projects: args.projects,
     viewedProjectId,
     conversationProjectId: args.conversationProjectId,
     userId: args.actor.userId,
   });
+  const project = resolved ?? (intent.kind === 'kpi-target' ? args.projects.find((p) => p.projectId === viewedProjectId) ?? null : null);
   if (!project) {
     return { kind: 'message', text: 'どの施策の実行計画書か教えてください（施策の名前を含めて指示してください）。' };
   }

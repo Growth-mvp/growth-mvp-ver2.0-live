@@ -991,8 +991,13 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         }
       }
 
+      // 表示中のSTAGE4の施策に対するKPI目標の指示は、STAGE2の目標入力より先にSTAGE4で扱う
+      const stage4KpiTargetRequest = !!requestCompanyId && !!latestStrategyId && window.location.pathname === '/okr' &&
+        consultPayloadFor(useConsultFocusStore.getState().entries, window.location.pathname, latestStrategyId)?.stage === 4 &&
+        parseStage4Intent(trimmed)?.kind === 'kpi-target';
+
       // STAGE2の入力・生成・確定の依頼。保存を伴う入力操作は差分を表示して承認を待つ。
-      if (requestCompanyId && latestStrategyId) {
+      if (requestCompanyId && latestStrategyId && !stage4KpiTargetRequest) {
         const stage2Now = stage2Before;
         const stage2Input = resolveStage2Input(trimmed, stage2Context);
         if (stage2Input) {
