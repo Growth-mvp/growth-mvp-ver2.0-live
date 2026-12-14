@@ -112,6 +112,45 @@ const openMeeting = async (page) => {
   await close();
 }
 
+/* ===== 場面3（補強）：Aの生成を保留 → Bへ切替 → Bの下書きを保存 → Aの成功応答 → 再読込してもBの下書きがそのまま ===== */
+{
+  const S = '施策切替の補強';
+  const { page, BASE, state, close } = await openExec(true);
+  await selectProject(page, '既存顧客の保守契約更新');
+  await openMeeting(page);
+  await sendChat(page, '会議メモ：Aの施策の会議内容（補強）');
+  await fetch(`${BASE}/__gate`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hold: true }) });
+  await sendChat(page, '今日の議事録を作って');
+  const held = await waitFor(async () => (await (await fetch(`${BASE}/__generate-requests`)).json()).length > 0, 8000);
+  check(S, 'Aの生成リクエストが届き、応答は保留されている', held);
+  await selectProject(page, '新規顧客開拓');
+  await openMeeting(page);
+  await field(page, '会議メモ').fill('Bの施策の固有の内容（補強）');
+  await meetingSection(page).getByRole('button', { name: '下書き保存' }).click({ timeout: 8000 }).catch(() => null);
+  const bSaved = await waitFor(async () => (await meetingSection(page).innerText()).includes('下書き保存済み'), 8000);
+  check(S, 'Bの下書きを保存できる（下書き保存済み）', bSaved);
+  await fetch(`${BASE}/__gate`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ release: true }) });
+  await sleep(2500);
+  const bMemoAfterA = await valueOf(page, '会議メモ');
+  const bProgressAfterA = await valueOf(page, '進捗・課題');
+  check(S, 'Aの成功応答の後も、Bの画面に、Aの内容が出ない', bMemoAfterA.includes('Bの施策の固有') && !bMemoAfterA.includes('Aの施策') && !bProgressAfterA.includes('Aの施策') && !bProgressAfterA.includes('メモを反映'), `会議メモ=${bMemoAfterA.slice(0, 50)} / 進捗=${bProgressAfterA.slice(0, 50)}`);
+  await page.reload();
+  await page.waitForSelector('textarea', { timeout: 20000 });
+  await sleep(2000);
+  await selectProject(page, '新規顧客開拓');
+  await sleep(800);
+  await meetingSection(page).getByRole('button', { name: /・下書き/ }).first().dispatchEvent('click');
+  await sleep(1500);
+  const reMemo = await valueOf(page, '会議メモ');
+  const reProgress = await valueOf(page, '進捗・課題');
+  check(S, '再読込後もBの下書きがそのまま（Bの会議メモが残り、Aの内容がない）', reMemo.includes('Bの施策の固有') && !reMemo.includes('Aの施策') && !reProgress.includes('Aの施策') && !reProgress.includes('メモを反映'), `会議メモ=${reMemo.slice(0, 60)} / 進捗=${reProgress.slice(0, 40)}`);
+  const rows = await state.plan.env.sql("select project_id, notes, minutes::text as minutes from stage5_project_meetings where status = 'draft'");
+  const bRow = rows.find((r) => String(r.notes).includes('Bの施策の固有'));
+  const aLeak = rows.some((r) => String(r.notes).includes('Aの施策') || String(r.minutes).includes('Aの施策') || String(r.minutes).includes('メモを反映'));
+  check(S, '保存データ：Bの下書きだけが残り、Aの内容は保存されていない', !!bRow && bRow.project_id === 'fict-proj-referral-sales' && !aLeak, `行数=${rows.length}`);
+  await close();
+}
+
 const pass = results.filter((r) => r.pass).length;
 const lines = [
   '# STAGE5：議事録（実行画面・隔離DB・議事録API）',
