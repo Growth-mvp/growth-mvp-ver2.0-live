@@ -119,6 +119,11 @@
       "maxCompletionTokens": 1000,
       "jsonMode": true
     },
+    "stage5MeetingMinutes": {
+      "modelRole": "lightweight",
+      "maxCompletionTokens": 2500,
+      "jsonMode": true
+    },
     "stage5ConsultDraft": {
       "modelRole": "lightweight",
       "maxCompletionTokens": 1000,

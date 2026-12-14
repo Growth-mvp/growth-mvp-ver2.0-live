@@ -56,6 +56,7 @@ const { useUserStore } = require('@/store/userStore') as typeof import('@/store/
 const { useStrategyStore } = require('@/store/strategyStore') as typeof import('@/store/strategyStore');
 import { describeAskFailure } from '@/lib/ceoChat/askPolicy';
 const { ceoChatOwnerKey, openCeoChatRequest, updateCeoChatMessages } = require('@/store/ceoChatStore') as typeof import('@/store/ceoChatStore');
+const { useSelectedProjectStore } = require('@/lib/stage5/selectedProjectStore') as typeof import('@/lib/stage5/selectedProjectStore');
 
 const COMPANY_A = 'company-a';
 const COMPANY_B = 'company-b';
@@ -175,6 +176,40 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+});
+
+it('同じ施策の会議メモに3回追記し、議事録の作成を依頼できる。会議の発言を通常の相談に送らない', async () => {
+  const prior = process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS;
+  process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS = 'true';
+  mockPathname = '/execution';
+  const target = { companyId: COMPANY_A, strategyId: STRATEGY_A, departmentId: 'd1', projectId: 'p1' };
+  const note = jest.fn(() => true);
+  const generate = jest.fn(async () => true);
+  const meeting = useSelectedProjectStore.getState();
+  meeting.setSelection({ ...target, projectTitle: '営業改善', departmentName: '営業部' });
+  meeting.setMeetingCapture({ target, note, generate });
+  try {
+    await renderReadyPanel();
+    const notes = ['試験完了', 'A案で進めることを決定', '営業部が月末までに確認'];
+    for (const [index, entry] of notes.entries()) {
+      await sendText(`・${entry}`);
+      await waitFor(() => {
+        expect(note).toHaveBeenNthCalledWith(index + 1, entry);
+        expect(textbox().value).toBe('');
+      });
+    }
+    await sendText('今日の議事録を作って');
+    await waitFor(() => expect(generate).toHaveBeenCalledTimes(1));
+    expect(mockFetch).not.toHaveBeenCalled();
+    for (const entry of notes) expect(chatBubbles()).not.toContain(entry);
+  } finally {
+    act(() => {
+      meeting.setMeetingCapture(null);
+      meeting.setSelection(null);
+    });
+    if (prior === undefined) delete process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS;
+    else process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS = prior;
+  }
 });
 
 describe('会話開始前の質問例', () => {
