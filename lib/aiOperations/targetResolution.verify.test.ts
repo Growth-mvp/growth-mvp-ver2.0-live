@@ -55,7 +55,6 @@ function baseArgs(over: Partial<Parameters<typeof requestStage4>[0]>): Parameter
     projects: ALL,
     excludedTitles: [],
     selectedProjectId: null,
-    contextTitle: null,
     now: new Date('2026-12-08T00:00:00Z'),
     pathnameNow: '/okr',
     hasPendingStage4: false,
@@ -83,7 +82,6 @@ describe('シナリオ4：指示に案件名を含めると、その案件を対
     const r = await requestStage4(baseArgs({
       text: '新規商談の創出のKPI「商談数」の目標値を30件に変更して',
       selectedProjectId: 'view-1',
-      contextTitle: '歩留まり改善',
     }));
     expect(r.kind).toBe('proposal');
     if (r.kind !== 'proposal') return;
@@ -100,10 +98,12 @@ describe('シナリオ3：「この」「今見ている」と閲覧中の案件
     const r = await requestStage4(baseArgs({
       text: 'このKPI「商談数」の目標値を30件に変更して',
       selectedProjectId: 'view-1',
+      viewedProjectCompanyId: 'company-1',
+      viewedProjectStrategyId: 'strategy-1',
     }));
     expect(r.kind).toBe('proposal');
     if (r.kind !== 'proposal') return;
-    expect(r.proposal).toMatchObject({ projectId: 'view-1', projectTitle: '歩留まり改善' });
+    expect(r.proposal).toMatchObject({ projectId: 'view-1', projectTitle: '歩留まり改善', viewedProjectId: 'view-1' });
   });
 });
 
@@ -157,7 +157,7 @@ describe('シナリオ1・2：相談していた本人の担当案件を、名�
 });
 
 describe('シナリオ6：提案の後に閲覧・選択が変わっても、提案の対象は作成時の案件に固定される', () => {
-  it('承認の判定（対象・画面・企業）は、選択中の案件を入力に持たない（選択の変更で破棄も変更もしない）', () => {
+  it('明示的な案件指定の承認は、現在表示中の施策に依存しない', () => {
     const proposal = {
       kind: 'stage5.kr', pathname: '/execution', companyId: 'company-1', strategyId: 'strategy-1',
       projectId: 'own-1', departmentName: '営業部', projectTitle: '新規商談の創出', krId: 'kr-1', krLabel: '商談数', unit: '件',
@@ -165,6 +165,17 @@ describe('シナリオ6：提案の後に閲覧・選択が変わっても、提
     } as unknown as OperationProposal;
     // 画面が同じ（画面・企業・戦略が変わらない）なら、選択が Y に変わっても破棄しない
     expect(proposalBlockReason(proposal, { companyId: 'company-1', strategyId: 'strategy-1', pathname: '/execution', dirty: false })).toBeNull();
+  });
+
+  it('表示中の施策に依存した案は、対象IDを含めて作成する', async () => {
+    const r = await requestStage4(baseArgs({ text: 'このKPI「商談数」の目標値を30件に変更して', selectedProjectId: 'view-1', viewedProjectCompanyId: 'company-1', viewedProjectStrategyId: 'strategy-1' }));
+    expect(r.kind).toBe('proposal');
+    if (r.kind === 'proposal') expect(r.proposal).toMatchObject({ viewedProjectId: 'view-1', projectId: 'view-1' });
+  });
+
+  it('明示案件が画面内外で曖昧なら、古いURLタイトルに頼らず聞き返す', async () => {
+    const r = await requestStage4(baseArgs({ text: 'このKPIを変えて', selectedProjectId: 'gone' }));
+    expect(r.kind).toBe('message');
   });
 
   it('画面（パス）が変わった入力案は、承認の直前に破棄される', () => {

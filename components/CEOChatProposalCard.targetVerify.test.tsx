@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { OperationProposal } from '@/lib/aiOperations/instruction';
 import { useOperationProposalStore } from '@/lib/aiOperations/proposalStore';
 import { useSelectedProjectStore } from '@/lib/stage5/selectedProjectStore';
+import { useConsultFocusStore } from '@/store/consultFocusStore';
 
 const strategyState: Record<string, unknown> = {};
 const mockUser = { role: 'member', companyId: 'company-1', user: { id: 'user-1' } };
@@ -73,6 +74,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  mockUser.role = 'member';
+  useConsultFocusStore.setState({ entries: {} });
+  window.history.replaceState(null, '', '/');
   jest.restoreAllMocks();
 });
 
@@ -105,4 +109,22 @@ describe('シナリオ6：承認は、入力案の案件に対して行われる
     expect(onResult.mock.calls[0][0]).toContain('新規商談の創出');
     expect(onResult.mock.calls[0][0]).not.toContain('歩留まり改善');
   });
+});
+
+it.each(['stage4.plan', 'stage4.adopt'] as const)('画面依存の %s は施策を切り替えたら承認を破棄する', async (kind) => {
+  const onResult = jest.fn();
+  mockUser.role = 'manager';
+  window.history.replaceState(null, '', '/okr?project=旧施策');
+  const common = { pathname: '/okr' as const, companyId: 'company-1', strategyId: 'strategy-1', departmentName: '営業部',
+    projectId: 'own-1', projectTitle: '新規商談の創出', viewedProjectId: 'own-1', expectedVersion: 1 };
+  const proposal: OperationProposal = kind === 'stage4.plan'
+    ? { ...common, kind, changes: [{ itemId: 'KPI:1', label: '商談数', before: '5件', after: '10件' }], edits: {} }
+    : { ...common, kind };
+  act(() => useConsultFocusStore.getState().setEntry('stage4-plan-document', {
+    pathname: '/okr', stage: 4, projectId: 'view-1', strategyId: 'strategy-1',
+  }));
+  render(<CEOChatProposalCard proposal={proposal} pathname="/okr" onResult={onResult} />);
+  fireEvent.click(screen.getByRole('button', { name: /承認/ }));
+  await waitFor(() => expect(onResult).toHaveBeenCalledWith(expect.stringContaining('表示中の施策が切り替わった')));
+  expect(global.fetch).not.toHaveBeenCalled();
 });

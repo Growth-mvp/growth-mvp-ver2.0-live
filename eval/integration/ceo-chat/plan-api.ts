@@ -11,6 +11,18 @@ const STRATEGY_A = IDS.strategyA;
 const COMPANY_A = IDS.companyA;
 const KR_COUNT_A = 'kr-renew-count';
 const KR_COUNT_B = 'kr-count-b';
+const kpiOf = (key: string, label: string, target: number) => ({
+  key,
+  kind: 'COMPANY_RESULT',
+  label,
+  target,
+  unit: '件',
+  targetBasis: 'AI_PROVISIONAL',
+  due: '2027-03',
+  owner: null,
+  measurement: '件数の月次集計（検証用の架空値）',
+  supportsActionOrders: [1],
+});
 const COUNT_KR = (id: string) => ({ id, label: '更新案内の送付件数', target: 100, unit: '件', due: '2027-03', owner: null });
 
 export type StartOptions = { started?: boolean; twoProjects?: boolean };
@@ -26,6 +38,7 @@ export async function startPlanApi(opts: StartOptions = {}) {
   const project = dept.projects[0];
   const second = opts.twoProjects ? dept.projects[1] : null;
   const headers = { 'content-type': 'application/json', authorization: `Bearer test:${IDS.alice}` };
+  const writerHeaders = { 'content-type': 'application/json', authorization: `Bearer test:${IDS.manager}` };
 
   project.ownerUserId = IDS.alice;
   project.ownerName = '鈴木一郎（仮）';
@@ -41,7 +54,7 @@ export async function startPlanApi(opts: StartOptions = {}) {
     const gen = await env.handle(
       new Request('http://local/api/stage4/plan-documents/generate', {
         method: 'POST',
-        headers,
+        headers: writerHeaders,
         body: JSON.stringify({ companyId: IDS.companyA, strategyId: IDS.strategyA, projectId }),
       }),
     );
@@ -61,9 +74,17 @@ export async function startPlanApi(opts: StartOptions = {}) {
       { ...generated[1], order: 2, title: '顧客ヒアリング', dueYm: '2026-10' },
     ],
   };
+  if (opts.twoProjects) plan.section3 = { ...(plan.section3 ?? {}), kpis: [kpiOf('A1', '更新案内の送付件数', 100), kpiOf('A2', '解約防止の件数', 20)] };
   await env.sql('update stage4_plan_documents set ai_draft = $1::jsonb, version = version + 1 where project_id = $2', [JSON.stringify(draft), project.id]);
 
-  if (second) await generate(second.id);
+  if (second) {
+    await generate(second.id);
+    const rowsB = await env.sql('select ai_draft from stage4_plan_documents where project_id = $1', [second.id]);
+    const draftB: any = rowsB[0].ai_draft;
+    const planB = draftB.plan ?? draftB;
+    planB.section3 = { ...(planB.section3 ?? {}), kpis: [kpiOf('A1', '更新案内の送付件数', 50)] };
+    await env.sql('update stage4_plan_documents set ai_draft = $1::jsonb, version = version + 1 where project_id = $2', [JSON.stringify(draftB), second.id]);
+  }
 
   if (opts.started) {
     await startPlanOf(env, project.id, headers);

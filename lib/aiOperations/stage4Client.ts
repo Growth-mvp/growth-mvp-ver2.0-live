@@ -180,7 +180,8 @@ export async function requestStage4(args: {
   projects: Stage4ProjectRef[];
   excludedTitles: string[];
   selectedProjectId: string | null;
-  contextTitle: string | null;
+  viewedProjectCompanyId?: string | null;
+  viewedProjectStrategyId?: string | null;
   conversationProjectId?: string | null;
   now: Date;
   pathnameNow: string;
@@ -200,14 +201,16 @@ export async function requestStage4(args: {
   if (excluded) {
     return { kind: 'message', text: `「${excluded}」は中止・除外されているため、操作の対象にできません。` };
   }
-  const project = resolveProjectTarget({
+  const viewedProjectId = args.viewedProjectCompanyId === args.companyId && args.viewedProjectStrategyId === args.strategyId
+    ? args.selectedProjectId : null;
+  const resolved = resolveProjectTarget({
     text: args.text,
     projects: args.projects,
-    viewedProjectId: args.selectedProjectId,
-    viewedTitle: args.contextTitle,
+    viewedProjectId,
     conversationProjectId: args.conversationProjectId,
     userId: args.actor.userId,
   });
+  const project = resolved ?? (intent.kind === 'kpi-target' ? args.projects.find((p) => p.projectId === viewedProjectId) ?? null : null);
   if (!project) {
     return { kind: 'message', text: 'どの施策の実行計画書か教えてください（施策の名前を含めて指示してください）。' };
   }
@@ -263,6 +266,7 @@ export async function requestStage4(args: {
         projectId: project.projectId,
         departmentName: project.departmentName,
         projectTitle: project.title,
+        ...(viewedProjectId === project.projectId ? { viewedProjectId: project.projectId } : {}),
         expectedVersion: loaded.record.version,
       },
     };
@@ -279,6 +283,7 @@ export async function requestStage4(args: {
       projectId: project.projectId,
       departmentName: project.departmentName,
       projectTitle: project.title,
+      ...(viewedProjectId === project.projectId ? { viewedProjectId: project.projectId } : {}),
       expectedVersion: loaded.record.version,
       changes: built.changes,
       edits: built.edits,

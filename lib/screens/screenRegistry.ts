@@ -33,7 +33,7 @@ export const SCREENS: readonly ScreenEntry[] = [
   { id: 'stage2', helpEnabled: true, pathname: '/stage2', label: 'STAGE2 会社は何を目指すのか', area: 'stage', stage: 2, navVisible: true, status: 'active' },
   { id: 'stage3', helpEnabled: true, pathname: '/cascade', label: 'STAGE3 各部門の役割は何か', area: 'stage', stage: 3, navVisible: true, status: 'active', note: '全社論点の候補を確認し、確定したプロジェクトを採用先に記録できる' },
   { id: 'stage3-redirect', lifecycle: 'legacy', pathname: '/stage3', label: 'STAGE3（旧ルート）', area: 'stage', stage: 3, navVisible: false, status: 'redirect', redirectTo: '/cascade' },
-  { id: 'stage4', helpEnabled: true, pathname: '/okr', label: 'STAGE4 現場は何をするのか', area: 'stage', stage: 4, navVisible: true, status: 'active', note: '全社論点の候補を確認し、保存済みの実行計画を採用先に記録できる' },
+  { id: 'stage4', helpEnabled: true, pathname: '/okr', label: 'STAGE4 現場は何をするのか', area: 'stage', stage: 4, navVisible: true, status: 'active', note: '全社論点の候補を確認し、保存済みの実行計画を採用先に記録できる。AIの変更案は表示中の施策を照合する' },
   {
     id: 'stage4-page',
     lifecycle: 'undetermined',

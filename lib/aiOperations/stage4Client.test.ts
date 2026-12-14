@@ -22,6 +22,12 @@ describe('STAGE4 AI施策の特定', () => {
     const withHr = [...projects, { departmentName: '人事', projectId: 'hr-1', title: '採用計画', ownerUserId: null }];
     expect(resolveProjectTarget({ text: '採用計画を見せて', projects: withHr, viewedProjectId: null })?.projectId).toBe('hr-1');
   });
+
+  it('閲覧中のSTAGE4施策を優先し、古いURL名は対象解決に使わない', () => {
+    const withB = [...projects, { departmentName: '企画', projectId: 'project-b', title: '施策B', ownerUserId: null }];
+    expect(resolveProjectTarget({ text: 'このKPIを変更して', projects: withB, viewedProjectId: 'project-b' })?.projectId).toBe('project-b');
+    expect(resolveProjectTarget({ text: 'このKPIを変更して', projects: withB, viewedProjectId: null, viewedTitle: '施策A' })).toBeNull();
+  });
 });
 
 const record = {

@@ -33,7 +33,9 @@ const ACTION_ADD_PATTERN = /実施事項に.+(?:追加|加え)/;
 const ACTION_TITLE_PATTERN = /(?:実施事項|行動)(?:の)?(.+?)を「?(.+?)」?(?:に変更|に修正|にして|へ変更)(?:して|してください)?$/;
 const ACTION_FIELD_PATTERN = /(?:実施事項|行動)[「『](.+?)[」』]の(担当者|担当|主な内容|内容|成果物名|成果物|完了の条件|完了条件|次に進める条件)を[「『](.+?)[」』](?:に変更|に修正|にして|へ変更)(?:して|してください)?$/;
 // KPI目標値の変更案を作成する。指示は対象名と具体的な値・単位がある時だけ受ける。
-const KPI_TARGET_PATTERN = /(?:KPI|指標)[「『](.+?)[」』]の(?:目標値|目標)を([0-9０-９][0-9０-９,，.]*(?:%|％|人|件|社|円|万円|倍|日|回|ポイント|pt)?)に(?:変更|修正|設定)(?:して|してください)?$/;
+const KPI_TARGET_VERB = '(?:変更(?:して|してください)?|修正(?:して|してください)?|設定(?:して|してください)?|変え(?:て|てください)?)$';
+const KPI_TARGET_PATTERN = new RegExp(`(?:KPI|指標)[「『](.+?)[」』]の(?:目標値|目標)を([0-9０-９][0-9０-９,，.]*(?:%|％|人|件|社|円|万円|倍|日|回|ポイント|pt)?)に${KPI_TARGET_VERB}`);
+const KPI_TARGET_THIS_PATTERN = new RegExp(`^(?:この)?(?:KPI|指標)の(?:目標値|目標)を([0-9０-９][0-9０-９,，.]*(?:%|％|人|件|社|円|万円|倍|日|回|ポイント|pt)?)に${KPI_TARGET_VERB}`);
 const KPI_FIELD_PATTERN = /(?:KPI|指標)[「『](.+?)[」』]の(判定時期|期限|担当者|担当)を[「『](.+?)[」』](?:に変更|に修正|に設定|にして)(?:して|してください)?$/;
 const SAVE_PATTERN = /^(?:この内容で|この計画で|この内容を)?保存して$/;
 // 能力を尋ねる質問（「実行計画を作成できますか？」）は依頼ではないので、操作にしない
@@ -110,6 +112,13 @@ export function parseStage4Intent(text: string): Stage4Intent | null {
     const numeric = Number(target.replace(/[,%％人件社円万円倍日回ポイントpt]/g, '').replace(/,/g, ''));
     if (!kpiHint || !Number.isFinite(numeric) || numeric < 0 || numeric > 1_000_000_000_000) return null;
     return { kind: 'kpi-target', kpiHint, target };
+  }
+  const kpiTargetThis = trimmed.match(KPI_TARGET_THIS_PATTERN);
+  if (kpiTargetThis) {
+    const target = kpiTargetThis[1].replace(/，/g, ',');
+    const numeric = Number(target.replace(/[,%％人件社円万円倍日回ポイントpt]/g, '').replace(/,/g, ''));
+    if (!Number.isFinite(numeric) || numeric < 0 || numeric > 1_000_000_000_000) return null;
+    return { kind: 'kpi-target', kpiHint: '', target };
   }
   const title = trimmed.match(ACTION_TITLE_PATTERN);
   if (title) {

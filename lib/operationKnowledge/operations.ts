@@ -193,7 +193,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.ai-input-approve',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4'],
     label: '承認して保存',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 806 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 812 },
     purpose:
       'AI経営コンサルタントに「宅配事業の6つの問いの1番目に〇〇と入力して」（STAGE3）、「目的に〇〇を追加して」「KPI『顧客継続率』の目標を25％に変更して」「KPI『顧客継続率』の判定時期を『来年3月末』に変更して」（STAGE4）と指示すると、入力案を作る。入力案は保存されず、確認して承認すると保存される。STAGE2の「経営者の思い」は、明示して頼むと承認なしで入力欄に入る（この操作の対象外）。保存後は、再読込しても残る。STAGE1の売上高の既存値の置き換えも、この欄で確認して承認する（空の年度への入力は、入力欄に直接反映される）。',
     steps: [
@@ -216,7 +216,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage2-input',
     screenIds: [],
     label: '変更後の値',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 743 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 749 },
     purpose: 'AI経営コンサルタントからSTAGE2のSWOT、業績目標、12の問いの回答を入力・修正する。',
     steps: [
       'チャットで「SWOTの強みに保守の速さを追加して」「2030年度の売上目標を8,000万円に設定して」「第2章の第1問の回答を…と入力して」のように対象と内容を指定する',
@@ -236,7 +236,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage3-mission',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
     label: '部門ミッションの作業版変更案',
-    source: { file: 'lib/aiOperations/instruction.ts', line: 517 },
+    source: { file: 'lib/aiOperations/instruction.ts', line: 520 },
     purpose: 'AI経営コンサルタントに「宅配事業のミッションを『地域の生活インフラを支える』に変更して」と頼むと、部門ミッションの変更案を作る。承認後もSTAGE3の作業版に入り、正式な部門戦略は確定まで変わらない。',
     steps: [
       'AI経営コンサルタントの入力欄に、部門名と変更後のミッションを指定して送信する',
@@ -257,7 +257,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage3-strategic-role',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
     label: '全社戦略における役割',
-    source: { file: 'lib/aiOperations/instruction.ts', line: 544 },
+    source: { file: 'lib/aiOperations/instruction.ts', line: 547 },
     purpose: 'AI経営コンサルタントに「宅配事業の全社戦略における役割を『地域物流の改善を担う』に変更して」と頼むと、部門の役割変更案を作る。管理職以上が承認するとSTAGE3の作業版に保存し、正式データは戦略書を確定するまで変わらない。',
     steps: [
       'AI経営コンサルタントに、部門名と変更後の役割を指定して送信する',
@@ -278,7 +278,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage3-mission-description',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
     label: '概要・仮説',
-    source: { file: 'lib/aiOperations/instruction.ts', line: 563 },
+    source: { file: 'lib/aiOperations/instruction.ts', line: 566 },
     purpose: 'AI経営コンサルタントに「宅配事業の戦略書の概要・仮説を『地域の小口配送を支える仕組みを整える』に変更して」と頼むと、指定した部門の概要・仮説の変更案を作る。管理職以上が承認するとSTAGE3の作業版に保存し、正式データは戦略書を確定するまで変わらない。',
     steps: [
       'AI経営コンサルタントに、部門名と変更後の概要・仮説を指定して送信する',
@@ -299,7 +299,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage3-current-position',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
     label: '現在の位置づけ',
-    source: { file: 'lib/aiOperations/instruction.ts', line: 584 },
+    source: { file: 'lib/aiOperations/instruction.ts', line: 587 },
     purpose: 'AI経営コンサルタントに「宅配事業の戦略書の現在の位置づけを『地域の小口配送を担う段階』に変更して」と頼むと、指定した部門の現在の位置づけの変更案を作る。管理職以上が承認するとSTAGE3の作業版に保存し、正式データは戦略書を確定するまで変わらない。',
     steps: [
       'AI経営コンサルタントに、部門名と変更後の現在の位置づけを指定して送信する',
@@ -320,7 +320,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage3-key-issue-add',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
     label: '重点課題・勝ち筋（作業版）',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 629 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 635 },
     purpose: 'AI経営コンサルタントに「宅配事業の重点課題と勝ち筋に『配送時間を選べるサービスを提供する』を追加して」と頼むと、既存項目を残したまま1件追加する案を作る。承認後もSTAGE3の作業版だけが変わり、正式データは戦略書確定まで変わらない。',
     steps: [
       'AI経営コンサルタントに、部門名と追加する項目を明示して送信する',
@@ -341,7 +341,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage3-project-field',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
     label: 'STAGE3施策本文（名称・目的・仮説・説明）',
-    source: { file: 'lib/aiOperations/instruction.ts', line: 626 },
+    source: { file: 'lib/aiOperations/instruction.ts', line: 629 },
     purpose: 'AI経営コンサルタントに、部門名・施策名・項目・変更後の文章を明示して頼むと、STAGE3の既存施策と明示指定した新規候補施策の名称・目的・仮説・説明の変更案を作る。承認後も作業版だけが変わり、正式データは戦略書確定まで変わらない。',
     steps: [
       'AI経営コンサルタントに「宅配事業の施策『配送網の再設計』の目的を『地域の小口需要に応える』に変更して」のように、部門・施策・項目・変更後の文章を指定して送信する',
@@ -359,7 +359,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage6-base-scenario-input',
     screenIds: ['stage6'],
     label: '既存事業の年度別シナリオ条件',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 714 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 720 },
     purpose: 'STAGE6の年度別シナリオで、既存事業の売上または営業利益の増減額を、年度を指定して入力する案を作る。金額の増減を入力欄へ反映し、計算結果は利用者が確認してから財務計画を保存する。',
     steps: [
       'AI経営コンサルタントに対象年度・売上または営業利益・増減額を明示して指示する',
@@ -445,7 +445,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.attach-documents',
     screenIds: ['stage1'],
     label: '資料を添付',
-    source: { file: 'components/CEOChatPanel.tsx', line: 2342 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 2352 },
     purpose:
       'AI経営コンサルタントのチャット欄の「資料を添付」から、会社案内や決算書（PDF・Excel・CSV）を読み込み、会社の基本情報・直近5期のPL/BS・事業別財務の候補を作る。金額は、単位（円・千円・百万円）が確認できたものだけ円に換算する。',
     steps: [
@@ -753,13 +753,13 @@ export const OPERATIONS: readonly OperationEntry[] = [
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'],
     label: 'KPI目標値の変更案を作成する',
     source: { file: 'lib/aiOperations/stage4.ts', line: 35 },
-    purpose: 'AI経営コンサルタントに「KPI『顧客継続率』の目標を25％に変更して」と頼むと、対象KPIの目標値の変更案を作る。承認後にSTAGE4の計画書へ保存する。',
+    purpose: 'AI経営コンサルタントに「KPI『顧客継続率』の目標を25％に変更して」と頼むと、表示中の施策の対象KPIの目標値の変更案を作る。「このKPIの目標を10件に変えて」は、表示中の施策のKPIが1件ならそのKPIを対象にし、複数なら名前を聞き返す。承認後にSTAGE4の計画書へ保存する。',
     steps: [
       '対象の計画書を開いていることを確認し、AI経営コンサルタントの入力欄にKPI名と変更後の目標値・単位を指定して送信する',
       '変更前後と対象のKPIを確かめ、「承認して保存」を押す',
       'STAGE4の計画書を再読み込みし、保存結果を確認する',
     ],
-    conditions: '管理職以上。対象KPIを名前で特定できない場合は確認する。施策名が部門間で重複している場合は、開いている計画書の選択IDを優先し、選択中の施策を特定できない場合は保存案を作らず確認する。承認時に対象計画書の版を再確認し、更新があれば保存しない。',
+    conditions: '管理職以上。対象KPIを名前で特定できない場合は確認する。施策名が部門間で重複している場合は、開いている計画書の選択IDを優先し、選択中の施策を特定できない場合は保存案を作らず確認する。承認時に対象計画書の版を再確認する。表示中の施策を基にした案は、画面の選択を切り替えると保存しない。',
     permission: {
       minRole: 'manager',
       enforcement: 'ui-and-api',
@@ -773,7 +773,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-adopt-plan',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4'],
     label: 'この計画を採用します',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 723 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 729 },
     purpose: '実行計画書を採用する。相談から「この計画を採用して」と頼むと、採用の案を作り、承認すると採用の記録を保存する。',
     steps: [
       'AI経営コンサルタントの入力欄に「この計画を採用して」と入れて送信する',
@@ -788,7 +788,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.chat-stage5-kr',
     screenIds: ['stage1', 'stage2', 'stage3', 'stage4', 'stage5'],
     label: 'この実績の値だけを保存します',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 683 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 689 },
     purpose: 'STAGE5のKPI実績を、相談から登録する。「この案件の○月のKPI実績を○件で登録して」と頼むと入力案を作り、承認すると、その実績の値だけを保存する。',
     steps: [
       'AI経営コンサルタントの入力欄に「この案件の3月のKPI実績を12件で登録して」と入れて送信する（STAGE5の画面に移る）',
@@ -1211,7 +1211,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage5.ai-edit-progress-comment',
     screenIds: ['stage5'],
     label: 'この実施事項の進捗メモだけを保存します',
-    source: { file: 'components/CEOChatProposalCard.tsx', line: 702 },
+    source: { file: 'components/CEOChatProposalCard.tsx', line: 708 },
     purpose: '実行開始済みの計画にある実施事項を指定し、進捗メモを変更する。',
     steps: ['チャットで施策名・実施事項名・変更後の進捗メモを明示して依頼する', '担当者（本人が担当する施策に限る）または管理職以上が、変更前後を確認し「承認して保存」を押す'],
     conditions: '実行開始済みの計画が必要。実施事項名が一意に一致すること。一般社員は、本人が担当する施策の進捗メモに限る。承認時に権限・担当・計画・変更前メモを再確認する',
@@ -1681,7 +1681,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.companion-toggle',
     screenIds: [],
     label: '積極支援モード',
-    source: { file: 'components/CEOChatPanel.tsx', line: 2166 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 2176 },
     purpose: 'AI経営コンサルタントから必要に応じて提案するか（積極支援モード）、相談や依頼にだけ応じるか（相談対応モード）を切り替える。相談対応モードでも、通常の相談や操作支援は使える。',
     steps: ['AI経営コンサルタントのパネル上部の「積極支援モード（オン）」を押す', 'もう一度押すと「相談対応モード（オフ）」になる。相談対応モードでは、提案は出ない'],
     conditions: '既定は積極支援モード（管理者・管理職・一般利用者）。全社向けの進行案内と節目の助言は管理者だけ。管理職と一般利用者への提案は担当の範囲（所属部門・担当プロジェクト）に限る。担当プロジェクトが無い一般利用者には、業務の相談を申し出る案内を1回だけ出す。設定はブラウザごとに記録され、利用者が選んだ設定は既定より優先する。提案は全種類を合わせて原則1日1件。同じ提案は状況が変わるまで出さない。相談の送信中や入力中、未保存の編集中は出さない',

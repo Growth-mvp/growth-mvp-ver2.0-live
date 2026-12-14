@@ -48,7 +48,7 @@ await context.route('**/*', (route) => {
 async function freshPage() {
   const page = await context.newPage();
   page.on('pageerror', (e) => externalRequests.push(`pageerror: ${String(e.message).slice(0, 160)}`));
-  await page.goto(`${BASE}/?path=/okr`);
+  await page.goto(`${BASE}/okr?path=/okr`);
   await page.waitForSelector('textarea:not([disabled])', { timeout: 20000 });
   await sleep(1500);
   return page;
@@ -113,7 +113,7 @@ const approveButtons = (page) => page.getByRole('button', { name: '承認して�
   check(S, '承認前は保存されていない', !(`action:1:due` in beforeApprove));
   if (shown) await btn.click();
   const saved = await waitFor(async () => (await bodyText(page)).includes('保存しました'), 8000);
-  check(S, '承認後に「保存しました」と出る', saved);
+  check(S, '承認後に「保存しました」と出る', saved, saved ? '' : (await bodyText(page)).slice(-300).replace(/\s+/g, ' '));
   const after = await editsOf();
   check(S, `対象の1件だけが ${DUE_1} になる`, after['action:1:due'] === DUE_1, JSON.stringify(after));
   check(S, '他の実施事項は変わらない（修正は1件だけ）', sameJson(Object.keys(after), ['action:1:due']), JSON.stringify(Object.keys(after)));

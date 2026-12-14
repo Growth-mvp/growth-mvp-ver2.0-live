@@ -991,8 +991,13 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         }
       }
 
+      // 表示中のSTAGE4の施策に対するKPI目標の指示は、STAGE2の目標入力より先にSTAGE4で扱う
+      const stage4KpiTargetRequest = !!requestCompanyId && !!latestStrategyId && window.location.pathname === '/okr' &&
+        consultPayloadFor(useConsultFocusStore.getState().entries, window.location.pathname, latestStrategyId)?.stage === 4 &&
+        parseStage4Intent(trimmed)?.kind === 'kpi-target';
+
       // STAGE2の入力・生成・確定の依頼。保存を伴う入力操作は差分を表示して承認を待つ。
-      if (requestCompanyId && latestStrategyId) {
+      if (requestCompanyId && latestStrategyId && !stage4KpiTargetRequest) {
         const stage2Now = stage2Before;
         const stage2Input = resolveStage2Input(trimmed, stage2Context);
         if (stage2Input) {
@@ -1273,6 +1278,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           return true;
         }
         const pendingNow = useOperationProposalStore.getState().pending;
+        const stage4Focus = consultPayloadFor(useConsultFocusStore.getState().entries, window.location.pathname, latestStrategyId);
+        const stage4FocusMatches = stage4Focus?.stage === 4 && stage4Focus.pathname === '/okr' &&
+          useStrategyStore.getState().companyId === requestCompanyId && stage4Focus.projectId
+          ? stage4Focus.projectId : null;
         const result = await requestStage4({
           intent: stage4Intent,
           text: trimmed,
@@ -1281,9 +1290,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
           actor: { userId: user.id, memberships: [{ companyId: requestCompanyId, role: useUserStore.getState().role ?? 'member' }] },
           projects: stage4ProjectRefs(useStrategyStore.getState().departments),
           excludedTitles: stage4ExcludedTitles(useStrategyStore.getState().departments),
-          selectedProjectId: useSelectedProjectStore.getState().selection?.projectId ?? null,
+          selectedProjectId: stage4FocusMatches,
+          viewedProjectCompanyId: stage4FocusMatches ? requestCompanyId : null,
+          viewedProjectStrategyId: stage4FocusMatches ? latestStrategyId : null,
           conversationProjectId: conversationProjectIdOf(current, requestCompanyId, latestStrategyId),
-          contextTitle: new URLSearchParams(window.location.search).get('project'),
           now: new Date(),
           pathnameNow: window.location.pathname,
           hasPendingStage4: pendingNow?.kind === 'stage4.plan' || pendingNow?.kind === 'stage4.adopt',

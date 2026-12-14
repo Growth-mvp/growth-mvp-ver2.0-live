@@ -27,6 +27,8 @@ import { actualMonthRefusal } from '@/lib/stage5/stoppedActuals';
 import { stage6InputSource, useStage6CommandStore } from '@/lib/aiOperations/stage6Command';
 import { stage6DisplayValue, stage6RawValue } from '@/lib/aiOperations/stage6Input';
 import { useUserStore } from '@/store/userStore';
+import { consultPayloadFor } from '@/lib/consult/consultFocus';
+import { useConsultFocusStore } from '@/store/consultFocusStore';
 
 const SAVE_FAILED_MESSAGE =
   '保存されませんでした。ほかの画面で内容が更新された可能性があります。保存済みのデータは変わっていません。画面を再読み込みして、内容を確かめてからもう一度指示してください。';
@@ -203,6 +205,10 @@ export default function CEOChatProposalCard({ proposal, pathname, onResult, onSt
               : proposal.kind === 'stage6.input'
                 ? { stage6InputValue: stage6RawValue(stage6InputSource(st.csvFinanceData, proposal.companyId, proposal.strategyId), proposal.field, proposal.companyId, proposal.year) }
               : { revenueYen: revenueOf(st.financePL as Row[] | undefined, proposal.year) };
+    if ((proposal.kind === 'stage4.plan' || proposal.kind === 'stage4.adopt') && !stage4ViewingMatches(proposal)) {
+      discard('表示中の施策が切り替わったため、入力案を破棄しました。現在の施策を開いてもう一度指示してください。');
+      return;
+    }
     const stale = proposalStaleReason(proposal, current);
     if (stale) {
       discard(stale.message);
@@ -867,11 +873,24 @@ async function approveStage5Kr(
   }
 }
 
+function stage4ViewingMatches(proposal: Extract<OperationProposal, { kind: 'stage4.plan' | 'stage4.adopt' }>): boolean {
+  if (!proposal.viewedProjectId) return true;
+  const state = useStrategyStore.getState();
+  const pathname = window.location.pathname;
+  const focus = consultPayloadFor(useConsultFocusStore.getState().entries, pathname, state.strategyId ?? null);
+  return pathname === '/okr' && state.companyId === proposal.companyId && state.strategyId === proposal.strategyId &&
+    focus?.stage === 4 && focus.projectId === proposal.viewedProjectId && focus.projectId === proposal.projectId;
+}
+
 async function approveStage4Adopt(
   proposal: Extract<OperationProposal, { kind: 'stage4.adopt' }>,
   discard: (message: string) => void,
   setError: (message: string) => void,
 ) {
+  if (!stage4ViewingMatches(proposal)) {
+    discard('表示中の施策が切り替わったため、採用案を破棄しました。現在の施策を開いてもう一度指示してください。');
+    return;
+  }
   const key = { companyId: proposal.companyId, strategyId: proposal.strategyId, projectId: proposal.projectId };
   const out = await planOps().transition(key, proposal.expectedVersion, 'ADOPT');
   if (out.status === 'OK') {
@@ -910,6 +929,10 @@ async function approveStage4(
   discard: (message: string) => void,
   setError: (message: string) => void,
 ) {
+  if (!stage4ViewingMatches(proposal)) {
+    discard('表示中の施策が提案対象から切り替わったか確認できないため、入力案を破棄しました。現在の施策を開いてもう一度指示してください。');
+    return;
+  }
   const user = useUserStore.getState();
   const actor = { userId: user.user?.id ?? '', memberships: [{ companyId: proposal.companyId, role: user.role ?? 'member' }] };
   const key = { companyId: proposal.companyId, strategyId: proposal.strategyId, projectId: proposal.projectId };
@@ -924,6 +947,10 @@ async function approveStage4(
     return;
   }
   const userEdits = { ...(loaded.record.userEdits ?? {}), ...proposal.edits };
+  if (!stage4ViewingMatches(proposal)) {
+    discard('保存前に表示中の施策が切り替わったため、入力案を破棄しました。保存していません。');
+    return;
+  }
   const out = await planStore().update(actor, key, loaded.record.version, { userEdits, adopted: loaded.record.adopted });
   if (out.status === 'SAVED') {
     discard(
