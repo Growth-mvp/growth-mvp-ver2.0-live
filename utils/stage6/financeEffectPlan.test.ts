@@ -18,6 +18,51 @@ const yearsOf = (t: ReturnType<typeof buildFinanceEffectTrial>) =>
   t.years.map((y) => [y.fiscalYear, y.revenueYen, y.operatingEffectYen]);
 
 describe('STAGE4→6 財務効果の条件付き試算（決算3月・架空企業）', () => {
+  it.each([
+    [{ costRatePct: 50, sgaCostYen: 0 }, 500_000],
+    [{ costRatePct: 50, sgaCostYen: 1_200_000 }, 400_000],
+    [{ operatingIncomeEffectYen: 3_600_000 }, 300_000],
+    [{ operatingIncomeEffectYen: 0 }, 0],
+    [{}, null],
+  ])('月次と年度が同じ営業利益を計算する (%j)', (operatingFields, perMonthYen) => {
+    const effect = {
+      ...base, kind: 'REVENUE_UP', method: 'DIRECT_AMOUNT', directAmountYen: 12_000_000,
+      amountBasis: 'ANNUAL', startYm: '2026-04', endYm: '2027-03', ...operatingFields,
+    };
+    const trial = buildFinanceEffectTrial({
+      departments: [dept('営業部', [proj('新規開拓', effect)])],
+      fiscalYearEnd: '3', fiscalYears: [2027], monthlyFiscalYear: 2027,
+    });
+    expect(trial.monthlyPlan).toHaveLength(12);
+    expect(trial.monthlyPlan?.[0].ym).toBe('2026-04');
+    expect(trial.monthlyPlan?.[11].ym).toBe('2027-03');
+    expect(trial.monthlyPlan?.map((month) => month.operatingIncomeYen)).toEqual(Array(12).fill(perMonthYen));
+    expect(trial.projects[0].years[0].operatingIncomeYen).toBe(perMonthYen === null ? null : perMonthYen * 12);
+  });
+
+  it('決算期をまたぐ売上効果と単発OPEXを該当月に計上し、年度の合計と一致する', () => {
+    const projects = [proj('配送改善', {
+      ...base, kind: 'REVENUE_UP', method: 'DIRECT_AMOUNT', directAmountYen: 1_000_000,
+      amountBasis: 'MONTHLY', startYm: '2027-02', endYm: '2027-05', costRatePct: 50, sgaCostYen: 0,
+    }, {
+      executionHumanInvestments: [{
+        id: 'opex-april', type: 'OTHER', name: '単発外注', amount: 100_000,
+        spend: { category: 'OPEX', recurrence: 'ONE_TIME', amountBasis: 'TOTAL', paymentYm: '2027-04', opexRelation: 'NOT_IN_PLAN' },
+      }],
+    })];
+    const departments = [dept('物流部', projects)];
+    const trial = buildFinanceEffectTrial({ departments, fiscalYearEnd: '3', fiscalYears: [2027, 2028], monthlyFiscalYear: 2028 });
+    expect(trial.monthlyPlan?.slice(0, 3)).toEqual([
+      { ym: '2027-04', revenueYen: 1_000_000, operatingIncomeYen: 400_000 },
+      { ym: '2027-05', revenueYen: 1_000_000, operatingIncomeYen: 500_000 },
+      { ym: '2027-06', revenueYen: 0, operatingIncomeYen: 0 },
+    ]);
+    const sum = trial.monthlyPlan?.reduce((total, month) => total + (month.operatingIncomeYen ?? 0), 0);
+    expect(sum).toBe(900_000);
+    expect(sum).toBe(trial.years[1].revenueOperatingIncomeYen! + trial.years[1].operatingEffectYen);
+    expect(trial.years[0].operatingEffectYen).toBe(0);
+  });
+
   it('A 売上増加のみ：年額1,200万円、2026年6月開始 → FY2027は10か月分、FY2028は12か月分。営業利益は未算定', () => {
     const t = buildFinanceEffectTrial({
       departments: [dept('営業部', [proj('新規開拓', { ...base, kind: 'REVENUE_UP', method: 'DIRECT_AMOUNT', directAmountYen: 12_000_000, amountBasis: 'ANNUAL', startYm: '2026-06' })])],

@@ -127,7 +127,7 @@ describe('経営情報の質問6問：チャットに渡る数値は、STAGE6の
   it('Q3 現場はどれだけ成果を上げていますか：STAGE5の登録済みの実績と達成率を、画面と同じ計算で渡す', () => {
     const text = stage6('現場はどれだけ成果を上げていますか？');
     expect(text).toContain('登録済みの実績と達成率（STAGE5・当会計年度');
-    expect(text).toContain('会社全体・売上高');
+    expect(text).toMatch(/3月期・売上高｜プロジェクト全社合計/);
     expect(text).toContain('達成率');
   });
 

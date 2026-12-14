@@ -125,6 +125,12 @@ export type FinanceEffectProjectRow = {
   source?: 'OPEX';
 };
 
+export type FinanceEffectPlanMonth = {
+  ym: string;
+  revenueYen: number;
+  operatingIncomeYen: number | null;
+};
+
 export type FinanceEffectTrial = {
   ready: boolean;
   notSetCount: number;
@@ -137,6 +143,8 @@ export type FinanceEffectTrial = {
   scenario: { years: FinanceEffectTrialYear[] };
   /** 全施策の一覧（反映状態つき）。years はこの REFLECTED 行の合計と一致する */
   projects: FinanceEffectProjectRow[];
+  /** 指定された会計年度の月別計画。月次グラフで使う。 */
+  monthlyPlan?: FinanceEffectPlanMonth[];
 };
 
 type Flow = {
@@ -214,6 +222,7 @@ export function buildFinanceEffectTrial(args: {
   departments: Department[] | null | undefined;
   fiscalYearEnd: string | undefined;
   fiscalYears: number[];
+  monthlyFiscalYear?: number;
 }): FinanceEffectTrial {
   const endMonth = parseFiscalYearEndMonth(args.fiscalYearEnd);
   const trial: FinanceEffectTrial = {
@@ -286,9 +295,7 @@ export function buildFinanceEffectTrial(args: {
     });
   });
 
-  const yearsOf = (flows: Flow[], fiscalYear: number): FinanceEffectProjectYear => {
-    const fyStart = (fiscalYear - 1) * 12 + endMonth;
-    const fyEnd = fiscalYear * 12 + endMonth - 1;
+  const periodOf = (flows: Flow[], fiscalYear: number, firstMonth: number, lastMonth: number): FinanceEffectProjectYear => {
     let revenueYen = 0;
     let costReductionYen = 0;
     let costIncreaseYen = 0;
@@ -296,8 +303,8 @@ export function buildFinanceEffectTrial(args: {
     let revenueOperatingIncomeYen: number | null = 0;
     let grossProfitYen: number | null = 0;
     for (const flow of flows) {
-      const from = Math.max(fyStart, flow.startIdx);
-      const to = Math.min(fyEnd, flow.endIdx ?? Number.POSITIVE_INFINITY);
+      const from = Math.max(firstMonth, flow.startIdx);
+      const to = Math.min(lastMonth, flow.endIdx ?? Number.POSITIVE_INFINITY);
       const months = Math.max(0, to - from + 1);
       if (months === 0) continue;
       const amount = months * flow.perMonthYen;
@@ -324,6 +331,36 @@ export function buildFinanceEffectTrial(args: {
       operatingIncomeYen: revenueOperatingIncomeYen === null ? null : revenueOperatingIncomeYen + costReductionYen - costIncreaseYen,
     };
   };
+
+  const yearsOf = (flows: Flow[], fiscalYear: number): FinanceEffectProjectYear => {
+    const firstMonth = (fiscalYear - 1) * 12 + endMonth;
+    return periodOf(flows, fiscalYear, firstMonth, firstMonth + 11);
+  };
+
+  const monthlyFiscalYear = args.monthlyFiscalYear;
+  if (monthlyFiscalYear !== undefined) {
+    const firstMonth = (monthlyFiscalYear - 1) * 12 + endMonth;
+    const monthlyOpex = new Map<string, number>();
+    for (const decision of opexDecisionsFor(args.departments, args.fiscalYearEnd)) {
+      if (decision.status !== 'DEDUCTED') continue;
+      for (const { ym, amountYen } of decision.allocation) {
+        if (fiscalYearOf(ym, endMonth) !== monthlyFiscalYear) continue;
+        monthlyOpex.set(ym, (monthlyOpex.get(ym) ?? 0) + amountYen);
+      }
+    }
+    const confirmedFlows = [...flowsOf.values()].flat();
+    trial.monthlyPlan = Array.from({ length: 12 }, (_, offset) => {
+      const index = firstMonth + offset;
+      const ym = `${Math.floor(index / 12)}-${String(index % 12 + 1).padStart(2, '0')}`;
+      const month = periodOf(confirmedFlows, monthlyFiscalYear, index, index);
+      return {
+        ym,
+        revenueYen: month.revenueYen ?? 0,
+        operatingIncomeYen: month.operatingIncomeYen === null
+          ? null : month.operatingIncomeYen - (monthlyOpex.get(ym) ?? 0),
+      };
+    });
+  }
 
   for (const row of rows) {
     if (row.status !== 'REFLECTED') continue;

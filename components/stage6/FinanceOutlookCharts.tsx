@@ -24,22 +24,22 @@ const millionText = (v: number | null) => (v === null ? '未算定' : formatMil(
 const signedMillionText = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${formatMil(Math.abs(v) * 1_000_000)}`;
 const TOOLTIP_STYLE = { background: '#FFFFFF', border: `1px solid ${C.border}`, borderRadius: 12, boxShadow: '0 6px 20px rgba(0,0,0,0.06)', fontSize: 13, color: C.text };
 
-export type ContributionRow = Pick<ProjectPerformanceRow, 'targetYen' | 'targetLabel' | 'actualYen' | 'actualLabel' | 'actualNote' | 'achievement'>;
+export type ContributionRow = Pick<ProjectPerformanceRow, 'targetYen' | 'targetLabel' | 'actualYen' | 'actualLabel' | 'actualNote' | 'comparableActualYen' | 'outsidePlanYen' | 'achievement'>;
 
 function ContributionStrip({ fiscalYear, contribution }: { fiscalYear: number | null; contribution: ContributionRow }) {
-  const { targetYen, targetLabel, actualYen, actualLabel, actualNote, achievement } = contribution;
-  const diff = targetYen !== null && actualYen !== null ? actualYen - targetYen : null;
+  const { targetYen, targetLabel, actualYen, actualLabel, actualNote, comparableActualYen, outsidePlanYen, achievement } = contribution;
+  const diff = targetYen !== null && comparableActualYen != null && !actualNote ? comparableActualYen - targetYen : null;
   const cells = [
     { label: '年度計画', value: targetYen === null ? null : formatBarMillion(targetYen), fallback: targetLabel ?? '未算定', note: null },
-    { label: '登録実績累計', value: actualYen === null ? null : formatBarMillion(actualYen), fallback: actualLabel ?? '未登録', note: actualNote },
+    { label: '年度実績', value: actualYen === null ? null : formatBarMillion(actualYen), fallback: actualLabel ?? '未登録', note: [actualNote, outsidePlanYen != null ? `うち計画期間外 ${formatBarMillion(outsidePlanYen)}` : null].filter(Boolean).join(' ／ ') || null },
     {
       label: '計画との差',
       value: diff === null ? null : `${diff > 0 ? '+' : diff < 0 ? '−' : ''}${formatBarMillion(Math.abs(diff))}`,
-      fallback: targetYen === null ? (targetLabel ?? '未算定') : (actualLabel ?? '未登録'),
+      fallback: targetYen === null ? (targetLabel ?? '未算定') : (actualNote ?? actualLabel ?? '比較対象なし'),
       note: null,
     },
     {
-      label: '達成率',
+      label: '計画期間内の達成率',
       value: achievement.pct === null ? null : `${achievement.pct.toLocaleString('ja-JP', { maximumFractionDigits: 1 })}%`,
       fallback: achievement.text ?? '—',
       note: achievement.reference ? '参考' : null,

@@ -7,9 +7,10 @@ import {
 } from '@/utils/stage6/financePlanSnapshot';
 import { computeStage6FinancePlan } from '@/utils/stage6/financePlanPipeline';
 import { buildFinanceOutlook, forecastHorizonOf, type FinanceOutlook } from '@/utils/stage6/financeOutlook';
-import { performanceViewOf, projectPerformanceTableOf, type PerformanceView } from '@/utils/stage6/performanceView';
+import { currentFiscalYearOf, endMonthOf, fiscalPeriodLabel, METRIC_LABEL, projectPerformanceTableOf, type PerformanceMetric, type PerformanceView } from '@/utils/stage6/performanceView';
 import { planActualProjectsOf } from '@/utils/stage6/planActualComparison';
-import type { FinanceEffectTrial } from '@/utils/stage6/financeEffectPlan';
+import { buildFinanceEffectTrial, type FinanceEffectTrial } from '@/utils/stage6/financeEffectPlan';
+import type { Department } from '@/types/strategy';
 import { formatAmount } from '@/lib/ceoChat/stage1Blocks';
 
 export const STAGE6_CHAR_BUDGET = 3200;
@@ -254,48 +255,73 @@ function achievementText(v: PerformanceView['current']['achievement']): string {
   return v.text ?? '未算定';
 }
 
-function summaryLine(label: string, v: PerformanceView): string {
-  const c = v.current;
-  const target = c.targetYen !== null ? calc(c.targetYen) : (c.targetUnknownText ?? '未算定');
-  const actual = c.actualYen !== null ? calc(c.actualYen) : (c.actualUnknownText ?? '未登録');
-  const note = c.actualNote ?? (c.achievement.reference ? '登録途中の参考値' : '');
-  const suffix = note ? `（${note}）` : '';
-  return `- 会社全体・${label}（${c.periodLabel}）：目標 ${target}｜登録済みの実績 ${actual}｜達成率 ${achievementText(c.achievement)}${suffix}`;
-}
-
-function performanceLines(outlook: Outlook, args: Args, now: Date): string[] {
-  const actual = outlook.baselinePlan.years.find((y) => y.kind === 'ACTUAL');
-  const current = actual
-    ? { fiscalYear: actual.year, revenueYen: actual.revenue.value, operatingIncomeYen: actual.operatingIncome.value }
-    : null;
-  const departments = Array.isArray(args.departments) ? (args.departments as any) : [];
-  const projects = planActualProjectsOf(departments, args.fiscalYearEnd);
-  const base = { now, fiscalYearEnd: args.fiscalYearEnd, current, target: outlook.target, trialYears: outlook.effectTrial.years, projects };
-  const revenue = performanceViewOf({ metric: 'REVENUE', ...base });
-  const profit = performanceViewOf({ metric: 'OPERATING_INCOME', ...base });
-  const table = projectPerformanceTableOf({
-    metric: 'REVENUE',
-    currentFiscalYear: revenue.currentFiscalYear,
-    fiscalYearEnd: args.fiscalYearEnd,
-    trialProjects: outlook.effectTrial.projects,
-    projects,
-    departments,
-  });
-  const rows = table.groups
-    .flatMap((g) => g.rows)
-    .filter((r) => r.targetYen !== null || r.actualYen !== null)
-    .slice(0, MAX_PROJECTS);
-  const lines = [
-    '- 登録済みの実績と達成率（STAGE5・当会計年度。画面の数値と同じ計算）：',
-    summaryLine('売上高', revenue),
-    summaryLine('営業利益', profit),
-  ];
-  for (const r of rows) {
-    const t = r.targetYen !== null ? calc(r.targetYen) : (r.targetLabel ?? '未算定');
-    const a = r.actualYen !== null ? calc(r.actualYen) : (r.actualLabel ?? '未登録');
-    lines.push(`  ・${r.deptName}／${r.projectTitle}：目標 ${t}｜実績 ${a}｜達成率 ${achievementText(r.achievement)}`);
+function performanceLines(args: Args): string[] {
+  const question = (args.question ?? '').normalize('NFKC');
+  const endMonth = endMonthOf(args.fiscalYearEnd);
+  const currentYear = currentFiscalYearOf(args.now ?? new Date(), endMonth);
+  if (endMonth === null || currentYear === null) return ['- STAGE5の登録実績：決算月が未設定のため年度を特定できません。'];
+  const namedMonths = [...question.matchAll(/\d{4}\s*年\s*(\d{1,2})\s*月期/g)].map((match) => Number(match[1]));
+  if (namedMonths.some((month) => month !== endMonth)) {
+    return [`- STAGE5の登録実績：指定された決算月が登録済みの決算月（${endMonth}月）と異なります。対象期を確認してください。`];
   }
-  if (rows.length === 0) lines.push('  施策別の目標・実績はまだ登録されていません。');
+  const mentioned = yearsMentionedIn(question);
+  const explicitYear = mentioned.length > 0;
+  const viewedYear = /この年度|この期|表示中|選択中|画面/.test(question) ? args.performanceFocus?.fiscalYear : undefined;
+  const years = explicitYear ? mentioned.slice(0, 2) : [viewedYear ?? currentYear];
+  const asksSales = /売上/.test(question);
+  const asksProfit = /営業利益|利益貢献/.test(question);
+  const metrics: PerformanceMetric[] = asksSales && asksProfit ? ['REVENUE', 'OPERATING_INCOME']
+    : asksSales ? ['REVENUE'] : asksProfit ? ['OPERATING_INCOME']
+      : args.performanceFocus ? [args.performanceFocus.metric] : ['REVENUE', 'OPERATING_INCOME'];
+  const departments: Department[] = Array.isArray(args.departments) ? args.departments : [];
+  const namedProjects = departments.flatMap((dept, deptIndex) => (dept.projects ?? []).map((project, projectIndex) => ({
+    dept, deptIndex, project, projectIndex,
+  })));
+  const named = namedProjects.filter(({ project }) => project.title && question.includes(project.title.normalize('NFKC')));
+  const longest = Math.max(0, ...named.map(({ project }) => project.title.length));
+  const matches = named.filter(({ project }) => project.title.length === longest);
+  const matchedDepartments = matches.filter(({ dept }) => dept.name && question.includes(dept.name.normalize('NFKC')));
+  const scope = matchedDepartments.length > 0 ? matchedDepartments : matches;
+  const refersToViewed = /この(施策|案件|プロジェクト)|表示中の(施策|案件|プロジェクト)/.test(question);
+  const viewedProject = args.focusedProjectId
+    ? namedProjects.find(({ project }) => String(project.id) === args.focusedProjectId)
+    : undefined;
+  if (scope.length > 1 || (scope.length === 0 && refersToViewed && !viewedProject)) {
+    return ['- STAGE5の登録実績：対象施策を一意に特定できません。部門名と施策名を確認してください。'];
+  }
+  const selected = scope[0] ?? (refersToViewed ? viewedProject : undefined);
+  const projects = planActualProjectsOf(departments, args.fiscalYearEnd);
+  const trial = buildFinanceEffectTrial({ departments, fiscalYearEnd: args.fiscalYearEnd, fiscalYears: years });
+  const lines = [
+    `- 登録済みの実績と達成率（STAGE5・${explicitYear ? '指定年度' : viewedYear !== undefined ? '選択年度' : '当会計年度'}。画面の数値と同じ計算。達成率は計画期間内の実績で算出）：`,
+  ];
+  for (const fiscalYear of years) {
+    for (const metric of metrics) {
+      const table = projectPerformanceTableOf({
+        metric, currentFiscalYear: fiscalYear, fiscalYearEnd: args.fiscalYearEnd, trialProjects: trial.projects,
+        projects, departments,
+      });
+      const rows = table.groups.flatMap((group) => group.rows);
+      const label = `${fiscalPeriodLabel(fiscalYear, endMonth)}・${METRIC_LABEL[metric]}`;
+      const print = (name: string, row: typeof table.total) => {
+        const note = row.outsidePlanYen != null ? `（うち計画期間外 ${calc(row.outsidePlanYen)}）` : '';
+        const status = [row.actualNote, row.achievement.reference ? '参考' : null].filter(Boolean).join('・');
+        lines.push(`  ・${label}｜${name}：計画 ${row.targetYen === null ? row.targetLabel ?? '未算定' : calc(row.targetYen)}｜年度実績 ${row.actualYen === null ? row.actualLabel ?? '未登録' : calc(row.actualYen)}${note}｜達成率 ${achievementText(row.achievement)}${status ? `（${status}）` : ''}`);
+      };
+      if (selected) {
+        const row = rows.find((row) => row.deptIndex === selected.deptIndex && row.projectIndex === selected.projectIndex);
+        if (row) print(`${row.deptName}／${row.projectTitle}`, row);
+        else lines.push(`  ・${label}：対象施策の実績は登録されていません。`);
+      } else {
+        print('プロジェクト全社合計', table.total);
+        if (PROJECT_CUE.test(question)) {
+          for (const row of rows.filter((row) => row.targetYen !== null || row.actualYen !== null).slice(0, 3)) {
+            print(`${row.deptName}／${row.projectTitle}`, row);
+          }
+        }
+      }
+    }
+  }
   return lines;
 }
 
@@ -333,6 +359,8 @@ type Args = {
   simulationResults?: unknown;
   question?: string;
   now?: Date;
+  performanceFocus?: { fiscalYear: number; metric: PerformanceMetric };
+  focusedProjectId?: string;
 };
 
 type CashArgs = Pick<Args, 'csvFinanceData' | 'companyId' | 'financePL' | 'financeBS' | 'departments' | 'fiscalYearEnd' | 'currentYear' | 'companyTargets' | 'question'>;
@@ -403,19 +431,20 @@ export function buildStage6PlanBlock(args: Args): string {
       if (gap.length > 0) sections.push({ title: '経営目標との差', lines: gap });
       if (sel.debt) sections.push({ title: '設備投資・借入・返済', lines: debtLines(outlook, picked.years) });
       if (sel.project) sections.push({ title: 'プロジェクト別の財務効果', lines: projectLines(outlook.effectTrial, picked.years) });
-      if (sel.perf) {
-        try {
-          sections.push({ title: 'STAGE5の実績と達成率', lines: performanceLines(outlook, args, args.now ?? new Date()) });
-        } catch {
-          sections.push({ title: 'STAGE5の実績と達成率', lines: ['- 実績と達成率を算出できませんでした（数値は出しません）。'] });
-        }
-      }
     } else {
       fixed.push(FORECAST_NOTE, CASH_FORECAST_NOTE);
     }
   } else {
     if (status) fixed.push(status);
     fixed.push(FORECAST_NOTE, CASH_FORECAST_NOTE);
+  }
+
+  if (sel.perf && (args.question !== undefined || stored.kind === "OK")) {
+    try {
+      sections.unshift({ title: 'STAGE5の実績と達成率', lines: performanceLines(args) });
+    } catch {
+      sections.unshift({ title: 'STAGE5の実績と達成率', lines: ['- 実績と達成率を算出できませんでした（数値は出しません）。'] });
+    }
   }
 
   if (sel.simulation) {

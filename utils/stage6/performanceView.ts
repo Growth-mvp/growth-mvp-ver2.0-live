@@ -40,6 +40,8 @@ export type CurrentSummary = {
   actualYen: number | null;
   actualUnknownText: string | null;
   actualNote: string | null;
+  comparableActualYen?: number | null;
+  outsidePlanYen?: number | null;
   achievement: Achievement;
 };
 
@@ -69,6 +71,8 @@ export type ProjectPerformanceRow = {
   actualYen: number | null;
   actualLabel: string | null;
   actualNote: string | null;
+  comparableActualYen?: number | null;
+  outsidePlanYen?: number | null;
   achievement: Achievement;
 };
 
@@ -77,14 +81,16 @@ export type ProjectPerformanceTable = {
   total: PerformanceTotals;
 };
 
-type PerformanceTotals = Pick<ProjectPerformanceRow, 'targetYen' | 'targetLabel' | 'actualYen' | 'actualLabel' | 'actualNote' | 'achievement'>;
+type PerformanceTotals = Pick<ProjectPerformanceRow, 'targetYen' | 'targetLabel' | 'actualYen' | 'actualLabel' | 'actualNote' | 'comparableActualYen' | 'outsidePlanYen' | 'achievement'>;
 type MetricActual = {
   yen: number | null;
   referenceYen: number | null;
+  comparableYen: number | null;
+  outsidePlanYen: number | null;
   status: PlanActualYearStatus | null;
   incomplete: boolean;
 };
-const EMPTY_ACTUAL: MetricActual = { yen: null, referenceYen: null, status: null, incomplete: false };
+const EMPTY_ACTUAL: MetricActual = { yen: null, referenceYen: null, comparableYen: null, outsidePlanYen: null, status: null, incomplete: false };
 
 export const METRIC_LABEL: Record<PerformanceMetric, string> = { REVENUE: '売上高', OPERATING_INCOME: '営業利益' };
 
@@ -166,6 +172,23 @@ export function projectActualOf(
     const comparable = FYMonths.length > 0 && relevant.every((i) =>
       i.comparable || !i.actuals.some((v) => fiscalYearOf(v.ym, endMonth) === fiscalYear),
     );
+    const plannedMonths = new Map(project.items.map((item) =>
+      [item, new Set(item.plan.find((plan) => plan.fiscalYear === fiscalYear)?.months ?? [])] as const,
+    ));
+    const scopedTotals = (inside: boolean) => {
+      const input = project.items.map((item) => ({
+        ...item,
+        actuals: item.actuals.filter((entry) =>
+          item.comparable && plannedMonths.get(item)!.has(entry.ym) === inside,
+        ),
+      }));
+      const scoped = financeActualTotalsOf(financeActualMonthsOf(input), endMonth, fiscalYear);
+      return metric === 'REVENUE' ? scoped.revenueYen : scoped.operatingIncomeYen;
+    };
+    const within = scopedTotals(true);
+    const outside = scopedTotals(false);
+    if (within !== null) result.comparableYen = (result.comparableYen ?? 0) + within;
+    if (outside !== null) result.outsidePlanYen = (result.outsidePlanYen ?? 0) + outside;
     if (actual !== null) result.yen = (result.yen ?? 0) + actual;
     if (metric === 'OPERATING_INCOME') {
       if (totals.referenceOperatingIncomeYen !== null) result.referenceYen = (result.referenceYen ?? 0) + totals.referenceOperatingIncomeYen;
@@ -197,12 +220,12 @@ export function projectAchievementOf(args: {
   periodLabel: string;
 }): Achievement {
   const { targetYen, actualYen, actualStatus, periodLabel } = args;
-  const caption = `${periodLabel}の目標に対する実績`;
+  const caption = `${periodLabel}の計画に対する計画期間内の実績`;
   const fail = (text: string): Achievement => ({ pct: null, text, caption, reference: false });
   if (targetYen === null) return fail('目標が未算定のため算出しません');
   if (targetYen === 0) return fail('目標が0円のため算出しません');
   if (targetYen < 0) return fail('目標が負の値のため算出しません');
-  if (actualYen === null) return fail('実績が未登録のため算出しません');
+  if (actualYen === null) return fail('計画期間内の実績が未登録または比較できないため算出しません');
   const reference = actualStatus !== 'COMPLETE';
   return { pct: pctOf(actualYen, targetYen), text: null, caption, reference };
 }
@@ -280,7 +303,7 @@ export function performanceViewOf(args: {
     periodLabel: period,
     yen: actual.yen,
     unknownText: actual.yen === null ? '未登録' : null,
-    note: actualNote,
+    note: [actualNote, actual.outsidePlanYen !== null ? `期間外実績を含む（${Math.round(actual.outsidePlanYen).toLocaleString('ja-JP')}円）` : null].filter(Boolean).join('。') || null,
   });
 
   const currentTargetUnknown =
@@ -305,9 +328,11 @@ export function performanceViewOf(args: {
       actualYen: actual.yen,
       actualUnknownText: actual.yen === null ? '未登録' : null,
       actualNote: actualNote,
+      comparableActualYen: actual.comparableYen,
+      outsidePlanYen: actual.outsidePlanYen,
       achievement: projectAchievementOf({
         targetYen: currentTarget,
-        actualYen: actual.yen,
+        actualYen: actual.comparableYen,
         actualStatus: actual.status,
         periodLabel: period,
       }),
@@ -410,9 +435,11 @@ export function projectPerformanceTableOf(args: {
       actualYen: actual.yen ?? actual.referenceYen,
       actualLabel: actual.yen === null ? actualLabelOf(actual) : null,
       actualNote: actualNoteOf(actual),
+      comparableActualYen: actual.comparableYen,
+      outsidePlanYen: actual.outsidePlanYen,
       achievement: actual.yen === null && actual.incomplete && target.yen !== null && target.yen > 0
         ? { pct: null, text: '確定実績が未算定', caption: `${period}の計画に対する実績`, reference: false }
-        : rowAchievementOf({ targetYen: target.yen, targetLabel: target.label, actualYen: actual.yen, actualStatus: actual.status, periodLabel: period }),
+        : rowAchievementOf({ targetYen: target.yen, targetLabel: target.label, actualYen: actual.comparableYen, actualStatus: actual.status, periodLabel: period }),
     };
     const list = byDept.get(n.deptIndex) ?? [];
     list.push(row);
@@ -427,14 +454,18 @@ export function projectPerformanceTableOf(args: {
     const targetLabel = unknown ? '一部未算定のため合計できません' : valueRows.length > 0 ? null : '計画期間内の施策なし';
     const actualRows = scope.filter((a) => a.actual.yen !== null);
     const actualYen = actualRows.length > 0 ? actualRows.reduce((s, a) => s + (a.actual.yen ?? 0), 0) : null;
+    const addNullable = (which: 'comparableYen' | 'outsidePlanYen') =>
+      scope.reduce<number | null>((sum, row) => row.actual[which] === null ? sum : (sum ?? 0) + row.actual[which], null);
+    const comparableActualYen = addNullable('comparableYen');
+    const outsidePlanYen = addNullable('outsidePlanYen');
     const partial = scope.some((a) => a.actual.status === 'PARTIAL' || a.actual.incomplete ||
-      ((a.target === 'VALUE' || a.target === 'UNKNOWN') && a.actual.yen === null));
+      ((a.target === 'VALUE' || a.target === 'UNKNOWN') && a.actual.comparableYen === null));
     const status = partial ? 'PARTIAL' : 'COMPLETE';
     const actualLabel = actualYen === null ? scope.some((a) => a.actual.incomplete) ? '未算定' : '未登録' : null;
     const achievement = unknown
       ? { pct: null, text: '未算定の施策を含むため算出しません', caption: `${period}の目標に対する実績`, reference: false }
-      : rowAchievementOf({ targetYen, targetLabel, actualYen, actualStatus: status, periodLabel: period });
-    return { targetYen, targetLabel, actualYen, actualLabel, actualNote: actualYen !== null && partial ? '一部登録' : null, achievement };
+      : rowAchievementOf({ targetYen, targetLabel, actualYen: comparableActualYen, actualStatus: status, periodLabel: period });
+    return { targetYen, targetLabel, actualYen, actualLabel, comparableActualYen, outsidePlanYen, actualNote: actualYen !== null && partial ? '一部登録' : null, achievement };
   };
   return {
     groups: [...byDept.entries()].map(([deptIndex, rows]) => ({

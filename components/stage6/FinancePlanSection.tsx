@@ -119,7 +119,7 @@ function PerformanceRow({
   name, row, total,
 }: {
   name: string;
-  row: Pick<ProjectPerformanceRow, 'targetYen' | 'targetLabel' | 'actualYen' | 'actualLabel' | 'actualNote' | 'achievement'>;
+  row: Pick<ProjectPerformanceRow, 'targetYen' | 'targetLabel' | 'actualYen' | 'actualLabel' | 'actualNote' | 'outsidePlanYen' | 'achievement'>;
   total?: boolean;
 }) {
   return (
@@ -134,6 +134,7 @@ function PerformanceRow({
         {row.actualYen === null
           ? <span className="text-xs text-slate-500">{row.actualLabel ?? '未登録'}</span>
           : <span className="text-base font-semibold">{formatBarMillion(row.actualYen)}</span>}
+        {row.outsidePlanYen != null && <div className="text-[11px] text-slate-500">うち期間外 {formatBarMillion(row.outsidePlanYen)}</div>}
         {row.actualNote && <div className="text-[11px] text-bluegray-deep">{row.actualNote}</div>}
       </td>
       <td className="py-3 pl-2 text-right tabular-nums">
@@ -186,6 +187,7 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
   const [savedPlanHash, setSavedPlanHash] = useState<string | null>(null);
   /** 「詳しく確認する」が開いているか（相談文脈に、画面に出ている内容だけを含めるため） */
   const [detailOpen, setDetailOpen] = useState(false);
+  const [projectDetailsOpen, setProjectDetailsOpen] = useState(false);
   const setCfFormByUser: Dispatch<SetStateAction<CashFlowForm>> = (action) => {
     setCfForm(action);
     setEditVersion((v) => v + 1);
@@ -383,8 +385,11 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
     return [...years].sort((a, b) => a - b);
   }, [endMonth, currentFiscalYear, planActualProjects, effectTrial.years]);
   const perfYear = selectedFiscalYear !== null && fiscalYears.includes(selectedFiscalYear) ? selectedFiscalYear : currentFiscalYear;
+  useConsultFocus('stage6-performance', perfYear === null ? null : {
+    stage: 6, stage6Performance: { fiscalYear: perfYear, metric: perfMetric },
+  });
   const performanceTrial = useMemo(() => buildFinanceEffectTrial({
-    departments, fiscalYearEnd, fiscalYears: perfYear === null ? [] : [perfYear],
+    departments, fiscalYearEnd, fiscalYears: perfYear === null ? [] : [perfYear], monthlyFiscalYear: perfYear ?? undefined,
   }), [departments, fiscalYearEnd, perfYear]);
   const perfTable = useMemo(() => projectPerformanceTableOf({
     metric: perfMetric,
@@ -639,19 +644,19 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
           <FinanceOutlookCharts charts={outlookCharts} active={perfMetric === 'REVENUE' ? 'revenue' : 'operatingIncome'} onMetricChange={(metric) => setPerfMetric(metric === 'revenue' ? 'REVENUE' : 'OPERATING_INCOME')} contribution={total} fiscalYear={perfYear} />
           <h3 className="pt-3 text-base font-semibold tracking-tight text-slate-900">② プロジェクトは成果を上げているか</h3>
           <div className="flex justify-end"><label className="text-xs text-slate-600">年度<select value={perfYear ?? ''} aria-label="プロジェクト年度" onChange={(e) => setSelectedFiscalYear(Number(e.target.value))} className="ml-2 rounded-lg border border-slate-200 bg-white px-2 py-1">{fiscalYears.map((year) => <option key={year} value={year}>{fiscalPeriodLabel(year, endMonth)}</option>)}</select></label></div>
-          <PerformanceMonthlyChart projects={planActualProjects} fiscalYearEnd={fiscalYearEnd} fiscalYear={perfYear} metric={perfMetric} planKnown={total.targetYen !== null} />
+          <PerformanceMonthlyChart projects={planActualProjects} monthlyPlan={performanceTrial.monthlyPlan ?? []} metric={perfMetric} planKnown={total.targetYen !== null} />
           <div className="space-y-4">
             {perfTable.groups.map((group) => (
               <details key={group.deptIndex} className="min-w-0 overflow-x-auto rounded-xl bg-slate-50 px-3">
-                <summary className="cursor-pointer py-3 text-sm font-semibold text-slate-900">{group.deptName}<span className="ml-3 text-xs font-normal text-slate-500">計画 {group.subtotal.targetYen === null ? group.subtotal.targetLabel : formatBarMillion(group.subtotal.targetYen)}　実績 {group.subtotal.actualYen === null ? group.subtotal.actualLabel : formatBarMillion(group.subtotal.actualYen)}　達成率 {group.subtotal.achievement.pct === null ? '—' : `${group.subtotal.achievement.pct.toFixed(1)}%`}</span></summary>
+                <summary className="cursor-pointer py-3 text-sm font-semibold text-slate-900">{group.deptName}<span className="ml-3 text-xs font-normal text-slate-500">計画 {group.subtotal.targetYen === null ? group.subtotal.targetLabel : formatBarMillion(group.subtotal.targetYen)}　実績 {group.subtotal.actualYen === null ? group.subtotal.actualLabel : formatBarMillion(group.subtotal.actualYen)}　達成率 {group.subtotal.achievement.pct === null ? '—' : `${group.subtotal.achievement.pct.toFixed(1)}%${group.subtotal.achievement.reference ? "（参考）" : ""}`}</span></summary>
                 <table className="mt-2 w-full table-fixed text-sm">
                   <PerformanceColumns />
                   <thead>
                     <tr className="text-[11px] text-slate-500">
                       <th className="py-1 pr-2 text-left font-medium">プロジェクト</th>
                       <th className="py-1 px-2 text-right font-medium whitespace-nowrap">年度計画</th>
-                      <th className="py-1 px-2 text-right font-medium whitespace-nowrap">実績累計</th>
-                      <th className="py-1 pl-2 text-right font-medium whitespace-nowrap">達成率</th>
+                      <th className="py-1 px-2 text-right font-medium whitespace-nowrap">年度実績</th>
+                      <th className="py-1 pl-2 text-right font-medium whitespace-nowrap">計画期間内の達成率</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -668,11 +673,11 @@ function FinancePlanContent({ companyId }: { companyId: string | null }) {
               <tbody><PerformanceRow name="全社合計（増分）" row={total} total /></tbody>
             </table>
           </div>
-          <details className="rounded-lg bg-slate-50 px-3 py-2">
+          <details className="rounded-lg bg-slate-50 px-3 py-2" onToggle={(event) => setProjectDetailsOpen(event.currentTarget.open)}>
             <summary className="cursor-pointer text-xs font-semibold text-slate-800">プロジェクト別の財務効果・登録状況・月次実績</summary>
             <div className="mt-3 space-y-3">
               <FinanceEffectProjectList projects={effectTrial.projects} years={effectTrial.years} />
-              <PlanActualByProject departments={departments} fiscalYearEnd={fiscalYearEnd} selectedFiscalYear={perfYear} />
+              <PlanActualByProject departments={departments} fiscalYearEnd={fiscalYearEnd} selectedFiscalYear={perfYear} financePlans={performanceTrial.projects} consultVisible={projectDetailsOpen} />
             </div>
           </details>
         </div>
