@@ -31,34 +31,27 @@ export default function Home() {
       {/* ===== Hero ===== */}
       <section className="border-b border-zinc-200 bg-zinc-50 xl:dark:border-neutral-900 xl:dark:bg-neutral-950">
         <div className="container mx-auto px-6 pt-10 pb-8 sm:pt-12 sm:pb-10 lg:pt-14 lg:pb-12">
-          <div className="mx-auto max-w-3xl text-center">
+          <div className="mx-auto max-w-4xl text-left [container-type:inline-size]">
             <motion.h1
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6 }}
-              className="text-[28px] font-bold tracking-[-0.04em] text-zinc-900 sm:text-[36px] lg:text-[44px] xl:dark:text-white"
+              className="text-[clamp(20px,5.2cqw,44px)] font-bold leading-[1.4] tracking-[-0.04em] text-zinc-900 xl:dark:text-white"
             >
-              戦略を行動へ。行動を成果へ。
+              <span className="inline-block">戦略を縦につなぎ、</span><span className="inline-block">組織を横につなぐ。</span>
+              <br />
+              部分最適から、全体最適へ。
             </motion.h1>
 
             <motion.div
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6, delay: 0.08 }}
-              className="mt-2 text-[15px] font-semibold tracking-[0.06em] text-zinc-800 sm:text-[17px] lg:text-[20px] xl:dark:text-neutral-100"
+              className="mt-5 text-[clamp(14px,3.3cqw,28px)] font-semibold text-zinc-900 sm:mt-8 xl:dark:text-neutral-100"
             >
-            GROWTH SHIFT｜AI経営コンサルティング
+              GROWTH <span className="text-[#30569e] xl:dark:text-blue-400">SHIFT</span>
+              <span className="inline-block">｜全体最適マネジメントAI</span>
             </motion.div>
-
-            <motion.p
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6, delay: 0.16 }}
-              className="mt-2 text-[14px] font-medium leading-relaxed text-zinc-700 sm:text-[15px] lg:text-[16px] xl:dark:text-neutral-300"
-            >自社を深く理解したAIが、戦略づくりから実行まで伴走し、企業の成長を支えます。
-              
-
-            </motion.p>
           </div>
         </div>
       </section>

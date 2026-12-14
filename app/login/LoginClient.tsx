@@ -127,9 +127,9 @@ export default function LoginClient() {
         <div className="mb-6 text-center">
           <div className="mb-4 flex justify-center">
             <img
-              src="/GROWTH SHIFT.png"
+              src="/growth-shift-alignment.png"
               alt="GROWTH SHIFT"
-              className="h-auto w-[180px] object-contain"
+              className="h-auto w-[260px] max-w-full object-contain"
             />
           </div>
           <div className="text-[24px] font-semibold tracking-tight text-zinc-900">サインイン</div>
