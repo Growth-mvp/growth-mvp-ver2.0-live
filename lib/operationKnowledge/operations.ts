@@ -422,7 +422,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.web-company-profile',
     screenIds: ['stage1'],
     label: 'Webから会社情報を取得',
-    source: { file: 'components/CEOChatPanel.tsx', line: 254 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 256 },
     purpose:
       'AI経営コンサルタントのチャットに「〇〇株式会社の会社情報を調べて」と入力すると、会社名だけを使って公式サイトなどの公開情報を調べ、会社名・所在地・業種・従業員数・事業内容の候補を作る。候補は出典URLと確認日つきで、STAGE1の候補欄に渡される。入力欄は変わらない。',
     steps: [
@@ -1131,7 +1131,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage5.open-project-execution-panel',
     screenIds: ['stage5'],
     label: '▶ クリックで詳細表示',
-    source: { file: 'app/execution/page.tsx', line: 2994 },
+    source: { file: 'app/execution/page.tsx', line: 3021 },
     purpose: 'プロジェクトの実行支援モーダルを開く。',
     steps: ['プロジェクトのカードを押す（md以上の画面幅）'],
     conditions: 'md以上の画面幅でのみ表示される。読み込み中は無効',
@@ -1142,7 +1142,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage5.save-feedback',
     screenIds: ['stage5'],
     label: 'フィードバックを保存',
-    source: { file: 'app/execution/page.tsx', line: 1521 },
+    source: { file: 'app/execution/page.tsx', line: 1542 },
     purpose: '管理者がメンバーの進捗にフィードバックを残す。',
     steps: ['実行支援でプロジェクトのカードを押して詳細を開く', '「フィードバック（管理者）」の欄に入力する', '「フィードバックを保存」を押す'],
     conditions: '管理者のみ使える（管理職は保存できない）。「フィードバック（管理者）」の欄に入力する',
@@ -1154,7 +1154,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage5.register-actuals',
     screenIds: ['stage5'],
     label: '実績の登録（財務・KPI・KR）',
-    source: { file: 'app/execution/page.tsx', line: 1586 },
+    source: { file: 'app/execution/page.tsx', line: 1607 },
     purpose: '月次の財務実績と、KR（目標指標）の実績値を、対象年月ごとに登録する。',
     steps: [
       'STAGE5で、実行を開始したプロジェクトの実行支援を開き、「実績の登録（財務・KPI・KR）」を開いて「対象年月」を選ぶ',
@@ -1170,7 +1170,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage5.share-save',
     screenIds: ['stage5'],
     label: '社内に共有する',
-    source: { file: 'app/execution/page.tsx', line: 1561 },
+    source: { file: 'app/execution/page.tsx', line: 1564 },
     purpose: '実行支援の活動（進捗・気づき・相談の入力案）を、社内に共有する投稿として記録する。',
     steps: [
       'STAGE5で実行支援を開き、「社内に協力を求める」を押す',
@@ -1185,7 +1185,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage5.reflect-consult-draft',
     screenIds: ['stage5'],
     label: 'STAGE5に反映',
-    source: { file: 'app/execution/page.tsx', line: 1543 },
+    source: { file: 'app/execution/page.tsx', line: 1564 },
     purpose: 'AI経営コンサルタントの回答から作った入力案を、選んでいる案件のSTAGE5の入力欄に入れる（保存はしない）。',
     steps: [
       'STAGE5で案件を選び、右側のAI経営コンサルタントに相談する',
@@ -1206,6 +1206,22 @@ export const OPERATIONS: readonly OperationEntry[] = [
     conditions: '変更がないときや、保存中は押せない',
     permission: NONE_PERMISSION,
     save: { kind: 'api', target: '進捗として保存する' },
+  },
+  {
+    operationId: 'stage5.project-meeting',
+    screenIds: ['stage5'],
+    label: '会議メモを開く',
+    source: { file: 'components/stage5/ProjectMeetings.tsx', line: 267 },
+    purpose: 'プロジェクトの会議メモを整理し、確認した議事録を施策の関係者に共有する。',
+    steps: [
+      'プロジェクト詳細の「プロジェクトミーティング」で「会議メモを開く」',
+      '会議メモを入力し、「議事録を作る」を押すか、AIに「今日の議事録を作って」と伝える',
+      '内容と共有先を確認し、「下書き保存」または「議事録を確定・共有」を押す',
+      '協力依頼が必要な場合は「協力依頼を共有欄に下書き」を押し、既存の共有欄で確認してから投稿する',
+    ],
+    conditions: 'プロジェクトミーティングが有効な環境。作成は施策担当者、自部門の管理職、会社管理者。議事録は関係者のみに共有され、協力依頼の投稿は全社共有。',
+    permission: { minRole: 'member', enforcement: 'ui-and-api', apiRoute: 'app/api/stage5/project-meetings/route.ts', mfaRequired: false },
+    save: { kind: 'api', target: '下書き保存と確定・共有を個別に実行する' },
   },
   {
     operationId: 'stage5.ai-edit-progress-comment',

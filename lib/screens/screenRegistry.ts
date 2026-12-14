@@ -45,7 +45,7 @@ export const SCREENS: readonly ScreenEntry[] = [
     status: 'active',
     note: '/okr とは別実装（594行）。ナビ未掲載。operationData の一部がこのパスを参照',
   },
-  { id: 'stage5', helpEnabled: true, pathname: '/execution', label: 'STAGE5 どうやって前に進めるか', area: 'stage', stage: 5, navVisible: true, status: 'active' },
+  { id: 'stage5', helpEnabled: true, pathname: '/execution', label: 'STAGE5 どうやって前に進めるか', area: 'stage', stage: 5, navVisible: true, status: 'active', note: '有効な環境ではプロジェクト詳細で議事録を作成・確認できる' },
   { id: 'stage6', helpEnabled: true, pathname: '/stage6', label: 'STAGE6 成果を確かめる', area: 'stage', stage: 6, navVisible: true, status: 'active' },
   { id: 'strategy-redirect', lifecycle: 'legacy', pathname: '/strategy', label: '戦略（旧ルート）', area: 'legacy', navVisible: false, status: 'redirect', redirectTo: '/stage1' },
   {
