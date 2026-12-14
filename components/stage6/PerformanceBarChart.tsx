@@ -195,6 +195,7 @@ export function PerformanceBarChart({
               </div>
             </div>
           </div>
+          {cur.outsidePlanYen != null && <div className="mt-2 text-[11px]" style={{ color: C.muted }}>うち計画期間外 {formatBarMillion(cur.outsidePlanYen)}。達成率には含めません。</div>}
           {cur.actualNote && <div className="mt-2 text-[11px]" style={{ color: C.muted }}>実績：{cur.actualNote}。確定した達成率ではありません。</div>}
         </div>
       )}

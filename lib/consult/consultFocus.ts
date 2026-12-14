@@ -16,6 +16,10 @@ export const ConsultFocusSchema = z.object({
   departmentName: z.string().trim().min(1).max(200).transform(clip(200)).optional(),
   projectId: z.string().min(1).max(200).optional(),
   projectTitle: z.string().trim().min(1).max(300).transform(clip(300)).optional(),
+  stage6Performance: z.object({
+    fiscalYear: z.number().int().min(2000).max(2100),
+    metric: z.enum(['REVENUE', 'OPERATING_INCOME']),
+  }).optional(),
   question: z
     .object({
       id: z.string().max(64).optional(),
@@ -70,6 +74,7 @@ function mergeEntries(list: ConsultFocusEntry[]): ConsultFocus {
     departmentName: first('departmentName'),
     projectId: first('projectId'),
     projectTitle: first('projectTitle'),
+    stage6Performance: first('stage6Performance'),
     question: first('question'),
     draft: first('draft'),
     items: items.length > 0 ? items : undefined,
@@ -133,6 +138,13 @@ export function consultProjectIdOf(
   if (!parsed.success || !parsed.data.projectId) return undefined;
   if (normalizePathname(parsed.data.pathname) !== normalizePathname(screen.pathname)) return undefined;
   return projectIds.has(parsed.data.projectId) ? parsed.data.projectId : undefined;
+}
+
+export function consultStage6PerformanceOf(raw: unknown, screen: { pathname: string } | null) {
+  if (screen?.pathname !== '/stage6') return undefined;
+  const parsed = ConsultFocusSchema.safeParse(raw);
+  return parsed.success && normalizePathname(parsed.data.pathname) === '/stage6'
+    ? parsed.data.stage6Performance : undefined;
 }
 
 export function consultBlockFor(raw: unknown, screen: { pathname: string; area: string } | null, refs: ConsultRefs): string {

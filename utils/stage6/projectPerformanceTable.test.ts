@@ -1,7 +1,7 @@
 import type { Department } from '@/types/strategy';
-import type { FinanceEffectProjectRow } from './financeEffectPlan';
-import type { PlanActualProject } from './planActualComparison';
-import { projectPerformanceTableOf } from './performanceView';
+import { buildFinanceEffectTrial, type FinanceEffectProjectRow } from './financeEffectPlan';
+import { planActualProjectsOf, type PlanActualProject } from './planActualComparison';
+import { performanceViewOf, projectPerformanceTableOf } from './performanceView';
 
 const M = 1_000_000;
 const CURRENT = 2027;
@@ -144,4 +144,30 @@ describe('当会計年度に統一した一覧（目標・実績・達成率・�
     expect(t.total.targetYen).toBe(0);
     expect(t.total.achievement.text).toBe('目標が0円のため算出しません');
   });
+});
+
+it('年度実績120万円のうち期間外40万円を分け、計画100万円に対する達成率は80％', () => {
+  const departments = [{ name: '営業部', projects: [{
+    id: 'sales', title: '販路開拓',
+    financeEffect: { kind: 'REVENUE_UP', method: 'DIRECT_AMOUNT', confirmed: true, sourceNote: '架空', amountBasis: 'TOTAL', directAmountYen: M, startYm: '2026-05', endYm: '2026-05' },
+    financeActuals: [
+      { itemKey: 'EFFECT:REVENUE_UP', ym: '2026-05', amountYen: 800_000 },
+      { itemKey: 'EFFECT:REVENUE_UP', ym: '2026-06', amountYen: 400_000 },
+    ],
+  }] }] as unknown as Department[];
+  const fiscalYearEnd = '3';
+  const trial = buildFinanceEffectTrial({ departments, fiscalYearEnd, fiscalYears: [CURRENT] });
+  const projects = planActualProjectsOf(departments, fiscalYearEnd);
+  const table = projectPerformanceTableOf({
+    metric: 'REVENUE', currentFiscalYear: CURRENT, fiscalYearEnd, trialProjects: trial.projects, projects, departments,
+  });
+  for (const row of [table.total, table.groups[0].subtotal, table.groups[0].rows[0]]) {
+    expect(row).toMatchObject({ targetYen: M, actualYen: 1_200_000, comparableActualYen: 800_000, outsidePlanYen: 400_000, achievement: { pct: 80, reference: false } });
+  }
+  const home = performanceViewOf({
+    metric: 'REVENUE', now: new Date(2026, 11, 14), fiscalYearEnd, current: null,
+    target: { revenueYen: null, revenueDueYear: null, operatingIncomeYen: null, operatingIncomeDueYear: null },
+    trialYears: trial.years, projects,
+  });
+  expect(home.current).toMatchObject({ actualYen: 1_200_000, outsidePlanYen: 400_000, achievement: { pct: 80, reference: false } });
 });

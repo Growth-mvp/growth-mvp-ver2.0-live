@@ -3,7 +3,9 @@
 import { useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { Department } from '@/types/strategy';
+import { useConsultFocus } from '@/hooks/useConsultFocus';
 import { fiscalYearOf, parseFiscalYearEndMonth } from '@/utils/stage6/investmentDemand';
+import type { FinanceEffectProjectRow } from '@/utils/stage6/financeEffectPlan';
 import { financeActualMonthsOf } from '@/lib/stage5/financeActualResults';
 import { STAGE6_COLORS as C } from './stage6Palette';
 import {
@@ -59,10 +61,12 @@ function RowAmounts({ row, item }: { row: PlanActualYearRow; item: PlanActualIte
   );
 }
 
-export function PlanActualByProject({ departments, fiscalYearEnd, selectedFiscalYear }: {
+export function PlanActualByProject({ departments, fiscalYearEnd, selectedFiscalYear, financePlans = [], consultVisible = false }: {
   departments: Department[];
   fiscalYearEnd: string | undefined;
   selectedFiscalYear?: number | null;
+  consultVisible?: boolean;
+  financePlans?: readonly FinanceEffectProjectRow[];
 }) {
   const projects = useMemo(() => planActualProjectsOf(departments, fiscalYearEnd), [departments, fiscalYearEnd]);
   const endMonth = parseFiscalYearEndMonth(fiscalYearEnd);
@@ -72,6 +76,11 @@ export function PlanActualByProject({ departments, fiscalYearEnd, selectedFiscal
 
   const hasItems = (p: PlanActualProject) => planActualItemsForMode(p.items, mode).length > 0;
   const project = projects.find((p) => keyOf(p) === projectKey) ?? projects.find(hasItems) ?? projects[0];
+  const selectedProject = projectKey && project && keyOf(project) === projectKey ? project : null;
+  const projectId = departments[selectedProject?.deptIndex ?? -1]?.projects?.[selectedProject?.projectIndex ?? -1]?.id;
+  useConsultFocus('stage6-performance-project', consultVisible && selectedProject && projectId != null ? {
+    stage: 6, projectId: String(projectId), departmentName: selectedProject.deptName, projectTitle: selectedProject.projectTitle,
+  } : null);
   const itemsForMode = project ? planActualItemsForMode(project.items, mode) : [];
   const item = itemsForMode.find((i) => i.itemKey === itemKey) ?? itemsForMode[0];
   const rows = item && endMonth !== null ? planActualYearRowsOf(item, mode, endMonth) : [];
@@ -79,6 +88,13 @@ export function PlanActualByProject({ departments, fiscalYearEnd, selectedFiscal
   const actualMonths = project && endMonth !== null ? financeActualMonthsOf(project.items).filter((month) =>
     selectedFiscalYear == null || fiscalYearOf(month.ym, endMonth) === selectedFiscalYear,
   ) : [];
+
+  const salesProfit = project ? financePlans.filter((row) =>
+    row.deptIndex === project.deptIndex && row.projectIndex === project.projectIndex &&
+    row.kind === 'REVENUE_UP' && row.status === 'REFLECTED',
+  ).flatMap((row) => row.years.filter((year) => year.fiscalYear === selectedFiscalYear)) : [];
+  const salesProfitYen = salesProfit.some((year) => year.revenueOperatingIncomeYen === null)
+    ? null : salesProfit.reduce((sum, year) => sum + (year.revenueOperatingIncomeYen ?? 0), 0);
 
   return (
     <section aria-label="プロジェクト別 財務効果の計画と実績" className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
@@ -150,6 +166,11 @@ export function PlanActualByProject({ departments, fiscalYearEnd, selectedFiscal
             )}
           </div>
 
+          {mode === 'OPERATING' && salesProfit.length > 0 && (
+            <p className="text-xs text-slate-700">
+              売上増加による営業利益の年度計画 {salesProfitYen === null ? '未算定' : yenText(salesProfitYen)}
+            </p>
+          )}
           {actualMonths.length > 0 && (
             <details className="text-xs text-slate-700">
               <summary className="cursor-pointer font-medium">月次実績（売上・営業利益貢献額）</summary>

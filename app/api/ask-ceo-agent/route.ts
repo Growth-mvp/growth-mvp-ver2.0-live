@@ -19,7 +19,7 @@ import { stage6PlanDepartments } from '@/lib/cascade/projectLifecycle';
 import { attributableOkrs } from '@/lib/cascade/okrAttribution';
 import { resolveScreenContext } from '@/lib/screens/screenContext';
 import { getPublishedSharedTopics } from '@/utils/supabase/org-alignment-shared-topics-server';
-import { consultBlockFor, consultProjectIdOf } from '@/lib/consult/consultFocus';
+import { consultBlockFor, consultProjectIdOf, consultStage6PerformanceOf } from '@/lib/consult/consultFocus';
 import { loadExecutionScope, parseExecutionInput } from '@/lib/ceoChat/executionScope';
 import { buildOperationGuidance } from '@/lib/operationKnowledge/guidance';
 import { getFullStrategyDataByStrategyId } from '@/utils/supabase/strategy';
@@ -930,12 +930,19 @@ export async function POST(req: Request) {
         const csvFinance = (strategy as any)?.csvFinanceData;
         const financeAbsent = isStage6FinanceAbsent((strategy as any)?.financePL);
         if (stageSources.plan) {
+          const performanceFocus = consultStage6PerformanceOf(body.consult, screen);
+          const financeDepartments = stage6PlanDepartments((strategy as any)?.departments);
+          const visibleProjects = new Set<string>(financeDepartments.flatMap((dept) =>
+            (Array.isArray(dept.projects) ? dept.projects : []).flatMap((project) => project?.id == null ? [] : [String(project.id)]),
+          ));
           const planText = buildStage6PlanBlock({
+            performanceFocus,
+            focusedProjectId: screen?.pathname === '/stage6' ? consultProjectIdOf(body.consult, screen, visibleProjects) : undefined,
             csvFinanceData: csvFinance,
             companyId,
             financePL: (strategy as any)?.financePL,
             financeBS: (strategy as any)?.financeBS,
-            departments: stage6PlanDepartments((strategy as any)?.departments),
+            departments: financeDepartments,
             fiscalYearEnd: (strategy as any)?.fiscalYearEnd,
             currentYear: new Date().getFullYear(),
             companyTargets: (strategy as any)?.companyTargets,
