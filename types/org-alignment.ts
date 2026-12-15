@@ -33,6 +33,13 @@ export type OrgAlignmentIssueType =
 
 export type CompanyRecognitionMode = 'strategy_based' | 'needs_confirmation';
 
+export type AlignmentDraftSections = {
+  facts: string;
+  criteria: string;
+  evidence: string;
+  agreement: string;
+};
+
 export type OrgAlignmentResult = {
   title: string;
   inputSummary: string;
@@ -42,8 +49,8 @@ export type OrgAlignmentResult = {
   companyRecognitionTitle: string;
   companyRecognition: string;
   alignmentPoints: string[];
-  /** Room-only editable dialogue draft. Not sent to administrators automatically. */
-  alignmentDraft?: string;
+  /** Room-only dialogue draft. Older results may hold a plain string. Not sent to administrators. */
+  alignmentDraft?: AlignmentDraftSections | string;
   recommendedNextAction: {
     title: string;
     detail: string;

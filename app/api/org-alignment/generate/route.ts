@@ -16,6 +16,13 @@ const ROUTE_TAG = 'app/api/org-alignment/generate';
 type CompanyRecognitionMode = 'strategy_based' | 'needs_confirmation';
 type RiskLevel = 'low' | 'medium' | 'high';
 
+type AlignmentDraftSections = {
+  facts: string;
+  criteria: string;
+  evidence: string;
+  agreement: string;
+};
+
 type OrgMisalignmentType =
   | 'department_cooperation'
   | 'challenge_and_failure'
@@ -45,7 +52,7 @@ type OrgAlignmentResult = {
   companyRecognitionTitle: string;
   companyRecognition: string;
   alignmentPoints: string[];
-  alignmentDraft: string;
+  alignmentDraft: AlignmentDraftSections;
   recommendedNextAction: {
     title: string;
     detail: string;
@@ -109,6 +116,17 @@ function firstText(...values: any[]): string {
     if (typeof v === 'string' && v.trim()) return v.trim();
   }
   return '';
+}
+
+function normalizeAlignmentDraft(raw: unknown, fallback: AlignmentDraftSections): AlignmentDraftSections {
+  if (!raw || typeof raw !== 'object') return fallback;
+  const r = raw as Record<string, unknown>;
+  return {
+    facts: firstText(r.facts, fallback.facts),
+    criteria: firstText(r.criteria, fallback.criteria),
+    evidence: firstText(r.evidence, fallback.evidence),
+    agreement: firstText(r.agreement, fallback.agreement),
+  };
 }
 
 function containsAny(text: string, terms: string[]): boolean {
@@ -325,7 +343,7 @@ function ensureResultShape(raw: any, fallback: OrgAlignmentResult): OrgAlignment
     companyRecognitionTitle: firstText(r.companyRecognitionTitle, fallback.companyRecognitionTitle),
     companyRecognition: firstText(r.companyRecognition, fallback.companyRecognition),
     alignmentPoints: asStringArray(r.alignmentPoints).length > 0 ? asStringArray(r.alignmentPoints) : fallback.alignmentPoints,
-    alignmentDraft: firstText(r.alignmentDraft, fallback.alignmentDraft),
+    alignmentDraft: normalizeAlignmentDraft(r.alignmentDraft, fallback.alignmentDraft),
     recommendedNextAction: {
       title: firstText(r.recommendedNextAction?.title, fallback.recommendedNextAction.title),
       detail: firstText(r.recommendedNextAction?.detail, fallback.recommendedNextAction.detail),
@@ -450,7 +468,12 @@ function buildFallbackResult(args: {
       '関係者はそれぞれ何を重視して行動しているのか。',
       '会社として、今後どのような対応・支援・評価・情報共有を行うべきか。',
     ],
-    alignmentDraft: `今回の件について、会社が目指す方向と日々の業務の両方を踏まえ、関係者で認識を確認したいと思っています。\n\n私が把握している事実は「${args.situationText}」です。私は「${args.myRecognitionText}」と受け止め、「${args.idealText}」を期待しています。\n\n相手側にも異なる事情や判断の前提があると思います。まず、今回の判断で重視したことと、その根拠を教えていただけますか。私の理解に誤りがあれば、事実を確認して修正したいです。\n\n双方の認識を確かめたうえで、会社の方針に沿って、次にどう進めるかを一緒に相談できればと思います。`,
+    alignmentDraft: {
+      facts: `私が把握している事実は「${args.situationText}」です。`,
+      criteria: `私は「${args.myRecognitionText}」と受け止めています。相手側にも、限られた情報や役割の中で判断した理由があると思います。今回の判断で重視された基準や優先順位を、双方で確認したいです。`,
+      evidence: `今回の判断で重視したことと、その根拠を教えていただけますか。私の理解に誤りがあれば、事実を確認して修正したいです。`,
+      agreement: `次にどう進めるかを一緒に決めたいです。私は「${args.idealText}」を期待しています。双方の認識を確かめたうえで、会社の方針に沿った進め方を相談できればと思います。`,
+    },
     recommendedNextAction: {
       title: '認識のズレに関するすり合わせの場の設定',
       detail:
@@ -600,8 +623,12 @@ export async function POST(req: NextRequest) {
 6. STEP3では、現場の不満を会社都合に従わせる表現にしない。「会社の戦略上こうすべき」ではなく、「この違和感は、会社として何を確認すべきズレか」に翻訳する。
 7. STEP4 alignmentPoints は、抽象的な改善テーマではなく、すり合わせの場でそのまま確認できる「問い」にする。戦略用語を使いすぎず、現場・上司・管理者が会話できる言葉にする。
 8. alignmentPoints は3〜5個。各項目は具体的な問いにする。
-9. alignmentDraft は、相談者が相手とのすり合わせに使う文章案。管理者への依頼文や送信文として扱わず、画面上で相談者が編集する前提で作る。
-10. 文章は、起きた事実、相談者の受け止め、会社の方向性との関係、相手に確認したい前提・根拠、次に一緒に決めたいことを自然につなぐ。
+9. alignmentDraft は、相談者が相手との対話に備えるための4項目の下書き。管理者への依頼文や相手への送信文として扱わず、相談者本人が画面で編集する前提で作る。
+10. alignmentDraft の各項目の書き方：
+   - facts：入力にある事実だけを書く。推測や評価を混ぜない。
+   - criteria：相談者の判断基準と、相手側（上司・部門・会社）が判断に使った可能性のある基準を並べる。相談者の受け止めだけで結論づけず、相手側の基準は「〜かもしれない」「確認したい」の形で書く。
+   - evidence：双方が確かめられる根拠（数字・資料・過去の決定・会社方針の該当箇所など）を挙げ、それぞれ確認の問いにする。入力にない根拠は作らない。
+   - agreement：次に一緒に決めたいことを、相手を責めない形で1〜3個の問いとして書く。
 11. 相手の動機を決めつけず、相手の判断理由を尋ねる。相手を責めたり、説得・反論を押しつけたりする文面にしない。会社方針を相手に従わせる根拠に使わない。
 12. 入力にない事実や会社方針を作らない。会社の方向性との関係が確認できない場合は、会社として何を大切にするかを一緒に確認する表現にする。
 13. 入力者に過度に迎合せず、複数の立場の前提を整理する。
@@ -626,7 +653,12 @@ ${companyRecognitionMode === 'strategy_based'
   "companyRecognitionTitle": "${companyRecognitionTitle}",
   "companyRecognition": "会社としてあるべき認識または確認すべき認識",
   "alignmentPoints": ["すり合わせの場で確認できる問い", "..."],
-  "alignmentDraft": "当事者と認識を確かめ、合意を探る文章案",
+  "alignmentDraft": {
+    "facts": "起きた事実（入力の範囲）",
+    "criteria": "双方の判断基準（相談者の基準と、相手側が判断に使った可能性のある基準）",
+    "evidence": "確認したい根拠と、双方で確かめる問い",
+    "agreement": "次に一緒に決めたいこと"
+  },
   "recommendedNextAction": {
     "title": "次のアクション名",
     "detail": "具体的な説明"

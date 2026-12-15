@@ -14,6 +14,8 @@ import { useStrategyStore } from "@/store/strategyStore";
 import OrgAlignmentFixedIntakeForm from "@/components/org-transformation/OrgAlignmentFixedIntakeForm";
 import OrgAlignmentIntakeReviewCard from "@/components/org-transformation/OrgAlignmentIntakeReviewCard";
 import OrgAlignmentMyRequestsSection from "@/components/org-transformation/OrgAlignmentMyRequestsSection";
+import AlignmentDraftDialog from "@/components/org-transformation/AlignmentDraftDialog";
+import { emptyAlignmentDraft, normalizeAlignmentDraft } from "@/lib/orgAlignment/alignmentDraft";
 import {
   type VisibilityMode,
   type CounterpartyType,
@@ -21,6 +23,7 @@ import {
   type OrgAlignmentIssueType,
   type CompanyRecognitionMode,
   type OrgAlignmentResult,
+  type AlignmentDraftSections,
 } from "@/types/org-alignment";
 
 // ===== 選択肢定義 =====
@@ -103,7 +106,8 @@ export default function OrgTransformationPage() {
   const [requestDone, setRequestDone] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [summaryDraft, setSummaryDraft] = useState<string>("");
-  const [alignmentDraft, setAlignmentDraft] = useState<string>("");
+  const [alignmentDraft, setAlignmentDraft] = useState<AlignmentDraftSections>(emptyAlignmentDraft);
+  const [alignmentDraftOpen, setAlignmentDraftOpen] = useState(false);
   const [sendNameMode, setSendNameMode] = useState<"anonymous" | "named">("anonymous");
   const [requestsRefreshKey, setRequestsRefreshKey] = useState(0);
   const [intakeInput, setIntakeInput] = useState<{
@@ -269,7 +273,7 @@ export default function OrgTransformationPage() {
       setSendClientKey(crypto.randomUUID());
       setSavedCaseId(null);
       setAlignmentResult(aiResult);
-      setAlignmentDraft(aiResult.alignmentDraft ?? "");
+      setAlignmentDraft(normalizeAlignmentDraft(aiResult.alignmentDraft));
       setRequestDone(false);
       setVisibilityMode(formData.visibilityMode); // visibility_mode も更新
       setSummaryDraft(buildAlignmentSummary(aiResult));
@@ -564,17 +568,21 @@ export default function OrgTransformationPage() {
             <div className="rounded-2xl border border-blue-200 bg-blue-50/50 p-6 shadow-sm">
               <p className="text-sm font-semibold text-blue-700">当事者とのすり合わせに使う文章案</p>
               <p className="mt-2 text-sm leading-6 text-slate-600">
-                相手を説得するためではなく、事実や判断の前提を一緒に確かめるための下書きです。この画面内で自由に編集できます。
+                相手を説得するためではなく、事実や判断の前提を一緒に確かめるための下書きです。管理者への依頼内容には自動で含まれません。
               </p>
-              <label htmlFor="alignmentDraft" className="sr-only">すり合わせの文章案</label>
-              <textarea
-                id="alignmentDraft"
-                value={alignmentDraft}
-                onChange={(event) => setAlignmentDraft(event.target.value)}
-                rows={9}
-                className="mt-4 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm leading-7 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-400"
+              <button
+                type="button"
+                onClick={() => setAlignmentDraftOpen(true)}
+                className="mt-4 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+              >
+                すり合わせ文を作成・編集
+              </button>
+              <AlignmentDraftDialog
+                open={alignmentDraftOpen}
+                onOpenChange={setAlignmentDraftOpen}
+                sections={alignmentDraft}
+                onSave={setAlignmentDraft}
               />
-              <p className="mt-2 text-xs text-slate-500">この文章案はルーム内で編集するためのものです。管理者への依頼内容には自動で含まれません。</p>
             </div>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
