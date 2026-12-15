@@ -22,6 +22,7 @@ type Body = {
   aiResult?: unknown;
   requesterName?: unknown;
   requesterDepartment?: unknown;
+  savedCaseId?: unknown;
 };
 
 function text(value: unknown, max: number): string | null {
@@ -29,6 +30,11 @@ function text(value: unknown, max: number): string | null {
   const trimmed = value.trim();
   if (trimmed.length > max) return null;
   return trimmed;
+}
+
+// すり合わせ文は管理者への依頼データに含めない（クライアントの送信内容に依存せず、サーバーで必ず除く）
+function withoutAlignmentDraft(aiResult: object): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(aiResult).filter(([key]) => key !== 'alignmentDraft'));
 }
 
 export async function POST(req: NextRequest) {
@@ -66,7 +72,8 @@ export async function POST(req: NextRequest) {
       expectationText: text(intake?.expectationText, MAX_TEXT) ?? '',
       counterpartyType: text(intake?.counterpartyType, 100) || 'unknown',
       counterpartyDetail: text(intake?.counterpartyDetail, MAX_TEXT),
-      aiResult: body.aiResult,
+      aiResult: withoutAlignmentDraft(body.aiResult),
+      savedCaseId: typeof body.savedCaseId === 'string' && UUID_RE.test(body.savedCaseId) ? body.savedCaseId : null,
     };
 
     const { data, error } = await admin.rpc('org_alignment_create_request', {

@@ -29,6 +29,7 @@ function renderDialog(overrides: Partial<React.ComponentProps<typeof AlignmentDr
       open
       onOpenChange={onOpenChange}
       sections={SECTIONS}
+      isPersisted
       onSave={onSave}
       {...overrides}
     />,
@@ -54,9 +55,9 @@ describe('すり合わせ文モーダル', () => {
     expect((screen.getByLabelText('事実') as HTMLTextAreaElement).value).toBe(SECTIONS.facts);
   });
 
-  it('編集前は「編集を保存」が無効、編集後は有効になり、保存時に編集内容だけを渡す', () => {
+  it('保存済みで未編集のときは保存が無効、編集後は有効になり、保存時に編集内容だけを渡す', () => {
     const { onSave } = renderDialog();
-    const save = screen.getByRole('button', { name: '編集を保存' }) as HTMLButtonElement;
+    const save = screen.getByRole('button', { name: '保存済み' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
 
     fireEvent.change(screen.getByLabelText('確認したい根拠'), { target: { value: '数字と過去の決定' } });

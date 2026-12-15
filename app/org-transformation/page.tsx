@@ -13,6 +13,7 @@ import { useUserStore } from "@/store/userStore";
 import { useStrategyStore } from "@/store/strategyStore";
 import OrgAlignmentFixedIntakeForm from "@/components/org-transformation/OrgAlignmentFixedIntakeForm";
 import OrgAlignmentIntakeReviewCard from "@/components/org-transformation/OrgAlignmentIntakeReviewCard";
+import { isOrgAlignmentVisibilityMode } from "@/utils/supabase/org-alignment-visibility";
 import OrgAlignmentMyRequestsSection from "@/components/org-transformation/OrgAlignmentMyRequestsSection";
 import AlignmentDraftDialog from "@/components/org-transformation/AlignmentDraftDialog";
 import { emptyAlignmentDraft, normalizeAlignmentDraft } from "@/lib/orgAlignment/alignmentDraft";
@@ -299,6 +300,55 @@ export default function OrgTransformationPage() {
   };
 
   // ===== すり合わせ依頼処理 =====
+  const handleSaveAlignmentDraft = async (sections: AlignmentDraftSections) => {
+    if (!intakeInput || !alignmentResult || !currentCompanyId) {
+      throw new Error('保存に必要な入力情報がありません。分析結果をもう一度開いてください。');
+    }
+    const { ok, data } = await safeGetSession();
+    const token = ok ? data?.session?.access_token : null;
+    if (!token) throw new Error('ログイン情報を確認できません。再ログインしてください。');
+    const response = await fetch('/api/org-alignment/drafts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        companyId: currentCompanyId,
+        caseId: savedCaseId,
+        intake: intakeInput,
+        aiResult: alignmentResult,
+        draft: sections,
+      }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || '下書きを保存できませんでした。');
+    setSavedCaseId(body.caseId);
+    setAlignmentDraft(sections);
+    if (currentUserId) setMyCases(await getOrgAlignmentCasesByUser(currentUserId));
+  };
+
+  const handleOpenSavedCase = (item: OrgAlignmentCaseListItem) => {
+    const result = item.ai_result as OrgAlignmentResult | null;
+    if (!result) return;
+    const intake = {
+      situationText: item.situation_text ?? '',
+      myRecognitionText: item.my_recognition_text ?? '',
+      idealText: item.ideal_text ?? '',
+      expectationText: item.expectation_text ?? '',
+      counterpartyType: (item.counterparty_type || 'unknown') as CounterpartyType,
+      counterpartyDetail: item.counterparty_detail ?? '',
+    };
+    setIntakeInput(intake);
+    setAlignmentResult(result);
+    setAlignmentDraft(normalizeAlignmentDraft(item.private_alignment_draft));
+    setSavedCaseId(item.id);
+    setVisibilityMode(isOrgAlignmentVisibilityMode(item.visibility_mode) ? item.visibility_mode : 'manager_only');
+    setSummaryDraft(buildAlignmentSummary(result));
+    setSendClientKey(crypto.randomUUID());
+    setRequestDone(item.status === 'alignment_requested');
+    setExpandedCaseId(item.id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // ===== すり合わせ依頼処理 =====
   const handleRequestAlignment = async () => {
     if (!alignmentResult || !intakeInput || !sendClientKey) {
       setErrorMessage(
@@ -352,6 +402,7 @@ export default function OrgTransformationPage() {
           ),
           requesterName: sendNameMode === "named" ? requesterName.trim() : null,
           requesterDepartment: sendNameMode === "named" ? requesterDepartment.trim() : null,
+          savedCaseId,
         }),
       });
 
@@ -581,7 +632,8 @@ export default function OrgTransformationPage() {
                 open={alignmentDraftOpen}
                 onOpenChange={setAlignmentDraftOpen}
                 sections={alignmentDraft}
-                onSave={setAlignmentDraft}
+                isPersisted={Boolean(savedCaseId)}
+                onSave={handleSaveAlignmentDraft}
               />
             </div>
 
@@ -804,6 +856,15 @@ export default function OrgTransformationPage() {
                           </div>
 
                           <div className="flex shrink-0 items-center gap-2 md:mt-1">
+                            {item.status === 'generated' && result && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenSavedCase(item)}
+                                className="rounded-lg border border-blue-300 px-4 py-2 text-sm font-semibold text-blue-700 transition-colors hover:bg-blue-50"
+                              >
+                                編集を再開
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() =>
@@ -899,6 +960,8 @@ export default function OrgTransformationPage() {
                                       ? "この会社の管理者全員に共有"
                                       : item.visibility_mode === "named"
                                       ? "名前を出して共有"
+                                      : item.visibility_mode === "private"
+                                      ? "自分だけの下書き"
                                       : item.visibility_mode || "（記録されていません）"}
                                   </p>
                                 </div>
