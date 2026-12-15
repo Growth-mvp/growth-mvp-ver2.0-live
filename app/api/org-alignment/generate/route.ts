@@ -10,6 +10,8 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGuard';
 import { getFullStrategyDataByStrategyId } from '@/utils/supabase/strategy';
 import { logInputGuard, checkSuspiciousKeywords } from '@/lib/inputGuardLogger';
+import { resolveUrgency } from '@/lib/orgAlignment/urgency';
+import type { OrgAlignmentUrgency } from '@/types/org-alignment';
 
 const ROUTE_TAG = 'app/api/org-alignment/generate';
 
@@ -29,6 +31,7 @@ type OrgMisalignmentType =
   | 'evaluation_system'
   | 'executive_policy'
   | 'authority_decision'
+  | 'quality_safety_concern'
   | 'role_responsibility'
   | 'priority_conflict'
   | 'tool_or_process_distrust'
@@ -59,6 +62,7 @@ type OrgAlignmentResult = {
   };
   riskLevel: RiskLevel;
   riskReason: string;
+  urgency: OrgAlignmentUrgency;
 };
 
 type GeneratePayload = {
@@ -141,6 +145,7 @@ function normalizeConcernType(value: any): OrgMisalignmentType {
     'evaluation_system',
     'executive_policy',
     'authority_decision',
+    'quality_safety_concern',
     'role_responsibility',
     'priority_conflict',
     'tool_or_process_distrust',
@@ -164,6 +169,7 @@ const ISSUE_LABEL_BY_TYPE: Record<OrgMisalignmentType, string> = {
   evaluation_system: '評価制度とのズレ',
   executive_policy: '経営方針と現場実態のズレ',
   authority_decision: '権限・意思決定のズレ',
+  quality_safety_concern: '品質・安全に関わる懸念',
   role_responsibility: '役割責任のズレ',
   priority_conflict: '優先順位のズレ',
   tool_or_process_distrust: 'ツール・仕組みへの不信',
@@ -181,10 +187,12 @@ const ISSUE_LABEL_BY_TYPE: Record<OrgMisalignmentType, string> = {
 
 function classifyConcernFallback(text: string): OrgMisalignmentType {
   const t = text || '';
+  if (containsAny(t, ['出荷前', '検査記録', '基準を外れ', '基準外', '規格外', '不良', '品質', '異物', '事故', '安全'])) return 'quality_safety_concern';
   // 優先度が高いものから判定。generate側ではintakeから渡された concernType を優先し、これはfallback用。
   if (containsAny(t, ['顧客ニーズ', '顧客の声', '市場', '競合', '顧客価値', '市場環境', 'お客様', 'ユーザーのニーズ'])) return 'customer_market_gap';
   if (containsAny(t, ['KPI', 'OKR', '目標', '部門目標', '短期業績', '長期戦略', '評価指標', '数字ばかり'])) return 'kpi_goal_misalignment';
   if (containsAny(t, ['今までのやり方', '前例', '過去の成功体験', '変化', '抵抗', '新しいやり方', '従来通り'])) return 'change_resistance';
+  if (containsAny(t, ['優先順位が', '優先順位を変', '優先順位の変更'])) return 'priority_conflict';
   if (containsAny(t, ['業務プロセス', '業務フロー', '非効率', '無駄', '二重入力', '手作業', '承認フロー', '会議', '報告', '資料作成', '転記', '効率化'])) return 'business_process_efficiency';
   if (containsAny(t, ['風土', '雰囲気', '空気', 'モチベーション', 'やる気', '指示待ち', '諦め', '心理的安全性', '意見を言いにくい', '閉塞感'])) return 'culture_motivation';
   if (containsAny(t, ['育成', '人材育成', '若手', '部下', '教育', '研修', 'OJT', '成長機会', 'フィードバック', '管理職育成'])) return 'talent_development';
@@ -230,6 +238,11 @@ ${common}
 単なる経営批判ではなく、経営が掲げる方針・戦略・指示と、現場で実際に求められる短期成果・業務負荷・権限・支援の間にズレがある状態として整理してください。
 「報告」「フィードバック」「現場を見ていない」「実情を理解していない」が含まれる場合は、現場情報が経営判断・現場支援・優先順位調整にどう使われているかが見えないズレとして扱ってください。
 STEP4では、経営が何を判断するために報告を求めているのか、現場情報がどう活用されるのか、現場制約をどう把握するのかを問いにしてください。`,
+
+    quality_safety_concern: `
+${common}
+品質・安全に関わる懸念として整理してください。感じた不一致を、確認された事実（記録・現物・基準）と、まだ確認できていない疑いに分けてください。対象（製品・工程・記録）と影響範囲（出荷・顧客・社員）を確認する問いにしてください。
+STEP4では、まず当面の保留や確認の必要性、記録と現物の照合、品質・安全の責任窓口への連絡を優先する問いにしてください。対象者の個人を責める問いや、直接の対決を促す問いにはしないでください。`,
 
     authority_decision: `
 ${common}
@@ -350,6 +363,7 @@ function ensureResultShape(raw: any, fallback: OrgAlignmentResult): OrgAlignment
     },
     riskLevel: risk,
     riskReason: firstText(r.riskReason, fallback.riskReason),
+    urgency: fallback.urgency,
   };
 }
 
@@ -447,13 +461,13 @@ function buildFallbackResult(args: {
   myRecognitionText: string;
   idealText: string;
   expectationText: string;
-}): OrgAlignmentResult {
+}): Omit<OrgAlignmentResult, 'urgency'> {
   return {
     title: `${args.issueTypeLabel}に関する認識のズレ`,
     inputSummary: args.situationText,
     issueType: args.issueTypeLabel,
     participantRecognitionHypothesis:
-      '関係者側には、限られた情報・時間・役割責任の中で現在の対応を合理的と捉えている可能性があります。一方で、入力者側はその前提や判断基準が共有されていないため、違和感を抱いています。',
+      '確認前の仮説として、関係者側は限られた情報・時間・役割責任の中で現在の対応を合理的と捉えている可能性があります。一方で、入力者側はその前提や判断基準が共有されていないため、違和感を抱いています。',
     companyRecognitionMode: args.companyRecognitionMode,
     companyRecognitionTitle:
       args.companyRecognitionMode === 'strategy_based'
@@ -470,9 +484,9 @@ function buildFallbackResult(args: {
     ],
     alignmentDraft: {
       facts: `私が把握している事実は「${args.situationText}」です。`,
-      criteria: `私は「${args.myRecognitionText}」と受け止めています。相手側にも、限られた情報や役割の中で判断した理由があると思います。今回の判断で重視された基準や優先順位を、双方で確認したいです。`,
-      evidence: `今回の判断で重視したことと、その根拠を教えていただけますか。私の理解に誤りがあれば、事実を確認して修正したいです。`,
-      agreement: `次にどう進めるかを一緒に決めたいです。私は「${args.idealText}」を期待しています。双方の認識を確かめたうえで、会社の方針に沿った進め方を相談できればと思います。`,
+      criteria: `私は「${args.myRecognitionText}」と受け止めています。相手側の判断基準は、この入力からは確認できていません。確認前の仮説として、限られた情報や役割の中で判断した可能性があります。`,
+      evidence: `今回の判断で使われた基準や記録（判定の基準、関連する記録、判断の日時と担当）を、どの記録・手順で確認できるかを一緒に確かめたいです。私の理解に誤りがあれば、事実を確認して修正したいです。`,
+      agreement: `まず、当面の確認（対象の扱いをどうするか、記録と現物の確認など）が必要かを一緒に決めたいです。そのうえで、再発防止や仕組みの見直しを検討したいです。私は「${args.idealText}」を期待しています。`,
     },
     recommendedNextAction: {
       title: '認識のズレに関するすり合わせの場の設定',
@@ -597,14 +611,18 @@ export async function POST(req: NextRequest) {
         ? '会社の方針に照らした、あるべき認識'
         : '会社として確認すべき認識';
 
-    const fallback = buildFallbackResult({
-      issueTypeLabel,
-      companyRecognitionMode,
-      situationText,
-      myRecognitionText,
-      idealText,
-      expectationText,
-    });
+    const urgencyInputText = [situationText, myRecognitionText, idealText, expectationText, counterpartyDetail].join('\n');
+    const fallback = {
+      ...buildFallbackResult({
+        issueTypeLabel,
+        companyRecognitionMode,
+        situationText,
+        myRecognitionText,
+        idealText,
+        expectationText,
+      }),
+      urgency: resolveUrgency(undefined, urgencyInputText),
+    };
 
     const systemPrompt = `あなたは、GROWTH SHIFTの「組織変革・違和感を伝えるルーム」で、社員の違和感を「認識のズレ」として構造化するAIです。
 
@@ -632,7 +650,14 @@ export async function POST(req: NextRequest) {
 11. 相手の動機を決めつけず、相手の判断理由を尋ねる。相手を責めたり、説得・反論を押しつけたりする文面にしない。会社方針を相手に従わせる根拠に使わない。
 12. 入力にない事実や会社方針を作らない。会社の方向性との関係が確認できない場合は、会社として何を大切にするかを一緒に確認する表現にする。
 13. 入力者に過度に迎合せず、複数の立場の前提を整理する。
-14. 出力は必ずJSONのみ。Markdownや説明文は出さない。
+14. 事実と仮説を分ける。入力にある観察事実（何が起きたか、何を見たか）と、AIが補った仮説を混同しない。仮説を書く場合は「確認前の仮説」と明示する。
+15. 相手の判断基準・意図・動機は、入力情報なしに決めつけない。相手側について入力から確認できていること（入力の範囲）と、未確認の仮説を分けて書く。
+16. 入力にない品質基準、社内手順、責任者、動機、顧客影響を事実として創作しない。不明な場合は「入力からは確認できない」と書き、確認方法を示す。
+17. alignmentDraft の agreement は、まず当面の安全確保・事実確認（対象の保留や記録の確認など）を置き、その後に再発防止や仕組みの見直しを置く。根拠のない責任追及、個人の名指し、疑いのある対象者本人への直接対決を促す文を追加しない。
+18. alignmentDraft の evidence（確認したい根拠）は、何を、どの記録・基準・手順で確認するのかを具体的に書く（例：検査記録と現物の該当箇所、基準書の該当項目、出荷判定の記録）。入力にない記録名を断定しない。
+19. 会社の戦略・理念が渡されている場合は、顧客に届ける価値や会社の判断基準に照らして整理する。情報がない部分を推測で埋めない。
+20. urgency は、入力内容から見た緊急性の目安であり、確定判定ではない。品質・安全・法令・情報漏えいなどで、顧客や社員への具体的な影響が差し迫っている、または現在も続いている可能性が入力から読み取れる場合は "immediate"（すぐに確認・連絡）。確認が必要だが差し迫りは読み取れない場合は "early"（早めに確認）。一般的な意見の違い・役割や優先順位のずれは "routine"（通常のすり合わせ）。不正や法令違反を認定したように書かない。basis には、入力のどの記述に基づくかを短く書く。社内の具体的な部署名・担当者・連絡先は創作しない（案内文はシステム側で作る）。
+21. 出力は必ずJSONのみ。Markdownや説明文は出さない。
 
 ${concernTypeInstruction}
 
@@ -655,13 +680,18 @@ ${companyRecognitionMode === 'strategy_based'
   "alignmentPoints": ["すり合わせの場で確認できる問い", "..."],
   "alignmentDraft": {
     "facts": "起きた事実（入力の範囲）",
-    "criteria": "双方の判断基準（相談者の基準と、相手側が判断に使った可能性のある基準）",
-    "evidence": "確認したい根拠と、双方で確かめる問い",
-    "agreement": "次に一緒に決めたいこと"
+    "criteria": "双方の判断基準（相談者の基準は入力の範囲で。相手側の基準は「確認前の仮説」として分けて書く）",
+    "evidence": "確認したい根拠（何を、どの記録・基準・手順で確認するか）と、双方で確かめる問い",
+    "agreement": "当面の安全確保・事実確認を先に、その後に再発防止や仕組みの見直しを書く"
   },
   "recommendedNextAction": {
     "title": "次のアクション名",
     "detail": "具体的な説明"
+  },
+  "urgency": {
+    "level": "immediate | early | routine",
+    "category": "quality | safety | compliance | security | other | none",
+    "basis": "判定根拠（入力のどの記述に基づくか、短く）"
   },
   "riskLevel": "low | medium | high",
   "riskReason": "リスク理由"
@@ -729,6 +759,7 @@ ${strategyContextForPrompt ? JSON.stringify(strategyContextForPrompt, null, 2) :
     const content = completion.choices?.[0]?.message?.content ?? '';
     const parsed = safeJsonParse(content);
     let result = ensureResultShape(parsed, fallback);
+    result = { ...result, urgency: resolveUrgency((parsed as Record<string, unknown> | null)?.urgency, urgencyInputText) };
 
     // AI出力が不完全で fallback による補完が必要かチェック
     const aiContentEmpty = !content || !parsed;

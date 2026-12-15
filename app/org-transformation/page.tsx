@@ -14,6 +14,7 @@ import { useStrategyStore } from "@/store/strategyStore";
 import OrgAlignmentFixedIntakeForm from "@/components/org-transformation/OrgAlignmentFixedIntakeForm";
 import OrgAlignmentIntakeReviewCard from "@/components/org-transformation/OrgAlignmentIntakeReviewCard";
 import { isOrgAlignmentVisibilityMode } from "@/utils/supabase/org-alignment-visibility";
+import { URGENCY_LEVEL_LABEL } from "@/lib/orgAlignment/urgency";
 import OrgAlignmentMyRequestsSection from "@/components/org-transformation/OrgAlignmentMyRequestsSection";
 import AlignmentDraftDialog from "@/components/org-transformation/AlignmentDraftDialog";
 import { emptyAlignmentDraft, normalizeAlignmentDraft } from "@/lib/orgAlignment/alignmentDraft";
@@ -529,20 +530,32 @@ export default function OrgTransformationPage() {
             組織変革・違和感を伝えるルーム
           </h1>
 
-          <p className="mt-4 max-w-4xl text-2xl font-semibold leading-relaxed text-slate-950 md:text-1xl">
-            組織は、モチベーション、コミュニケーション、カルチャーだけでは変わらない
+          <p className="mt-4 max-w-4xl text-xl font-semibold leading-relaxed text-slate-950 md:text-2xl">
+            職場で感じた「何かおかしい」を、次の改善につなげる。
           </p>
 
-          <div className="mt-6 max-w-5xl space-y-4 text-base leading-8 text-slate-700 md:text-lg">
-            <p>
-              社内の不満や違和感の背景には、人や組織の関係性の問題だけでなく、方針、仕組み、優先順位、役割責任、評価、意思決定などへの不納得感があります。
-              <br /> GROWTH SHIFTは、それを人や組織の対立構造ではなく、経営、部門、現場、それぞれの立場による見え方や、言葉の定義などの<span className="font-semibold text-slate-950">
-                「認識のズレ」
-              </span>{" "}の構造として可視化し、整理します。<br />
-              <br /> 
-              そして、そのズレをSTAGE1〜3の会社の方向性と照らし合わせながら、「今、会社にとって本当に議論し解決すべきポイントは何か」を明確にします。
-              <br />誰かを責めるのではなく、現場の違和感を組織の課題解決につなげ、会社全体の判断基準と行動を変えていくためのルームです。
+          <p className="mt-5 max-w-4xl text-base leading-8 text-slate-700">
+            仕事の中で感じる違和感やもやもや、問題に思うことを入力してください。会社の方針や、お客様に届けたい価値に照らして、事実や判断の違い、確認したい根拠を整理します。小さな気づきを早めに捉え、問題が大きくなる前に、組織の課題や仕組みを見直すためのルームです。
+          </p>
+
+          <div className="mt-6 max-w-4xl">
+            <p className="text-sm font-semibold text-slate-950">使い方</p>
+            <ol className="mt-2 list-decimal space-y-1 pl-6 text-sm leading-7 text-slate-700">
+              <li>気になった出来事を書く</li>
+              <li>AIと一緒に、事実・見方・確認したい根拠を整理する</li>
+              <li>当事者とのすり合わせ文を編集・保存・ダウンロードする</li>
+              <li>必要なら管理者に相談を依頼する</li>
+              <li>管理者が全社的な論点と判断した場合、個人を特定できる情報を除いて「全社すり合わせルーム」で扱う</li>
+            </ol>
+            <p className="mt-3 text-sm leading-7 text-slate-600">
+              管理者への依頼や全社公開は自動では行われません。ご自身の操作で行います。
             </p>
+            <details className="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700">
+              <summary className="cursor-pointer font-semibold text-slate-950">入力例を見る</summary>
+              <p className="mt-3 leading-7">
+                出荷前の製品を確認したところ、検査記録には「基準内」と記載されていた。一方、現物には基準を外れているように見える箇所があった。自分では判断できず、出荷前に確認が必要だと感じている。
+              </p>
+            </details>
           </div>
         </header>
 
@@ -585,6 +598,32 @@ export default function OrgTransformationPage() {
                 {alignmentResult.inputSummary}
               </p>
             </div>
+
+            {alignmentResult.urgency && (
+              <div
+                className={`rounded-2xl border p-6 shadow-sm ${
+                  alignmentResult.urgency.level === "immediate"
+                    ? "border-amber-400 bg-amber-50"
+                    : alignmentResult.urgency.level === "early"
+                    ? "border-blue-200 bg-blue-50/50"
+                    : "border-slate-200 bg-white"
+                }`}
+              >
+                <p className="text-xs font-semibold tracking-wide text-slate-500">
+                  緊急性の目安（入力内容から見た目安で、確定判定ではありません）
+                </p>
+                <p className="mt-1 text-xl font-bold text-slate-950">
+                  {URGENCY_LEVEL_LABEL[alignmentResult.urgency.level]}
+                </p>
+                <p className="mt-3 text-sm leading-7 text-slate-700">
+                  判定根拠：{alignmentResult.urgency.basis}
+                </p>
+                <p className="mt-3 text-sm font-semibold text-slate-950">次の一歩</p>
+                <p className="mt-1 text-sm leading-7 text-slate-800">
+                  {alignmentResult.urgency.guidance}
+                </p>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
               <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -633,6 +672,7 @@ export default function OrgTransformationPage() {
                 onOpenChange={setAlignmentDraftOpen}
                 sections={alignmentDraft}
                 isPersisted={Boolean(savedCaseId)}
+                urgency={alignmentResult.urgency ?? null}
                 onSave={handleSaveAlignmentDraft}
               />
             </div>

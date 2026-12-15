@@ -5,23 +5,26 @@ import { useState } from 'react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { ALIGNMENT_DRAFT_SECTIONS } from '@/lib/orgAlignment/alignmentDraft';
 import { downloadAlignmentDraftWord } from '@/lib/orgAlignment/alignmentDraftWord';
-import type { AlignmentDraftSections } from '@/types/org-alignment';
+import { URGENCY_LEVEL_LABEL } from '@/lib/orgAlignment/urgency';
+import type { AlignmentDraftSections, OrgAlignmentUrgency } from '@/types/org-alignment';
 
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   sections: AlignmentDraftSections;
   isPersisted: boolean;
+  urgency?: OrgAlignmentUrgency | null;
   onSave: (sections: AlignmentDraftSections) => Promise<void> | void;
 };
 
-export default function AlignmentDraftDialog({ open, onOpenChange, sections, isPersisted, onSave }: Props) {
+export default function AlignmentDraftDialog({ open, onOpenChange, sections, isPersisted, urgency, onSave }: Props) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[90vh] max-w-3xl flex-col overflow-hidden p-0">
         <AlignmentDraftEditor
           sections={sections}
           isPersisted={isPersisted}
+          urgency={urgency ?? null}
           onSave={onSave}
           onClose={() => onOpenChange(false)}
         />
@@ -33,11 +36,13 @@ export default function AlignmentDraftDialog({ open, onOpenChange, sections, isP
 function AlignmentDraftEditor({
   sections,
   isPersisted,
+  urgency,
   onSave,
   onClose,
 }: {
   sections: AlignmentDraftSections;
   isPersisted: boolean;
+  urgency: OrgAlignmentUrgency | null;
   onSave: (sections: AlignmentDraftSections) => void;
   onClose: () => void;
 }) {
@@ -62,7 +67,7 @@ function AlignmentDraftEditor({
     setErrorMessage('');
     try {
       const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-      await downloadAlignmentDraftWord(draft, `すり合わせ文_${date}.docx`);
+      await downloadAlignmentDraftWord(draft, `すり合わせ文_${date}.docx`, urgency);
     } catch {
       setErrorMessage('Word文書の作成に失敗しました。もう一度お試しください。');
     } finally {
@@ -87,13 +92,23 @@ function AlignmentDraftEditor({
       <div className="border-b border-slate-200 bg-white px-6 py-4 pr-12">
         <DialogTitle className="text-base font-bold text-slate-900">すり合わせ文の作成・編集</DialogTitle>
         <p className="mt-1 text-xs leading-5 text-slate-500">
-          対話に備えるための下書きです。保存すると自分の履歴から再開できます。相手への送信や管理者への依頼には含まれません。
+          自分用に編集でき、自動送信・共有されません。保存すると「すり合わせ履歴」から再開できます。報告が必要な場合は、該当する社内窓口を利用してください。
         </p>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto bg-slate-100 p-6">
         <article className="mx-auto max-w-2xl bg-white px-10 py-10 font-serif text-slate-900 shadow-sm">
-          <h2 className="mb-8 text-center text-2xl font-bold">すり合わせ文</h2>
+          <h2 className="mb-6 text-center text-2xl font-bold">すり合わせ文</h2>
+          {urgency && (
+            <div className="mb-8 rounded-md border border-slate-300 px-4 py-3 font-sans text-sm leading-7">
+              <p className="font-bold">
+                緊急性の目安：{URGENCY_LEVEL_LABEL[urgency.level]}
+              </p>
+              <p className="mt-1 text-slate-700">判定根拠：{urgency.basis}</p>
+              <p className="mt-1 text-slate-700">{urgency.guidance}</p>
+              <p className="mt-1 text-xs text-slate-500">※入力内容から見た目安であり、確定判定ではありません。</p>
+            </div>
+          )}
           {ALIGNMENT_DRAFT_SECTIONS.map(({ key, heading }) => (
             <section key={key} className="mb-8">
               <h3 className="mb-2 border-b border-slate-300 pb-1 text-base font-bold">{heading}</h3>
