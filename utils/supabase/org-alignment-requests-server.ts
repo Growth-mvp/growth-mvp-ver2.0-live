@@ -7,6 +7,7 @@ export function mapRequestRpcError(error: RpcError): { status: number; error: st
     case '42501':
       return { status: 403, error: 'forbidden' };
     case 'P0002':
+      if (error.message?.includes('case_not_found')) return { status: 404, error: 'case_not_found' };
       return { status: 404, error: 'request_not_found' };
     case '22023':
       if (error.message?.includes('assignee_not_admin')) return { status: 400, error: 'assignee_not_admin' };

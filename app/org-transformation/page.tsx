@@ -13,6 +13,7 @@ import { useUserStore } from "@/store/userStore";
 import { useStrategyStore } from "@/store/strategyStore";
 import OrgAlignmentFixedIntakeForm from "@/components/org-transformation/OrgAlignmentFixedIntakeForm";
 import OrgAlignmentIntakeReviewCard from "@/components/org-transformation/OrgAlignmentIntakeReviewCard";
+import { isOrgAlignmentVisibilityMode } from "@/utils/supabase/org-alignment-visibility";
 import OrgAlignmentMyRequestsSection from "@/components/org-transformation/OrgAlignmentMyRequestsSection";
 import AlignmentDraftDialog from "@/components/org-transformation/AlignmentDraftDialog";
 import { emptyAlignmentDraft, normalizeAlignmentDraft } from "@/lib/orgAlignment/alignmentDraft";
@@ -339,7 +340,7 @@ export default function OrgTransformationPage() {
     setAlignmentResult(result);
     setAlignmentDraft(normalizeAlignmentDraft(item.private_alignment_draft));
     setSavedCaseId(item.id);
-    setVisibilityMode((item.visibility_mode || 'manager_only') as VisibilityMode);
+    setVisibilityMode(isOrgAlignmentVisibilityMode(item.visibility_mode) ? item.visibility_mode : 'manager_only');
     setSummaryDraft(buildAlignmentSummary(result));
     setSendClientKey(crypto.randomUUID());
     setRequestDone(item.status === 'alignment_requested');

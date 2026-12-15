@@ -13,6 +13,10 @@ describe('個別依頼の関数の失敗を、API の応答に変換する', () 
     expect(mapRequestRpcError({ code: '22023', message: 'assignee_not_admin' })).toEqual({ status: 400, error: 'assignee_not_admin' });
   });
 
+  it('保存済み下書きが見つからない場合は、依頼ではなくケースとして 404 にする', () => {
+    expect(mapRequestRpcError({ code: 'P0002', message: 'case_not_found' })).toEqual({ status: 404, error: 'case_not_found' });
+  });
+
   it('空の入力は 400 にする', () => {
     expect(mapRequestRpcError({ code: '22023', message: 'empty_body' })).toEqual({ status: 400, error: 'invalid_input' });
   });
