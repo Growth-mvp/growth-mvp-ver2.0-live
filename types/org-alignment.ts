@@ -40,6 +40,16 @@ export type AlignmentDraftSections = {
   agreement: string;
 };
 
+export type UrgencyLevel = 'immediate' | 'early' | 'routine';
+export type UrgencyCategory = 'quality' | 'safety' | 'compliance' | 'security' | 'other' | 'none';
+
+export type OrgAlignmentUrgency = {
+  level: UrgencyLevel;
+  category: UrgencyCategory;
+  basis: string;
+  guidance: string;
+};
+
 export type OrgAlignmentResult = {
   title: string;
   inputSummary: string;
@@ -51,6 +61,8 @@ export type OrgAlignmentResult = {
   alignmentPoints: string[];
   /** Room-only dialogue draft. Older results may hold a plain string. Not sent to administrators. */
   alignmentDraft?: AlignmentDraftSections | string;
+  /** 入力内容から見た緊急性の目安。確定判定ではない。 */
+  urgency?: OrgAlignmentUrgency;
   recommendedNextAction: {
     title: string;
     detail: string;
