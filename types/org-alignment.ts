@@ -42,6 +42,8 @@ export type OrgAlignmentResult = {
   companyRecognitionTitle: string;
   companyRecognition: string;
   alignmentPoints: string[];
+  /** Room-only editable dialogue draft. Not sent to administrators automatically. */
+  alignmentDraft?: string;
   recommendedNextAction: {
     title: string;
     detail: string;
