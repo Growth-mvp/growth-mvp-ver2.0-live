@@ -92,7 +92,7 @@ export type OrgAlignmentCaseListItem = {
   counterparty_detail: string | null;
   visibility_mode: string | null;
   ai_result: any | null;
-  private_alignment_draft: any | null;
+  private_alignment_draft: unknown;
   requested_at: string | null;
   created_at: string | null;
   updated_at: string | null;
