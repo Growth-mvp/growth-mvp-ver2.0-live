@@ -11,15 +11,17 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   sections: AlignmentDraftSections;
-  onSave: (sections: AlignmentDraftSections) => void;
+  isPersisted: boolean;
+  onSave: (sections: AlignmentDraftSections) => Promise<void> | void;
 };
 
-export default function AlignmentDraftDialog({ open, onOpenChange, sections, onSave }: Props) {
+export default function AlignmentDraftDialog({ open, onOpenChange, sections, isPersisted, onSave }: Props) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[90vh] max-w-3xl flex-col overflow-hidden p-0">
         <AlignmentDraftEditor
           sections={sections}
+          isPersisted={isPersisted}
           onSave={onSave}
           onClose={() => onOpenChange(false)}
         />
@@ -30,15 +32,18 @@ export default function AlignmentDraftDialog({ open, onOpenChange, sections, onS
 
 function AlignmentDraftEditor({
   sections,
+  isPersisted,
   onSave,
   onClose,
 }: {
   sections: AlignmentDraftSections;
+  isPersisted: boolean;
   onSave: (sections: AlignmentDraftSections) => void;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState<AlignmentDraftSections>(sections);
   const [downloading, setDownloading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
   const isDirty = JSON.stringify(draft) !== JSON.stringify(sections);
@@ -65,12 +70,24 @@ function AlignmentDraftEditor({
     }
   }
 
+  async function handleSave() {
+    setSaving(true);
+    setErrorMessage('');
+    try {
+      await onSave(draft);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : '保存に失敗しました。もう一度お試しください。');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <>
       <div className="border-b border-slate-200 bg-white px-6 py-4 pr-12">
         <DialogTitle className="text-base font-bold text-slate-900">すり合わせ文の作成・編集</DialogTitle>
         <p className="mt-1 text-xs leading-5 text-slate-500">
-          対話に備えるための下書きです。この画面の中だけで編集でき、相手への送信や管理者への依頼には含まれません。
+          対話に備えるための下書きです。保存すると自分の履歴から再開できます。相手への送信や管理者への依頼には含まれません。
         </p>
       </div>
 
@@ -118,11 +135,11 @@ function AlignmentDraftEditor({
         </button>
         <button
           type="button"
-          onClick={() => onSave(draft)}
-          disabled={!isDirty}
+          onClick={handleSave}
+          disabled={(!isDirty && isPersisted) || saving}
           className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
         >
-          編集を保存
+          {saving ? '保存中…' : isPersisted && !isDirty ? '保存済み' : '編集を保存'}
         </button>
       </div>
     </>

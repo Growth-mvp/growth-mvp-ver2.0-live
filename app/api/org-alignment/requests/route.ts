@@ -22,6 +22,7 @@ type Body = {
   aiResult?: unknown;
   requesterName?: unknown;
   requesterDepartment?: unknown;
+  savedCaseId?: unknown;
 };
 
 function text(value: unknown, max: number): string | null {
@@ -67,6 +68,7 @@ export async function POST(req: NextRequest) {
       counterpartyType: text(intake?.counterpartyType, 100) || 'unknown',
       counterpartyDetail: text(intake?.counterpartyDetail, MAX_TEXT),
       aiResult: body.aiResult,
+      savedCaseId: typeof body.savedCaseId === 'string' && UUID_RE.test(body.savedCaseId) ? body.savedCaseId : null,
     };
 
     const { data, error } = await admin.rpc('org_alignment_create_request', {

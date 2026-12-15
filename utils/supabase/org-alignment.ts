@@ -92,6 +92,7 @@ export type OrgAlignmentCaseListItem = {
   counterparty_detail: string | null;
   visibility_mode: string | null;
   ai_result: any | null;
+  private_alignment_draft: any | null;
   requested_at: string | null;
   created_at: string | null;
   updated_at: string | null;
@@ -137,6 +138,7 @@ export async function getOrgAlignmentCasesByUser(userId: string) {
       counterparty_detail,
       visibility_mode,
       ai_result,
+      private_alignment_draft,
       requested_at,
       created_at,
       updated_at
