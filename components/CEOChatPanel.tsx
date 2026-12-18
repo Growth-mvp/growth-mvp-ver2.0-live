@@ -3,7 +3,7 @@
 import { stableIdText } from '@/lib/cascade/stage3StrategyBook';
 import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { on } from '@/utils/actionBus';
 import { useUserStore } from '@/store/userStore';
 import { useStrategyStore, type StrategyState } from '@/store/strategyStore';
@@ -87,7 +87,6 @@ import { toSpeakableChunks } from '@/lib/voice/speechText';
 import { useVoiceConversation } from '@/hooks/useVoiceConversation';
 import { useGptLiveConversation } from '@/hooks/useGptLiveConversation';
 import { gptLiveAllowedFor } from '@/lib/voice/gptLiveAvailability';
-import { keepsVoiceOnPathChange } from '@/lib/voice/conversationScope';
 import { isAttachmentRequest, isAutofillRequest, publicProfileQuery } from '@/lib/autofill/intent';
 import { describeDocumentCandidate } from '@/lib/autofill/documentSummary';
 import { useAutofillStore } from '@/lib/autofill/autofillStore';
@@ -434,6 +433,7 @@ const STARTER_QUESTIONS = [
 ];
 
 const COMPACT_HEADER_CONTENT_WIDTH = 300;
+const useClientLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 export default function CEOChatPanel({ embedded = true }: Props) {
   const { user } = useUserStore();
@@ -659,7 +659,12 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   useEffect(() => {
     const endConsultation = () => clearCeoChat();
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') endConsultation();
+      if (document.visibilityState === 'hidden') {
+        // Hiding a tab stops capture/playback, but text history remains in this page's memory.
+        voiceStopRef.current?.();
+        stopSpeaking();
+        setSpeaking(false);
+      }
     };
     window.addEventListener(CEO_CHAT_END_EVENT, endConsultation);
     window.addEventListener('popstate', endConsultation);
@@ -681,15 +686,14 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     applyReplyMode(mode);
     if (user?.id) writeReplyMode(window.localStorage, user.id, mode);
   };
-  // 音声入力・読み上げは、従来どおりSTAGE1〜4の間だけ続ける。GPT-Liveの終了判定は GptLiveLifecycle が行う
+  // Keep the initial route; every later in-app route change ends the consultation.
   const prevPathnameRef = useRef(pathname);
-  useEffect(() => {
+  useClientLayoutEffect(() => {
+    if (pathname == null) return;
     const from = prevPathnameRef.current;
     prevPathnameRef.current = pathname;
-    if (from === pathname || keepsVoiceOnPathChange(from, pathname)) return;
-    voiceStopRef.current?.('画面が切り替わったため、会話を終了しました。');
-    stopSpeaking();
-    setSpeaking(false);
+    if (from === pathname || from == null) return;
+    clearCeoChat();
   }, [pathname]);
   useEffect(() => {
     voiceStopRef.current?.('ログイン中のアカウントが切り替わったため、会話を終了しました。');

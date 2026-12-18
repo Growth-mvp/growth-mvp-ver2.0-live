@@ -72,8 +72,8 @@ export function getFromCache<T>(cacheKey: string): T | null {
 
     const data = fs.readFileSync(filePath, 'utf-8');
     return JSON.parse(data) as T;
-  } catch (e) {
-    console.warn('[cache] getFromCache error:', e);
+  } catch {
+    console.warn('[stage1/import/cache] get_failed');
     return null;
   }
 }
@@ -86,8 +86,8 @@ export function saveToCache<T>(cacheKey: string, data: T): void {
     ensureCacheDir();
     const filePath = getCacheFilePath(cacheKey);
     fs.writeFileSync(filePath, JSON.stringify(data), 'utf-8');
-  } catch (e) {
-    console.warn('[cache] saveToCache error:', e);
+  } catch {
+    console.warn('[stage1/import/cache] save_failed');
   }
 }
 
@@ -100,8 +100,8 @@ export function clearCache(cacheKey: string): void {
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
     }
-  } catch (e) {
-    console.warn('[cache] clearCache error:', e);
+  } catch {
+    console.warn('[stage1/import/cache] clear_failed');
   }
 }
 
@@ -127,7 +127,7 @@ export function cleanupExpiredCache(): void {
         // ファイル単位のエラーは無視
       }
     }
-  } catch (e) {
-    console.warn('[cache] cleanupExpiredCache error:', e);
+  } catch {
+    console.warn('[stage1/import/cache] cleanup_failed');
   }
 }

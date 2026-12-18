@@ -4,11 +4,27 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const mockGetSession = jest.fn();
+const mockVoiceStop = jest.fn();
+const mockLiveVoiceStop = jest.fn();
 let mockPathname = '/stage1';
 
 jest.mock('next/navigation', () => ({
   usePathname: () => mockPathname,
   useRouter: () => ({ push: jest.fn(), replace: jest.fn(), prefetch: jest.fn() }),
+}));
+
+jest.mock('@/hooks/useVoiceConversation', () => ({
+  useVoiceConversation: () => ({
+    status: 'off', notice: null, replyMode: 'text',
+    start: jest.fn(), stop: (...args: unknown[]) => mockVoiceStop(...args),
+    resume: jest.fn(), setReplyMode: jest.fn(),
+  }),
+}));
+jest.mock('@/hooks/useGptLiveConversation', () => ({
+  useGptLiveConversation: () => ({
+    status: 'off', notice: null, start: jest.fn(),
+    stop: (...args: unknown[]) => mockLiveVoiceStop(...args),
+  }),
 }));
 
 jest.mock('@/utils/supabase/client', () => {
@@ -166,6 +182,8 @@ beforeEach(() => {
   mockPathname = '/stage1';
   jest.clearAllMocks();
   mockFetch.mockReset();
+  mockVoiceStop.mockReset();
+  mockLiveVoiceStop.mockReset();
   global.fetch = mockFetch as unknown as typeof fetch;
   mockGetSession.mockResolvedValue({ data: { session: { access_token: 'token-1' } } });
   useUserStore.setState({ user: null, companyId: null } as any);
@@ -301,8 +319,12 @@ describe('企業切替と送信ゲート', () => {
   );
 
   it('A社への送信後にB社へ切り替え、遅れて届いた A社の応答は表示しない', async () => {
-    const pending = deferred<unknown>();
-    mockFetch.mockReturnValueOnce(pending.promise);
+    const pending = deferred<Response>();
+    let signal: AbortSignal | undefined;
+    mockFetch.mockImplementationOnce((_input, init) => {
+      signal = init?.signal as AbortSignal | undefined;
+      return pending.promise;
+    });
     await renderReadyPanel();
 
     await sendText('A社への質問');
@@ -310,9 +332,10 @@ describe('企業切替と送信ゲート', () => {
 
     switchCompany(COMPANY_B);
     setReady(COMPANY_B, STRATEGY_B);
+    expect(signal?.aborted).toBe(true);
 
     await act(async () => {
-      pending.resolve(okResponse('A社の回答'));
+      pending.resolve(okResponse('A社の回答') as Response);
     });
     await flush();
 
@@ -684,7 +707,33 @@ describe('会話履歴の保持', () => {
     expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(privateText);
   });
 
-  it('ブラウザーの戻る・進むイベントとタブ終了で会話をクリアする', async () => {
+  it('初回マウントでは履歴を維持し、アプリ内pathname変更では送信を中断して履歴を消す', async () => {
+    const pending = deferred<Response>();
+    let signal: AbortSignal | undefined;
+    mockFetch.mockImplementationOnce((_input, init) => {
+      signal = init?.signal as AbortSignal | undefined;
+      return pending.promise;
+    });
+    const ticket = openCeoChatRequest(ceoChatOwnerKey('user-1', COMPANY_A));
+    updateCeoChatMessages(ticket, (messages: any[]) => [...messages, { role: 'user', content: '初回マウント前の会話' }]);
+    const panel = await renderReadyPanel();
+    expect(useCeoChatStore.getState().messages.some((message: any) => message.content === '初回マウント前の会話')).toBe(true);
+
+    await sendText('遷移前の送信');
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+    act(() => {
+      mockPathname = '/stage2';
+      panel.rerender(<CEOChatPanel />);
+    });
+
+    expect(signal?.aborted).toBe(true);
+    expect(useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
+    pending.resolve(okResponse('遅延した遷移前の回答') as Response);
+    await flush();
+    expect(useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
+  });
+
+  it('戻る・進むとチャット終了で会話をクリアする', async () => {
     mockFetch.mockResolvedValue(okResponse('回答'));
     await renderReadyPanel();
     await sendText('識別子 NAV-CHAT-ae08');
@@ -693,17 +742,49 @@ describe('会話履歴の保持', () => {
     fireEvent(window, new PopStateEvent('popstate'));
     expect(useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
 
-    await sendText('識別子 HIDE-CHAT-44c1');
-    await waitFor(() => expect(useCeoChatStore.getState().messages.some((m) => m.content.includes('HIDE-CHAT-44c1'))).toBe(true));
-    const previousVisibility = document.visibilityState;
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
-    fireEvent(document, new Event('visibilitychange'));
-    expect(useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value: previousVisibility });
-
     await sendText('識別子 CLOSE-CHAT-f621');
     await waitFor(() => expect(useCeoChatStore.getState().messages.some((m) => m.content.includes('CLOSE-CHAT-f621'))).toBe(true));
     fireEvent(window, new Event(CEO_CHAT_END_EVENT));
     expect(useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
+  });
+
+  it('タブを隠してもテキスト会話を保持し、音声機能だけ停止する', async () => {
+    const pending = deferred<Response>();
+    let signal: AbortSignal | undefined;
+    mockFetch.mockImplementationOnce((_input, init) => {
+      signal = init?.signal as AbortSignal | undefined;
+      return pending.promise;
+    });
+    await renderReadyPanel();
+    mockVoiceStop.mockClear();
+    mockLiveVoiceStop.mockClear();
+    await sendText('識別子 HIDE-CHAT-44c1');
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+    const previousVisibility = document.visibilityState;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    fireEvent(document, new Event('visibilitychange'));
+    expect(useCeoChatStore.getState().messages.some((m) => m.content.includes('HIDE-CHAT-44c1'))).toBe(true);
+    expect(signal?.aborted).toBe(false);
+    expect(mockVoiceStop).toHaveBeenCalled();
+    expect(mockLiveVoiceStop).toHaveBeenCalled();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: previousVisibility });
+
+    pending.resolve(okResponse('タブ非表示中の回答') as Response);
+    await flush();
+    expect(useCeoChatStore.getState().messages.some((m) => m.content === 'タブ非表示中の回答')).toBe(true);
+  });
+
+  it('再読込を示すpagehideで履歴を消し、再マウント後も復元しない', async () => {
+    mockFetch.mockResolvedValueOnce(okResponse('再読込前の回答'));
+    const panel = await renderReadyPanel();
+    await sendText('再読込前の質問');
+    await waitFor(() => expect(screen.getByText('再読込前の回答')).toBeTruthy());
+
+    fireEvent(window, new Event('pagehide'));
+    expect(useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
+    panel.unmount();
+    await renderReadyPanel();
+    expect(screen.queryByText('再読込前の質問')).toBeNull();
+    expect(screen.queryByText('再読込前の回答')).toBeNull();
   });
 });
