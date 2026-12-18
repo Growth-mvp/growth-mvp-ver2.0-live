@@ -16,6 +16,7 @@ import {
   isValidUUID,
 } from '@/utils/supabase/client';
 import { useUserStore } from '@/store/userStore';
+import { CEO_CHAT_END_EVENT } from '@/store/ceoChatStore';
 import MfaGate from '@/components/MfaGate';
 import { useStrategyStore, type StrategyState } from '@/store/strategyStore';
 import { CompanyProvider } from '@/context/CompanyContext';
@@ -976,7 +977,10 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
         >
           <div
             className={['absolute inset-0 bg-black/40 transition-opacity', ceoPanelOpen ? 'opacity-100' : 'opacity-0'].join(' ')}
-            onClick={() => setCeoPanelOpen(false)}
+            onClick={() => {
+              window.dispatchEvent(new Event(CEO_CHAT_END_EVENT));
+              setCeoPanelOpen(false);
+            }}
           />
           <div
             className={[
@@ -990,7 +994,10 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
               <div className="flex shrink-0 justify-end border-b border-black/5 px-3 py-2">
                 <button
                   type="button"
-                  onClick={() => setCeoPanelOpen(false)}
+                  onClick={() => {
+                    window.dispatchEvent(new Event(CEO_CHAT_END_EVENT));
+                    setCeoPanelOpen(false);
+                  }}
                   className="rounded-lg border border-black/10 bg-white px-3 py-1.5 text-sm font-medium"
                 >
                   閉じる

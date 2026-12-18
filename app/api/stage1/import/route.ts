@@ -34,6 +34,12 @@ import {
 } from '@/utils/stage1/importers/profileExtract';
 
 type CachedImport = { candidates: Stage1ImportCandidate[]; profile: DocumentProfile };
+// Detailed legacy traces include file names and parser errors. Keep the call sites for local debugging
+// structure, but never emit their arguments to server logs.
+function discardSensitiveImportDiagnostic(..._details: unknown[]): void {
+  void _details;
+}
+
 // ★ CRITICAL: pdfImporter は PDF 処理時のみ dynamic import（DOMMatrix 要求避け）
 // import { parsePdf, isPdfBuffer } from '@/utils/stage1/importers/pdfImporter';
 import {
@@ -525,7 +531,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const reqId = Math.random().toString(36).slice(2, 10);
   const startTime = Date.now();
 
-  console.log(`[stage1/import] [${reqId}] === REQUEST START ===`, {
+  discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] === REQUEST START ===`, {
     url: request.url,
     method: request.method,
     timestamp: new Date().toISOString(),
@@ -533,20 +539,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   try {
     // ★ Step 1: getSupabaseAdmin
-    console.log(`[stage1/import] [${reqId}] [Step 1] About to call getSupabaseAdmin()`, {
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 1] About to call getSupabaseAdmin()`, {
       timestamp: new Date().toISOString(),
     });
     let admin;
     try {
       admin = getSupabaseAdmin();
-      console.log(`[stage1/import] [${reqId}] [Step 1] getSupabaseAdmin() succeeded`, {
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 1] getSupabaseAdmin() succeeded`, {
         adminType: typeof admin,
         timestamp: new Date().toISOString(),
       });
     } catch (adminErr) {
       const errMsg = adminErr instanceof Error ? adminErr.message : String(adminErr);
       const errStack = adminErr instanceof Error ? adminErr.stack : undefined;
-      console.error(`[stage1/import] [${reqId}] [Step 1] getSupabaseAdmin() FAILED`, {
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 1] getSupabaseAdmin() FAILED`, {
         error: errMsg,
         stack: errStack,
         cause: (adminErr as any)?.cause,
@@ -556,12 +562,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     // ★ Step 2: Authorization header取得
-    console.log(`[stage1/import] [${reqId}] [Step 2] Getting Authorization header`, {
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 2] Getting Authorization header`, {
       timestamp: new Date().toISOString(),
     });
     const authHeader = request.headers.get('authorization') || '';
     const cookies = request.headers.get('cookie') || '';
-    console.log(`[stage1/import] [${reqId}] [Step 2] Headers obtained`, {
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 2] Headers obtained`, {
       hasAuthHeader: !!authHeader,
       authHeaderLength: authHeader.length,
       authHeaderPrefix: authHeader.substring(0, 30),
@@ -570,20 +576,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     });
 
     // ★ Step 3: getAuthUserIdFromBearer
-    console.log(`[stage1/import] [${reqId}] [Step 3] About to call getAuthUserIdFromBearer()`, {
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 3] About to call getAuthUserIdFromBearer()`, {
       timestamp: new Date().toISOString(),
     });
     let userId;
     try {
       userId = await getAuthUserIdFromBearer(admin, request);
-      console.log(`[stage1/import] [${reqId}] [Step 3] getAuthUserIdFromBearer() succeeded`, {
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 3] getAuthUserIdFromBearer() succeeded`, {
         userId: userId || 'null',
         timestamp: new Date().toISOString(),
       });
     } catch (authErr) {
       const errMsg = authErr instanceof Error ? authErr.message : String(authErr);
       const errStack = authErr instanceof Error ? authErr.stack : undefined;
-      console.error(`[stage1/import] [${reqId}] [Step 3] getAuthUserIdFromBearer() FAILED`, {
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 3] getAuthUserIdFromBearer() FAILED`, {
         error: errMsg,
         stack: errStack,
         cause: (authErr as any)?.cause,
@@ -593,7 +599,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     if (!userId) {
-      console.warn(`[stage1/import] [${reqId}] Unauthorized: userId is null/empty`);
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Unauthorized: userId is null/empty`);
       return NextResponse.json<Stage1ImportResult>(
         { success: false, error: 'unauthorized', candidates: [] },
         { status: 401 }
@@ -601,21 +607,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     // ★ Step 4: requireMembership
-    console.log(`[stage1/import] [${reqId}] [Step 4] About to call requireMembership()`, {
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 4] About to call requireMembership()`, {
       userId,
       timestamp: new Date().toISOString(),
     });
     let membership;
     try {
       membership = await requireMembership(admin, userId);
-      console.log(`[stage1/import] [${reqId}] [Step 4] requireMembership() succeeded`, {
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 4] requireMembership() succeeded`, {
         membershipExists: !!membership,
         timestamp: new Date().toISOString(),
       });
     } catch (memberErr) {
       const errMsg = memberErr instanceof Error ? memberErr.message : String(memberErr);
       const errStack = memberErr instanceof Error ? memberErr.stack : undefined;
-      console.error(`[stage1/import] [${reqId}] [Step 4] requireMembership() FAILED`, {
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 4] requireMembership() FAILED`, {
         error: errMsg,
         stack: errStack,
         cause: (memberErr as any)?.cause,
@@ -625,7 +631,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     if (!membership) {
-      console.warn(`[stage1/import] [${reqId}] Forbidden: no membership`);
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Forbidden: no membership`);
       return NextResponse.json<Stage1ImportResult>(
         { success: false, error: 'forbidden', candidates: [] },
         { status: 403 }
@@ -633,18 +639,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     // ★ Step 5: assertMinRole
-    console.log(`[stage1/import] [${reqId}] [Step 5] About to call assertMinRole()`, {
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 5] About to call assertMinRole()`, {
       timestamp: new Date().toISOString(),
     });
     try {
       await assertMinRole(membership, 'manager');
-      console.log(`[stage1/import] [${reqId}] [Step 5] assertMinRole() succeeded`, {
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 5] assertMinRole() succeeded`, {
         timestamp: new Date().toISOString(),
       });
     } catch (roleErr) {
       const errMsg = roleErr instanceof Error ? roleErr.message : String(roleErr);
       const errStack = roleErr instanceof Error ? roleErr.stack : undefined;
-      console.error(`[stage1/import] [${reqId}] [Step 5] assertMinRole() FAILED`, {
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 5] assertMinRole() FAILED`, {
         error: errMsg,
         stack: errStack,
         cause: (roleErr as any)?.cause,
@@ -656,14 +662,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    console.log(`[stage1/import] [${reqId}] All auth checks passed`, {
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] All auth checks passed`, {
       timestamp: new Date().toISOString(),
     });
 
     cleanupExpiredCache();
 
     // ★ Step 6: request.formData()
-    console.log(`[stage1/import] [${reqId}] [Step 6] About to parse formData`, {
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 6] About to parse formData`, {
       contentType: request.headers.get('content-type'),
       contentLength: request.headers.get('content-length'),
       timestamp: new Date().toISOString(),
@@ -672,14 +678,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     let formData;
     try {
       formData = await request.formData();
-      console.log(`[stage1/import] [${reqId}] [Step 6] formData parsed successfully`, {
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 6] formData parsed successfully`, {
         timestamp: new Date().toISOString(),
       });
     } catch (formDataErr) {
       const errMsg = formDataErr instanceof Error ? formDataErr.message : String(formDataErr);
       const errStack = formDataErr instanceof Error ? formDataErr.stack : undefined;
       const errCause = (formDataErr as any)?.cause;
-      console.error(`[stage1/import] [${reqId}] [Step 6] formData parsing FAILED`, {
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 6] formData parsing FAILED`, {
         error: errMsg,
         stack: errStack,
         cause: errCause,
@@ -690,7 +696,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     // ★ DEBUG：files 取得のログ
     const files = formData.getAll('files') as File[];
-    console.log(`[stage1/import] [${reqId}] Files extracted from formData`, {
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Files extracted from formData`, {
       fileCount: files.length,
       fileNames: files.map(f => f.name),
       fileSizes: files.map(f => f.size),
@@ -698,7 +704,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     });
 
     if (!files || files.length === 0) {
-      console.warn(`[stage1/import] [${reqId}] No files provided`);
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] No files provided`);
       return NextResponse.json<Stage1ImportResult>(
         { success: false, error: 'ファイルがアップロードされていません', candidates: [] },
         { status: 400 }
@@ -712,7 +718,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const tableHints: string[] = [];
 
     for (const file of files) {
-      console.log(`[stage1/import] [${reqId}] Processing file: ${file.name}`, {
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Processing file: ${file.name}`, {
         size: file.size,
         type: file.type,
         lastModified: file.lastModified,
@@ -726,16 +732,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
       let buffer: Buffer;
       try {
-        console.log(`[stage1/import] [${reqId}] [Step 8] About to call file.arrayBuffer() for ${file.name}`, {
+        discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 8] About to call file.arrayBuffer() for ${file.name}`, {
           timestamp: new Date().toISOString(),
         });
         const arrayBuf = await file.arrayBuffer();
-        console.log(`[stage1/import] [${reqId}] [Step 8] arrayBuffer obtained for ${file.name}`, {
+        discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 8] arrayBuffer obtained for ${file.name}`, {
           arrayBufByteLength: arrayBuf.byteLength,
           timestamp: new Date().toISOString(),
         });
         buffer = Buffer.from(arrayBuf);
-        console.log(`[stage1/import] [${reqId}] [Step 8] Buffer created for ${file.name}`, {
+        discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 8] Buffer created for ${file.name}`, {
           bufferLength: buffer.length,
           timestamp: new Date().toISOString(),
         });
@@ -743,7 +749,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         const errMsg = bufErr instanceof Error ? bufErr.message : String(bufErr);
         const errStack = bufErr instanceof Error ? bufErr.stack : undefined;
         const errCause = (bufErr as any)?.cause;
-        console.error(`[stage1/import] [${reqId}] [Step 8] Buffer conversion FAILED for ${file.name}`, {
+        discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 8] Buffer conversion FAILED for ${file.name}`, {
           error: errMsg,
           stack: errStack,
           cause: errCause,
@@ -756,13 +762,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       let cacheKey: string;
       try {
         cacheKey = generateCacheKey(buffer);
-        console.log(`[stage1/import] [${reqId}] Cache key generated for ${file.name}`, {
+        discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Cache key generated for ${file.name}`, {
           cacheKey: cacheKey.substring(0, 16),
           timestamp: new Date().toISOString(),
         });
       } catch (cacheErr) {
         const errMsg = cacheErr instanceof Error ? cacheErr.message : String(cacheErr);
-        console.error(`[stage1/import] [${reqId}] Cache key generation FAILED for ${file.name}`, {
+        discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Cache key generation FAILED for ${file.name}`, {
           error: errMsg,
           timestamp: new Date().toISOString(),
         });
@@ -771,7 +777,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
       const cached = getFromCache<CachedImport>(cacheKey);
       if (cached && Array.isArray(cached.candidates)) {
-        console.log(`[stage1/import] [${reqId}] Cache hit for ${file.name}`, {
+        discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Cache hit for ${file.name}`, {
           cachedCandidatesCount: cached.candidates.length,
           timestamp: new Date().toISOString(),
         });
@@ -784,13 +790,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       let fileType;
       try {
         fileType = detectFileType(buffer, file.name);
-        console.log(`[stage1/import] [${reqId}] File type detected for ${file.name}`, {
+        discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] File type detected for ${file.name}`, {
           fileType,
           timestamp: new Date().toISOString(),
         });
       } catch (typeErr) {
         const errMsg = typeErr instanceof Error ? typeErr.message : String(typeErr);
-        console.error(`[stage1/import] [${reqId}] File type detection FAILED for ${file.name}`, {
+        discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] File type detection FAILED for ${file.name}`, {
           error: errMsg,
           timestamp: new Date().toISOString(),
         });
@@ -802,17 +808,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
       try {
         if (fileType === 'csv') {
-          console.log(`[stage1/import] [${reqId}] Processing CSV file: ${file.name}`);
+          discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Processing CSV file: ${file.name}`);
           let text: string;
           try {
             text = buffer.toString('utf-8');
-            console.log(`[stage1/import] [${reqId}] Buffer converted to UTF-8 string for ${file.name}`, {
+            discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Buffer converted to UTF-8 string for ${file.name}`, {
               textLength: text.length,
               timestamp: new Date().toISOString(),
             });
           } catch (strErr) {
             const errMsg = strErr instanceof Error ? strErr.message : String(strErr);
-            console.error(`[stage1/import] [${reqId}] Buffer to string conversion FAILED for ${file.name}`, {
+            discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Buffer to string conversion FAILED for ${file.name}`, {
               error: errMsg,
               timestamp: new Date().toISOString(),
             });
@@ -821,9 +827,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
           let csvTables: ExtractedTable[];
           try {
-            console.log(`[stage1/import] [${reqId}] Calling parseCSVTables for ${file.name}`);
+            discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Calling parseCSVTables for ${file.name}`);
             csvTables = parseCSVTables(text);
-            console.log(`[stage1/import] [${reqId}] parseCSVTables succeeded for ${file.name}`, {
+            discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] parseCSVTables succeeded for ${file.name}`, {
               tables: csvTables.length,
               timestamp: new Date().toISOString(),
             });
@@ -831,7 +837,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             const errorMsg = parseErr instanceof Error ? parseErr.message : String(parseErr);
             const errorStack = parseErr instanceof Error ? parseErr.stack : undefined;
             const errorCause = (parseErr as any)?.cause;
-            console.error(`[stage1/import] [${reqId}] parseCSV FAILED for ${file.name}`, {
+            discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] parseCSV FAILED for ${file.name}`, {
               error: errorMsg,
               stack: errorStack,
               cause: errorCause,
@@ -869,15 +875,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             }
           }
         } else if (fileType === 'excel') {
-          console.log(`[stage1/import] [${reqId}] [Step 9] Processing Excel file: ${file.name}`);
+          discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 9] Processing Excel file: ${file.name}`);
           let tables: ExtractedTable[] = [];
           try {
-            console.log(`[stage1/import] [${reqId}] [Step 9] About to call parseExcel for ${file.name}`, {
+            discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 9] About to call parseExcel for ${file.name}`, {
               bufferLength: buffer.length,
               timestamp: new Date().toISOString(),
             });
             tables = parseExcel(buffer);
-            console.log(`[stage1/import] [${reqId}] [Step 9] parseExcel succeeded for ${file.name}`, {
+            discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 9] parseExcel succeeded for ${file.name}`, {
               sheetsCount: tables.length,
               sheetNames: tables.map((t) => (t as any).sheetName || (t as any).title || '(no name)'),
               timestamp: new Date().toISOString(),
@@ -886,7 +892,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             const errorMsg = excelErr instanceof Error ? excelErr.message : String(excelErr);
             const errorStack = excelErr instanceof Error ? excelErr.stack : undefined;
             const errorCause = (excelErr as any)?.cause;
-            console.error(`[stage1/import] [${reqId}] [Step 9] parseExcel FAILED for ${file.name}`, {
+            discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 9] parseExcel FAILED for ${file.name}`, {
               error: errorMsg,
               stack: errorStack,
               cause: errorCause,
@@ -907,7 +913,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           }
 
           // ★ DEBUG：Excelシート抽出確認
-          console.log(`[stage1/import] [${reqId}] Excel parsing details for ${file.name}`, {
+          discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Excel parsing details for ${file.name}`, {
             sheetsCount: tables.length,
             sheetNames: tables.map((t) => (t as any).sheetName || (t as any).title || '(no name)'),
             timestamp: new Date().toISOString(),
@@ -917,13 +923,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             const beforeLen = candidates.length;
             try {
               const sheetName = (t as any).sheetName || (t as any).title || '(no name)';
-              console.log(`[stage1/import] [${reqId}] [Step 10] About to call buildCandidatesFromTable for sheet: ${sheetName}`, {
+              discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 10] About to call buildCandidatesFromTable for sheet: ${sheetName}`, {
                 timestamp: new Date().toISOString(),
               });
               candidates.push(...buildCandidatesFromTable(t).map((c) => ({ ...c, source: file.name })));
               fileProfile = mergeProfiles([fileProfile, extractProfileFromTable(t, `${file.name}（${sheetName}）`)]);
               const afterLen = candidates.length;
-              console.log(`[stage1/import] [${reqId}] [Step 10] Sheet processed: ${sheetName}`, {
+              discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 10] Sheet processed: ${sheetName}`, {
                 candidatesAdded: afterLen - beforeLen,
                 totalCandidates: afterLen,
                 timestamp: new Date().toISOString(),
@@ -933,7 +939,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
               const errMsg = sheetErr instanceof Error ? sheetErr.message : String(sheetErr);
               const errStack = sheetErr instanceof Error ? sheetErr.stack : undefined;
               const errCause = (sheetErr as any)?.cause;
-              console.error(`[stage1/import] [${reqId}] [Step 10] Sheet processing FAILED: ${sheetName}`, {
+              discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 10] Sheet processing FAILED: ${sheetName}`, {
                 error: errMsg,
                 stack: errStack,
                 cause: errCause,
@@ -944,19 +950,19 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           }
           tableHints.push(`${file.name}: Excel（${tables.length}シート）`);
         } else if (isPdfBuffer(buffer)) {
-          console.log(`[stage1/import] [${reqId}] [PDF] Processing PDF file: ${file.name}`);
+          discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [PDF] Processing PDF file: ${file.name}`);
           try {
             // ★ CRITICAL: Dynamic import to avoid DOMMatrix error on Excel/CSV paths
-            console.log(`[stage1/import] [${reqId}] [PDF] Loading pdfImporter dynamically...`, {
+            discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [PDF] Loading pdfImporter dynamically...`, {
               timestamp: new Date().toISOString(),
             });
             const { parsePdf: parsePdfDynamic } = await import('@/utils/stage1/importers/pdfImporter');
-            console.log(`[stage1/import] [${reqId}] [PDF] pdfImporter loaded successfully`, {
+            discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [PDF] pdfImporter loaded successfully`, {
               timestamp: new Date().toISOString(),
             });
 
             const pdfResult = await parsePdfDynamic(buffer);
-            console.log(`[stage1/import] [${reqId}] [PDF] parsePdf succeeded for ${file.name}`, {
+            discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [PDF] parsePdf succeeded for ${file.name}`, {
               totalPages: pdfResult.totalPages,
               processedPages: pdfResult.processedPages,
               warningsCount: pdfResult.warnings.length,
@@ -964,7 +970,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             });
             candidates = buildCandidatesFromPdfText(pdfResult.pages).map((c) => ({ ...c, source: file.name }));
             fileProfile = extractProfileFromPages(pdfResult.pages, file.name);
-            console.log(`[stage1/import] [${reqId}] [PDF] buildCandidatesFromPdfText completed for ${file.name}`, {
+            discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [PDF] buildCandidatesFromPdfText completed for ${file.name}`, {
               candidatesCount: candidates.length,
               timestamp: new Date().toISOString(),
             });
@@ -975,7 +981,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           } catch (pdfErr) {
             const errMsg = pdfErr instanceof Error ? pdfErr.message : String(pdfErr);
             const errStack = pdfErr instanceof Error ? pdfErr.stack : undefined;
-            console.error(`[stage1/import] [${reqId}] [PDF] PDF processing FAILED for ${file.name}`, {
+            discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [PDF] PDF processing FAILED for ${file.name}`, {
               error: errMsg,
               stack: errStack,
               timestamp: new Date().toISOString(),
@@ -983,13 +989,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             throw pdfErr;
           }
         } else {
-          console.warn(`[stage1/import] [${reqId}] Unsupported file type for ${file.name}`);
+          discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Unsupported file type for ${file.name}`);
           warnings.push(`${file.name}: 未対応のファイル形式です`);
           continue;
         }
 
         // ★ DEBUG：候補生成結果
-        console.log(`[stage1/import] [${reqId}] Candidates generated for ${file.name}`, {
+        discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Candidates generated for ${file.name}`, {
           candidatesCount: candidates.length,
           kinds: Array.from(new Set(candidates.map(c => c.kind))),
           timestamp: new Date().toISOString(),
@@ -998,14 +1004,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         try {
           if (candidates.length > 0) {
             saveToCache(cacheKey, { candidates, profile: fileProfile } satisfies CachedImport);
-            console.log(`[stage1/import] [${reqId}] Candidates cached for ${file.name}`, {
+            discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Candidates cached for ${file.name}`, {
               candidatesCount: candidates.length,
               timestamp: new Date().toISOString(),
             });
           }
         } catch (cacheErr) {
           const errMsg = cacheErr instanceof Error ? cacheErr.message : String(cacheErr);
-          console.warn(`[stage1/import] [${reqId}] Cache save warning for ${file.name}`, {
+          discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Cache save warning for ${file.name}`, {
             error: errMsg,
             timestamp: new Date().toISOString(),
           });
@@ -1018,7 +1024,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         const message = err instanceof Error ? err.message : String(err);
         const stack = err instanceof Error ? err.stack : undefined;
         const cause = (err as any)?.cause;
-        console.error(`[stage1/import] [${reqId}] File processing error for ${file.name}`, {
+        discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] File processing error for ${file.name}`, {
           error: message,
           stack,
           cause,
@@ -1029,14 +1035,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       }
     }
 
-    console.log(`[stage1/import] [${reqId}] All files processed`, {
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] All files processed`, {
       totalCandidates: allCandidates.length,
       warningsCount: warnings.length,
       timestamp: new Date().toISOString(),
     });
 
     // ★ DEBUG：normalizeCandidates 呼び出し前
-    console.log(`[stage1/import] [${reqId}] About to normalize candidates`, {
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] About to normalize candidates`, {
       allCandidatesCount: allCandidates.length,
       timestamp: new Date().toISOString(),
     });
@@ -1044,14 +1050,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     let normalized: Stage1ImportCandidate[];
     try {
       normalized = normalizeCandidates(allCandidates);
-      console.log(`[stage1/import] [${reqId}] normalizeCandidates completed`, {
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] normalizeCandidates completed`, {
         normalizedCount: normalized.length,
         timestamp: new Date().toISOString(),
       });
     } catch (normErr) {
       const errMsg = normErr instanceof Error ? normErr.message : String(normErr);
       const errStack = normErr instanceof Error ? normErr.stack : undefined;
-      console.error(`[stage1/import] [${reqId}] normalizeCandidates FAILED`, {
+      discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] normalizeCandidates FAILED`, {
         error: errMsg,
         stack: errStack,
         timestamp: new Date().toISOString(),
@@ -1068,7 +1074,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const key = `${c.kind}:${seg}`;
       segmentCounts[key] = (segmentCounts[key] ?? 0) + 1;
     }
-    console.log(`[stage1/import] [${reqId}] Final candidates distribution`, {
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] Final candidates distribution`, {
       totalCandidates: normalized.length,
       segmentDistribution: segmentCounts,
       segmentNames: Array.from(new Set(normalized.map((c: any) => c.segmentName).filter(Boolean))),
@@ -1092,7 +1098,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     };
 
     const elapsedMs = Date.now() - startTime;
-    console.log(`[stage1/import] [${reqId}] [Step 11] POST completed successfully - about to return JSON`, {
+    console.info('[stage1/import]', reqId, 'completed', {
+      elapsedMs,
+      fileCount: files.length,
+      candidatesReturned: normalized.length,
+    });
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 11] POST completed successfully - about to return JSON`, {
       elapsedMs,
       candidatesReturned: normalized.length,
       timestamp: new Date().toISOString(),
@@ -1104,8 +1115,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const errorStack = err instanceof Error ? err.stack : undefined;
     const errorCause = (err as any)?.cause;
     const elapsedMs = Date.now() - startTime;
+    console.error('[stage1/import]', reqId, 'failed', {
+      errorName: err instanceof Error ? err.name : 'unknown',
+      elapsedMs,
+    });
 
-    console.error(`[stage1/import] [${reqId}] === FATAL ERROR ===`, {
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] === FATAL ERROR ===`, {
       message: errorMessage,
       stack: errorStack,
       cause: errorCause,
@@ -1115,7 +1130,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     });
 
     // ★重要：必ずJSONで返す（Next.jsのHTML 500ページを避ける）
-    console.log(`[stage1/import] [${reqId}] [Step 11] Returning error JSON response (HTTP 500)`, {
+    discardSensitiveImportDiagnostic(`[stage1/import] [${reqId}] [Step 11] Returning error JSON response (HTTP 500)`, {
       timestamp: new Date().toISOString(),
     });
     return NextResponse.json<Stage1ImportResult>(
@@ -1123,7 +1138,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         success: false,
         error: 'ファイル解析に失敗しました',
         candidates: [],
-        previewText: process.env.NODE_ENV === 'development' ? errorMessage : undefined,
+        previewText: process.env.NODE_ENV === 'development' ? '資料の解析に失敗しました。' : undefined,
       },
       { status: 500 }
     );

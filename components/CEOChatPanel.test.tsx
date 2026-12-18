@@ -55,7 +55,8 @@ const { default: CEOChatPanel } = require('./CEOChatPanel') as typeof import('./
 const { useUserStore } = require('@/store/userStore') as typeof import('@/store/userStore');
 const { useStrategyStore } = require('@/store/strategyStore') as typeof import('@/store/strategyStore');
 import { describeAskFailure } from '@/lib/ceoChat/askPolicy';
-const { ceoChatOwnerKey, openCeoChatRequest, updateCeoChatMessages } = require('@/store/ceoChatStore') as typeof import('@/store/ceoChatStore');
+const { ceoChatOwnerKey, CEO_CHAT_END_EVENT, openCeoChatRequest, updateCeoChatMessages, useCeoChatStore } = require('@/store/ceoChatStore') as typeof import('@/store/ceoChatStore');
+const { CEO_CHAT_GREETING } = require('@/lib/ceoChat/chatHistory') as typeof import('@/lib/ceoChat/chatHistory');
 const { useSelectedProjectStore } = require('@/lib/stage5/selectedProjectStore') as typeof import('@/lib/stage5/selectedProjectStore');
 
 const COMPANY_A = 'company-a';
@@ -82,8 +83,8 @@ function okResponse(content: string) {
   return { ok: true, status: 200, text: async () => JSON.stringify({ content }) };
 }
 
-function errorResponse(status: number) {
-  return { ok: false, status, text: async () => JSON.stringify({ error: 'error' }) };
+function errorResponse(status: number, body: unknown = { error: 'error' }) {
+  return { ok: false, status, text: async () => JSON.stringify(body) };
 }
 
 // パネルの初期表示（挨拶）は会話履歴として送信内容に含まれる（既存仕様）
@@ -343,15 +344,20 @@ describe('企業切替と送信ゲート', () => {
     expect(sentBody(1).messages).toEqual([GREETING_HISTORY, { role: 'user', content: 'B社への質問' }]);
   });
 
-  it('送信中にパネルを閉じても、同一企業の応答は再マウント後に保持される', async () => {
+  it('パネルを閉じると送信を中断し、再マウント後に会話を復元しない', async () => {
     const pending = deferred<unknown>();
-    mockFetch.mockReturnValueOnce(pending.promise);
+    let signal: AbortSignal | undefined;
+    mockFetch.mockImplementationOnce((_input, init) => {
+      signal = init?.signal as AbortSignal | undefined;
+      return pending.promise;
+    });
     const first = await renderReadyPanel();
 
     await sendText('質問');
     await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
 
     first.unmount();
+    expect(signal?.aborted).toBe(true);
     await act(async () => {
       pending.resolve(okResponse('保持される回答'));
     });
@@ -359,8 +365,9 @@ describe('企業切替と送信ゲート', () => {
     await renderReadyPanel();
     await flush();
 
-    expect(screen.getByText('質問')).toBeTruthy();
-    expect(screen.getByText('保持される回答')).toBeTruthy();
+    expect(screen.queryByText('質問')).toBeNull();
+    expect(screen.queryByText('保持される回答')).toBeNull();
+    expect(useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
   });
 });
 
@@ -551,7 +558,7 @@ describe('エラー表示', () => {
 });
 
 describe('会話履歴の保持', () => {
-  it('パネルを閉じて開き直しても、同一企業の会話は残る', async () => {
+  it('パネルを閉じて開き直すと、同一企業でも会話を復元しない', async () => {
     mockFetch.mockResolvedValueOnce(okResponse('回答です'));
     const first = await renderReadyPanel();
     await sendText('質問');
@@ -560,8 +567,9 @@ describe('会話履歴の保持', () => {
     first.unmount();
     await renderReadyPanel();
 
-    expect(screen.getByText('質問')).toBeTruthy();
-    expect(screen.getByText('回答です')).toBeTruthy();
+    expect(screen.queryByText('質問')).toBeNull();
+    expect(screen.queryByText('回答です')).toBeNull();
+    expect(useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
   });
 
   it('ログアウト後に同じユーザーで再ログインしても、前の会話は残らない', async () => {
@@ -632,15 +640,70 @@ describe('会話履歴の保持', () => {
     expect(sent[sent.length - 1]).toEqual({ role: 'user', content: '最新の質問' });
   });
 
-  it('会話本文を localStorage に保存しない（sessionStorage のみ）', async () => {
-    mockFetch.mockResolvedValueOnce(okResponse('秘密の回答'));
+  it('会話本文を browser storage に保存しない', async () => {
+    mockFetch.mockResolvedValueOnce(okResponse('識別子 CHAT-PRIVATE-91f6'));
     await renderReadyPanel();
-    await sendText('秘密の質問');
-    await waitFor(() => expect(screen.getByText('秘密の回答')).toBeTruthy());
+    await sendText('識別子 CHAT-PRIVATE-91f6');
+    await waitFor(() => expect(screen.getAllByText('識別子 CHAT-PRIVATE-91f6')).toHaveLength(2));
 
     const local = Array.from({ length: localStorage.length }, (_, i) => localStorage.getItem(localStorage.key(i) ?? '') ?? '').join('\n');
-    expect(local).not.toContain('秘密の回答');
-    expect(local).not.toContain('秘密の質問');
-    expect(sessionStorage.getItem('growth-ceo-chat-history')).toContain('秘密の回答');
+    const session = JSON.stringify(Object.entries(sessionStorage));
+    expect(local).not.toContain('CHAT-PRIVATE-91f6');
+    expect(session).not.toContain('CHAT-PRIVATE-91f6');
+  });
+
+  it('クリア時に送信を中断し、遅れて届いた回答を表示しない', async () => {
+    const pending = deferred<Response>();
+    let signal: AbortSignal | undefined;
+    mockFetch.mockImplementationOnce((_input, init) => {
+      signal = init?.signal as AbortSignal | undefined;
+      return pending.promise;
+    });
+    await renderReadyPanel();
+    await sendText('識別子 LATE-CHAT-6bd3');
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'クリア' }));
+
+    expect(signal?.aborted).toBe(true);
+    pending.resolve(okResponse('遅れて届いた回答 LATE-CHAT-6bd3') as Response);
+    await flush();
+    expect(screen.queryByText(/遅れて届いた回答/)).toBeNull();
+    expect(useCeoChatStore.getState().messages.map((m) => m.content)).toEqual(CEO_CHAT_GREETING.map((m) => m.content));
+  });
+
+  it('失敗時も質問とエラー本文をブラウザーのconsoleへ出さない', async () => {
+    const privateText = 'CONSOLE-PRIVATE-0c93';
+    mockFetch.mockResolvedValueOnce(errorResponse(500, { content: privateText, error: privateText }));
+    const errorSpy = console.error as jest.Mock;
+    errorSpy.mockClear();
+    await renderReadyPanel();
+    await sendText(privateText);
+    await waitFor(() => expect(chatBubbles()).toContain('一時的なエラー'));
+
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(privateText);
+  });
+
+  it('ブラウザーの戻る・進むイベントとタブ終了で会話をクリアする', async () => {
+    mockFetch.mockResolvedValue(okResponse('回答'));
+    await renderReadyPanel();
+    await sendText('識別子 NAV-CHAT-ae08');
+    await waitFor(() => expect(useCeoChatStore.getState().messages.some((m) => m.content.includes('NAV-CHAT-ae08'))).toBe(true));
+
+    fireEvent(window, new PopStateEvent('popstate'));
+    expect(useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
+
+    await sendText('識別子 HIDE-CHAT-44c1');
+    await waitFor(() => expect(useCeoChatStore.getState().messages.some((m) => m.content.includes('HIDE-CHAT-44c1'))).toBe(true));
+    const previousVisibility = document.visibilityState;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    fireEvent(document, new Event('visibilitychange'));
+    expect(useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: previousVisibility });
+
+    await sendText('識別子 CLOSE-CHAT-f621');
+    await waitFor(() => expect(useCeoChatStore.getState().messages.some((m) => m.content.includes('CLOSE-CHAT-f621'))).toBe(true));
+    fireEvent(window, new Event(CEO_CHAT_END_EVENT));
+    expect(useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
   });
 });

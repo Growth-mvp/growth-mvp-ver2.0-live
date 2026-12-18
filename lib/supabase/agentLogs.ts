@@ -27,7 +27,7 @@ export async function insertAgentLog({
   ]);
 
   if (error) {
-    console.error('❌ agent_logs 保存エラー:', error.message);
+    console.error('❌ agent_logs 保存エラー:', error.code ?? 'unknown');
     throw new Error('ログ保存に失敗しました');
   }
 }
