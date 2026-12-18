@@ -17,6 +17,7 @@ import { isOrgAlignmentVisibilityMode } from "@/utils/supabase/org-alignment-vis
 import { URGENCY_LEVEL_LABEL } from "@/lib/orgAlignment/urgency";
 import OrgAlignmentMyRequestsSection from "@/components/org-transformation/OrgAlignmentMyRequestsSection";
 import AlignmentDraftDialog from "@/components/org-transformation/AlignmentDraftDialog";
+import ConsentedOrgKnowledgePanel from "@/components/org-transformation/ConsentedOrgKnowledgePanel";
 import { emptyAlignmentDraft, normalizeAlignmentDraft } from "@/lib/orgAlignment/alignmentDraft";
 import {
   type VisibilityMode,
@@ -820,6 +821,8 @@ export default function OrgTransformationPage() {
             </button>
           </section>
         )}
+
+        <ConsentedOrgKnowledgePanel />
 
         <OrgAlignmentMyRequestsSection companyId={currentCompanyId} refreshKey={requestsRefreshKey} />
 

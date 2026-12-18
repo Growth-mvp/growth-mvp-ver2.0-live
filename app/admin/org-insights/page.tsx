@@ -8,6 +8,7 @@ import { useUserStore } from '@/store/userStore';
 import { useStrategyStore } from '@/store/strategyStore';
 import UnhandledAlignmentRequestsSection from '@/components/org-alignment/UnhandledAlignmentRequestsSection';
 import TopicPublicationPanel from '@/components/org-alignment/TopicPublicationPanel';
+import ConsentedOrgKnowledgeReviewPanel from '@/components/org-transformation/ConsentedOrgKnowledgeReviewPanel';
 import type { TopicSourceRequest } from '@/lib/orgAlignment/topicPublication';
 import type { OrgAlignmentInsightRow, OrgInsightNextAction } from '@/types/org-alignment';
 import {
@@ -418,6 +419,7 @@ export default function OrgAlignmentAdminInsightsPage() {
 
           {companyId && (
             <>
+              <ConsentedOrgKnowledgeReviewPanel />
               <nav aria-label="組織論点ダッシュボードの表示切り替え" className="flex gap-2">
                 {([['requests', '個別依頼'], ['topics', '全社論点']] as const).map(([value, label]) => (
                   <button key={value} type="button" aria-pressed={section === value} onClick={() => {

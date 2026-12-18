@@ -68,6 +68,18 @@
 - 依頼: `GET /api/org-alignment/admin/requests`, `PATCH /api/org-alignment/admin/requests/[id]`（status: pending → reviewing → scheduled → resolved / on_hold、`handled_by` / `admin_note`）。
 - 共有トピック: `/api/org-alignment/admin/shared-topics`, `/[id]`, `/[id]/announcement`, `/announcement`。
 
+## 5. 本人が同意した組織要約のAI二次利用
+
+通常のAI相談、`org_alignment_cases` の本人専用下書き、すり合わせ依頼、`org_alignment_insights` の管理者集計、共有トピックは自動的にAI二次利用検索へ取り込まない。別画面で本人が新しく作成した組織要約だけを `org_alignment_consented_ai_knowledge` に保存する。
+
+- `share_consent_at` は共有・保存への必須同意、`ai_reuse_consent_at` はAI回答への二次利用に対する別個の同意。二次利用は初期状態で無効。
+- 目的は組織変革に関するAI相談。`audience_roles` と `expires_at` は本人が設定し、会社管理者の確認・承認後に検索対象となる。
+- 回答原文、ケースID、回答者名簿、個人査定・給与、氏名や連絡先を検索用の内容として保存しない。本人が組織的な要約を作り、個人・第三者の特定情報や機微情報が含まれないことを確認する。管理者も承認前に確認するが、匿名性を保証しない。
+- 検索ごとに会社、閲覧者本人以外、閲覧者の権限、双方の同意、承認状態、撤回状態、期限をDBで確認する。検索結果はメモリにキャッシュしない。本人の撤回、管理者取消、期限切れ、削除は次の検索に反映される。
+- 回答には社員が同意した要約の出所・登録時期を添え、正式方針・全社員の代表意見と区別する。投稿者を推測したり、会社全体へ一般化したりしない。
+
+## 6. 戦略への還流（Stage 3/4 連携）
+
 ## 5. 戦略への還流（Stage 3/4 連携）
 
 共有トピック/インサイトには `strategy_reflection`（stage3Status / stage4Status / relatedDepartments / generatedProjects / generatedOkrs）があり、論点を Stage 3 の部門・プロジェクトや Stage 4 の OKR に反映する候補として扱う。
@@ -81,3 +93,4 @@
 |---|---|---|
 | 2026-06-22 | 初版（基準コミット `f7b9c03`） | 仕様書作成（Claude Code） |
 | 2026-07-06 | 表記統一（目的宣言・関連文書・ルート表・変更履歴の追加） | ドキュメント整備（Claude Code） |
+| 2026-12-18 | 本人同意済み組織要約の独立保存、AI二次利用、管理者確認、検索境界を記載 | Phase 3 |

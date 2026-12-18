@@ -32,7 +32,7 @@ const sidebarHrefs = Array.from(
 
 describe('画面レジストリの属性', () => {
   it('登録画面は48件（個人プロフィール画面の追加後）', () => {
-    expect(SCREENS).toHaveLength(48);
+    expect(SCREENS).toHaveLength(49);
   });
 
   it('lifecycle は active / legacy / undetermined のいずれかで、用途未確定の画面は指定の5件だけ', () => {
@@ -86,7 +86,7 @@ describe('画面レジストリの属性', () => {
     const withRole = SCREENS.filter((s) => s.requiredRole !== undefined);
     expect(withRole.every((s) => s.requiredRole === 'admin')).toBe(true);
     expect(withRole.map((s) => s.pathname).sort()).toEqual(
-      ['/admin', '/admin/data-management', '/admin/invites', '/admin/members', '/admin/org-insights']
+      ['/admin', '/admin/company-knowledge', '/admin/data-management', '/admin/invites', '/admin/members', '/admin/org-insights']
     );
   });
 
