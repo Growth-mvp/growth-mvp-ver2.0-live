@@ -2,7 +2,7 @@
 /**
  * STAGE1 資料インポート API
  * - PDF/Excel/CSV を受け取り、財務データ候補を抽出
- * - キャッシュ対応（同一ファイルは再解析しない）
+ * - 解析結果は永続化せず、受信リクエスト内で処理する
  *
  * 追加対応（重要）:
  * - 事業部別CSVが candidates 0 件になる問題へのフォールバック解析を強化
@@ -18,12 +18,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import type { Stage1ImportResult, Stage1ImportCandidate } from '@/types/strategy';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer, requireMembership, assertMinRole } from '@/lib/server/rbacGuard';
-import {
-  generateCacheKey,
-  getFromCache,
-  saveToCache,
-  cleanupExpiredCache,
-} from '@/utils/stage1/importers/cache';
 import { parseCSVTables, parseExcel, detectFileType, type ExtractedTable } from '@/utils/stage1/importers/excelCsvImporter';
 import { nonYenUnitOfLabel } from '@/utils/finance/financeInputUnits';
 import {
@@ -33,14 +27,13 @@ import {
   type DocumentProfile,
 } from '@/utils/stage1/importers/profileExtract';
 
-type CachedImport = { candidates: Stage1ImportCandidate[]; profile: DocumentProfile };
 type ImportLogStage =
   | 'request' | 'admin_client' | 'authorization' | 'membership' | 'role_check'
-  | 'form_data' | 'file_read' | 'cache_key' | 'cache_lookup' | 'file_type'
+  | 'form_data' | 'file_read' | 'file_type'
   | 'file_parse' | 'normalize' | 'response';
 type ImportLogResult =
   | 'started' | 'ok' | 'failed' | 'missing' | 'rejected' | 'too_large'
-  | 'cache_hit' | 'cache_miss' | 'csv' | 'excel' | 'pdf' | 'unsupported'
+  | 'csv' | 'excel' | 'pdf' | 'unsupported'
   | 'parsed' | 'parse_failed' | 'unauthorized' | 'forbidden'
   | 'insufficient_role' | 'completed';
 type SafeImportMetrics = {
@@ -614,8 +607,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
 
-    cleanupExpiredCache();
-
     // ★ Step 6: request.formData()
     currentStage = 'form_data';
     let formData;
@@ -667,26 +658,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         warnings.push(`${file.name}: バッファ変換エラー - ${errMsg}`);
         continue;
       }
-
-      currentStage = 'cache_key';
-      let cacheKey: string;
-      try {
-        cacheKey = generateCacheKey(buffer);
-      } catch {
-        logImportStage(reqId, currentStage, 'failed', { fileIndex });
-        throw new Error('cache_key_failed');
-      }
-
-      currentStage = 'cache_lookup';
-      const cached = getFromCache<CachedImport>(cacheKey);
-      if (cached && Array.isArray(cached.candidates)) {
-        logImportStage(reqId, currentStage, 'cache_hit', { fileIndex, candidateCount: cached.candidates.length });
-        allCandidates.push(...cached.candidates);
-        documentProfiles.push({ fileName: file.name, profile: cached.profile ?? {} });
-        tableHints.push(`${file.name}: キャッシュから読み込み`);
-        continue;
-      }
-      logImportStage(reqId, currentStage, 'cache_miss', { fileIndex });
 
       currentStage = 'file_type';
       let fileType;
@@ -794,15 +765,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         }
 
         logImportStage(reqId, currentStage, 'parsed', { fileIndex, candidateCount: candidates.length });
-        try {
-          if (candidates.length > 0) {
-            saveToCache(cacheKey, { candidates, profile: fileProfile } satisfies CachedImport);
-          }
-        } catch {
-          logImportStage(reqId, 'cache_lookup', 'failed', { fileIndex });
-          // キャッシュ失敗は致命的ではない、続行する
-        }
-
         allCandidates.push(...candidates);
         documentProfiles.push({ fileName: file.name, profile: fileProfile });
       } catch (err) {

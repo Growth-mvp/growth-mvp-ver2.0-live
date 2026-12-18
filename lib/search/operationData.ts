@@ -145,12 +145,14 @@ export const OPERATIONS: Operation[] = [
     screen: 'STAGE1 - 企業価値分析',
     screenPath: '/stage1',
     operationName: '財務データを入力',
-    description: 'PL・BS データを手入力またはファイルアップロードで入力します。',
+    description: 'PL・BS データを手入力またはファイルから読み取って候補を確認します。資料原文や未適用の解析結果は保存せず、候補を適用したSTAGE1入力値だけ既存の自動保存対象になります。',
     steps: [
       'STAGE1 ページの「財務データセクション」を開く',
       '全社 PL：売上、売上原価、営業利益などを各年分入力',
       '全社 BS：総資産、負債、純資産などを各年分入力',
-      'またはExcel/CSVファイルをアップロード'
+      'またはExcel/CSVファイルをアップロード',
+      '解析候補は画面で確認する間だけ保持され、資料解析キャッシュやファイルへの保存はしない',
+      '適用したSTAGE1入力値は既存の自動保存でSupabaseへ保存'
     ],
     permissions: ['Admin', 'Manager'],
     viewerCanAccess: false,
@@ -160,7 +162,7 @@ export const OPERATIONS: Operation[] = [
     relatedStages: ['Stage1'],
     keywords: ['財務', 'データ', 'PL', 'BS', '売上', '利益', '入力'],
     category: 'input',
-    docReference: { file: 'OPERATION_GUIDE_FINAL.md', startLine: 134, endLine: 139 },
+    docReference: { file: 'OPERATION_GUIDE_FINAL.md', startLine: 134, endLine: 141 },
   },
   {
     operationId: 'stage1-issue-input',

@@ -63,6 +63,14 @@ describe('STAGE1 import diagnostic logging', () => {
     userMock.mockResolvedValue('private-user-id');
     membershipMock.mockResolvedValue({ role: 'manager' });
     roleMock.mockResolvedValue(undefined);
+    const fsModule = jest.requireActual<typeof import('fs')>('fs');
+    const candidateBuilderModule = jest.requireActual<typeof import('@/utils/stage1/importers/candidateBuilder')>(
+      '@/utils/stage1/importers/candidateBuilder',
+    );
+    const writeFileSpy = jest.spyOn(fsModule, 'writeFileSync');
+    const candidateSpy = jest.spyOn(candidateBuilderModule, 'buildCandidatesFromTable').mockReturnValue([
+      { kind: 'companyPL', fields: { revenue: 1000 }, confidence: 0.9 },
+    ]);
 
     const formData = new FormData();
     formData.append('files', new Blob([privateDocumentText], { type: 'text/csv' }), privateFileName);
@@ -72,6 +80,10 @@ describe('STAGE1 import diagnostic logging', () => {
       body: formData,
     }));
     expect(successResponse.status).toBe(200);
+    expect(candidateSpy).toHaveBeenCalled();
+    expect(writeFileSpy).not.toHaveBeenCalled();
+    writeFileSpy.mockRestore();
+    candidateSpy.mockRestore();
 
     const records = JSON.stringify([infoSpy.mock.calls, errorSpy.mock.calls, logSpy.mock.calls, warnSpy.mock.calls]);
     for (const privateValue of [privateError, privateCookie, privateToken, privateFileName, privateDocumentText, 'private-user-id']) {
