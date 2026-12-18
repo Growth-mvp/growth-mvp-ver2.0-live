@@ -1,0 +1,30 @@
+import { CompanyKnowledgeDraftSchema } from './schema';
+
+const base = {
+  companyId: '11111111-1111-4111-8111-111111111111', topicKey: 'evaluation.sales', kind: 'evaluation_criteria',
+  title: '営業職G3基準', summary: '顧客課題の把握を評価する。', versionNo: 1, effectiveFrom: '2026-01-01',
+  effectiveUntil: null, expiresAt: '2027-01-01T00:00:00.000Z', sourceLabel: '架空会社 人事規程 v1',
+  audienceRoles: ['manager'], targetJobTitles: ['営業部長'], targetGrades: ['G3'],
+};
+
+describe('CompanyKnowledgeDraftSchema', () => {
+  it('accepts a targeted evaluation standard without individual appraisal or salary fields', () => {
+    expect(CompanyKnowledgeDraftSchema.safeParse(base).success).toBe(true);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, summary: '田中さんの個人別査定は給与を月給30万円にする。' }).success).toBe(false);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, kind: 'evaluation_criteria', targetJobTitles: [], targetGrades: [] }).success).toBe(false);
+  });
+
+  it('requires reviewed aggregate confirmation and survey metadata, never raw response fields', () => {
+    const survey = {
+      ...base, kind: 'survey_summary', targetJobTitles: [], targetGrades: [], title: '職場意識調査',
+      surveyName: '2026年職場意識調査', surveyPeriodFrom: '2026-03-01', surveyQuestions: ['連携に満足していますか'],
+      targetPopulation: '全社', populationCount: 100, responseCount: 72, usageScope: '全社傾向把握',
+      aggregateConfirmed: true,
+    };
+    expect(CompanyKnowledgeDraftSchema.safeParse(survey).success).toBe(true);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, aggregateConfirmed: false }).success).toBe(false);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, respondentNames: ['架空の氏名'] }).success).toBe(false);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, populationCount: 20, responseCount: 21 }).success).toBe(false);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, summary: '個別回答: 090-1234-5678' }).success).toBe(false);
+  });
+});

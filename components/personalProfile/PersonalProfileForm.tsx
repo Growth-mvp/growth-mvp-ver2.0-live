@@ -5,6 +5,7 @@ import {
   CONSULTING_STYLE_LABELS,
   CONSULTING_STYLES,
   JOB_TITLE_MAX_LENGTH,
+  GRADE_LABEL_MAX_LENGTH,
   POSITION_CATEGORIES,
   POSITION_LABELS,
   RESPONSIBILITIES_MAX_LENGTH,
@@ -43,6 +44,7 @@ export default function PersonalProfileForm({
 }: Props) {
   const [position, setPosition] = useState<PositionCategory | null>(initial?.positionCategory ?? null);
   const [jobTitle, setJobTitle] = useState(initial?.jobTitle ?? '');
+  const [gradeLabel, setGradeLabel] = useState(initial?.gradeLabel ?? '');
   const [responsibilities, setResponsibilities] = useState(initial?.responsibilities ?? '');
   const [style, setStyle] = useState<ConsultingStyle>(initial?.consultingStyle ?? 'auto');
   const [saving, setSaving] = useState(false);
@@ -61,6 +63,7 @@ export default function PersonalProfileForm({
       await onSubmit({
         positionCategory: position,
         jobTitle: jobTitle.trim() || null,
+        gradeLabel: gradeLabel.trim() || null,
         responsibilities: responsibilities.trim() || null,
         consultingStyle: style,
       });
@@ -111,6 +114,19 @@ export default function PersonalProfileForm({
               maxLength={JOB_TITLE_MAX_LENGTH}
               onChange={(e) => setJobTitle(e.target.value)}
               placeholder="例：営業部長"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="pp-grade-label" className="block text-[13px] font-semibold text-zinc-900">
+              等級（任意・会社の人事評価基準との照合用）
+            </label>
+            <input
+              id="pp-grade-label"
+              className={inputClass}
+              value={gradeLabel}
+              maxLength={GRADE_LABEL_MAX_LENGTH}
+              onChange={(e) => setGradeLabel(e.target.value)}
+              placeholder="例：G3"
             />
           </div>
           <fieldset className="space-y-1">

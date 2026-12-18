@@ -16,6 +16,7 @@ export type PositionCategory = (typeof POSITION_CATEGORIES)[number];
 export type ConsultingStyle = (typeof CONSULTING_STYLES)[number];
 
 export const JOB_TITLE_MAX_LENGTH = 100;
+export const GRADE_LABEL_MAX_LENGTH = 80;
 export const RESPONSIBILITIES_MAX_LENGTH = 1000;
 
 export const POSITION_LABELS: Record<PositionCategory, string> = {
@@ -57,6 +58,7 @@ export const PersonalProfileInputSchema = z
   .object({
     positionCategory: z.enum(POSITION_CATEGORIES),
     jobTitle: optionalText(JOB_TITLE_MAX_LENGTH),
+    gradeLabel: optionalText(GRADE_LABEL_MAX_LENGTH),
     responsibilities: optionalText(RESPONSIBILITIES_MAX_LENGTH),
     consultingStyle: z.enum(CONSULTING_STYLES).default('auto'),
   })
@@ -67,6 +69,7 @@ export type PersonalProfileInput = z.infer<typeof PersonalProfileInputSchema>;
 export type PersonalProfile = {
   positionCategory: PositionCategory;
   jobTitle: string | null;
+  gradeLabel?: string | null;
   responsibilities: string | null;
   consultingStyle: ConsultingStyle;
 };

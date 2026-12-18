@@ -1,0 +1,64 @@
+import { buildCompanyKnowledgeContextBlock, eligibleCompanyKnowledge, searchEligibleCompanyKnowledge } from './retriever';
+import type { CompanyKnowledgeRow } from './schema';
+
+const BASE = {
+  id: '', company_id: '11111111-1111-4111-8111-111111111111', topic_key: '', kind: 'official_policy' as const,
+  title: '', summary: '', version_no: 1, effective_from: '2026-01-01', effective_until: null,
+  expires_at: '2027-01-01T00:00:00.000Z', source_label: '架空会社 社内規程', audience_roles: ['manager'],
+  target_job_titles: [] as string[], target_grades: [] as string[], survey_name: null, survey_period_from: null,
+  survey_period_until: null, survey_questions: null, target_population: null, population_count: null,
+  response_count: null, usage_scope: null, approval_status: 'approved' as const, created_by: 'actor',
+  created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z',
+  approved_by: 'reviewer', approved_at: '2026-01-01T00:00:00.000Z', revoked_by: null, revoked_at: null,
+};
+const row = (overrides: Partial<CompanyKnowledgeRow>): CompanyKnowledgeRow => ({ ...BASE, ...overrides, id: overrides.id ?? overrides.topic_key ?? 'fixture' });
+const scope = { companyId: BASE.company_id, userId: 'member-a', memberRole: 'manager' as const, jobTitle: '営業部長', gradeLabel: 'G3' };
+const now = new Date('2026-06-01T00:00:00.000Z');
+
+const fictional = [
+  row({ id: 'policy', topic_key: 'remote-work', title: '在宅勤務方針', summary: '在宅勤務は週2日まで。申請は直属上長の事前承認を得る。', kind: 'official_policy' }),
+  row({ id: 'criteria', topic_key: 'sales-review', kind: 'evaluation_criteria', title: '営業職G3評価基準', summary: '顧客課題の把握、提案品質、継続率を評価する。', target_job_titles: ['営業部長'], target_grades: ['G3'], source_label: '架空会社 人事評価基準 v1' }),
+  row({ id: 'survey', topic_key: 'engagement-2026', kind: 'survey_summary', title: '2026年職場意識調査', summary: '回答者の集計では、部門間連携の評価が改善課題として挙がった。', source_label: '架空会社 2026年職場意識調査', survey_name: '架空職場意識調査', survey_period_from: '2026-03-01', survey_period_until: '2026-03-15', survey_questions: ['部門間連携に満足していますか'], target_population: '架空会社全社員', population_count: 100, response_count: 72, usage_scope: '全社傾向の把握' }),
+  row({ id: 'assessment', topic_key: 'team-diagnostic', kind: 'organization_assessment_summary', title: 'チーム診断結果', summary: '架空の組織診断では、会議の意思決定速度が改善候補となった。', source_label: '架空会社 組織診断', survey_name: '架空チーム診断', survey_period_from: '2026-02-01', survey_questions: ['意思決定の速さ'], target_population: '架空会社の部門', population_count: 40, response_count: 33, usage_scope: '部門改善の検討' }),
+  row({ id: 'other-company', company_id: '22222222-2222-4222-8222-222222222222', topic_key: 'other-remote', title: '在宅勤務方針', summary: '別会社の架空方針。週5日まで。', source_label: '別会社規程' }),
+  row({ id: 'draft', topic_key: 'draft-policy', title: '在宅勤務方針案', summary: '下書きには週7日と記載。', approval_status: 'draft', approved_at: null }),
+  row({ id: 'revoked', topic_key: 'revoked-policy', title: '旧在宅方針', summary: '取消済み。', revoked_at: '2026-05-01T00:00:00.000Z' }),
+  row({ id: 'expired', topic_key: 'expired-policy', title: '期限切れ方針', summary: '期限切れ。', expires_at: '2026-05-01T00:00:00.000Z' }),
+  row({ id: 'wrong-role', topic_key: 'admin-policy', title: '管理者限定規程', summary: '管理者限定。', audience_roles: ['admin'] }),
+  row({ id: 'wrong-target', topic_key: 'other-grade', kind: 'evaluation_criteria', title: '開発職G7基準', summary: '開発職G7だけの基準。', target_job_titles: ['開発職'], target_grades: ['G7'] }),
+  row({ id: 'future', topic_key: 'future-policy', title: '将来方針', summary: '来期開始。', effective_from: '2027-01-01' }),
+  row({ id: 'old-version', topic_key: 'remote-work', title: '旧版 在宅勤務方針', summary: '旧版は週1日。', version_no: 0, effective_from: '2025-01-01', effective_until: '2025-12-31' }),
+];
+
+describe('company knowledge retrieval', () => {
+  it('filters company, approval, membership, target, version and expiry before lexical search', () => {
+    const eligible = eligibleCompanyKnowledge(fictional, scope, now);
+    const ids = eligible.map((item) => item.id);
+    expect(ids).toEqual(expect.arrayContaining(['policy', 'criteria', 'survey', 'assessment']));
+    expect(ids).not.toEqual(expect.arrayContaining(['other-company', 'draft', 'revoked', 'expired', 'wrong-role', 'wrong-target', 'future', 'old-version']));
+    const result = searchEligibleCompanyKnowledge('在宅勤務方針は何日までですか', fictional, scope, 4, now);
+    expect(result.hits.some((hit) => hit.chunk.chunkId === 'other-company')).toBe(false);
+    expect(result.hits.some((hit) => hit.chunk.chunkId === 'draft')).toBe(false);
+  });
+
+  it('keeps distinct source and period labels in model context', () => {
+    const surveyResult = searchEligibleCompanyKnowledge('2026年職場意識調査 部門間連携', fictional, scope, 4, now);
+    const criteriaResult = searchEligibleCompanyKnowledge('営業職G3評価基準', fictional, scope, 4, now);
+    expect(buildCompanyKnowledgeContextBlock(surveyResult.hits)).toContain('社員アンケートの承認済み集計');
+    expect(buildCompanyKnowledgeContextBlock(surveyResult.hits)).toContain('2026-03-01〜2026-03-15');
+    expect(buildCompanyKnowledgeContextBlock(criteriaResult.hits)).toContain('人事評価基準');
+    expect(buildCompanyKnowledgeContextBlock(criteriaResult.hits)).toContain('架空会社 人事評価基準 v1');
+  });
+
+  it('evaluates the simple RAG on fictional company knowledge queries', () => {
+    const cases = [
+      ['在宅勤務方針は何日までですか', 'policy'],
+      ['営業職G3評価基準の評価項目', 'criteria'],
+      ['2026年職場意識調査の結果', 'survey'],
+      ['チーム診断結果の改善候補', 'assessment'],
+    ] as const;
+    const top1 = cases.filter(([query, expected]) => searchEligibleCompanyKnowledge(query, fictional, scope, 4, now).hits[0]?.chunk.chunkId === expected).length;
+    const recallAt4 = cases.filter(([query, expected]) => searchEligibleCompanyKnowledge(query, fictional, scope, 4, now).hits.some((hit) => hit.chunk.chunkId === expected)).length;
+    expect({ top1, recallAt4, total: cases.length }).toEqual({ top1: 4, recallAt4: 4, total: 4 });
+  });
+});

@@ -156,6 +156,7 @@ import { getGrowthRagIndex } from '@/lib/rag/indexer';
 import { buildMilestoneGuard, isMilestone } from '@/lib/companion/companionAdvice';
 import { isCompanionKilled, canLeadCompanyConsulting } from '@/lib/companion/companionPolicy';
 import { loadPersonalContextBlock } from '@/lib/personalProfile/server';
+import { loadCompanyKnowledgeContext } from '@/lib/companyKnowledge/server';
 import { retrieveGrowthKnowledge } from '@/lib/rag/retriever';
 import { buildRagContextBlock, buildRagDebugFooter } from '@/lib/rag/prompt';
 import type { StrategyData } from '@/types/strategy';
@@ -1100,6 +1101,19 @@ export async function POST(req: Request) {
         console.warn('[ask-ceo-agent] buildStage1Insight error:', e instanceof Error ? e.name : 'unknown');
       }
     }
+
+    // Company-specific knowledge is fetched afresh and fully scoped before lexical retrieval.
+    // The existing static Growth RAG index above remains unchanged.
+    const companyKnowledgeContext = await loadCompanyKnowledgeContext(admin, {
+      companyId,
+      userId: authUserId,
+      memberRole: membership.role,
+      query: lastUser,
+    }).catch((error) => {
+      console.warn('[company-knowledge] retrieval skipped', error instanceof Error ? error.name : 'unknown');
+      return '';
+    });
+    if (companyKnowledgeContext) systemBase += `\n\n${companyKnowledgeContext}`;
 
     const companionMilestone = meta?.companion?.milestone;
     if (isMilestone(companionMilestone)) {

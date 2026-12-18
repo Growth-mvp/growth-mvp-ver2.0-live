@@ -1,0 +1,103 @@
+import { z } from 'zod';
+
+export const COMPANY_KNOWLEDGE_KINDS = [
+  'official_policy',
+  'evaluation_criteria',
+  'survey_summary',
+  'organization_assessment_summary',
+] as const;
+export type CompanyKnowledgeKind = (typeof COMPANY_KNOWLEDGE_KINDS)[number];
+export const COMPANY_KNOWLEDGE_ROLES = ['admin', 'manager', 'member'] as const;
+
+const shortText = (max: number) => z.string().trim().min(1).max(max);
+const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const optionalDate = dateOnly.nullable().optional();
+const targetList = z.array(shortText(100)).max(30).default([]);
+
+const sensitiveContent = /(\b\d{2,4}[- ]?\d{2,4}[- ]?\d{3,4}\b|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|給与|賃金|賞与|年収|月給|時給|社員番号|個人別査定|個人の査定|個別評価結果)/iu;
+
+export const CompanyKnowledgeDraftSchema = z.object({
+  companyId: z.string().uuid(),
+  topicKey: shortText(80).regex(/^[a-z0-9][a-z0-9._-]*$/i),
+  kind: z.enum(COMPANY_KNOWLEDGE_KINDS),
+  title: shortText(200),
+  summary: shortText(4000).refine((value) => !sensitiveContent.test(value), '個人の査定・給与情報や個人連絡先は登録できません。'),
+  versionNo: z.number().int().min(1).max(9999),
+  effectiveFrom: dateOnly,
+  effectiveUntil: optionalDate,
+  expiresAt: z.string().datetime({ offset: true }),
+  sourceLabel: shortText(250),
+  audienceRoles: z.array(z.enum(COMPANY_KNOWLEDGE_ROLES)).min(1).max(3),
+  targetJobTitles: targetList,
+  targetGrades: targetList,
+  surveyName: z.string().trim().max(200).nullable().optional(),
+  surveyPeriodFrom: optionalDate,
+  surveyPeriodUntil: optionalDate,
+  surveyQuestions: z.array(shortText(200)).max(40).nullable().optional(),
+  targetPopulation: z.string().trim().max(300).nullable().optional(),
+  populationCount: z.number().int().min(0).max(1000000).nullable().optional(),
+  responseCount: z.number().int().min(0).max(1000000).nullable().optional(),
+  usageScope: z.string().trim().max(500).nullable().optional(),
+  aggregateConfirmed: z.boolean().optional(),
+}).strict().superRefine((input, ctx) => {
+  if (input.effectiveUntil && input.effectiveUntil < input.effectiveFrom) {
+    ctx.addIssue({ code: 'custom', path: ['effectiveUntil'], message: '適用終了日は開始日以降にしてください。' });
+  }
+  if (input.kind === 'evaluation_criteria' && input.targetJobTitles.length === 0 && input.targetGrades.length === 0) {
+    ctx.addIssue({ code: 'custom', path: ['targetJobTitles'], message: '人事評価基準には対象職種または等級が必要です。' });
+  }
+  if (input.kind === 'survey_summary' || input.kind === 'organization_assessment_summary') {
+    const required: Array<keyof typeof input> = [
+      'surveyName', 'surveyPeriodFrom', 'surveyQuestions', 'targetPopulation', 'populationCount', 'responseCount', 'usageScope', 'aggregateConfirmed',
+    ];
+    for (const key of required) {
+      if (input[key] === null || input[key] === undefined || input[key] === '') {
+        ctx.addIssue({ code: 'custom', path: [key], message: '調査の概要・対象・母数・利用範囲を入力してください。' });
+      }
+    }
+    if (input.aggregateConfirmed !== true) {
+      ctx.addIssue({ code: 'custom', path: ['aggregateConfirmed'], message: '回答原文・回答者名簿・個人識別情報を含まないことを確認してください。' });
+    }
+    if (input.populationCount != null && input.responseCount != null && input.responseCount > input.populationCount) {
+      ctx.addIssue({ code: 'custom', path: ['responseCount'], message: '回答数は対象母数以下にしてください。' });
+    }
+    if (input.surveyPeriodUntil && input.surveyPeriodFrom && input.surveyPeriodUntil < input.surveyPeriodFrom) {
+      ctx.addIssue({ code: 'custom', path: ['surveyPeriodUntil'], message: '調査終了日は開始日以降にしてください。' });
+    }
+  }
+});
+
+export type CompanyKnowledgeDraft = z.infer<typeof CompanyKnowledgeDraftSchema>;
+
+export type CompanyKnowledgeRow = {
+  id: string;
+  company_id: string;
+  topic_key: string;
+  kind: CompanyKnowledgeKind;
+  title: string;
+  summary: string;
+  version_no: number;
+  effective_from: string;
+  effective_until: string | null;
+  expires_at: string;
+  source_label: string;
+  audience_roles: string[];
+  target_job_titles: string[];
+  target_grades: string[];
+  survey_name: string | null;
+  survey_period_from: string | null;
+  survey_period_until: string | null;
+  survey_questions: string[] | null;
+  target_population: string | null;
+  population_count: number | null;
+  response_count: number | null;
+  usage_scope: string | null;
+  approval_status: 'draft' | 'approved' | 'revoked';
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  approved_by: string | null;
+  approved_at: string | null;
+  revoked_by: string | null;
+  revoked_at: string | null;
+};
