@@ -13,9 +13,10 @@ const KNOWLEDGE_COLUMNS = [
 /** Each question gets a fresh company-scoped read; dynamic approved content is never cached. */
 export async function loadCompanyKnowledgeContext(
   admin: SupabaseClient,
-  params: { companyId: string; userId: string; memberRole: 'admin' | 'manager' | 'member'; query: string; now?: Date },
+  params: { companyId: string; userId: string; memberRole: 'admin' | 'manager' | 'member'; question: string; consultationQuery: string; now?: Date },
 ): Promise<string> {
-  if (!isCompanyKnowledgeQuery(params.query)) return '';
+  const consultationQuery = params.consultationQuery.trim() || params.question;
+  if (!isCompanyKnowledgeQuery(params.question) && !isCompanyKnowledgeQuery(consultationQuery)) return '';
   const [profileResult, knowledgeResult] = await Promise.all([
     admin.from('user_company_profiles').select('job_title, grade_label, knowledge_target_verified_at')
       .eq('company_id', params.companyId).eq('user_id', params.userId).maybeSingle(),
@@ -32,7 +33,7 @@ export async function loadCompanyKnowledgeContext(
     gradeLabel: profileResult.error || !profileResult.data?.knowledge_target_verified_at ? null : (profileResult.data.grade_label ?? null),
   } as const;
   const result = searchEligibleCompanyKnowledge(
-    params.query,
+    consultationQuery,
     (knowledgeResult.data ?? []) as unknown as CompanyKnowledgeRow[],
     scope,
     4,

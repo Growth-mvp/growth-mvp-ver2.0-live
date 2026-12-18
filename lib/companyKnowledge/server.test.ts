@@ -38,7 +38,7 @@ describe('loadCompanyKnowledgeContext', () => {
       makeRow({ id: 'draft', approval_status: 'draft', approved_at: null, summary: '未承認の秘密' }),
     ]);
     const context = await loadCompanyKnowledgeContext(admin, {
-      companyId, userId: 'member-a', memberRole: 'manager', query: '会社方針 在宅勤務は何日ですか', now: new Date('2026-06-01T00:00:00.000Z'),
+      companyId, userId: 'member-a', memberRole: 'manager', question: '在宅勤務は何日ですか', consultationQuery: '会社方針 在宅勤務は何日ですか', now: new Date('2026-06-01T00:00:00.000Z'),
     });
     expect(knowledgeFilters).toEqual([['company_id', companyId], ['approval_status', 'approved']]);
     expect(profileFilters).toEqual([['company_id', companyId], ['user_id', 'member-a']]);
@@ -51,11 +51,11 @@ describe('loadCompanyKnowledgeContext', () => {
       makeRow({ expires_at: '2026-05-01T00:00:00.000Z', summary: '期限切れの秘密' }),
     ]);
     expect(await loadCompanyKnowledgeContext(admin, {
-      companyId, userId: 'member-a', memberRole: 'manager', query: 'こんにちは',
+      companyId, userId: 'member-a', memberRole: 'manager', question: 'こんにちは', consultationQuery: 'こんにちは',
     })).toBe('');
     expect(knowledgeFilters).toEqual([]);
     const context = await loadCompanyKnowledgeContext(admin, {
-      companyId, userId: 'member-a', memberRole: 'manager', query: '会社方針を教えて', now: new Date('2026-06-01T00:00:00.000Z'),
+      companyId, userId: 'member-a', memberRole: 'manager', question: '会社方針を教えて', consultationQuery: '会社方針を教えて', now: new Date('2026-06-01T00:00:00.000Z'),
     });
     expect(context).toContain('現在の利用者に適用される承認済み情報');
     expect(context).not.toContain('期限切れの秘密');
@@ -64,7 +64,7 @@ describe('loadCompanyKnowledgeContext', () => {
   it('does not treat self-reported title or grade as an approved target', async () => {
     const { admin } = fakeAdmin([makeRow({ target_job_titles: ['営業部長'], summary: '対象限定の秘密' })], false);
     const context = await loadCompanyKnowledgeContext(admin, {
-      companyId, userId: 'member-a', memberRole: 'manager', query: '会社方針 在宅勤務', now: new Date('2026-06-01T00:00:00.000Z'),
+      companyId, userId: 'member-a', memberRole: 'manager', question: '在宅勤務', consultationQuery: '在宅勤務', now: new Date('2026-06-01T00:00:00.000Z'),
     });
     expect(context).not.toContain('対象限定の秘密');
   });

@@ -132,5 +132,5 @@ export function buildCompanyKnowledgeContextBlock(hits: readonly RagHit[]): stri
 }
 
 export function isCompanyKnowledgeQuery(query: string): boolean {
-  return /人事|評価(?:基準|制度|項目|方法)?|等級|職種|会社方針|正式方針|社内規程|就業規則|社内ルール|アンケート|意識調査|組織アセスメント|組織診断|組織評価|働きがい|職場環境/u.test(query);
+  return /人事|評価|等級|職種|会社方針|正式方針|社内規程|就業規則|社内ルール|アンケート|意識調査|組織アセスメント|組織診断|組織評価|働きがい|職場環境|在宅勤務|在宅ワーク|リモートワーク|有休|有給|年休|休暇|休日|残業|フレックス|勤務時間|就業|社内ルール|社内制度|規程|規則|方針|制度/u.test(query);
 }

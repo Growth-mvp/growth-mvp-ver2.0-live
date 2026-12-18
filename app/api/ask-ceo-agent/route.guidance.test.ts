@@ -51,7 +51,7 @@ jest.mock('@/lib/externalFinancialSearch', () => ({ searchExternalFinancialData:
 jest.mock('@/lib/rag/indexer', () => ({
   getGrowthRagIndex: () => ({ docs: [], chunks: [], loadedAt: 0 }),
 }));
-jest.mock('@/lib/rag/retriever', () => ({ retrieveGrowthKnowledge: () => ({ hits: [] }) }));
+jest.mock('@/lib/rag/retriever', () => jest.requireActual('@/lib/rag/retriever'));
 jest.mock('@/lib/rag/prompt', () => ({
   buildRagContextBlock: () => '',
   buildRagDebugFooter: () => '',
@@ -94,6 +94,38 @@ function chain(result: unknown): unknown {
 }
 
 const adminFake = { from: () => chain({ data: [], error: null }) };
+
+function adminWithCompanyKnowledge(rows: Record<string, unknown>[], reads: string[]) {
+  return {
+    from(table: string) {
+      reads.push(table);
+      const result = table === 'user_company_profiles'
+        ? { data: { job_title: '営業部長', grade_label: 'G3', knowledge_target_verified_at: new Date().toISOString() }, error: null }
+        : table === 'company_knowledge_items' ? { data: rows, error: null } : { data: [], error: null };
+      const builder = new Proxy({}, {
+        get: (_target, property) => {
+          if (property === 'then') return (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) => Promise.resolve(result).then(resolve, reject);
+          if (property === 'maybeSingle' || property === 'limit') return async () => result;
+          return () => builder;
+        },
+      });
+      return builder;
+    },
+  };
+}
+
+function knowledgeRow(id: string, kind: string, title: string, summary: string, extra: Record<string, unknown> = {}) {
+  return {
+    id, company_id: COMPANY_A, topic_key: id, kind, title, summary, version_no: 1,
+    effective_from: new Date().toISOString().slice(0, 10), effective_until: null,
+    expires_at: new Date(Date.now() + 86400000 * 30).toISOString(), source_label: '架空会社 社内資料',
+    audience_roles: ['admin'], target_job_titles: [], target_grades: [], survey_name: null,
+    survey_period_from: null, survey_period_until: null, survey_questions: null,
+    target_population: null, population_count: null, response_count: null, usage_scope: null,
+    approval_status: 'approved', approved_at: new Date().toISOString(), revoked_at: null,
+    ...extra,
+  };
+}
 
 function req(body: unknown) {
   return new NextRequest('http://localhost/api/ask-ceo-agent', {
@@ -328,5 +360,57 @@ describe('GROWTH SHIFT の支援の姿勢（基礎ガイドの原則）', () => 
     expect(content).toContain('最終的な判断と対話の主体は人です。AIは論点の整理、問い、たたき台、確認を支援します。');
     expect(content).toContain('利用するだけで保証されるものではありません');
     expect(content).toContain('経営者と社員の対話と納得が欠かせません');
+  });
+});
+
+describe('会社固有情報の質問判定とAPIコンテキスト', () => {
+  const fixtures = [
+    knowledgeRow('remote', 'official_policy', '在宅勤務方針', '在宅勤務は週2日までです。', { target_job_titles: ['営業部長'] }),
+    knowledgeRow('leave', 'official_policy', '有休ルール', '有休は就業規則に沿って申請します。'),
+    knowledgeRow('evaluation', 'evaluation_criteria', '人事評価基準', '評価は目標達成度と顧客対応を見て決まります。'),
+    knowledgeRow('survey', 'survey_summary', '社員アンケート集計', 'アンケートでは部門間連携への声がありました。', {
+      survey_name: '架空の社員アンケート', survey_period_from: '2026-04-01', survey_period_until: '2026-04-30',
+      survey_questions: ['部門間連携について'], target_population: '全社員', population_count: 100,
+      response_count: 80, usage_scope: '全社傾向の把握',
+    }),
+  ];
+
+  it.each([
+    ['在宅勤務は何日まで？', '在宅勤務は週2日までです。'],
+    ['有休のルールは？', '有休は就業規則に沿って申請します。'],
+    ['評価は何を見て決まる？', '評価は目標達成度と顧客対応を見て決まります。'],
+    ['アンケートでどんな声があった？', 'アンケートでは部門間連携への声がありました。'],
+  ])('自然な会社固有質問「%s」で検索し、根拠をAPIプロンプトに含める', async (question, expected) => {
+    const reads: string[] = [];
+    (getSupabaseAdmin as jest.Mock).mockReturnValue(adminWithCompanyKnowledge(fixtures, reads));
+    const res = await POST(req(bodyFor(question, null)));
+    expect(res.status).toBe(200);
+    expect(reads).toContain('company_knowledge_items');
+    expect(systemContent()).toContain(expected);
+    expect(systemContent()).toContain('会社固有情報（検索結果）');
+  });
+
+  it('短い適用対象の追質問では consultationQueryOf の先行質問を使って検索する', async () => {
+    const reads: string[] = [];
+    (getSupabaseAdmin as jest.Mock).mockReturnValue(adminWithCompanyKnowledge(fixtures, reads));
+    const messages = [
+      { role: 'user', content: '在宅勤務は何日まで？' },
+      { role: 'assistant', content: '週2日までの方針です。' },
+      { role: 'user', content: 'それは誰に適用される？' },
+    ];
+    const res = await POST(req({ ...bodyFor('それは誰に適用される？', null), messages }));
+    expect(res.status).toBe(200);
+    expect(reads).toContain('company_knowledge_items');
+    expect(systemContent()).toContain('在宅勤務は週2日までです。');
+    expect(systemContent()).toContain('適用対象: 営業部長');
+  });
+
+  it('会社情報と無関係な一般相談では会社固有情報を検索しない', async () => {
+    const reads: string[] = [];
+    (getSupabaseAdmin as jest.Mock).mockReturnValue(adminWithCompanyKnowledge(fixtures, reads));
+    const res = await POST(req(bodyFor('新規顧客を増やすにはどうしたらいい？', null)));
+    expect(res.status).toBe(200);
+    expect(reads).not.toContain('company_knowledge_items');
+    expect(systemContent()).not.toContain('会社固有情報（検索結果）');
   });
 });

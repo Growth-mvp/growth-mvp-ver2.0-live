@@ -1108,7 +1108,8 @@ export async function POST(req: Request) {
       companyId,
       userId: authUserId,
       memberRole: membership.role,
-      query: lastUser,
+      question: lastUser,
+      consultationQuery,
     }).catch((error) => {
       console.warn('[company-knowledge] retrieval skipped', error instanceof Error ? error.name : 'unknown');
       return '';

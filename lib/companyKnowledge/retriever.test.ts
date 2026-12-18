@@ -1,4 +1,4 @@
-import { buildCompanyKnowledgeContextBlock, eligibleCompanyKnowledge, searchEligibleCompanyKnowledge } from './retriever';
+import { buildCompanyKnowledgeContextBlock, eligibleCompanyKnowledge, isCompanyKnowledgeQuery, searchEligibleCompanyKnowledge } from './retriever';
 import type { CompanyKnowledgeRow } from './schema';
 
 const BASE = {
@@ -31,6 +31,16 @@ const fictional = [
 ];
 
 describe('company knowledge retrieval', () => {
+  it('recognizes natural policy topics without triggering on generic business questions or context-free pronouns', () => {
+    expect(isCompanyKnowledgeQuery('在宅勤務は何日まで？')).toBe(true);
+    expect(isCompanyKnowledgeQuery('有休のルールは？')).toBe(true);
+    expect(isCompanyKnowledgeQuery('評価は何を見て決まる？')).toBe(true);
+    expect(isCompanyKnowledgeQuery('アンケートでどんな声があった？')).toBe(true);
+    expect(isCompanyKnowledgeQuery('それは誰に適用される？')).toBe(false);
+    expect(isCompanyKnowledgeQuery('在宅勤務は何日まで？\nそれは誰に適用される？')).toBe(true);
+    expect(isCompanyKnowledgeQuery('新規顧客を増やすにはどうしたらいい？')).toBe(false);
+  });
+
   it('filters company, approval, membership, target, version and expiry before lexical search', () => {
     const eligible = eligibleCompanyKnowledge(fictional, scope, now);
     const ids = eligible.map((item) => item.id);
