@@ -1,18 +1,6 @@
 BEGIN;
 
--- private cases (including source input and AI analysis) are visible only to their owner.
-DROP POLICY IF EXISTS org_alignment_cases_select_company_scoped ON public.org_alignment_cases;
-CREATE POLICY org_alignment_cases_select_company_scoped ON public.org_alignment_cases
-  FOR SELECT TO authenticated
-  USING (
-    created_by = auth.uid()
-    OR EXISTS (
-      SELECT 1 FROM public.org_alignment_case_owners o
-      WHERE o.case_id = org_alignment_cases.id AND o.user_id = auth.uid()
-    )
-    OR (visibility_mode <> 'private' AND fn_is_company_admin(company_id))
-  );
-
+-- SELECT は本番の定義（作成者・所有者のみ）をそのまま維持する。管理者への相談後も私的な下書きは本人の行に残るため、管理者の直接閲覧を広げない。
 DROP POLICY IF EXISTS org_alignment_cases_update_company_scoped ON public.org_alignment_cases;
 CREATE POLICY org_alignment_cases_update_company_scoped ON public.org_alignment_cases
   FOR UPDATE TO authenticated
@@ -39,8 +27,5 @@ CREATE POLICY org_alignment_cases_delete_company_scoped ON public.org_alignment_
     OR EXISTS (SELECT 1 FROM public.org_alignment_case_owners o WHERE o.case_id = org_alignment_cases.id AND o.user_id = auth.uid())
     OR (visibility_mode <> 'private' AND fn_is_company_admin(company_id))
   );
-
-COMMENT ON POLICY org_alignment_cases_select_company_scoped ON public.org_alignment_cases IS
-  '本人専用 private case は所有者だけに表示する。会社管理者のケース閲覧は private 以外に限定する。';
 
 COMMIT;

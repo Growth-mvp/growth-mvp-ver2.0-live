@@ -60,6 +60,20 @@ describeDb('private org-alignment case RLS integration (isolated PGlite)', () =>
       ALTER TABLE public.org_alignment_cases ENABLE ROW LEVEL SECURITY;
     `);
 
+    // 本番の現行 SELECT（20261204000000 と同じ）。20261202 の管理者閲覧版を置き換えたうえで、0300 を適用する。
+    const productionSelectPolicy = `
+      DROP POLICY IF EXISTS org_alignment_cases_select_company_scoped ON public.org_alignment_cases;
+      CREATE POLICY org_alignment_cases_select_company_scoped ON public.org_alignment_cases
+        FOR SELECT TO authenticated
+        USING (
+          org_alignment_cases.created_by = auth.uid()
+          OR EXISTS (
+            SELECT 1 FROM public.org_alignment_case_owners o
+            WHERE o.case_id = org_alignment_cases.id AND o.user_id = auth.uid()
+          )
+        );
+    `;
+
     for (const migrationName of [
       '20261218000100_company_knowledge.sql',
       '20261218000200_org_alignment_consented_ai_knowledge.sql',
@@ -69,6 +83,7 @@ describeDb('private org-alignment case RLS integration (isolated PGlite)', () =>
       '20261218000300_org_alignment_private_case_guard.sql',
       '20261218000400_org_alignment_consented_content_v2.sql',
     ]) {
+      if (migrationName === '20261218000300_org_alignment_private_case_guard.sql') await db.exec(productionSelectPolicy);
       await db.exec(fs.readFileSync(path.join(__dirname, migrationName), 'utf8'));
     }
   }, 120_000);
@@ -144,7 +159,30 @@ describeDb('private org-alignment case RLS integration (isolated PGlite)', () =>
     const promoted = await db.query<{ status: string; visibility_mode: string }>(`SELECT status, visibility_mode FROM public.org_alignment_cases WHERE id = '${caseId}'`);
     expect(promoted.rows[0]).toEqual({ status: 'alignment_requested', visibility_mode: 'named' });
     const adminVisible = await asAuthenticated(ADMIN, () => db.query(`SELECT id FROM public.org_alignment_cases WHERE id = '${caseId}'`));
-    expect(adminVisible.rows).toHaveLength(1);
+    expect(adminVisible.rows).toHaveLength(0);
+  });
+
+  it('keeps the private draft unreadable by administrators after an explicit consultation', async () => {
+    const caseId = await savePrivateCase('相談後の開示確認用の架空ケース');
+    await db.exec(`SET ROLE service_role; SELECT set_config('request.jwt.claim.role', 'service_role', false);`);
+    try {
+      await db.query(`SELECT public.org_alignment_create_request(
+        '${OWNER}', '${COMPANY_A}',
+        jsonb_build_object('savedCaseId','${caseId}','situationText','相談後の開示確認用の架空ケース','aiResult','{}'::jsonb),
+        'named','相談後も私的な下書きは開示されないことの確認','fixture-key-disclosure','架空社員','関係部門'
+      )`);
+    } finally { await db.exec('RESET ROLE; SELECT set_config(\'request.jwt.claim.role\', \'\', false);'); }
+
+    const ownerDraft = await asAuthenticated(OWNER, () => db.query<{ draft: { agreement: string } }>(
+      `SELECT private_alignment_draft AS draft FROM public.org_alignment_cases WHERE id = '${caseId}'`));
+    expect(ownerDraft.rows[0].draft).toMatchObject({ agreement: '確認手順' });
+
+    const adminRead = await asAuthenticated(ADMIN, () => db.query(
+      `SELECT id, private_alignment_draft FROM public.org_alignment_cases WHERE id = '${caseId}'`));
+    expect(adminRead.rows).toHaveLength(0);
+    const adminReturning = await asAuthenticated(ADMIN, () => db.query(
+      `UPDATE public.org_alignment_cases SET updated_at = now() WHERE id = '${caseId}' RETURNING private_alignment_draft`));
+    expect(adminReturning.rows).toHaveLength(0);
   });
 
   it('allows owner deletion through the existing protected delete RPC', async () => {
