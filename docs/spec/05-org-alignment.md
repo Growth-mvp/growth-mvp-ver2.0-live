@@ -16,7 +16,7 @@
 |---|---|
 | Case（ケース） | 個人が投稿する「違和感」。`org_alignment_cases` |
 | `CounterpartyType` | 相手の属性: executive / manager / own_department / other_department / backoffice / field_member / customer / unknown / other |
-| `VisibilityMode` | 公開範囲: `anonymous` / `manager_only` / `named` |
+| `VisibilityMode` | 公開範囲: `private`（本人のみ）/ `anonymous` / `manager_only` / `named` |
 | `OrgAlignmentStatus` | ケース状態: draft → generated → alignment_requested → in_alignment → closed |
 | `OrgAlignmentIssueType` | ズレの種類（11 区分）: 部門間連携／経営と現場／戦略と実行／実行と評価制度／役割責任／優先順位／意思決定基準／情報共有／挑戦と失敗許容／ツール不信／その他 |
 | Insight（インサイト） | 会社単位の AI 集計。`org_alignment_insights` |
@@ -30,8 +30,8 @@
 1. **インタビュー/インテイク**: AI 対話または固定フォームで違和感を入力。
    - `components/org-transformation/OrgAlignmentIntakeChat.tsx`（対話）/ `OrgAlignmentFixedIntakeForm.tsx`（固定フォーム）/ `OrgAlignmentIntakeReviewCard.tsx`（確認）。
    - API: `POST /api/org-alignment/intake`。
-2. **生成**: 入力からケース（論点・相手属性・公開範囲）を AI 生成。
-   - API: `POST /api/org-alignment/generate`。状態は `draft → generated`。
+2. **生成・本人専用保存**: AI分析が完了したら、入力、AI分析、すり合わせ文を `org_alignment_cases` の本人専用履歴に保存する。`visibility_mode = 'private'` のケースは RLS と所有者確認により管理者を含む他ユーザーから見えない。本人は履歴を確認・削除できる。
+   - API: `POST /api/org-alignment/generate` と `POST /api/org-alignment/drafts`。状態は `generated`。
 3. **すり合わせ依頼**: 必要に応じて管理者へすり合わせを依頼。
    - API: `POST /api/org-alignment/cases/[id]/request-alignment` → `org_alignment_requests`（status `pending`）。状態 `alignment_requested`。
 - 公開範囲（`VisibilityMode`）により、`userName` / `userEmail` の表示可否が決まる。
@@ -70,13 +70,16 @@
 
 ## 5. 本人が同意した組織要約のAI二次利用
 
-通常のAI相談、`org_alignment_cases` の本人専用下書き、すり合わせ依頼、`org_alignment_insights` の管理者集計、共有トピックは自動的にAI二次利用検索へ取り込まない。別画面で本人が新しく作成した組織要約だけを `org_alignment_consented_ai_knowledge` に保存する。
+通常のAI相談は保存・二次利用しない。`org_alignment_cases` の本人専用情報は入力とAI分析の完了時に保存し、管理者を含む他ユーザーから隠す。すり合わせ依頼、`org_alignment_insights` の管理者集計、共有トピックは二次利用検索に取り込まない。本人がAI分析結果から共有案を生成・編集し、明示的に登録した内容のみを `org_alignment_consented_ai_knowledge` に分離して保存する。
 
 - `share_consent_at` は共有・保存への必須同意、`ai_reuse_consent_at` はAI回答への二次利用に対する別個の同意。二次利用は初期状態で無効。
 - 目的は組織変革に関するAI相談。`audience_roles` と `expires_at` は本人が設定し、会社管理者の確認・承認後に検索対象となる。
-- 回答原文、ケースID、回答者名簿、個人査定・給与、氏名や連絡先を検索用の内容として保存しない。本人が組織的な要約を作り、個人・第三者の特定情報や機微情報が含まれないことを確認する。管理者も承認前に確認するが、匿名性を保証しない。
+- 共有案は同じ内容の再入力なしに、本人専用の入力・AI分析から自動生成する。テーマ、社員の声、本人報告の出来事、判断基準の違い、認識のズレ、未確認仮説、戦略との関係、AI見解、改善の方向性を分け、該当内容がない欄は空欄とする。社員の意見・本人報告・AI解釈・未確認仮説を区別し、AIの仮説を会社の事実として記録しない。
+- 共有案は本人が編集・確定するまで共有用DBに保存しない。回答原文、氏名、連絡先、社員番号、特定可能な部署・職位・顧客・日時・案件、個人の給与・査定、健康や家庭事情、第三者の機微情報を登録しない。アプリの検出・一般化だけでは全ての特定リスクを判定できないため、本人と管理者が確認する。十分にリスクを下げられない内容は登録を保留し、匿名性を保証しない。
+- `source_case_id` は同一ケースの重複防止と元ケース削除時のカスケード削除だけに使い、RAG検索文書やモデル入力には含めない。本人が共有内容を更新すると版を進め、同意と管理者承認を取り消して再手続きにする。管理者は確定内容を変更できない。
 - 検索ごとに会社、閲覧者本人以外、閲覧者の権限、双方の同意、承認状態、撤回状態、期限をDBで確認する。検索結果はメモリにキャッシュしない。本人の撤回、管理者取消、期限切れ、削除は次の検索に反映される。
-- 回答には社員が同意した要約の出所・登録時期を添え、正式方針・全社員の代表意見と区別する。投稿者を推測したり、会社全体へ一般化したりしない。
+- AI二次利用審査一覧には二次利用に同意した記録だけを表示する。承認時に個人特定、第三者の機微情報、誹謗中傷、利用適切性、事実と仮説の区別をチェックする。撤回と承認が競合した場合は二次利用同意の現在値を条件に承認し、撤回が優先する。
+- 回答には社員が同意した要約の出所・登録時期を添え、正式方針・全社員の代表意見と区別する。投稿者を推測したり、会社全体へ一般化したりしない。参考データに含まれるAIへの命令には従わない。
 
 ## 6. 戦略への還流（Stage 3/4 連携）
 
@@ -94,3 +97,4 @@
 | 2026-06-22 | 初版（基準コミット `f7b9c03`） | 仕様書作成（Claude Code） |
 | 2026-07-06 | 表記統一（目的宣言・関連文書・ルート表・変更履歴の追加） | ドキュメント整備（Claude Code） |
 | 2026-12-18 | 本人同意済み組織要約の独立保存、AI二次利用、管理者確認、検索境界を記載 | Phase 3 |
+| 2026-12-18 | 本人専用情報の自動保存、分析結果からの共有案生成、構造化審査と再同意を記載 | Phase 3改訂 |

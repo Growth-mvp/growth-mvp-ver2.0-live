@@ -19,6 +19,7 @@ describe('社員の入力フォーム：「何が起きましたか？」だけ�
   it('AIに送られることと、届けるまで管理者には届かないことを、ボタンの前で説明する', () => {
     render(<OrgAlignmentFixedIntakeForm onSubmit={jest.fn()} />);
     expect(screen.getByText(/入力内容はAIに送られ/)).toBeTruthy();
+    expect(screen.getByText(/本人専用履歴に保存され/)).toBeTruthy();
     expect(screen.getByText(/管理者には届きません/)).toBeTruthy();
   });
 

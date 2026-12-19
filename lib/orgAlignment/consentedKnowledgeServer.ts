@@ -4,7 +4,7 @@ import { buildConsentedOrgKnowledgeContext, isOrgAlignmentKnowledgeQuery, search
 import type { ConsentedOrgKnowledgeRow, OrgKnowledgeRole } from './consentedKnowledge';
 
 const COLUMNS = [
-  'id', 'company_id', 'owner_user_id', 'title', 'summary', 'purpose', 'audience_roles', 'expires_at',
+  'id', 'company_id', 'owner_user_id', 'source_case_id', 'title', 'summary', 'structured_content', 'content_version', 'confirmed_content', 'purpose', 'audience_roles', 'expires_at',
   'share_consent_at', 'ai_reuse_consent_at', 'approval_status', 'created_at', 'updated_at',
   'approved_by', 'approved_at', 'revoked_by', 'revoked_at',
 ].join(',');

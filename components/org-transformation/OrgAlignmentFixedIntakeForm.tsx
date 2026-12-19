@@ -156,7 +156,8 @@ export default function OrgAlignmentFixedIntakeForm({ onSubmit }: OrgAlignmentFi
         <p className="font-semibold text-slate-700">AIでの整理について</p>
         <p className="mt-1">
           「この内容で認識のズレを整理する」を押すと、入力内容はAIに送られ、認識のズレの整理に使われます。
-          整理結果は、内容を確認して「管理者に届ける」を押すまで、管理者には届きません。
+          整理が完了すると、入力とAIの整理結果は本人専用履歴に保存され、本人が後から確認・削除できます。管理者には届きません。
+          管理者への相談やAI回答での二次利用は、内容を確認したうえで別途同意・操作した場合だけ行われます。
         </p>
       </div>
 

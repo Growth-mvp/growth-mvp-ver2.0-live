@@ -14,30 +14,36 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
   const access = await authorizeCompanyKnowledgeAdmin(req, body.companyId);
   if ('response' in access) return access.response;
   const { data: item, error: readError } = await access.admin.from('org_alignment_consented_ai_knowledge')
-    .select('id, approval_status, share_consent_at, ai_reuse_consent_at, expires_at')
+    .select('id, approval_status, share_consent_at, ai_reuse_consent_at, expires_at, revoked_at')
     .eq('id', id).eq('company_id', access.companyId).maybeSingle();
   if (readError) return knowledgeJson({ error: 'review_read_failed' }, 503);
   if (!item) return knowledgeJson({ error: 'not_found' }, 404);
 
   if (body.action === 'approve') {
-    if (body.reviewConfirmed !== true) return knowledgeJson({ error: 'review_confirmation_required' }, 400);
+    const checks = body.reviewChecklist as Record<string, unknown> | undefined;
+    const requiredChecks = ['noPersonalIdentifiers', 'noThirdPartySensitive', 'noAbuse', 'appropriateUse', 'factsAndHypothesesSeparated'];
+    if (!checks || requiredChecks.some((key) => checks[key] !== true)) return knowledgeJson({ error: 'review_confirmation_required' }, 400);
     if (item.approval_status !== 'pending_review' || !item.share_consent_at || !item.ai_reuse_consent_at || Date.parse(item.expires_at) <= Date.now()) {
       return knowledgeJson({ error: 'not_eligible_for_approval' }, 409);
     }
-    const { error } = await access.admin.from('org_alignment_consented_ai_knowledge').update({
+    const { data: approved, error } = await access.admin.from('org_alignment_consented_ai_knowledge').update({
       approval_status: 'approved', approved_by: access.userId, approved_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-    }).eq('id', id).eq('company_id', access.companyId).eq('approval_status', 'pending_review');
+    }).eq('id', id).eq('company_id', access.companyId).eq('approval_status', 'pending_review')
+      .eq('ai_reuse_consent_at', item.ai_reuse_consent_at).is('revoked_at', null).select('id').maybeSingle();
     if (error) return knowledgeJson({ error: 'approve_failed' }, 503);
+    if (!approved) return knowledgeJson({ error: 'consent_changed_retry_review' }, 409);
     await logAuditEvent({ companyId: access.companyId, actorUserId: access.userId, action: 'ORG_ALIGNMENT_AI_KNOWLEDGE_APPROVED', targetType: 'org_alignment_consented_ai_knowledge', targetId: id });
     return knowledgeJson({ ok: true, approvalStatus: 'approved' });
   }
 
   if (body.action === 'reject') {
     if (item.approval_status !== 'pending_review') return knowledgeJson({ error: 'invalid_state' }, 409);
-    const { error } = await access.admin.from('org_alignment_consented_ai_knowledge').update({
+    const { data: rejected, error } = await access.admin.from('org_alignment_consented_ai_knowledge').update({
       approval_status: 'rejected', updated_at: new Date().toISOString(),
-    }).eq('id', id).eq('company_id', access.companyId).eq('approval_status', 'pending_review');
+    }).eq('id', id).eq('company_id', access.companyId).eq('approval_status', 'pending_review')
+      .eq('ai_reuse_consent_at', item.ai_reuse_consent_at).select('id').maybeSingle();
     if (error) return knowledgeJson({ error: 'reject_failed' }, 503);
+    if (!rejected) return knowledgeJson({ error: 'consent_changed_retry_review' }, 409);
     await logAuditEvent({ companyId: access.companyId, actorUserId: access.userId, action: 'ORG_ALIGNMENT_AI_KNOWLEDGE_REJECTED', targetType: 'org_alignment_consented_ai_knowledge', targetId: id });
     return knowledgeJson({ ok: true, approvalStatus: 'rejected' });
   }

@@ -168,30 +168,36 @@ export default function OrgTransformationPage() {
     ].some((value) => (value || "").trim().length > 0);
   }, [intakeDraft, intakeComplete]);
 
-  // ===== 初回表示時に履歴を取得 =====
+  // ===== 会社切替をまたがない本人専用履歴 =====
   useEffect(() => {
-    if (!currentUserId) return;
+    let active = true;
+    setMyCases([]);
+    if (!currentUserId || !currentCompanyId) { setIsLoadingCases(false); return () => { active = false; }; }
+    setIsLoadingCases(true);
+    void getOrgAlignmentCasesByUser(currentUserId, currentCompanyId).then((cases) => {
+      if (active) setMyCases(cases);
+    }).catch((error) => {
+      if (active) setErrorMessage(error instanceof Error ? error.message : "自分のすり合わせ履歴の取得に失敗しました。");
+    }).finally(() => { if (active) setIsLoadingCases(false); });
+    return () => { active = false; };
+  }, [currentUserId, currentCompanyId]);
 
-    const loadMyCases = async () => {
-      setIsLoadingCases(true);
-
-      try {
-        const cases = await getOrgAlignmentCasesByUser(currentUserId);
-        setMyCases(cases);
-      } catch (error) {
-        console.error(error);
-        setErrorMessage(
-          error instanceof Error
-            ? error.message
-            : "自分のすり合わせ履歴の取得に失敗しました。",
-        );
-      } finally {
-        setIsLoadingCases(false);
-      }
-    };
-
-    loadMyCases();
-  }, [currentUserId]);
+  useEffect(() => {
+    setAlignmentResult(null);
+    setSavedCaseId(null);
+    setIntakeInput(null);
+    setIntakeDraft({});
+    setIntakeComplete(false);
+    setAlignmentDraft(emptyAlignmentDraft);
+    setMyCases([]);
+    setExpandedCaseId(null);
+    setSummaryDraft("");
+    setSendClientKey("");
+    setRequestDone(false);
+    setRequesterName("");
+    setRequesterDepartment("");
+    setErrorMessage("");
+  }, [currentCompanyId, currentUserId]);
 
   // ===== 固定フォーム送信処理（直接 generate を実行） =====
   const handleFixedIntakeSubmit = async (formData: {
@@ -203,19 +209,13 @@ export default function OrgTransformationPage() {
     counterpartyDetail: string;
     visibilityMode: VisibilityMode;
   }) => {
+    const submittedCompanyId = currentCompanyId;
+    if (!submittedCompanyId) { setErrorMessage('会社の選択を確認できません。'); return; }
     setIsGenerating(true);
     setErrorMessage("");
     setAlignmentResult(null);
     setIntakeDraft({}); // reset draft
     setIntakeComplete(false); // reset completion flag
-
-    // ★ DEBUG: strategyId の状態をログ出力
-    console.log('[org-transformation] form submit - strategyId check:', {
-      currentStrategyId,
-      companyId: currentCompanyId,
-      userId: currentUserId,
-      timestamp: new Date().toISOString(),
-    });
 
     try {
       // Get Supabase auth session
@@ -270,11 +270,30 @@ export default function OrgTransformationPage() {
       if (!aiResult) {
         throw new Error("AI整理結果が返されません。");
       }
+      if (useUserStore.getState().companyId !== submittedCompanyId) return;
 
-      // 送信前の下書きは保存しない。届けるまで、入力と整理結果はこの画面の中だけに持つ
+      // AI整理が完了したら、本人だけが読める既存の private case に保存する。
+      const privateSave = await fetch('/api/org-alignment/drafts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionData.session.access_token}` },
+        body: JSON.stringify({
+          companyId: submittedCompanyId,
+          caseId: null,
+          intake: formData,
+          aiResult: aiResult,
+          draft: normalizeAlignmentDraft(aiResult.alignmentDraft),
+        }),
+      });
+      const privateSaveBody = await privateSave.json().catch(() => ({}));
+      if (!privateSave.ok || typeof privateSaveBody.caseId !== 'string') {
+        throw new Error('AI整理結果は表示できますが、本人専用履歴への保存に失敗しました。再読み込み前に内容を控えてください。');
+      }
+      if (useUserStore.getState().companyId !== submittedCompanyId) return;
+
+      // 入力と分析結果は private case に保存済み。管理者相談・AI二次利用は別操作。
       setIntakeInput({ ...formData });
       setSendClientKey(crypto.randomUUID());
-      setSavedCaseId(null);
+      setSavedCaseId(privateSaveBody.caseId);
       setAlignmentResult(aiResult);
       setAlignmentDraft(normalizeAlignmentDraft(aiResult.alignmentDraft));
       setRequestDone(false);
@@ -284,10 +303,10 @@ export default function OrgTransformationPage() {
       setRequesterDepartment("");
       setRequesterName(displayedName ?? "");
 
-      // 履歴一覧を再取得
+      // 本人専用の履歴一覧を再取得
       if (currentUserId) {
-        const cases = await getOrgAlignmentCasesByUser(currentUserId);
-        setMyCases(cases);
+        const cases = await getOrgAlignmentCasesByUser(currentUserId, submittedCompanyId);
+        if (useUserStore.getState().companyId === submittedCompanyId) setMyCases(cases);
       }
     } catch (error) {
       console.error(error);
@@ -324,7 +343,7 @@ export default function OrgTransformationPage() {
     if (!response.ok) throw new Error(body.error || '下書きを保存できませんでした。');
     setSavedCaseId(body.caseId);
     setAlignmentDraft(sections);
-    if (currentUserId) setMyCases(await getOrgAlignmentCasesByUser(currentUserId));
+    if (currentUserId) setMyCases(await getOrgAlignmentCasesByUser(currentUserId, currentCompanyId));
   };
 
   const handleOpenSavedCase = (item: OrgAlignmentCaseListItem) => {
@@ -428,7 +447,7 @@ export default function OrgTransformationPage() {
 
       // 履歴一覧を再取得
       if (currentUserId) {
-        const cases = await getOrgAlignmentCasesByUser(currentUserId);
+        const cases = await getOrgAlignmentCasesByUser(currentUserId, currentCompanyId);
         setMyCases(cases);
       }
     } catch (error) {
@@ -582,6 +601,7 @@ export default function OrgTransformationPage() {
               <p className="text-slate-600">
                 入力内容を、個人や部署への批判ではなく、擦り合わせるべき認識のズレとして整理しました。
               </p>
+              <p className="mt-2 text-sm text-slate-500">入力内容とAI整理結果は、分析完了時に本人専用の履歴へ保存されます。管理者を含む他の社員には見えません。履歴から確認・削除できます。共有用情報は、別途確認して登録するまで保存されません。</p>
             </div>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -822,7 +842,16 @@ export default function OrgTransformationPage() {
           </section>
         )}
 
-        <ConsentedOrgKnowledgePanel />
+        <ConsentedOrgKnowledgePanel
+          sourceCaseId={savedCaseId}
+          source={intakeInput && alignmentResult ? {
+            situationText: intakeInput.situationText,
+            myRecognitionText: intakeInput.myRecognitionText,
+            idealText: intakeInput.idealText,
+            expectationText: intakeInput.expectationText,
+            aiResult: alignmentResult as unknown as Record<string, unknown>,
+          } : null}
+        />
 
         <OrgAlignmentMyRequestsSection companyId={currentCompanyId} refreshKey={requestsRefreshKey} />
 

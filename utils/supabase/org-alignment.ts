@@ -122,7 +122,7 @@ function restrictToOwner<Q extends { eq: Function; or: Function }>(query: Q, use
  * ユーザーが作成した組織変革ケース一覧を取得する
  * 新しい順でソートされます
  */
-export async function getOrgAlignmentCasesByUser(userId: string) {
+export async function getOrgAlignmentCasesByUser(userId: string, companyId?: string | null) {
   const caseIds = await ownedCaseIdsOf(userId);
   const base = supabase
     .from('org_alignment_cases')
@@ -144,7 +144,8 @@ export async function getOrgAlignmentCasesByUser(userId: string) {
       updated_at
       `,
     );
-  const { data, error } = await restrictToOwner(base, userId, caseIds).order('created_at', { ascending: false });
+  const scoped = companyId ? base.eq('company_id', companyId) : base;
+  const { data, error } = await restrictToOwner(scoped, userId, caseIds).order('created_at', { ascending: false });
 
   if (error) {
     console.error('getOrgAlignmentCasesByUser error:', {
