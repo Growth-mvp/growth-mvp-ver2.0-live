@@ -17,11 +17,12 @@ import {
 type ProfileRow = {
   position_category: PositionCategory;
   job_title: string | null;
+  grade_label?: string | null;
   responsibilities: string | null;
   consulting_style: ConsultingStyle;
 };
 
-const SELECT_COLUMNS = 'position_category, job_title, responsibilities, consulting_style';
+const SELECT_COLUMNS = 'position_category, job_title, grade_label, responsibilities, consulting_style';
 
 export async function getPersonalProfile(
   admin: SupabaseClient,
@@ -40,6 +41,7 @@ export async function getPersonalProfile(
   return {
     positionCategory: row.position_category,
     jobTitle: row.job_title,
+    gradeLabel: row.grade_label ?? null,
     responsibilities: row.responsibilities,
     consultingStyle: row.consulting_style,
   };
@@ -57,6 +59,7 @@ export async function upsertPersonalProfile(
       company_id: companyId,
       position_category: input.positionCategory,
       job_title: input.jobTitle,
+      grade_label: input.gradeLabel ?? null,
       responsibilities: input.responsibilities,
       consulting_style: input.consultingStyle,
       updated_at: new Date().toISOString(),

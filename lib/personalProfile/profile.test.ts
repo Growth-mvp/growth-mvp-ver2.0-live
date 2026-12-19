@@ -13,12 +13,14 @@ describe('PersonalProfileInputSchema', () => {
     const parsed = PersonalProfileInputSchema.parse({
       positionCategory: 'dept_manager',
       jobTitle: '  営業部長  ',
+      gradeLabel: '',
       responsibilities: '',
       consultingStyle: 'concrete',
     });
     expect(parsed).toEqual({
       positionCategory: 'dept_manager',
       jobTitle: '営業部長',
+      gradeLabel: null,
       responsibilities: null,
       consultingStyle: 'concrete',
     });

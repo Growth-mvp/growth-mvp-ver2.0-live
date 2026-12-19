@@ -42,6 +42,7 @@ describe('getPersonalProfile', () => {
       data: {
         position_category: 'project_owner',
         job_title: 'PMO',
+        grade_label: null,
         responsibilities: null,
         consulting_style: 'concrete',
       },
@@ -50,6 +51,7 @@ describe('getPersonalProfile', () => {
     await expect(getPersonalProfile(admin, 'user-a', 'company-1')).resolves.toEqual({
       positionCategory: 'project_owner',
       jobTitle: 'PMO',
+      gradeLabel: null,
       responsibilities: null,
       consultingStyle: 'concrete',
     });
@@ -69,6 +71,7 @@ describe('loadPersonalContextBlock', () => {
       data: {
         position_category: 'field_staff',
         job_title: null,
+        grade_label: null,
         responsibilities: null,
         consulting_style: 'auto',
       },
@@ -100,6 +103,7 @@ describe('loadPersonalContextBlock', () => {
     const row = {
       position_category: 'dept_manager',
       job_title: null,
+      grade_label: null,
       responsibilities: null,
       consulting_style: 'auto',
     };
