@@ -2,16 +2,13 @@ import { create } from 'zustand';
 import { useUserStore } from '@/store/userStore';
 import {
   CEO_CHAT_GREETING,
-  CEO_CHAT_SNAPSHOT_KEY,
+  CEO_CHAT_LEGACY_SNAPSHOT_KEY,
   enforceChatLimits,
-  parseCeoChatSnapshot,
   type CeoChatMessage,
-  type CeoChatSnapshot,
 } from '@/lib/ceoChat/chatHistory';
 
-// 会話履歴はメモリ上に保持し、同じタブのリロードに備えて sessionStorage にも写す。
+// 会話履歴は画面が開いている間だけメモリに保持する。
 // 所有者は userId と companyId の組。strategyId は一時的に変わり得るため含めない。
-// localStorage には保存しない。タブを閉じると消え、ログアウト・企業切替・所有者の変更で破棄する。
 
 type CeoChatState = {
   ownerKey: string | null;
@@ -21,52 +18,18 @@ type CeoChatState = {
 };
 
 export type CeoChatTicket = { ownerKey: string; generation: number } | null;
+export const CEO_CHAT_END_EVENT = 'growth:ceo-chat-end';
 
-function sessionStore(): Storage | null {
-  return typeof window === 'undefined' ? null : window.sessionStorage;
-}
-
-function readRestorableSnapshot(): CeoChatSnapshot | null {
+function removeLegacySnapshot() {
   try {
-    const store = sessionStore();
-    if (!store) return null;
-    const raw = store.getItem(CEO_CHAT_SNAPSHOT_KEY);
-    if (raw === null) return null;
-    const snapshot = parseCeoChatSnapshot(raw, Date.now());
-    if (!snapshot) store.removeItem(CEO_CHAT_SNAPSHOT_KEY);
-    return snapshot;
+    if (typeof window !== 'undefined') window.sessionStorage.removeItem(CEO_CHAT_LEGACY_SNAPSHOT_KEY);
   } catch {
-    return null;
+    // Storage が使えなくてもメモリ内の会話は継続する。
   }
 }
 
-function removeSnapshot() {
-  try {
-    sessionStore()?.removeItem(CEO_CHAT_SNAPSHOT_KEY);
-  } catch {
-    // 保存先が使えない場合は何もしない（メモリ上の履歴は通常どおり動く）
-  }
-}
-
-function writeSnapshot(ownerKey: string, messages: CeoChatMessage[]) {
-  try {
-    const store = sessionStore();
-    if (!store) return;
-    const isGreetingOnly =
-      messages.length === 1 && messages[0].content === CEO_CHAT_GREETING[0].content;
-    if (isGreetingOnly) {
-      store.removeItem(CEO_CHAT_SNAPSHOT_KEY);
-      return;
-    }
-    const snapshot: CeoChatSnapshot = { v: 1, ownerKey, savedAt: Date.now(), messages };
-    store.setItem(CEO_CHAT_SNAPSHOT_KEY, JSON.stringify(snapshot));
-  } catch {
-    // 容量超過などで保存できない場合は、メモリ上の履歴だけで続ける
-  }
-}
-
-// リロード直後はユーザーがまだ確定していないため、読んだ保存分は所有者が確定するまで保留する
-let restorable: CeoChatSnapshot | null = readRestorableSnapshot();
+// 旧版が保存した履歴を一度だけ消去する。値を読み取って会話へ戻すことはしない。
+removeLegacySnapshot();
 
 export const useCeoChatStore = create<CeoChatState>()(() => ({
   ownerKey: null,
@@ -88,15 +51,7 @@ function bindOwner(ownerKey: string | null) {
 
   let messages = CEO_CHAT_GREETING;
   if (ownerKey === null) {
-    restorable = null;
-    removeSnapshot();
-  } else {
-    if (restorable && restorable.ownerKey === ownerKey) {
-      messages = restorable.messages;
-    } else {
-      removeSnapshot();
-    }
-    restorable = null;
+    removeLegacySnapshot();
   }
 
   useCeoChatStore.setState({
@@ -110,13 +65,6 @@ function bindOwner(ownerKey: string | null) {
 bindOwner(ceoChatOwnerKey(useUserStore.getState().user?.id, useUserStore.getState().companyId));
 useUserStore.subscribe((s) => {
   bindOwner(ceoChatOwnerKey(s.user?.id, s.companyId));
-});
-
-let persistedMessages: CeoChatMessage[] | null = null;
-useCeoChatStore.subscribe((s) => {
-  if (s.ownerKey === null || s.messages === persistedMessages) return;
-  persistedMessages = s.messages;
-  writeSnapshot(s.ownerKey, s.messages);
 });
 
 export function openCeoChatRequest(ownerKey: string | null): CeoChatTicket {
@@ -150,6 +98,7 @@ export function setCeoChatPending(ticket: CeoChatTicket, pending: boolean) {
 
 export function clearCeoChat() {
   const s = useCeoChatStore.getState();
+  removeLegacySnapshot();
   useCeoChatStore.setState({
     generation: s.generation + 1,
     messages: CEO_CHAT_GREETING,

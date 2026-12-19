@@ -3,13 +3,14 @@
 import { stableIdText } from '@/lib/cascade/stage3StrategyBook';
 import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { on } from '@/utils/actionBus';
 import { useUserStore } from '@/store/userStore';
 import { useStrategyStore, type StrategyState } from '@/store/strategyStore';
 import {
   ceoChatOwnerKey,
   clearCeoChat,
+  CEO_CHAT_END_EVENT,
   getCeoChatMessages,
   isCeoChatRequestCurrent,
   openCeoChatRequest,
@@ -86,7 +87,6 @@ import { toSpeakableChunks } from '@/lib/voice/speechText';
 import { useVoiceConversation } from '@/hooks/useVoiceConversation';
 import { useGptLiveConversation } from '@/hooks/useGptLiveConversation';
 import { gptLiveAllowedFor } from '@/lib/voice/gptLiveAvailability';
-import { keepsVoiceOnPathChange } from '@/lib/voice/conversationScope';
 import { isAttachmentRequest, isAutofillRequest, publicProfileQuery } from '@/lib/autofill/intent';
 import { describeDocumentCandidate } from '@/lib/autofill/documentSummary';
 import { useAutofillStore } from '@/lib/autofill/autofillStore';
@@ -189,6 +189,7 @@ async function requestAutofillFromChat(args: {
   text: string;
   companyId: string;
   strategyId: string;
+  signal: AbortSignal;
   isStale: () => boolean;
 }): Promise<void> {
   const setLast = (content: string) => {
@@ -205,6 +206,7 @@ async function requestAutofillFromChat(args: {
       companyId: args.companyId,
       strategyId: args.strategyId,
       token,
+      signal: args.signal,
       onProgress: (p) => setLast(`取得中：${p.label}（${p.step}/${p.total}）`),
     });
     if (args.isStale()) return;
@@ -247,6 +249,7 @@ async function requestPublicProfileFromChat(args: {
   name: string;
   companyId: string;
   strategyId: string;
+  signal: AbortSignal;
   isStale: () => boolean;
 }): Promise<void> {
   const setLast = (content: string) => {
@@ -258,7 +261,7 @@ async function requestPublicProfileFromChat(args: {
     const { data } = await supabase.auth.getSession();
     const token = data?.session?.access_token;
     if (!token) return setLast('ログインが必要です。');
-    const result = await runPublicProfile({ name: args.name, companyId: args.companyId, strategyId: args.strategyId, token });
+    const result = await runPublicProfile({ name: args.name, companyId: args.companyId, strategyId: args.strategyId, token, signal: args.signal });
     if (args.isStale()) return;
     if (result.status === 'FOUND') {
       useAutofillStore.getState().setPending({ companyId: args.companyId, strategyId: args.strategyId, fetchedAt: result.fetchedAt, candidate: result.candidate });
@@ -283,6 +286,7 @@ async function requestDocumentFromChat(args: {
   files: File[];
   companyId: string;
   strategyId: string;
+  signal: AbortSignal;
   isStale: () => boolean;
 }): Promise<void> {
   const setLast = (content: string) => {
@@ -294,7 +298,7 @@ async function requestDocumentFromChat(args: {
     const { data } = await supabase.auth.getSession();
     const token = data?.session?.access_token;
     if (!token) return setLast('ログインが必要です。');
-    const result = await runDocumentFinance({ files: args.files, token });
+    const result = await runDocumentFinance({ files: args.files, token, signal: args.signal });
     if (args.isStale()) return;
     if (result.status === 'FOUND') {
       useAutofillStore.getState().setPending({
@@ -429,6 +433,7 @@ const STARTER_QUESTIONS = [
 ];
 
 const COMPACT_HEADER_CONTENT_WIDTH = 300;
+const useClientLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 export default function CEOChatPanel({ embedded = true }: Props) {
   const { user } = useUserStore();
@@ -634,6 +639,44 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     stopSpeaking();
     setSpeaking(false);
   };
+  useEffect(() => {
+    voiceStopRef.current = (message) => {
+      voice.stop(message);
+      liveVoice.stop(message);
+      stopSpeaking();
+      setSpeaking(false);
+    };
+  }, [voice.stop, liveVoice.stop]);
+
+  // Any explicit clear or owner change invalidates the ticket and interrupts the active request.
+  useEffect(() => useCeoChatStore.subscribe((state, previous) => {
+    if (state.generation === previous.generation) return;
+    askAbortRef.current?.abort();
+    askAbortRef.current = null;
+    voiceStopRef.current?.();
+  }), []);
+
+  useEffect(() => {
+    const endConsultation = () => clearCeoChat();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        // Hiding a tab stops capture/playback, but text history remains in this page's memory.
+        voiceStopRef.current?.();
+        stopSpeaking();
+        setSpeaking(false);
+      }
+    };
+    window.addEventListener(CEO_CHAT_END_EVENT, endConsultation);
+    window.addEventListener('popstate', endConsultation);
+    window.addEventListener('pagehide', endConsultation);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener(CEO_CHAT_END_EVENT, endConsultation);
+      window.removeEventListener('popstate', endConsultation);
+      window.removeEventListener('pagehide', endConsultation);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
   const applyReplyMode = voice.setReplyMode;
   useEffect(() => {
     if (!user?.id) return;
@@ -643,15 +686,14 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     applyReplyMode(mode);
     if (user?.id) writeReplyMode(window.localStorage, user.id, mode);
   };
-  // 音声入力・読み上げは、従来どおりSTAGE1〜4の間だけ続ける。GPT-Liveの終了判定は GptLiveLifecycle が行う
+  // Keep the initial route; every later in-app route change ends the consultation.
   const prevPathnameRef = useRef(pathname);
-  useEffect(() => {
+  useClientLayoutEffect(() => {
+    if (pathname == null) return;
     const from = prevPathnameRef.current;
     prevPathnameRef.current = pathname;
-    if (from === pathname || keepsVoiceOnPathChange(from, pathname)) return;
-    voiceStopRef.current?.('画面が切り替わったため、会話を終了しました。');
-    stopSpeaking();
-    setSpeaking(false);
+    if (from === pathname || from == null) return;
+    clearCeoChat();
   }, [pathname]);
   useEffect(() => {
     voiceStopRef.current?.('ログイン中のアカウントが切り替わったため、会話を終了しました。');
@@ -688,6 +730,11 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     setMounted(true);
     return () => {
       unmountedRef.current = true;
+      askAbortRef.current?.abort();
+      askAbortRef.current = null;
+      clearCeoChat();
+      voiceStopRef.current?.();
+      stopSpeaking();
     };
   }, []);
 
@@ -1433,7 +1480,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       if (isAttachmentRequest(trimmed)) {
         const attached = attachedDocumentsRef.current;
         if (latestStrategyId && requestCompanyId && attached?.companyId === requestCompanyId) {
-          await requestDocumentFromChat({ ticket, files: attached.files, companyId: requestCompanyId, strategyId: latestStrategyId, isStale });
+          await requestDocumentFromChat({ ticket, files: attached.files, companyId: requestCompanyId, strategyId: latestStrategyId, signal: controller.signal, isStale });
         } else {
           updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: '添付された資料が見当たりません。資料を添付してから、もう一度依頼してください。' }]);
         }
@@ -1442,7 +1489,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
 
       if (isAutofillRequest(trimmed)) {
         if (latestStrategyId && requestCompanyId) {
-          await requestAutofillFromChat({ ticket, text: trimmed, companyId: requestCompanyId, strategyId: latestStrategyId, isStale });
+          await requestAutofillFromChat({ ticket, text: trimmed, companyId: requestCompanyId, strategyId: latestStrategyId, signal: controller.signal, isStale });
         } else {
           updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: '戦略データを読み込み中です…少々お待ちください。' }]);
         }
@@ -1452,7 +1499,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       const publicName = publicProfileQuery(trimmed);
       if (publicName) {
         if (latestStrategyId && requestCompanyId) {
-          await requestPublicProfileFromChat({ ticket, name: publicName, companyId: requestCompanyId, strategyId: latestStrategyId, isStale });
+          await requestPublicProfileFromChat({ ticket, name: publicName, companyId: requestCompanyId, strategyId: latestStrategyId, signal: controller.signal, isStale });
         } else {
           updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: '戦略データを読み込み中です…少々お待ちください。' }]);
         }
@@ -1512,7 +1559,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
 
       if (!r.ok) {
         if (process.env.NODE_ENV !== 'production') {
-          console.error('ask-ceo-agent failed:', r.status, r.raw);
+          console.error('ask-ceo-agent failed:', r.status);
         }
         throw new AskFailureError({ kind: 'http', status: r.status, rateLimit: r.status === 429 ? rateLimitReasonOf(r.raw) : null });
       }
@@ -1604,7 +1651,6 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       if (isStale()) return true;
       const failure = classifyAskError(e);
       console.error('[CEOChatPanel] SEND_ERROR', { failure_kind: failure.kind });
-      if (process.env.NODE_ENV !== 'production') console.error(e);
       updateCeoChatMessages(ticket, (msgs) => [
         ...msgs,
         { role: 'assistant', content: describeAskFailure(failure) },
@@ -1645,11 +1691,14 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     attachedDocumentsRef.current = { companyId: requestCompanyId, files };
     const ticket = openCeoChatRequest(ownerKey);
     const isStale = () => activeCompanyIdRef.current !== requestCompanyId || (ticket !== null && !isCeoChatRequestCurrent(ticket));
+    const controller = new AbortController();
+    askAbortRef.current = controller;
     setCeoChatPending(ticket, true);
     updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'user', content: `資料を添付：${files.map((f) => f.name).join('、')}` }]);
     try {
-      await requestDocumentFromChat({ ticket, files, companyId: requestCompanyId, strategyId: strategyIdNow, isStale });
+      await requestDocumentFromChat({ ticket, files, companyId: requestCompanyId, strategyId: strategyIdNow, signal: controller.signal, isStale });
     } finally {
+      if (askAbortRef.current === controller) askAbortRef.current = null;
       if (!isStale()) setCeoChatPending(ticket, false);
     }
   };

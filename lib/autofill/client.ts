@@ -26,6 +26,7 @@ async function runAutofillPipelineInner(args: {
   companyId: string;
   strategyId: string;
   token: string;
+  signal?: AbortSignal;
   onProgress?: (p: PipelineProgress) => void;
   fetchImpl?: typeof fetch;
   now?: () => string;
@@ -36,6 +37,7 @@ async function runAutofillPipelineInner(args: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${args.token}` },
       body: JSON.stringify(body),
+      signal: args.signal,
     });
     const raw = await res.text();
     const json = raw ? (JSON.parse(raw) as Record<string, any>) : {};

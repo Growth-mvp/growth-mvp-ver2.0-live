@@ -6,6 +6,7 @@ import { pickRelevantKnowledge } from '@/lib/growthKnowledge';
 /* 操作方法の質問14問（指示書の一覧）。登録簿の正しい操作が案内に含まれ、旧UIの語・存在しない操作は含まれないこと */
 const CASES: { screenId: string; query: string; expectIds: string[]; expectKnowledge?: string }[] = [
   { screenId: 'home', query: 'GROWTH SHIFTは何から始めればいいですか？', expectIds: ['stage1.company-name'], expectKnowledge: 'GENERAL_OVERVIEW' },
+  { screenId: 'stage1', query: 'アップロードした決算資料や読み取り候補はどこに保存されますか？', expectIds: ['common.attach-documents'] },
   { screenId: 'stage1', query: '過去の財務データを修正するには？', expectIds: ['stage1.edit-finance-table'] },
   { screenId: 'stage3', query: '6問すべてに回答しないと再生成できませんか？', expectIds: ['stage3.regenerate-after-answers'] },
   { screenId: 'stage3', query: '自分でプロジェクトを追加できますか？', expectIds: ['stage3.add-project'] },

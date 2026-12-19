@@ -2111,8 +2111,6 @@ export type Stage1ImportResult = {
   previewText?: string;
   /** テーブルヒント（任意） */
   tableHints?: string[];
-  /** キャッシュキー（再アップロード抑止用） */
-  cacheKey?: string;
 };
 
 /**

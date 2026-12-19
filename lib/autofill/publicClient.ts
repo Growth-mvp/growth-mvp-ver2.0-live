@@ -17,6 +17,7 @@ async function runPublicProfileInner(args: {
   companyId: string;
   strategyId: string;
   token: string;
+  signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 }): Promise<PublicProfileResponse> {
   const doFetch = args.fetchImpl ?? fetch;
@@ -24,6 +25,7 @@ async function runPublicProfileInner(args: {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${args.token}` },
     body: JSON.stringify({ companyId: args.companyId, strategyId: args.strategyId, name: args.name }),
+    signal: args.signal,
   });
   const raw = await res.text();
   const json = (raw ? JSON.parse(raw) : {}) as Record<string, unknown>;
@@ -38,6 +40,7 @@ export function runDocumentFinance(args: Parameters<typeof runDocumentFinanceInn
 async function runDocumentFinanceInner(args: {
   files: File[];
   token: string;
+  signal?: AbortSignal;
   now?: () => string;
   fetchImpl?: typeof fetch;
 }): Promise<PublicCandidateResult> {
@@ -48,6 +51,7 @@ async function runDocumentFinanceInner(args: {
     method: 'POST',
     headers: { Authorization: `Bearer ${args.token}` },
     body: form,
+    signal: args.signal,
   });
   const json = (await res.json().catch(() => ({}))) as {
     success?: boolean;

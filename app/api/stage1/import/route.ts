@@ -2,7 +2,7 @@
 /**
  * STAGE1 資料インポート API
  * - PDF/Excel/CSV を受け取り、財務データ候補を抽出
- * - キャッシュ対応（同一ファイルは再解析しない）
+ * - 解析結果は永続化せず、受信リクエスト内で処理する
  *
  * 追加対応（重要）:
  * - 事業部別CSVが candidates 0 件になる問題へのフォールバック解析を強化
@@ -18,12 +18,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import type { Stage1ImportResult, Stage1ImportCandidate } from '@/types/strategy';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer, requireMembership, assertMinRole } from '@/lib/server/rbacGuard';
-import {
-  generateCacheKey,
-  getFromCache,
-  saveToCache,
-  cleanupExpiredCache,
-} from '@/utils/stage1/importers/cache';
 import { parseCSVTables, parseExcel, detectFileType, type ExtractedTable } from '@/utils/stage1/importers/excelCsvImporter';
 import { nonYenUnitOfLabel } from '@/utils/finance/financeInputUnits';
 import {
@@ -33,7 +27,29 @@ import {
   type DocumentProfile,
 } from '@/utils/stage1/importers/profileExtract';
 
-type CachedImport = { candidates: Stage1ImportCandidate[]; profile: DocumentProfile };
+type ImportLogStage =
+  | 'request' | 'admin_client' | 'authorization' | 'membership' | 'role_check'
+  | 'form_data' | 'file_read' | 'file_type'
+  | 'file_parse' | 'normalize' | 'response';
+type ImportLogResult =
+  | 'started' | 'ok' | 'failed' | 'missing' | 'rejected' | 'too_large'
+  | 'csv' | 'excel' | 'pdf' | 'unsupported'
+  | 'parsed' | 'parse_failed' | 'unauthorized' | 'forbidden'
+  | 'insufficient_role' | 'completed';
+type SafeImportMetrics = {
+  status?: number;
+  fileCount?: number;
+  fileIndex?: number;
+  candidateCount?: number;
+  elapsedMs?: number;
+};
+
+function logImportStage(requestId: string, stage: ImportLogStage, resultCode: ImportLogResult, metrics: SafeImportMetrics = {}): void {
+  const record = { requestId, stage, resultCode, ...metrics };
+  if (resultCode === 'failed' || resultCode === 'parse_failed') console.error('[stage1/import]', record);
+  else console.info('[stage1/import]', record);
+}
+
 // ★ CRITICAL: pdfImporter は PDF 処理時のみ dynamic import（DOMMatrix 要求避け）
 // import { parsePdf, isPdfBuffer } from '@/utils/stage1/importers/pdfImporter';
 import {
@@ -524,76 +540,34 @@ function buildCandidatesFromCsvFallback(
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const reqId = Math.random().toString(36).slice(2, 10);
   const startTime = Date.now();
-
-  console.log(`[stage1/import] [${reqId}] === REQUEST START ===`, {
-    url: request.url,
-    method: request.method,
-    timestamp: new Date().toISOString(),
-  });
+  let currentStage: ImportLogStage = 'request';
+  logImportStage(reqId, currentStage, 'started');
 
   try {
     // ★ Step 1: getSupabaseAdmin
-    console.log(`[stage1/import] [${reqId}] [Step 1] About to call getSupabaseAdmin()`, {
-      timestamp: new Date().toISOString(),
-    });
+    currentStage = 'admin_client';
     let admin;
     try {
       admin = getSupabaseAdmin();
-      console.log(`[stage1/import] [${reqId}] [Step 1] getSupabaseAdmin() succeeded`, {
-        adminType: typeof admin,
-        timestamp: new Date().toISOString(),
-      });
-    } catch (adminErr) {
-      const errMsg = adminErr instanceof Error ? adminErr.message : String(adminErr);
-      const errStack = adminErr instanceof Error ? adminErr.stack : undefined;
-      console.error(`[stage1/import] [${reqId}] [Step 1] getSupabaseAdmin() FAILED`, {
-        error: errMsg,
-        stack: errStack,
-        cause: (adminErr as any)?.cause,
-        timestamp: new Date().toISOString(),
-      });
-      throw new Error(`getSupabaseAdmin failed: ${errMsg}`);
+      logImportStage(reqId, currentStage, 'ok');
+    } catch {
+      logImportStage(reqId, currentStage, 'failed');
+      throw new Error('admin_client_failed');
     }
 
-    // ★ Step 2: Authorization header取得
-    console.log(`[stage1/import] [${reqId}] [Step 2] Getting Authorization header`, {
-      timestamp: new Date().toISOString(),
-    });
-    const authHeader = request.headers.get('authorization') || '';
-    const cookies = request.headers.get('cookie') || '';
-    console.log(`[stage1/import] [${reqId}] [Step 2] Headers obtained`, {
-      hasAuthHeader: !!authHeader,
-      authHeaderLength: authHeader.length,
-      authHeaderPrefix: authHeader.substring(0, 30),
-      hasCookies: !!cookies,
-      timestamp: new Date().toISOString(),
-    });
-
     // ★ Step 3: getAuthUserIdFromBearer
-    console.log(`[stage1/import] [${reqId}] [Step 3] About to call getAuthUserIdFromBearer()`, {
-      timestamp: new Date().toISOString(),
-    });
+    currentStage = 'authorization';
     let userId;
     try {
       userId = await getAuthUserIdFromBearer(admin, request);
-      console.log(`[stage1/import] [${reqId}] [Step 3] getAuthUserIdFromBearer() succeeded`, {
-        userId: userId || 'null',
-        timestamp: new Date().toISOString(),
-      });
-    } catch (authErr) {
-      const errMsg = authErr instanceof Error ? authErr.message : String(authErr);
-      const errStack = authErr instanceof Error ? authErr.stack : undefined;
-      console.error(`[stage1/import] [${reqId}] [Step 3] getAuthUserIdFromBearer() FAILED`, {
-        error: errMsg,
-        stack: errStack,
-        cause: (authErr as any)?.cause,
-        timestamp: new Date().toISOString(),
-      });
-      throw new Error(`getAuthUserIdFromBearer failed: ${errMsg}`);
+      logImportStage(reqId, currentStage, userId ? 'ok' : 'unauthorized');
+    } catch {
+      logImportStage(reqId, currentStage, 'failed');
+      throw new Error('authorization_failed');
     }
 
     if (!userId) {
-      console.warn(`[stage1/import] [${reqId}] Unauthorized: userId is null/empty`);
+      logImportStage(reqId, 'response', 'unauthorized', { status: 401 });
       return NextResponse.json<Stage1ImportResult>(
         { success: false, error: 'unauthorized', candidates: [] },
         { status: 401 }
@@ -601,31 +575,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     // ★ Step 4: requireMembership
-    console.log(`[stage1/import] [${reqId}] [Step 4] About to call requireMembership()`, {
-      userId,
-      timestamp: new Date().toISOString(),
-    });
+    currentStage = 'membership';
     let membership;
     try {
       membership = await requireMembership(admin, userId);
-      console.log(`[stage1/import] [${reqId}] [Step 4] requireMembership() succeeded`, {
-        membershipExists: !!membership,
-        timestamp: new Date().toISOString(),
-      });
-    } catch (memberErr) {
-      const errMsg = memberErr instanceof Error ? memberErr.message : String(memberErr);
-      const errStack = memberErr instanceof Error ? memberErr.stack : undefined;
-      console.error(`[stage1/import] [${reqId}] [Step 4] requireMembership() FAILED`, {
-        error: errMsg,
-        stack: errStack,
-        cause: (memberErr as any)?.cause,
-        timestamp: new Date().toISOString(),
-      });
-      throw new Error(`requireMembership failed: ${errMsg}`);
+      logImportStage(reqId, currentStage, membership ? 'ok' : 'forbidden');
+    } catch {
+      logImportStage(reqId, currentStage, 'failed');
+      throw new Error('membership_check_failed');
     }
 
     if (!membership) {
-      console.warn(`[stage1/import] [${reqId}] Forbidden: no membership`);
+      logImportStage(reqId, 'response', 'forbidden', { status: 403 });
       return NextResponse.json<Stage1ImportResult>(
         { success: false, error: 'forbidden', candidates: [] },
         { status: 403 }
@@ -633,72 +594,36 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     // ★ Step 5: assertMinRole
-    console.log(`[stage1/import] [${reqId}] [Step 5] About to call assertMinRole()`, {
-      timestamp: new Date().toISOString(),
-    });
+    currentStage = 'role_check';
     try {
       await assertMinRole(membership, 'manager');
-      console.log(`[stage1/import] [${reqId}] [Step 5] assertMinRole() succeeded`, {
-        timestamp: new Date().toISOString(),
-      });
-    } catch (roleErr) {
-      const errMsg = roleErr instanceof Error ? roleErr.message : String(roleErr);
-      const errStack = roleErr instanceof Error ? roleErr.stack : undefined;
-      console.error(`[stage1/import] [${reqId}] [Step 5] assertMinRole() FAILED`, {
-        error: errMsg,
-        stack: errStack,
-        cause: (roleErr as any)?.cause,
-        timestamp: new Date().toISOString(),
-      });
+      logImportStage(reqId, currentStage, 'ok');
+    } catch {
+      logImportStage(reqId, currentStage, 'insufficient_role', { status: 403 });
       return NextResponse.json<Stage1ImportResult>(
         { success: false, error: 'insufficient_role', candidates: [] },
         { status: 403 }
       );
     }
 
-    console.log(`[stage1/import] [${reqId}] All auth checks passed`, {
-      timestamp: new Date().toISOString(),
-    });
-
-    cleanupExpiredCache();
 
     // ★ Step 6: request.formData()
-    console.log(`[stage1/import] [${reqId}] [Step 6] About to parse formData`, {
-      contentType: request.headers.get('content-type'),
-      contentLength: request.headers.get('content-length'),
-      timestamp: new Date().toISOString(),
-    });
-
+    currentStage = 'form_data';
     let formData;
     try {
       formData = await request.formData();
-      console.log(`[stage1/import] [${reqId}] [Step 6] formData parsed successfully`, {
-        timestamp: new Date().toISOString(),
-      });
-    } catch (formDataErr) {
-      const errMsg = formDataErr instanceof Error ? formDataErr.message : String(formDataErr);
-      const errStack = formDataErr instanceof Error ? formDataErr.stack : undefined;
-      const errCause = (formDataErr as any)?.cause;
-      console.error(`[stage1/import] [${reqId}] [Step 6] formData parsing FAILED`, {
-        error: errMsg,
-        stack: errStack,
-        cause: errCause,
-        timestamp: new Date().toISOString(),
-      });
-      throw new Error(`Failed to parse multipart/form-data: ${errMsg}`);
+      logImportStage(reqId, currentStage, 'ok');
+    } catch {
+      logImportStage(reqId, currentStage, 'failed');
+      throw new Error('form_data_parse_failed');
     }
 
-    // ★ DEBUG：files 取得のログ
+    currentStage = 'form_data';
     const files = formData.getAll('files') as File[];
-    console.log(`[stage1/import] [${reqId}] Files extracted from formData`, {
-      fileCount: files.length,
-      fileNames: files.map(f => f.name),
-      fileSizes: files.map(f => f.size),
-      timestamp: new Date().toISOString(),
-    });
+    logImportStage(reqId, currentStage, files.length ? 'ok' : 'missing', { fileCount: files.length });
 
     if (!files || files.length === 0) {
-      console.warn(`[stage1/import] [${reqId}] No files provided`);
+      logImportStage(reqId, 'response', 'missing', { status: 400, fileCount: 0 });
       return NextResponse.json<Stage1ImportResult>(
         { success: false, error: 'ファイルがアップロードされていません', candidates: [] },
         { status: 400 }
@@ -711,132 +636,59 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const failedFiles: string[] = [];
     const tableHints: string[] = [];
 
+    let fileIndex = 0;
     for (const file of files) {
-      console.log(`[stage1/import] [${reqId}] Processing file: ${file.name}`, {
-        size: file.size,
-        type: file.type,
-        lastModified: file.lastModified,
-        timestamp: new Date().toISOString(),
-      });
+      fileIndex += 1;
 
       if (file.size > MAX_FILE_SIZE) {
+        logImportStage(reqId, 'file_read', 'too_large', { fileIndex });
         warnings.push(`${file.name}: ファイルサイズが大きすぎます（${Math.round(file.size / 1024 / 1024)}MB）`);
         continue;
       }
 
+      currentStage = 'file_read';
       let buffer: Buffer;
       try {
-        console.log(`[stage1/import] [${reqId}] [Step 8] About to call file.arrayBuffer() for ${file.name}`, {
-          timestamp: new Date().toISOString(),
-        });
         const arrayBuf = await file.arrayBuffer();
-        console.log(`[stage1/import] [${reqId}] [Step 8] arrayBuffer obtained for ${file.name}`, {
-          arrayBufByteLength: arrayBuf.byteLength,
-          timestamp: new Date().toISOString(),
-        });
         buffer = Buffer.from(arrayBuf);
-        console.log(`[stage1/import] [${reqId}] [Step 8] Buffer created for ${file.name}`, {
-          bufferLength: buffer.length,
-          timestamp: new Date().toISOString(),
-        });
+        logImportStage(reqId, currentStage, 'ok', { fileIndex });
       } catch (bufErr) {
         const errMsg = bufErr instanceof Error ? bufErr.message : String(bufErr);
-        const errStack = bufErr instanceof Error ? bufErr.stack : undefined;
-        const errCause = (bufErr as any)?.cause;
-        console.error(`[stage1/import] [${reqId}] [Step 8] Buffer conversion FAILED for ${file.name}`, {
-          error: errMsg,
-          stack: errStack,
-          cause: errCause,
-          timestamp: new Date().toISOString(),
-        });
+        logImportStage(reqId, currentStage, 'failed', { fileIndex });
         warnings.push(`${file.name}: バッファ変換エラー - ${errMsg}`);
         continue;
       }
 
-      let cacheKey: string;
-      try {
-        cacheKey = generateCacheKey(buffer);
-        console.log(`[stage1/import] [${reqId}] Cache key generated for ${file.name}`, {
-          cacheKey: cacheKey.substring(0, 16),
-          timestamp: new Date().toISOString(),
-        });
-      } catch (cacheErr) {
-        const errMsg = cacheErr instanceof Error ? cacheErr.message : String(cacheErr);
-        console.error(`[stage1/import] [${reqId}] Cache key generation FAILED for ${file.name}`, {
-          error: errMsg,
-          timestamp: new Date().toISOString(),
-        });
-        throw cacheErr;
-      }
-
-      const cached = getFromCache<CachedImport>(cacheKey);
-      if (cached && Array.isArray(cached.candidates)) {
-        console.log(`[stage1/import] [${reqId}] Cache hit for ${file.name}`, {
-          cachedCandidatesCount: cached.candidates.length,
-          timestamp: new Date().toISOString(),
-        });
-        allCandidates.push(...cached.candidates);
-        documentProfiles.push({ fileName: file.name, profile: cached.profile ?? {} });
-        tableHints.push(`${file.name}: キャッシュから読み込み`);
-        continue;
-      }
-
+      currentStage = 'file_type';
       let fileType;
       try {
         fileType = detectFileType(buffer, file.name);
-        console.log(`[stage1/import] [${reqId}] File type detected for ${file.name}`, {
-          fileType,
-          timestamp: new Date().toISOString(),
-        });
+        const resultCode: ImportLogResult = fileType === 'csv' ? 'csv' : fileType === 'excel' ? 'excel' : isPdfBuffer(buffer) ? 'pdf' : 'unsupported';
+        logImportStage(reqId, currentStage, resultCode, { fileIndex });
       } catch (typeErr) {
-        const errMsg = typeErr instanceof Error ? typeErr.message : String(typeErr);
-        console.error(`[stage1/import] [${reqId}] File type detection FAILED for ${file.name}`, {
-          error: errMsg,
-          timestamp: new Date().toISOString(),
-        });
+        logImportStage(reqId, currentStage, 'failed', { fileIndex });
         throw typeErr;
       }
 
       let candidates: Stage1ImportCandidate[] = [];
       let fileProfile: DocumentProfile = {};
 
+      currentStage = 'file_parse';
       try {
         if (fileType === 'csv') {
-          console.log(`[stage1/import] [${reqId}] Processing CSV file: ${file.name}`);
           let text: string;
           try {
             text = buffer.toString('utf-8');
-            console.log(`[stage1/import] [${reqId}] Buffer converted to UTF-8 string for ${file.name}`, {
-              textLength: text.length,
-              timestamp: new Date().toISOString(),
-            });
           } catch (strErr) {
             const errMsg = strErr instanceof Error ? strErr.message : String(strErr);
-            console.error(`[stage1/import] [${reqId}] Buffer to string conversion FAILED for ${file.name}`, {
-              error: errMsg,
-              timestamp: new Date().toISOString(),
-            });
             throw new Error(`Failed to decode CSV file as UTF-8: ${errMsg}`);
           }
 
           let csvTables: ExtractedTable[];
           try {
-            console.log(`[stage1/import] [${reqId}] Calling parseCSVTables for ${file.name}`);
             csvTables = parseCSVTables(text);
-            console.log(`[stage1/import] [${reqId}] parseCSVTables succeeded for ${file.name}`, {
-              tables: csvTables.length,
-              timestamp: new Date().toISOString(),
-            });
           } catch (parseErr) {
             const errorMsg = parseErr instanceof Error ? parseErr.message : String(parseErr);
-            const errorStack = parseErr instanceof Error ? parseErr.stack : undefined;
-            const errorCause = (parseErr as any)?.cause;
-            console.error(`[stage1/import] [${reqId}] parseCSV FAILED for ${file.name}`, {
-              error: errorMsg,
-              stack: errorStack,
-              cause: errorCause,
-              timestamp: new Date().toISOString(),
-            });
             // Check if this is a validation error we defined
             if (errorMsg.includes('exceeds maximum') || errorMsg.includes('row limit')) {
               throw new Error(`CSV validation error: ${errorMsg}`);
@@ -869,29 +721,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             }
           }
         } else if (fileType === 'excel') {
-          console.log(`[stage1/import] [${reqId}] [Step 9] Processing Excel file: ${file.name}`);
           let tables: ExtractedTable[] = [];
           try {
-            console.log(`[stage1/import] [${reqId}] [Step 9] About to call parseExcel for ${file.name}`, {
-              bufferLength: buffer.length,
-              timestamp: new Date().toISOString(),
-            });
             tables = parseExcel(buffer);
-            console.log(`[stage1/import] [${reqId}] [Step 9] parseExcel succeeded for ${file.name}`, {
-              sheetsCount: tables.length,
-              sheetNames: tables.map((t) => (t as any).sheetName || (t as any).title || '(no name)'),
-              timestamp: new Date().toISOString(),
-            });
           } catch (excelErr) {
             const errorMsg = excelErr instanceof Error ? excelErr.message : String(excelErr);
-            const errorStack = excelErr instanceof Error ? excelErr.stack : undefined;
-            const errorCause = (excelErr as any)?.cause;
-            console.error(`[stage1/import] [${reqId}] [Step 9] parseExcel FAILED for ${file.name}`, {
-              error: errorMsg,
-              stack: errorStack,
-              cause: errorCause,
-              timestamp: new Date().toISOString(),
-            });
             // Check if this is a validation error we defined (contains specific limits)
             if (
               errorMsg.includes('exceeds maximum') ||
@@ -906,177 +740,57 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             }
           }
 
-          // ★ DEBUG：Excelシート抽出確認
-          console.log(`[stage1/import] [${reqId}] Excel parsing details for ${file.name}`, {
-            sheetsCount: tables.length,
-            sheetNames: tables.map((t) => (t as any).sheetName || (t as any).title || '(no name)'),
-            timestamp: new Date().toISOString(),
-          });
-
           for (const t of tables) {
-            const beforeLen = candidates.length;
-            try {
-              const sheetName = (t as any).sheetName || (t as any).title || '(no name)';
-              console.log(`[stage1/import] [${reqId}] [Step 10] About to call buildCandidatesFromTable for sheet: ${sheetName}`, {
-                timestamp: new Date().toISOString(),
-              });
-              candidates.push(...buildCandidatesFromTable(t).map((c) => ({ ...c, source: file.name })));
-              fileProfile = mergeProfiles([fileProfile, extractProfileFromTable(t, `${file.name}（${sheetName}）`)]);
-              const afterLen = candidates.length;
-              console.log(`[stage1/import] [${reqId}] [Step 10] Sheet processed: ${sheetName}`, {
-                candidatesAdded: afterLen - beforeLen,
-                totalCandidates: afterLen,
-                timestamp: new Date().toISOString(),
-              });
-            } catch (sheetErr) {
-              const sheetName = (t as any).sheetName || (t as any).title || '(unknown)';
-              const errMsg = sheetErr instanceof Error ? sheetErr.message : String(sheetErr);
-              const errStack = sheetErr instanceof Error ? sheetErr.stack : undefined;
-              const errCause = (sheetErr as any)?.cause;
-              console.error(`[stage1/import] [${reqId}] [Step 10] Sheet processing FAILED: ${sheetName}`, {
-                error: errMsg,
-                stack: errStack,
-                cause: errCause,
-                timestamp: new Date().toISOString(),
-              });
-              throw sheetErr;
-            }
+            const sheetName = (t as any).sheetName || (t as any).title || '(no name)';
+            candidates.push(...buildCandidatesFromTable(t).map((c) => ({ ...c, source: file.name })));
+            fileProfile = mergeProfiles([fileProfile, extractProfileFromTable(t, `${file.name}（${sheetName}）`)]);
           }
           tableHints.push(`${file.name}: Excel（${tables.length}シート）`);
         } else if (isPdfBuffer(buffer)) {
-          console.log(`[stage1/import] [${reqId}] [PDF] Processing PDF file: ${file.name}`);
           try {
             // ★ CRITICAL: Dynamic import to avoid DOMMatrix error on Excel/CSV paths
-            console.log(`[stage1/import] [${reqId}] [PDF] Loading pdfImporter dynamically...`, {
-              timestamp: new Date().toISOString(),
-            });
             const { parsePdf: parsePdfDynamic } = await import('@/utils/stage1/importers/pdfImporter');
-            console.log(`[stage1/import] [${reqId}] [PDF] pdfImporter loaded successfully`, {
-              timestamp: new Date().toISOString(),
-            });
 
             const pdfResult = await parsePdfDynamic(buffer);
-            console.log(`[stage1/import] [${reqId}] [PDF] parsePdf succeeded for ${file.name}`, {
-              totalPages: pdfResult.totalPages,
-              processedPages: pdfResult.processedPages,
-              warningsCount: pdfResult.warnings.length,
-              timestamp: new Date().toISOString(),
-            });
             candidates = buildCandidatesFromPdfText(pdfResult.pages).map((c) => ({ ...c, source: file.name }));
             fileProfile = extractProfileFromPages(pdfResult.pages, file.name);
-            console.log(`[stage1/import] [${reqId}] [PDF] buildCandidatesFromPdfText completed for ${file.name}`, {
-              candidatesCount: candidates.length,
-              timestamp: new Date().toISOString(),
-            });
             tableHints.push(`${file.name}: PDF（${pdfResult.processedPages}/${pdfResult.totalPages}ページ解析）`);
             if (pdfResult.warnings.length > 0) {
               warnings.push(...pdfResult.warnings.map((w) => `${file.name}: ${w}`));
             }
-          } catch (pdfErr) {
-            const errMsg = pdfErr instanceof Error ? pdfErr.message : String(pdfErr);
-            const errStack = pdfErr instanceof Error ? pdfErr.stack : undefined;
-            console.error(`[stage1/import] [${reqId}] [PDF] PDF processing FAILED for ${file.name}`, {
-              error: errMsg,
-              stack: errStack,
-              timestamp: new Date().toISOString(),
-            });
-            throw pdfErr;
-          }
+          } catch (pdfErr) { throw pdfErr; }
         } else {
-          console.warn(`[stage1/import] [${reqId}] Unsupported file type for ${file.name}`);
           warnings.push(`${file.name}: 未対応のファイル形式です`);
           continue;
         }
 
-        // ★ DEBUG：候補生成結果
-        console.log(`[stage1/import] [${reqId}] Candidates generated for ${file.name}`, {
-          candidatesCount: candidates.length,
-          kinds: Array.from(new Set(candidates.map(c => c.kind))),
-          timestamp: new Date().toISOString(),
-        });
-
-        try {
-          if (candidates.length > 0) {
-            saveToCache(cacheKey, { candidates, profile: fileProfile } satisfies CachedImport);
-            console.log(`[stage1/import] [${reqId}] Candidates cached for ${file.name}`, {
-              candidatesCount: candidates.length,
-              timestamp: new Date().toISOString(),
-            });
-          }
-        } catch (cacheErr) {
-          const errMsg = cacheErr instanceof Error ? cacheErr.message : String(cacheErr);
-          console.warn(`[stage1/import] [${reqId}] Cache save warning for ${file.name}`, {
-            error: errMsg,
-            timestamp: new Date().toISOString(),
-          });
-          // キャッシュ失敗は致命的ではない、続行する
-        }
-
+        logImportStage(reqId, currentStage, 'parsed', { fileIndex, candidateCount: candidates.length });
         allCandidates.push(...candidates);
         documentProfiles.push({ fileName: file.name, profile: fileProfile });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        const stack = err instanceof Error ? err.stack : undefined;
-        const cause = (err as any)?.cause;
-        console.error(`[stage1/import] [${reqId}] File processing error for ${file.name}`, {
-          error: message,
-          stack,
-          cause,
-          timestamp: new Date().toISOString(),
-        });
+        logImportStage(reqId, currentStage, 'parse_failed', { fileIndex });
         failedFiles.push(file.name);
         warnings.push(`${file.name}: 解析エラー - ${message}`);
       }
     }
 
-    console.log(`[stage1/import] [${reqId}] All files processed`, {
-      totalCandidates: allCandidates.length,
-      warningsCount: warnings.length,
-      timestamp: new Date().toISOString(),
-    });
 
-    // ★ DEBUG：normalizeCandidates 呼び出し前
-    console.log(`[stage1/import] [${reqId}] About to normalize candidates`, {
-      allCandidatesCount: allCandidates.length,
-      timestamp: new Date().toISOString(),
-    });
-
+    currentStage = 'normalize';
     let normalized: Stage1ImportCandidate[];
     try {
       normalized = normalizeCandidates(allCandidates);
-      console.log(`[stage1/import] [${reqId}] normalizeCandidates completed`, {
-        normalizedCount: normalized.length,
-        timestamp: new Date().toISOString(),
-      });
+      logImportStage(reqId, currentStage, 'ok', { candidateCount: normalized.length });
     } catch (normErr) {
       const errMsg = normErr instanceof Error ? normErr.message : String(normErr);
-      const errStack = normErr instanceof Error ? normErr.stack : undefined;
-      console.error(`[stage1/import] [${reqId}] normalizeCandidates FAILED`, {
-        error: errMsg,
-        stack: errStack,
-        timestamp: new Date().toISOString(),
-      });
+      logImportStage(reqId, currentStage, 'failed');
       throw new Error(`Candidate normalization failed: ${errMsg}`);
     }
 
     normalized.sort((a, b) => b.confidence - a.confidence);
 
-    // ★ DEBUG：複数セグメント確認用ログ
-    const segmentCounts: Record<string, number> = {};
-    for (const c of normalized) {
-      const seg = (c as any).segmentName ?? 'N/A';
-      const key = `${c.kind}:${seg}`;
-      segmentCounts[key] = (segmentCounts[key] ?? 0) + 1;
-    }
-    console.log(`[stage1/import] [${reqId}] Final candidates distribution`, {
-      totalCandidates: normalized.length,
-      segmentDistribution: segmentCounts,
-      segmentNames: Array.from(new Set(normalized.map((c: any) => c.segmentName).filter(Boolean))),
-      warningsCount: warnings.length,
-      timestamp: new Date().toISOString(),
-    });
-
     if (normalized.length === 0 && failedFiles.length > 0) {
+      logImportStage(reqId, 'response', 'parse_failed', { status: 422, fileCount: files.length, elapsedMs: Date.now() - startTime });
       return NextResponse.json(
         { success: false, error: 'parse_failed', failedFiles, candidates: [], previewText: warnings.join('\n') },
         { status: 422 }
@@ -1092,38 +806,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     };
 
     const elapsedMs = Date.now() - startTime;
-    console.log(`[stage1/import] [${reqId}] [Step 11] POST completed successfully - about to return JSON`, {
-      elapsedMs,
-      candidatesReturned: normalized.length,
-      timestamp: new Date().toISOString(),
-    });
+    logImportStage(reqId, 'response', 'completed', { status: 200, fileCount: files.length, candidateCount: normalized.length, elapsedMs });
 
     return NextResponse.json(result);
-  } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : String(err);
-    const errorStack = err instanceof Error ? err.stack : undefined;
-    const errorCause = (err as any)?.cause;
+  } catch {
     const elapsedMs = Date.now() - startTime;
-
-    console.error(`[stage1/import] [${reqId}] === FATAL ERROR ===`, {
-      message: errorMessage,
-      stack: errorStack,
-      cause: errorCause,
-      type: err instanceof Error ? err.constructor.name : typeof err,
-      elapsedMs,
-      timestamp: new Date().toISOString(),
-    });
+    logImportStage(reqId, currentStage, 'failed', { status: 500, elapsedMs });
 
     // ★重要：必ずJSONで返す（Next.jsのHTML 500ページを避ける）
-    console.log(`[stage1/import] [${reqId}] [Step 11] Returning error JSON response (HTTP 500)`, {
-      timestamp: new Date().toISOString(),
-    });
     return NextResponse.json<Stage1ImportResult>(
       {
         success: false,
         error: 'ファイル解析に失敗しました',
         candidates: [],
-        previewText: process.env.NODE_ENV === 'development' ? errorMessage : undefined,
+        previewText: process.env.NODE_ENV === 'development' ? '資料の解析に失敗しました。' : undefined,
       },
       { status: 500 }
     );

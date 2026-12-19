@@ -177,34 +177,51 @@ function reloadStore() {
   return { userStore, store };
 }
 
-describe('会話履歴ストア: 保存先', () => {
-  it('会話本文は localStorage に書き込まず、sessionStorage にだけ保存する', () => {
+describe('会話履歴ストア: 永続領域に保存しない', () => {
+  it('会話本文を localStorage / sessionStorage に書き込まない', () => {
     const ticket = openCeoChatRequest(ownerOf('user-1', 'company-a'));
-    appendUser(ticket, '秘密の質問');
+    appendUser(ticket, '識別子 CHAT-PRIVATE-91f6 の質問');
 
-    expect(allLocalStorageValues()).not.toContain('秘密の質問');
-    expect(sessionStorage.getItem('growth-ceo-chat-history')).toContain('秘密の質問');
+    expect(allLocalStorageValues()).not.toContain('CHAT-PRIVATE-91f6');
+    expect(JSON.stringify(Object.entries(sessionStorage))).not.toContain('CHAT-PRIVATE-91f6');
   });
 
-  it('クリア後は sessionStorage の保存分も消える', () => {
+  it('旧版のスナップショットだけ削除し、会話として読み戻さない', () => {
+    sessionStorage.setItem('growth-ceo-chat-history', JSON.stringify({
+      v: 1,
+      ownerKey: 'user-1|company-a',
+      savedAt: Date.now(),
+      messages: [{ role: 'user', content: 'LEGACY-CHAT-3a22' }],
+    }));
+
+    const { userStore, store } = reloadStore();
+    userStore.useUserStore.setState({ user: { id: 'user-1' } as any, companyId: 'company-a' } as any);
+
+    expect(store.useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
+    expect(sessionStorage.getItem('growth-ceo-chat-history')).toBeNull();
+  });
+
+  it('クリア後も会話本文をブラウザー保存領域に残さない', () => {
     const ticket = openCeoChatRequest(ownerOf('user-1', 'company-a'));
     appendUser(ticket, '質問');
 
     clearCeoChat();
 
     expect(sessionStorage.getItem('growth-ceo-chat-history')).toBeNull();
+    expect(JSON.stringify(Object.entries(sessionStorage))).not.toContain('質問');
   });
 });
 
-describe('会話履歴ストア: リロード後の復元', () => {
-  it('リロード後も、同じユーザー・同じ企業の会話を復元する', () => {
+describe('会話履歴ストア: リロード後に復元しない', () => {
+  it('リロード後は、同じユーザー・同じ企業でも挨拶から始める', () => {
     const ticket = openCeoChatRequest(ownerOf('user-1', 'company-a'));
-    appendUser(ticket, 'リロード前の質問');
+    appendUser(ticket, '識別子 RELOAD-PRIVATE-a710');
 
     const { userStore, store } = reloadStore();
     userStore.useUserStore.setState({ user: { id: 'user-1' } as any, companyId: 'company-a' } as any);
 
-    expect(store.useCeoChatStore.getState().messages.map((m) => m.content)).toContain('リロード前の質問');
+    expect(store.useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
+    expect(JSON.stringify(Object.entries(sessionStorage))).not.toContain('RELOAD-PRIVATE-a710');
   });
 
   it('リロード後に別の企業へ切り替わった場合は、保存分を破棄する', () => {
@@ -228,26 +245,4 @@ describe('会話履歴ストア: リロード後の復元', () => {
     expect(store.useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
   });
 
-  it('保存期限（30日）を過ぎた履歴は復元しない', () => {
-    const old = Date.now() - 31 * 24 * 60 * 60 * 1000;
-    sessionStorage.setItem(
-      'growth-ceo-chat-history',
-      JSON.stringify({ v: 1, ownerKey: ownerOf('user-1', 'company-a'), savedAt: old, messages: [{ role: 'user', content: '古い質問' }] })
-    );
-
-    const { userStore, store } = reloadStore();
-    userStore.useUserStore.setState({ user: { id: 'user-1' } as any, companyId: 'company-a' } as any);
-
-    expect(store.useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
-  });
-
-  it('壊れた保存データは読まずに捨てる', () => {
-    sessionStorage.setItem('growth-ceo-chat-history', '{not json');
-
-    const { userStore, store } = reloadStore();
-    userStore.useUserStore.setState({ user: { id: 'user-1' } as any, companyId: 'company-a' } as any);
-
-    expect(store.useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
-    expect(sessionStorage.getItem('growth-ceo-chat-history')).toBeNull();
-  });
 });

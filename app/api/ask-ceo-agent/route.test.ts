@@ -199,4 +199,17 @@ describe('POST /api/ask-ceo-agent 監査ログ', () => {
     const body = await res.json();
     expect(body.content).toBe(ANSWER_TEXT);
   });
+
+  it('モデルの例外ログに利用者の質問やモデルエラー本文を含めない', async () => {
+    const privateText = 'LOG-PRIVATE-6b70';
+    const privateError = Object.assign(new Error(privateText), { status: 502, code: 'upstream_error' });
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockChatCreate.mockRejectedValueOnce(privateError);
+
+    const res = await POST(req({ ...validBody, messages: [{ role: 'user', content: privateText }] }));
+
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(privateText);
+    errorSpy.mockRestore();
+  });
 });

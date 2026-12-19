@@ -76,7 +76,7 @@ export async function POST(request: Request) {
     });
     if (!response.ok) {
       const upstream = await response.json().catch(() => null) as { error?: { type?: string; code?: string; message?: string } } | null;
-      console.error('[live-session] upstream error', { status: response.status, type: upstream?.error?.type, code: upstream?.error?.code, message: upstream?.error?.message?.slice(0, 300) });
+      console.error('[live-session] upstream error', { status: response.status, type: upstream?.error?.type, code: upstream?.error?.code });
       // 4xx は OpenAI がセッションを作らなかったことを示すため、予約を返金して枠を解放する。
       // 5xx は作成された可能性を排除できないため、予約を残す（安全側）。
       if (response.status >= 400 && response.status < 500) {
@@ -118,7 +118,7 @@ export async function POST(request: Request) {
       { headers: { 'Cache-Control': 'no-store' } },
     );
   } catch (error) {
-    console.error('[live-session] request failed', error);
+    console.error('[live-session] request failed', error instanceof Error ? error.name : 'unknown');
     await recordUnconfirmedStart(companyId, userId, strategyId, reservationId, 'request_failed');
     return NextResponse.json({ error: 'live_connection_failed' }, { status: 502 });
   }
