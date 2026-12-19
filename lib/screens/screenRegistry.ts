@@ -112,7 +112,7 @@ export const SCREENS: readonly ScreenEntry[] = [
   { id: 'admin-invites', helpEnabled: true, pathname: '/admin/invites', label: '招待', area: 'admin', requiredRole: 'admin', navVisible:false, status: 'active' },
   { id: 'admin-data', pathname: '/admin/data-management', label: 'データ管理', area: 'admin', requiredRole: 'admin', navVisible:false, status: 'active' },
   { id: 'admin-org-insights', pathname: '/admin/org-insights', label: '組織論点ダッシュボード', area: 'admin', requiredRole: 'admin', navVisible:false, status: 'active', note: '依頼を一覧で管理し、依頼が届いた時点からAI論点案を作成でき、管理者が確認・公開する。同意済み要約のAI二次利用を別途審査する' },
-  { id: 'admin-company-knowledge', pathname: '/admin/company-knowledge', label: '会社情報の管理', area: 'admin', requiredRole: 'admin', navVisible: false, status: 'active', note: '会社固有の方針・評価基準・集計済み情報を管理者が登録、承認、停止する' },
+  { id: 'admin-company-knowledge', pathname: '/admin/company-knowledge', label: '会社情報の管理', area: 'admin', requiredRole: 'admin', navVisible: false, status: 'active', note: '資料種別を外部AI送信前に選び、会社資料を一時解析する。アンケート原文は形式を問わず送らず、設問別の安全なテーマ件数・分母・AIの未確認仮説を管理者が確認・承認する。原本と回答原文は保存・外部AI送信しない' },
 
   { id: 'login', pathname: '/login', label: 'ログイン', area: 'auth', navVisible: true, status: 'active' },
   { id: 'signup', lifecycle: 'legacy', pathname: '/signup', label: '新規登録（ログインへ）', area: 'auth', navVisible: true, status: 'redirect', redirectTo: '/login' },

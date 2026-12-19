@@ -2231,4 +2231,13 @@ export const OPERATIONS: readonly OperationEntry[] = [
     permission: { minRole: 'manager', enforcement: 'ui-and-api', apiRoute: 'app/api/ai-operations/authorize/route.ts', mfaRequired: false },
     save: { kind: 'none', target: '承認後はフォームへ反映。利用者が財務計画を保存するまでDB保存しない' },
   },
+  {
+    operationId: 'admin.company-knowledge-import', screenIds: ['admin-company-knowledge'], label: '資料を取り込む',
+    source: { file: 'app/admin/company-knowledge/page.tsx', line: 353 },
+    purpose: '社内資料を一件ずつAIで分類・要約し、管理者確認用の候補を作る。',
+    steps: ['会社ナレッジ管理を開く', '外部AIに送信する前に会社方針・人事評価基準・アンケート等の資料種別を選ぶ', 'ファイルを選択するか資料をドロップする（PDF・DOCX・XLSX・PPTX・CSV・TXT）', '読み取り結果の「確認・編集」を開く', '社員範囲、対象、適用期間、要約、設問別テーマ件数・有効回答数・割合の分母を確認する', 'アンケート数値設問の尺度と高得点の意味を資料で確認し、必要なときだけ肯定率・否定率を確定する', 'AIが回答に使用する詳細情報と未確認仮説を確認し、編集・除外後に一覧を一括確認する', '「下書き保存」または「承認して登録」を選ぶ'],
+    conditions: '管理者・MFA必須。閲覧範囲の初期値は管理者のみ。原本は永続保存しない。AI候補は本人が確認して登録するまでDBへ保存されない。未確認の詳細は検索対象外で、内容編集後は再確認が必要。アンケート自由記述原文・個人別回答は形式を問わず外部AIに送らず、設問ごとの有効回答数が10件未満または少人数リスクがあるとテーマ集計を保留する。安全な固定テーマ件数・分母・割合は詳細チャンクとして保存され、AI仮説は事実集計と区別して登録する。画像のみPDF、個人回答か集計済み報告か判別できない資料、4 MiB超、個人査定・機微情報を検出した資料は保留または失敗として扱う。',
+    permission: { minRole: 'admin', enforcement: 'ui-and-api', apiRoute: 'app/api/admin/company-knowledge/import/route.ts', mfaRequired: true },
+    save: { kind: 'api', target: '資料と詳細情報を同一トランザクションで下書き保存。管理者の内容版確認後に承認。親資料の権限と確認済み詳細のみを検索対象にする' },
+  },
 ];
