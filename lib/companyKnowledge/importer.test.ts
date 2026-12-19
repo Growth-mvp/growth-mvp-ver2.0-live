@@ -78,18 +78,46 @@ describe('company knowledge document importer', () => {
     expect(withSurveyDirection(metric, 'unknown', true).favorablePercentage).toBeNull();
   });
 
-  it('builds the approved survey RAG chunk from safe facts with explicit counts and no raw answers', () => {
-    const chunk = buildSurveyAggregateChunk({ surveyName: '株式会社ジャーナル 社員アンケート', periodFrom: '2026-01-01', periodUntil: '2026-01-31',
+  it('builds semantically grouped RAG chunks with metadata, denominators, and no raw answers', () => {
+    const chunks = buildSurveyAggregateChunk({ surveyName: '株式会社ジャーナル 社員アンケート', periodFrom: '2026-01-01', periodUntil: '2026-01-31', sourceLabel: '架空資料 p.4',
       surveyQuestions: ['宅配事業への挑戦は評価されるか'], targetPopulation: '全社員', populationCount: 60, responseCount: 36, usageScope: '経営改善',
       metrics: { dataRowCount: 36, freeTextQuestions: [{ question: '宅配事業への挑戦は評価されるか', validAnswers: 36, withheld: false, themes: [{ theme: '人事評価制度への不満', count: 36, percentage: 100 }], unclassifiedCount: 0 }], numericQuestions: [] },
       generalizedTopics: '新規事業への挑戦と既存事業の評価の関係を確認する。' });
-    expect(chunk).toMatchObject({ heading: 'アンケート集計（プログラム計算）', sourceRef: '管理者が確認する調査集計' });
-    expect(chunk.content).toContain('36/36件');
-    expect(chunk.content).toContain('分母=設問の有効回答数');
-    expect(chunk.content).toContain('有効回答数: 36');
-    expect(chunk.content).toContain('プログラム計算済み集計（事実）');
-    expect(chunk.content).toContain('AI解釈は事実集計ではなく未確認仮説');
-    expect(chunk.content).not.toContain('回答原文');
+    expect(chunks).toHaveLength(3);
+    expect(chunks.map((chunk) => chunk.sourceRef)).toEqual(['survey:overview', 'survey:free:0', 'survey:admin-topics']);
+    for (const chunk of chunks) {
+      expect(Array.from(chunk.content).length).toBeLessThanOrEqual(4000);
+      expect(chunk.content).toContain('株式会社ジャーナル 社員アンケート');
+      expect(chunk.content).toContain('2026-01-01〜2026-01-31');
+      expect(chunk.content).toContain('全社員');
+      expect(chunk.content).toContain('出所: 架空資料 p.4');
+    }
+    const freeText = chunks.find((chunk) => chunk.sourceRef === 'survey:free:0')!;
+    const overview = chunks.find((chunk) => chunk.sourceRef === 'survey:overview')!;
+    expect(freeText.content).toContain('36/36件');
+    expect(freeText.content).toContain('分母=36件');
+    expect(freeText.content).toContain('有効回答数: 36');
+    expect(freeText.content).toContain('プログラム計算済み集計（事実）');
+    expect(overview.content).toContain('AI解釈は事実集計ではなく未確認仮説');
+    expect(freeText.content).not.toContain('回答原文');
+  });
+
+  it('keeps 40 question-level aggregates intact across chunks and clearly rejects overlong or over-limit payloads', () => {
+    const metrics = {
+      dataRowCount: 200,
+      numericQuestions: Array.from({ length: 20 }, (_, index) => ({ question: `数値設問${index + 1}`, count: 200, mean: 3, scale: '1〜5', scaleMin: 1, scaleMax: 5, distribution: { '1': 20, '2': 30, '3': 50, '4': 50, '5': 50 }, suggestedDirection: 'unknown' as const, direction: 'unknown' as const, directionConfirmed: false, favorablePercentage: null, unfavorablePercentage: null })),
+      freeTextQuestions: Array.from({ length: 20 }, (_, index) => ({ question: `自由記述設問${index + 21}`, validAnswers: 200, withheld: false, themes: [{ theme: '業務改善', count: 30, percentage: 15 }], unclassifiedCount: 10 })),
+    };
+    const questions = [...metrics.numericQuestions, ...metrics.freeTextQuestions].map((metric) => metric.question);
+    const chunks = buildSurveyAggregateChunk({ surveyName: '架空調査', periodFrom: '2026-01-01', periodUntil: '2026-01-31', sourceLabel: '架空資料', surveyQuestions: questions, targetPopulation: '全社員', populationCount: 250, responseCount: 200, usageScope: '検証', metrics });
+    expect(chunks).toHaveLength(41);
+    expect(chunks.every((chunk) => Array.from(chunk.content).length <= 4000)).toBe(true);
+    expect(new Set(chunks.map((chunk) => chunk.sourceRef)).size).toBe(41);
+    expect(chunks.find((chunk) => chunk.sourceRef === 'survey:numeric:19')?.content).toContain('数値設問20');
+    expect(chunks.find((chunk) => chunk.sourceRef === 'survey:free:19')?.content).toContain('自由記述設問40');
+    expect(() => buildSurveyAggregateChunk({ surveyName: '架空調査', periodFrom: '2026-01-01', periodUntil: null, surveyQuestions: [], targetPopulation: '全社員', populationCount: 250, responseCount: 200, usageScope: '検証', generalizedTopics: '課題'.repeat(5000) })).toThrow('4,000文字');
+    const tooManyMetrics = { ...metrics, numericQuestions: Array.from({ length: 101 }, (_, index) => ({ ...metrics.numericQuestions[0], question: `設問${index}` })) } as unknown as typeof metrics;
+    expect(() => buildSurveyAggregateChunk({ surveyName: '架空調査', periodFrom: null, periodUntil: null, surveyQuestions: [], targetPopulation: null, populationCount: null, responseCount: null, usageScope: null, metrics: tooManyMetrics })).toThrow('上限100件');
   });
 
   it('holds likely raw survey answers in PDF, Word, PowerPoint, TXT and pasted text before model analysis', async () => {

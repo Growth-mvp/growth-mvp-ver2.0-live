@@ -18,6 +18,11 @@ const targetList = z.array(shortText(100)).max(30).default([]);
 
 const sensitiveContent = /(\b\d{2,4}[- ]?\d{2,4}[- ]?\d{3,4}\b|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{2,6}(?:さん|氏|様)|給与|賃金|賞与|年収|月給|時給|社員番号|個人別査定|個人の査定|個別評価結果)/iu;
 const rawSurveyAnswer = /(?:回答|自由記述|コメント|社員の声|回答例)\s*[0-9０-９A-Za-z]*\s*[：:]\s*\S.{8,}|[「“"][^」”"]{20,}[」”"]/u;
+const surveyMetricsSchema = z.object({
+  dataRowCount: z.number().int().min(0).max(1000000),
+  freeTextQuestions: z.array(z.object({ question: shortText(200), validAnswers: z.number().int().min(0), withheld: z.boolean(), unclassifiedCount: z.number().int().min(0), themes: z.array(z.object({ theme: shortText(100), count: z.number().int().min(0), percentage: z.number().min(0).max(10000) })).max(100) })).max(40),
+  numericQuestions: z.array(z.object({ question: shortText(200), count: z.number().int().min(0), mean: z.number(), scale: z.string().max(100).nullable(), scaleMin: z.number().nullable(), scaleMax: z.number().nullable(), distribution: z.record(z.string(), z.number().int().min(0)), suggestedDirection: z.enum(['higher_positive', 'higher_negative', 'unknown']), direction: z.enum(['higher_positive', 'higher_negative', 'unknown']), directionConfirmed: z.boolean(), favorablePercentage: z.number().min(0).max(100).nullable(), unfavorablePercentage: z.number().min(0).max(100).nullable() })).max(40),
+}).strict();
 
 export const CompanyKnowledgeDraftSchema = z.object({
   companyId: z.string().uuid(),
@@ -42,6 +47,7 @@ export const CompanyKnowledgeDraftSchema = z.object({
   responseCount: z.number().int().min(0).max(1000000).nullable().optional(),
   usageScope: z.string().trim().max(500).nullable().optional(),
   aggregateConfirmed: z.boolean().optional(),
+  surveyMetrics: z.object({ metrics: surveyMetricsSchema, generalizedTopics: z.string().max(1200), excludedChunkKeys: z.array(z.string().max(160)).max(100) }).strict().nullable().optional(),
   itemId: z.string().uuid().optional(),
   expectedContentVersion: z.number().int().min(1).optional(),
   knowledgeChunksReviewed: z.boolean().default(false),
@@ -110,6 +116,7 @@ export type CompanyKnowledgeRow = {
   population_count: number | null;
   response_count: number | null;
   usage_scope: string | null;
+  survey_metrics?: { metrics: import('./surveyAnalytics').SurveyMetrics; generalizedTopics: string; excludedChunkKeys: string[] } | null;
   approval_status: 'draft' | 'approved' | 'revoked';
   created_by: string;
   created_at: string;

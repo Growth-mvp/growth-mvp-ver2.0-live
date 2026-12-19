@@ -21,6 +21,11 @@ export type SurveyMetrics = {
   numericQuestions: SurveyNumericQuestion[];
 };
 
+const MAX_CHUNK_CHARS = 4000;
+const MAX_CHUNKS = 100;
+
+export type SurveyAggregateChunk = { heading: string; content: string; sourceRef: string };
+
 export function buildSurveyAggregateChunk(input: {
   surveyName: string | null;
   periodFrom: string | null;
@@ -30,30 +35,48 @@ export function buildSurveyAggregateChunk(input: {
   populationCount: number | null;
   responseCount: number | null;
   usageScope: string | null;
+  sourceLabel?: string | null;
   metrics?: SurveyMetrics;
   generalizedTopics?: string;
-}) {
+}): SurveyAggregateChunk[] {
   const metrics = input.metrics ?? { dataRowCount: 0, freeTextQuestions: [], numericQuestions: [] };
   const responseRate = input.populationCount != null && input.responseCount != null && input.populationCount > 0 && input.responseCount <= input.populationCount
     ? `${(input.responseCount / input.populationCount * 100).toFixed(1)}%` : '未算出';
-  const freeText = metrics.freeTextQuestions.map((question) => {
-    const themes = question.themes.map((theme) => `${theme.theme}: ${theme.count}/${question.validAnswers}件 (${theme.percentage}%、分母=設問の有効回答数)`).join('、') || '該当テーマなし';
-    return `設問: ${question.question}\n有効回答数: ${question.validAnswers}\nテーマ別集計: ${question.withheld ? '保留（少数回答または再識別リスク）' : themes}\n未分類回答数: ${question.withheld ? '保留' : question.unclassifiedCount}`;
+  const common = [
+    `調査名: ${input.surveyName || '未確認'}`,
+    `調査時期: ${input.periodFrom || '未確認'}〜${input.periodUntil || '未確認'}`,
+    `調査対象: ${input.targetPopulation || '未確認'}、対象人数: ${input.populationCount ?? '未確認'}、回答人数: ${input.responseCount ?? '未確認'}、回答率: ${responseRate}`,
+    `出所: ${input.sourceLabel || '管理者が確認する調査集計'}`,
+    `利用範囲: ${input.usageScope || '未確認'}`,
+  ];
+  const cautions = '集計上の注意: 自由記述の原文は外部AIへ送信しない。1回答が複数テーマに該当する場合があり、割合の合計は100%を超える場合がある。割合の分母は各設問の有効回答数。10件以上でも匿名性・代表性を保証しない。未確認の尺度方向は肯定率・否定率を算出しない。AI解釈は事実集計ではなく未確認仮説として区別する。';
+  const units: Array<{ key: string; heading: string; question: string; content: string }> = [];
+  units.push({ key: 'survey:overview', heading: 'アンケート集計（調査概要）', question: '調査概要', content: `分類: 社員アンケートのプログラム計算済み集計（事実）\nデータ行数: ${metrics.dataRowCount || '未確認'}（回答人数とは別）\n設問数: ${input.surveyQuestions.length}\n${cautions}` });
+  metrics.numericQuestions.forEach((question, index) => units.push({
+    key: `survey:numeric:${index}`, heading: `アンケート集計（数値設問${index + 1}）`, question: question.question,
+    content: `有効回答数: ${question.count}件（分母=${question.count}）\n平均値: ${question.mean}（尺度 ${question.scale ?? '不明'}）\n尺度の高得点方向: ${question.directionConfirmed ? question.direction === 'higher_positive' ? '肯定側' : question.direction === 'higher_negative' ? '否定側' : '不明' : '未確認'}\n肯定率: ${question.favorablePercentage == null ? '未算出' : `${question.favorablePercentage}% (${question.count}件)`}\n否定率: ${question.unfavorablePercentage == null ? '未算出' : `${question.unfavorablePercentage}% (${question.count}件)`}`,
+  }));
+  metrics.freeTextQuestions.forEach((question, index) => {
+    const themes = question.themes.map((theme) => `${theme.theme}: ${theme.count}/${question.validAnswers}件 (${theme.percentage}%、分母=${question.validAnswers}件)`).join('\n') || '該当テーマなし';
+    units.push({ key: `survey:free:${index}`, heading: `アンケート集計（自由記述設問${index + 1}）`, question: question.question,
+      content: `有効回答数: ${question.validAnswers}件（分母=${question.validAnswers}件）\nテーマ別集計: ${question.withheld ? '保留（少数回答または再識別リスク）' : `\n${themes}`}\n未分類回答数: ${question.withheld ? '保留' : `${question.unclassifiedCount}件`}` });
   });
-  const numeric = metrics.numericQuestions.map((question) => `設問: ${question.question}\n有効回答数: ${question.count}\n平均値: ${question.mean}（尺度 ${question.scale ?? '不明'}）\n尺度の高得点方向: ${question.directionConfirmed ? question.direction === 'higher_positive' ? '肯定側' : question.direction === 'higher_negative' ? '否定側' : '不明' : '未確認'}\n肯定率: ${question.favorablePercentage == null ? '未算出' : `${question.favorablePercentage}%`}\n否定率: ${question.unfavorablePercentage == null ? '未算出' : `${question.unfavorablePercentage}%`}`);
-  return {
-    heading: 'アンケート集計（プログラム計算）',
-    sourceRef: '管理者が確認する調査集計',
-    content: [
-      '分類: 社員アンケートのプログラム計算済み集計（事実）', `調査名: ${input.surveyName || '未確認'}`,
-      `調査時期: ${input.periodFrom || '未確認'}〜${input.periodUntil || '未確認'}`,
-      `調査対象: ${input.targetPopulation || '未確認'}、対象人数: ${input.populationCount ?? '未確認'}、回答人数: ${input.responseCount ?? '未確認'}、回答率: ${responseRate}`,
-      `利用範囲: ${input.usageScope || '未確認'}`, `設問: ${input.surveyQuestions.join(' / ') || '未確認'}`, `データ行数: ${metrics.dataRowCount || '未確認'}（回答人数とは別）`,
-      '自由記述の設問別集計:', ...freeText, '数値設問別集計:', ...numeric,
-      `管理者が確認した一般化済み論点: ${input.generalizedTopics?.trim() || 'なし'}`,
-      '集計上の注意: 自由記述は原文を外部AIへ送らず、テーマ名は固定ルールで分類。1回答が複数テーマに該当する場合があり、テーマ割合の合計は100%を超えることがあります。割合は設問ごとの有効回答数が分母。10件以上でも匿名性・代表性を保証しない。未確認の尺度方向は肯定率・否定率を算出しない。AI解釈は事実集計ではなく未確認仮説として区別する。',
-    ].join('\n'),
-  };
+  const calculatedQuestions = new Set([...metrics.numericQuestions, ...metrics.freeTextQuestions].map((question) => question.question));
+  input.surveyQuestions.filter((question) => !calculatedQuestions.has(question)).forEach((question, index) => units.push({
+    key: `survey:unaggregated:${index}`, heading: 'アンケート集計（未集計設問）', question,
+    content: 'この設問の回答数・割合・テーマ集計は安全な形で確認できていません。回答内容や結果を推測せず、検索時の根拠として扱わないでください。',
+  }));
+  if (input.generalizedTopics?.trim()) units.push({ key: 'survey:admin-topics', heading: 'アンケート集計（管理者確認済み論点）', question: '管理者確認済み組織論点', content: `管理者が確認した一般化済み論点（解釈・仮説を含み得る参考情報）:\n${input.generalizedTopics.trim()}` });
+  const chunks = units.map((unit) => {
+    const classification = unit.key === 'survey:admin-topics'
+      ? '分類: 管理者が確認した一般化済み参考論点（プログラム集計の事実とは区別）'
+      : '分類: 社員アンケートのプログラム計算済み集計（事実）';
+    const content = [classification, ...common, `設問: ${unit.question}`, unit.content].join('\n');
+    if (Array.from(content).length > MAX_CHUNK_CHARS) throw new Error(`アンケート集計「${unit.question}」が1チャンク4,000文字を超えています。設問文または管理者確認済み論点を短くしてください。`);
+    return { heading: unit.heading, content, sourceRef: unit.key };
+  });
+  if (chunks.length > MAX_CHUNKS) throw new Error(`アンケート集計が詳細情報の上限${MAX_CHUNKS}件を超えています。設問数を減らすか、調査を複数の資料に分けてください。`);
+  return chunks;
 }
 
 const POSITIVE_LABEL = /満足|納得|公平|公正|やりがい|働きやす|成長|連携|達成|貢献|評価され|支援|信頼|充実|意欲|良好|役立/u;

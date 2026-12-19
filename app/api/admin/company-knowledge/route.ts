@@ -10,7 +10,7 @@ const SELECT_COLUMNS = [
   'id', 'company_id', 'topic_key', 'kind', 'title', 'summary', 'version_no', 'effective_from', 'effective_until',
   'expires_at', 'source_label', 'audience_roles', 'target_job_titles', 'target_grades', 'survey_name',
   'survey_period_from', 'survey_period_until', 'survey_questions', 'target_population', 'population_count',
-  'response_count', 'usage_scope', 'approval_status', 'created_by', 'created_at', 'updated_at', 'approved_by',
+  'response_count', 'usage_scope', 'survey_metrics', 'approval_status', 'created_by', 'created_at', 'updated_at', 'approved_by',
   'approved_at', 'revoked_by', 'revoked_at', 'content_version',
 ].join(',');
 
@@ -49,7 +49,7 @@ export async function POST(req: NextRequest) {
     survey_name: input.surveyName ?? null, survey_period_from: input.surveyPeriodFrom ?? null,
     survey_period_until: input.surveyPeriodUntil ?? null, survey_questions: input.surveyQuestions ?? null,
     target_population: input.targetPopulation ?? null, population_count: input.populationCount ?? null,
-    response_count: input.responseCount ?? null, usage_scope: input.usageScope ?? null,
+    response_count: input.responseCount ?? null, usage_scope: input.usageScope ?? null, survey_metrics: input.surveyMetrics ?? null,
   };
   const { data, error } = await access.admin.rpc('save_company_knowledge_draft_with_chunks', {
     p_actor_id: access.userId, p_company_id: access.companyId, p_item_id: input.itemId ?? null,

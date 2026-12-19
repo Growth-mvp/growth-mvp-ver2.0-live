@@ -25,17 +25,28 @@ type ImportDraft = {
   populationCount: number | null; responseCount: number | null; aggregateConfirmed: boolean;
   audienceRoles: Array<'admin' | 'manager' | 'member'>; detailsReviewed: boolean;
   itemId?: string; contentVersion?: number; expiresAt?: string;
-  surveyMetrics?: SurveyMetrics; surveyGeneralizedTopics?: string;
+  surveyMetrics?: SurveyMetrics; surveyGeneralizedTopics?: string; excludedSurveyChunkKeys?: string[];
+  surveyChunkError?: string;
 };
 type ImportResult = { id: string; filename: string; status: string; error?: string; draft?: ImportDraft };
 
 function updateSurveyChunks(draft: ImportDraft): ImportDraft {
   if (draft.kind !== 'survey_summary' && draft.kind !== 'organization_assessment_summary') return draft;
+  // Older drafts may predate structured metrics. Preserve their saved reviewed chunks; never replace them with an empty aggregate.
+  if (!draft.surveyMetrics) return draft.itemId
+    ? { ...draft, surveyChunkError: 'この保存済み下書きには再編集用の構造化集計がありません。既存の詳細情報は保持しました。設問集計を変更する場合は、元資料を再取り込みしてください。' }
+    : draft;
   const facts = buildSurveyAggregateChunk({ surveyName: draft.surveyName, periodFrom: draft.surveyPeriodFrom, periodUntil: draft.surveyPeriodUntil,
     surveyQuestions: draft.surveyQuestions, targetPopulation: draft.targetPopulation, populationCount: draft.populationCount,
-    responseCount: draft.responseCount, usageScope: draft.usageScope, metrics: draft.surveyMetrics, generalizedTopics: draft.surveyGeneralizedTopics });
-  const otherChunks = draft.chunks.filter((chunk) => chunk.heading !== facts.heading);
-  return { ...draft, chunks: [...otherChunks, facts] };
+    responseCount: draft.responseCount, usageScope: draft.usageScope, sourceLabel: draft.sourceLabel, metrics: draft.surveyMetrics, generalizedTopics: draft.surveyGeneralizedTopics });
+  const excluded = new Set(draft.excludedSurveyChunkKeys ?? []);
+  const otherChunks = draft.chunks.filter((chunk) => !chunk.sourceRef.startsWith('survey:'));
+  return { ...draft, surveyChunkError: undefined, chunks: [...otherChunks, ...facts.filter((chunk) => !excluded.has(chunk.sourceRef))] };
+}
+
+function tryUpdateSurveyChunks(draft: ImportDraft): ImportDraft {
+  try { return updateSurveyChunks(draft); }
+  catch (error) { return { ...draft, surveyChunkError: error instanceof Error ? error.message : 'アンケート集計チャンクを生成できませんでした。' }; }
 }
 
 export default function CompanyKnowledgeAdminPage() {
@@ -123,7 +134,7 @@ export default function CompanyKnowledgeAdminPage() {
         warnings: Array.isArray(candidate.warnings) ? candidate.warnings : [],
         audienceRoles: ['admin'], detailsReviewed: false, populationCount: null, responseCount: null, aggregateConfirmed: false,
       } as ImportDraft;
-      setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '確認待ち', draft: updateSurveyChunks(draft) } : item));
+      setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '確認待ち', draft: tryUpdateSurveyChunks(draft) } : item));
     } catch (error) {
       setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '読み取り失敗', error: error instanceof Error ? error.message : '読み取りに失敗しました。' } : item));
     }
@@ -168,7 +179,7 @@ export default function CompanyKnowledgeAdminPage() {
           warnings: Array.isArray(candidate.warnings) ? candidate.warnings : [],
           audienceRoles: ['admin'], detailsReviewed: false, populationCount: null, responseCount: null, aggregateConfirmed: false,
         } as ImportDraft;
-        setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '確認待ち', draft: updateSurveyChunks(draft) } : item));
+        setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '確認待ち', draft: tryUpdateSurveyChunks(draft) } : item));
       }
       setPasteText('');
     } catch (error) {
@@ -177,11 +188,18 @@ export default function CompanyKnowledgeAdminPage() {
   }
 
   function updateImportDraft(id: string, updates: Partial<ImportDraft>) {
-    const surveySourceChanged = ['surveyName', 'surveyPeriodFrom', 'surveyPeriodUntil', 'surveyQuestions', 'targetPopulation', 'usageScope', 'populationCount', 'responseCount', 'surveyMetrics', 'surveyGeneralizedTopics'].some((key) => key in updates);
+    const surveySourceChanged = ['surveyName', 'surveyPeriodFrom', 'surveyPeriodUntil', 'surveyQuestions', 'targetPopulation', 'usageScope', 'populationCount', 'responseCount', 'surveyMetrics', 'surveyGeneralizedTopics', 'sourceLabel'].some((key) => key in updates);
     setImportResults((current) => current.map((item) => {
       if (item.id !== id || !item.draft) return item;
-      let next: ImportDraft = { ...item.draft, ...updates, ...(updates.chunks || surveySourceChanged ? { detailsReviewed: false } : {}) };
-      if (surveySourceChanged && !('chunks' in updates)) next = updateSurveyChunks(next);
+      const removedSurveyKeys = updates.chunks
+        ? item.draft.chunks.filter((chunk) => chunk.sourceRef.startsWith('survey:') && !updates.chunks?.some((nextChunk) => nextChunk.sourceRef === chunk.sourceRef)).map((chunk) => chunk.sourceRef)
+        : [];
+      let next: ImportDraft = { ...item.draft, ...updates,
+        ...(removedSurveyKeys.length ? { excludedSurveyChunkKeys: [...new Set([...(item.draft.excludedSurveyChunkKeys ?? []), ...removedSurveyKeys])] } : {}),
+        ...(updates.chunks || surveySourceChanged ? { detailsReviewed: false } : {}) };
+      if (surveySourceChanged && !('chunks' in updates)) {
+        next = tryUpdateSurveyChunks(next);
+      }
       return { ...item, draft: next };
     }));
   }
@@ -199,6 +217,9 @@ export default function CompanyKnowledgeAdminPage() {
       audienceRoles: item.audience_roles as ImportDraft['audienceRoles'],
       detailsReviewed: storedChunks.length === 0 || storedChunks.every((chunk) => chunk.reviewed),
       itemId: item.id, contentVersion: item.content_version ?? 1,
+      surveyMetrics: item.survey_metrics?.metrics,
+      surveyGeneralizedTopics: item.survey_metrics?.generalizedTopics,
+      excludedSurveyChunkKeys: item.survey_metrics?.excludedChunkKeys ?? [],
       expiresAt: item.expires_at,
     } as ImportDraft;
     setImportResults((current) => [...current.filter((entry) => entry.id !== item.id), { id: item.id, filename: item.source_label, status: '確認中', draft }]);
@@ -208,6 +229,7 @@ export default function CompanyKnowledgeAdminPage() {
   async function saveImport(item: ImportResult, approve: boolean) {
     if (!companyId || !item.draft || !item.draft.effectiveFrom) return;
     const draft = item.draft;
+    if (draft.surveyChunkError) { setMessage(draft.surveyChunkError); return; }
     if ((draft.kind === 'survey_summary' || draft.kind === 'organization_assessment_summary') && (!draft.surveyName || !draft.surveyPeriodFrom || !draft.targetPopulation || !draft.usageScope)) {
       setMessage('調査の名称、期間、対象、利用範囲を確認してください。'); return;
     }
@@ -237,6 +259,7 @@ export default function CompanyKnowledgeAdminPage() {
           surveyQuestions: draft.surveyQuestions, targetPopulation: draft.targetPopulation,
           populationCount: isSurvey ? draft.populationCount : null,
           responseCount: isSurvey ? draft.responseCount : null,
+          surveyMetrics: isSurvey && draft.surveyMetrics ? { metrics: draft.surveyMetrics, generalizedTopics: draft.surveyGeneralizedTopics ?? '', excludedChunkKeys: draft.excludedSurveyChunkKeys ?? [] } : null,
           usageScope: draft.usageScope, aggregateConfirmed: draft.aggregateConfirmed,
           knowledgeChunksReviewed: draft.detailsReviewed,
           knowledgeChunks: draft.chunks,
@@ -411,6 +434,7 @@ export default function CompanyKnowledgeAdminPage() {
             <label className="space-y-1 text-sm">実施終了日<input className={inputClass} type="date" value={draft.surveyPeriodUntil ?? ''} onChange={(e) => updateImportDraft(item.id, { surveyPeriodUntil: e.target.value || null })} /></label>
             <label className="space-y-1 text-sm">対象人数（資料で確認）<input className={inputClass} type="number" min={0} value={draft.populationCount ?? ''} onChange={(e) => updateImportDraft(item.id, { populationCount: e.target.value === '' ? null : Number(e.target.value) })} required /></label>
             <label className="space-y-1 text-sm">回答人数（資料で確認）<input className={inputClass} type="number" min={0} value={draft.responseCount ?? ''} onChange={(e) => updateImportDraft(item.id, { responseCount: e.target.value === '' ? null : Number(e.target.value) })} required /></label>
+            {draft.surveyChunkError && <p role="alert" className="text-sm font-medium text-red-700 md:col-span-2">{draft.surveyChunkError}</p>}
             <p className="text-sm md:col-span-2">データ行数: {draft.surveyMetrics?.dataRowCount ?? draft.detectedRows ?? '未検出'} · 回答人数: {draft.responseCount ?? '未確認'} · 自由記述は設問ごとに有効回答数を判定します。{draft.responseCount != null && draft.populationCount != null && draft.populationCount > 0 && draft.responseCount <= draft.populationCount ? ` 回答率（確認した人数から計算）: ${(draft.responseCount / draft.populationCount * 100).toFixed(1)}%` : ''}</p>
             {draft.surveyMetrics?.numericQuestions.map((metric, index) => <fieldset key={`numeric-${index}`} className="space-y-2 rounded border p-3 text-xs md:col-span-2"><legend className="px-1 font-medium">数値設問: {metric.question}</legend><p>有効回答{metric.count}件・平均{metric.mean}・尺度 {metric.scale ?? '不明'}</p><label className="mr-3">高得点の意味<select className="ml-2 rounded border px-2 py-1" value={metric.direction} onChange={(event) => { const direction = event.target.value as SurveyDirection; updateImportDraft(item.id, { surveyMetrics: { ...draft.surveyMetrics!, numericQuestions: draft.surveyMetrics!.numericQuestions.map((value, i) => i === index ? withSurveyDirection(value, direction, false) : value) } }); }}><option value="unknown">不明・未確認</option><option value="higher_positive">肯定側（高いほど良い）</option><option value="higher_negative">否定側（高いほど負担・不満が大きい）</option></select></label><label className="inline-flex items-center gap-2"><input type="checkbox" checked={metric.directionConfirmed} disabled={metric.direction === 'unknown'} onChange={(event) => updateImportDraft(item.id, { surveyMetrics: { ...draft.surveyMetrics!, numericQuestions: draft.surveyMetrics!.numericQuestions.map((value, i) => i === index ? withSurveyDirection(value, value.direction, event.target.checked) : value) } })} />尺度と方向性を資料で確認しました。</label><p>肯定率: {metric.favorablePercentage == null ? '未算出（尺度の方向性を確認してください）' : `${metric.favorablePercentage}%`} · 否定率: {metric.unfavorablePercentage == null ? '未算出' : `${metric.unfavorablePercentage}%`}</p></fieldset>)}
             {draft.surveyMetrics?.freeTextQuestions.map((metric, index) => <p key={`free-${index}`} className="text-xs md:col-span-2">{metric.question}: 有効回答{metric.validAnswers}件 · {metric.withheld ? '保留（少数回答または再識別リスク）' : `${metric.themes.map((theme) => `${theme.theme} ${theme.count}/${metric.validAnswers}件 (${theme.percentage}%)`).join('、') || '該当テーマなし'} · 未分類 ${metric.unclassifiedCount}件`}</p>)}
