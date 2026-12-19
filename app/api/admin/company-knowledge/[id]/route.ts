@@ -61,6 +61,15 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     }).eq('id', id).eq('company_id', access.companyId).eq('approval_status', 'draft');
     if (error?.code === '23505') return knowledgeJson({ error: 'version_exists' }, 409);
     if (error) return knowledgeJson({ error: 'save_failed' }, 503);
+    const { error: deleteChunksError } = await access.admin.from('company_knowledge_item_chunks').delete().eq('item_id', id).eq('company_id', access.companyId);
+    if (deleteChunksError) return knowledgeJson({ error: 'chunk_update_failed' }, 503);
+    if (input.knowledgeChunks?.length) {
+      const { error: chunkError } = await access.admin.from('company_knowledge_item_chunks').insert(input.knowledgeChunks.map((chunk, index) => ({
+        company_id: access.companyId, item_id: id, chunk_no: index,
+        heading: chunk.heading, content: chunk.content, source_ref: chunk.sourceRef,
+      })));
+      if (chunkError) return knowledgeJson({ error: 'chunk_update_failed' }, 503);
+    }
     return knowledgeJson({ ok: true });
   }
 

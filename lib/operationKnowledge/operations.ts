@@ -2231,4 +2231,13 @@ export const OPERATIONS: readonly OperationEntry[] = [
     permission: { minRole: 'manager', enforcement: 'ui-and-api', apiRoute: 'app/api/ai-operations/authorize/route.ts', mfaRequired: false },
     save: { kind: 'none', target: '承認後はフォームへ反映。利用者が財務計画を保存するまでDB保存しない' },
   },
+  {
+    operationId: 'admin.company-knowledge-import', screenIds: ['admin-company-knowledge'], label: '資料を取り込む',
+    source: { file: 'app/admin/company-knowledge/page.tsx', line: 295 },
+    purpose: '社内資料を一件ずつAIで分類・要約し、管理者確認用の候補を作る。',
+    steps: ['会社ナレッジ管理を開く', 'ファイルを選択するか資料をドロップする（PDF・DOCX・XLSX・PPTX・CSV・TXT）', '読み取り結果の「確認・編集」を開く', '出所・種類・対象・適用期間・要約・検索チャンクを確認して編集する', '「下書き保存」または「承認して登録」を選ぶ'],
+    conditions: '管理者・MFA必須。原本は永続保存しない。AI候補は本人が確認して登録するまでDBへ保存されない。画像のみPDF、4 MiB超、少数回答の自由記述、個人査定・機微情報を検出した資料は保留または失敗として扱う。',
+    permission: { minRole: 'admin', enforcement: 'ui-and-api', apiRoute: 'app/api/admin/company-knowledge/import/route.ts', mfaRequired: true },
+    save: { kind: 'api', target: '承認時に管理者確認済み要約・検索チャンクをcompany_knowledge_itemsとcompany_knowledge_item_chunksへ保存。下書きは検索対象外' },
+  },
 ];

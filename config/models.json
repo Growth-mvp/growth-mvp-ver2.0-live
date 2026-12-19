@@ -94,6 +94,11 @@
       "maxCompletionTokens": 2200,
       "jsonMode": true
     },
+    "companyKnowledgeImport": {
+      "modelRole": "reasoning",
+      "maxCompletionTokens": 5000,
+      "jsonMode": true
+    },
     "planGenerate": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 8000,

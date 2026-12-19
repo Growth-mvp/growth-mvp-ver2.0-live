@@ -59,6 +59,19 @@ export async function POST(req: NextRequest) {
   }).select('id, approval_status').single();
   if (error || !data) return knowledgeJson({ error: error?.code === '23505' ? 'version_exists' : 'save_failed' }, error?.code === '23505' ? 409 : 503);
 
+  if (input.knowledgeChunks?.length) {
+    const chunkRows = input.knowledgeChunks.map((chunk, index) => ({
+      company_id: access.companyId, item_id: data.id, chunk_no: index,
+      heading: chunk.heading, content: chunk.content, source_ref: chunk.sourceRef,
+    }));
+    const { error: chunkError } = await access.admin.from('company_knowledge_item_chunks').insert(chunkRows);
+    if (chunkError) {
+      // A draft without its reviewed chunks is not an import success. Remove the draft as well.
+      await access.admin.from('company_knowledge_items').delete().eq('company_id', access.companyId).eq('id', data.id).eq('approval_status', 'draft');
+      return knowledgeJson({ error: 'chunk_save_failed' }, 503);
+    }
+  }
+
   await logAuditEvent({ companyId: access.companyId, actorUserId: access.userId, action: 'COMPANY_KNOWLEDGE_DRAFT_CREATED', targetType: 'company_knowledge_item', targetId: data.id });
   return knowledgeJson({ item: data }, 201);
 }

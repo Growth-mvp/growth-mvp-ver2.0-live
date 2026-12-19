@@ -82,6 +82,7 @@ describeDb('private org-alignment case RLS integration (isolated PGlite)', () =>
       '20261215000200_org_alignment_private_draft_guards.sql',
       '20261218000300_org_alignment_private_case_guard.sql',
       '20261218000400_org_alignment_consented_content_v2.sql',
+      '20261219000100_company_knowledge_chunks.sql',
     ]) {
       if (migrationName === '20261218000300_org_alignment_private_case_guard.sql') await db.exec(productionSelectPolicy);
       await db.exec(fs.readFileSync(path.join(__dirname, migrationName), 'utf8'));
@@ -191,5 +192,76 @@ describeDb('private org-alignment case RLS integration (isolated PGlite)', () =>
     expect(removed.rows[0].deleted).toBe(1);
     const remaining = await db.query(`SELECT id FROM public.org_alignment_cases WHERE id = '${caseId}'`);
     expect(remaining.rows).toHaveLength(0);
+  });
+
+  it('searches only eligible, company-scoped approved chunks before returning bounded candidates', async () => {
+    await db.exec(`SET ROLE service_role;`);
+    let itemId = '';
+    try {
+      const created = await db.query<{ id: string }>(`INSERT INTO public.company_knowledge_items
+        (company_id, topic_key, kind, title, summary, version_no, effective_from, expires_at, source_label, audience_roles, approval_status, created_by, approved_at)
+        VALUES ('${COMPANY_A}', 'phase4-policy', 'internal_regulation', '架空の在宅勤務規程', '在宅勤務の適用条件。', 1, '2026-01-01', now() + interval '1 year', '架空資料 p.2', ARRAY['member'], 'approved', '${ADMIN}', now()) RETURNING id`);
+      itemId = created.rows[0].id;
+      await db.query(`INSERT INTO public.company_knowledge_item_chunks(company_id,item_id,chunk_no,heading,content,source_ref)
+        VALUES ('${COMPANY_A}','${itemId}',0,'在宅勤務の頻度','在宅勤務は週2日まで利用できます。','p.2')`);
+      await db.query(`INSERT INTO public.company_knowledge_item_chunks(company_id,item_id,chunk_no,heading,content,source_ref)
+        VALUES ('${COMPANY_B}','${itemId}',1,'他社情報','別会社の秘密の架空情報。','p.3')`);
+    } finally { await db.exec('RESET ROLE;'); }
+
+    await expect(Promise.resolve().then(() => db.exec(`SET ROLE authenticated; SELECT * FROM public.company_knowledge_item_chunks`))).rejects.toThrow(/permission denied/);
+    await db.exec('RESET ROLE; SET ROLE service_role;');
+    try {
+      const result = await db.query<{ content: string; source_ref: string; kind: string }>(`SELECT content, source_ref, kind
+        FROM public.search_company_knowledge_chunks('${COMPANY_A}', 'member', NULL, NULL, false, ARRAY['在宅','宅勤','週2'], 100)`);
+      expect(result.rows).toContainEqual({ content: '在宅勤務は週2日まで利用できます。', source_ref: 'p.2', kind: 'internal_regulation' });
+      expect(JSON.stringify(result.rows)).not.toContain('他社の秘密');
+    } finally { await db.exec('RESET ROLE;'); }
+  });
+
+  it('benchmarks the indexed company keyword path with 100 fictional documents and 1,000 chunks', async () => {
+    await db.exec('SET ROLE service_role;');
+    try {
+      await db.exec(`INSERT INTO public.company_knowledge_items
+        (company_id, topic_key, kind, title, summary, version_no, effective_from, expires_at, source_label, audience_roles, approval_status, created_by, approved_at)
+        SELECT '${COMPANY_A}', 'bench-' || i, 'official_policy',
+          CASE i WHEN 3 THEN '在宅勤務方針' WHEN 17 THEN '人事評価基準' WHEN 60 THEN '社員アンケート集計' WHEN 72 THEN '有休規則' ELSE '架空業務資料' END,
+          '架空の承認済み要約。', 1, '2026-01-01', now() + interval '1 year', '架空資料', ARRAY['member'], 'approved', '${ADMIN}', now()
+        FROM generate_series(1, 100) AS i;
+        INSERT INTO public.company_knowledge_item_chunks(company_id,item_id,chunk_no,heading,content,source_ref)
+        SELECT '${COMPANY_A}', item.id, chunk_no,
+          CASE WHEN item.topic_key = 'bench-3' AND chunk_no = 6 THEN '在宅勤務の頻度'
+            WHEN item.topic_key = 'bench-17' AND chunk_no = 2 THEN '評価基準'
+            WHEN item.topic_key = 'bench-60' AND chunk_no = 5 THEN '社員アンケート'
+            WHEN item.topic_key = 'bench-72' AND chunk_no = 7 THEN '有休手続き'
+            ELSE '一般業務区分 ' || chunk_no END,
+          CASE WHEN item.topic_key = 'bench-3' AND chunk_no = 6 THEN '在宅勤務は週2日まで利用できます。'
+            WHEN item.topic_key = 'bench-17' AND chunk_no = 2 THEN '評価基準では新規事業への挑戦を評価します。'
+            WHEN item.topic_key = 'bench-60' AND chunk_no = 5 THEN '社員アンケートで部門間連携が改善課題となりました。'
+            WHEN item.topic_key = 'bench-72' AND chunk_no = 7 THEN '有休の申請手続きは就業規則に従います。'
+            ELSE '架空会社の一般業務計画と実行事項を記録しています。' END,
+          '架空資料'
+        FROM public.company_knowledge_items item CROSS JOIN generate_series(0, 9) AS chunk_no
+        WHERE item.company_id = '${COMPANY_A}' AND item.topic_key LIKE 'bench-%';`);
+    } finally { await db.exec('RESET ROLE;'); }
+
+    const cases = [
+      { tokens: ['在宅', '宅勤', '週2'], expected: '在宅勤務は週2日まで利用できます。' },
+      { tokens: ['評価', '基準', '新規', '事業'], expected: '評価基準では新規事業への挑戦を評価します。' },
+      { tokens: ['社員', 'アンケ', '部門', '連携'], expected: '社員アンケートで部門間連携が改善課題となりました。' },
+      { tokens: ['有休', '申請', '規則'], expected: '有休の申請手続きは就業規則に従います。' },
+    ];
+    const start = performance.now();
+    const results: Array<{ content: string; match_score: number }[]> = [];
+    await db.exec('SET ROLE service_role;');
+    try {
+      for (const testCase of cases) {
+        const result = await db.query<{ content: string; match_score: number }>(`SELECT content, match_score FROM public.search_company_knowledge_chunks(
+          '${COMPANY_A}', 'member', NULL, NULL, false, ARRAY[${testCase.tokens.map((token) => `'${token}'`).join(',')}], 100)`);
+        results.push(result.rows);
+      }
+    } finally { await db.exec('RESET ROLE;'); }
+    const elapsedMs = performance.now() - start;
+    expect(results.every((result, index) => [...result].sort((a, b) => b.match_score - a.match_score)[0]?.content === cases[index].expected)).toBe(true);
+    expect(elapsedMs).toBeLessThan(5000);
   });
 });

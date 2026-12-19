@@ -5,6 +5,8 @@ export const COMPANY_KNOWLEDGE_KINDS = [
   'evaluation_criteria',
   'survey_summary',
   'organization_assessment_summary',
+  'internal_regulation',
+  'other_internal_material',
 ] as const;
 export type CompanyKnowledgeKind = (typeof COMPANY_KNOWLEDGE_KINDS)[number];
 export const COMPANY_KNOWLEDGE_ROLES = ['admin', 'manager', 'member'] as const;
@@ -14,7 +16,7 @@ const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const optionalDate = dateOnly.nullable().optional();
 const targetList = z.array(shortText(100)).max(30).default([]);
 
-const sensitiveContent = /(\b\d{2,4}[- ]?\d{2,4}[- ]?\d{3,4}\b|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|給与|賃金|賞与|年収|月給|時給|社員番号|個人別査定|個人の査定|個別評価結果)/iu;
+const sensitiveContent = /(\b\d{2,4}[- ]?\d{2,4}[- ]?\d{3,4}\b|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{2,6}(?:さん|氏|様)|給与|賃金|賞与|年収|月給|時給|社員番号|個人別査定|個人の査定|個別評価結果)/iu;
 
 export const CompanyKnowledgeDraftSchema = z.object({
   companyId: z.string().uuid(),
@@ -39,6 +41,9 @@ export const CompanyKnowledgeDraftSchema = z.object({
   responseCount: z.number().int().min(0).max(1000000).nullable().optional(),
   usageScope: z.string().trim().max(500).nullable().optional(),
   aggregateConfirmed: z.boolean().optional(),
+  knowledgeChunks: z.array(z.object({
+    heading: shortText(200), content: shortText(4000), sourceRef: z.string().trim().max(160).default(''),
+  }).strict()).max(100).optional(),
 }).strict().superRefine((input, ctx) => {
   if (input.effectiveUntil && input.effectiveUntil < input.effectiveFrom) {
     ctx.addIssue({ code: 'custom', path: ['effectiveUntil'], message: '適用終了日は開始日以降にしてください。' });
@@ -63,6 +68,9 @@ export const CompanyKnowledgeDraftSchema = z.object({
     }
     if (input.surveyPeriodUntil && input.surveyPeriodFrom && input.surveyPeriodUntil < input.surveyPeriodFrom) {
       ctx.addIssue({ code: 'custom', path: ['surveyPeriodUntil'], message: '調査終了日は開始日以降にしてください。' });
+    }
+    if (input.surveyQuestions && input.surveyQuestions.length === 0) {
+      ctx.addIssue({ code: 'custom', path: ['surveyQuestions'], message: '設問を1件以上確認してください。' });
     }
   }
 });

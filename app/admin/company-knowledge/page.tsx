@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { DragEvent, FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import AdminGuard from '@/app/admin/AdminGuard';
 import { useUserStore } from '@/store/userStore';
 import { safeGetSession } from '@/utils/supabase/client';
@@ -11,15 +11,33 @@ const dateInDays = (days: number) => new Date(Date.now() + days * 86400000).toIS
 const today = dateInDays(0);
 const splitLines = (value: string) => value.split(/[\n,、]/u).map((item) => item.trim()).filter(Boolean);
 type TargetMember = { userId: string; role: string; job_title?: string | null; grade_label?: string | null; knowledge_target_verified_at?: string | null };
+type ImportDraft = {
+  kind: CompanyKnowledgeKind; title: string; summary: string; effectiveFrom: string | null; effectiveUntil: string | null;
+  targetJobTitles: string[]; targetGrades: string[]; surveyName: string | null; surveyPeriodFrom: string | null;
+  surveyPeriodUntil: string | null; surveyQuestions: string[]; targetPopulation: string | null; usageScope: string | null;
+  sections: Array<{ heading: string; content: string; sourceRef: string }>;
+  chunks: Array<{ heading: string; content: string; sourceRef: string }>;
+  sourceLabel: string; warnings: string[]; detectedRows: number | null;
+};
+type ImportResult = { id: string; filename: string; status: string; error?: string; draft?: ImportDraft };
 
 export default function CompanyKnowledgeAdminPage() {
   const companyId = useUserStore((state) => state.companyId);
+  const userId = useUserStore((state) => state.user?.id ?? null);
+  const isLoggedIn = useUserStore((state) => state.isLoggedIn);
   const [items, setItems] = useState<CompanyKnowledgeRow[]>([]);
   const [members, setMembers] = useState<TargetMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [kind, setKind] = useState<CompanyKnowledgeKind>('official_policy');
+  const [importResults, setImportResults] = useState<ImportResult[]>([]);
+  const [activeImportId, setActiveImportId] = useState<string | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+  const [showPaste, setShowPaste] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const loadItems = useCallback(async () => {
     if (!companyId) return;
@@ -48,6 +66,129 @@ export default function CompanyKnowledgeAdminPage() {
   }, [companyId]);
 
   useEffect(() => { void loadItems(); }, [loadItems]);
+
+  useEffect(() => {
+    setImportResults([]);
+    setActiveImportId(null);
+    setPasteText('');
+  }, [companyId, userId, isLoggedIn]);
+
+  async function analyzeFile(file: File, id = crypto.randomUUID()) {
+    setImportResults((current) => [...current, { id, filename: file.name, status: '読み取り中' }]);
+    try {
+      const { ok, data } = await safeGetSession();
+      const token = ok ? data?.session?.access_token : null;
+      if (!token || !companyId) throw new Error('ログインまたは会社を確認できません。');
+      const form = new FormData();
+      form.set('companyId', companyId);
+      form.set('file', file);
+      const response = await fetch('/api/admin/company-knowledge/import', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form, cache: 'no-store' });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error === 'analysis_unavailable' ? 'AI解析を利用できません。'
+        : body.error === 'ocr_unsupported' ? '画像のみのPDFはOCR未対応です。テキスト付き資料またはOCR済みPDFを用意してください。'
+          : body.error === 'unsupported_file_type' ? '対応形式とファイルのMIMEタイプを確認してください。'
+            : body.error === 'file_limits_exceeded' ? 'ファイルサイズ・ページ数・行数などの上限を超えています。'
+              : '読み取りに失敗しました。ファイル形式・内容を確認してください。');
+      if (body.status === 'needs_review') {
+        setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '要修正', error: body.blockedReason } : item));
+        return;
+      }
+      const draft = body.draft as ImportDraft;
+      setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '確認待ち', draft } : item));
+    } catch (error) {
+      setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '読み取り失敗', error: error instanceof Error ? error.message : '読み取りに失敗しました。' } : item));
+    }
+  }
+
+  async function analyzeFiles(files: FileList | File[]) {
+    const selected = Array.from(files).slice(0, 12);
+    if (files.length > 12) setMessage('1回に選べるファイルは12件までです。');
+    setImportBusy(true);
+    for (const file of selected) await analyzeFile(file); // per-file failures do not discard other results
+    setImportBusy(false);
+    if (fileInput.current) fileInput.current.value = '';
+  }
+
+  async function analyzePastedText(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!pasteText.trim() || !companyId) return;
+    const id = crypto.randomUUID();
+    const filename = '貼り付けた文章';
+    setImportResults((current) => [...current, { id, filename, status: '読み取り中' }]);
+    setImportBusy(true);
+    try {
+      const { ok, data } = await safeGetSession();
+      const token = ok ? data?.session?.access_token : null;
+      if (!token) throw new Error('ログインセッションを確認できません。');
+      const form = new FormData(); form.set('companyId', companyId); form.set('text', pasteText);
+      const response = await fetch('/api/admin/company-knowledge/import', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form, cache: 'no-store' });
+      const body = await response.json();
+      if (!response.ok) throw new Error('文章の読み取りに失敗しました。');
+      if (body.status === 'needs_review') setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '要修正', error: body.blockedReason } : item));
+      else setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '確認待ち', draft: body.draft as ImportDraft } : item));
+      setPasteText('');
+    } catch (error) {
+      setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '読み取り失敗', error: error instanceof Error ? error.message : '読み取りに失敗しました。' } : item));
+    } finally { setImportBusy(false); }
+  }
+
+  function updateImportDraft(id: string, updates: Partial<ImportDraft>) {
+    setImportResults((current) => current.map((item) => item.id === id && item.draft ? { ...item, draft: { ...item.draft, ...updates } } : item));
+  }
+
+  async function saveImport(item: ImportResult, approve: boolean) {
+    if (!companyId || !item.draft || !item.draft.effectiveFrom) return;
+    const draft = item.draft;
+    if ((draft.kind === 'survey_summary' || draft.kind === 'organization_assessment_summary') && (!draft.surveyName || !draft.surveyPeriodFrom || !draft.targetPopulation || !draft.usageScope)) {
+      setMessage('調査の名称、期間、対象、利用範囲を確認してください。'); return;
+    }
+    const isSurvey = draft.kind === 'survey_summary' || draft.kind === 'organization_assessment_summary';
+    const populationInput = isSurvey ? (document.getElementById(`population-${item.id}`) as HTMLInputElement | null)?.value : undefined;
+    const responseInput = isSurvey ? (document.getElementById(`responses-${item.id}`) as HTMLInputElement | null)?.value : undefined;
+    if (isSurvey && (!populationInput?.trim() || !responseInput?.trim() || !Number.isFinite(Number(populationInput)) || !Number.isFinite(Number(responseInput)))) {
+      setMessage('対象母数と回答数を資料で確認し、入力してください。'); return;
+    }
+    setSaving(true);
+    try {
+      const { ok, data } = await safeGetSession(); const token = ok ? data?.session?.access_token : null;
+      if (!token) throw new Error('ログインセッションを確認できません。');
+      const slug = draft.title.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '').slice(0, 48) || 'material';
+      const existing = items.filter((entry) => entry.title === draft.title || entry.source_label === draft.sourceLabel).sort((a, b) => b.version_no - a.version_no)[0];
+      const topicKey = existing?.topic_key ?? `import.${slug}`;
+      const versionNo = existing ? existing.version_no + 1 : 1;
+      const expiresAt = new Date(Date.now() + 365 * 86400000).toISOString();
+      const response = await fetch('/api/admin/company-knowledge', {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          companyId, topicKey, kind: draft.kind, title: draft.title, summary: draft.summary, versionNo,
+          effectiveFrom: draft.effectiveFrom, effectiveUntil: draft.effectiveUntil || null, expiresAt,
+          sourceLabel: draft.sourceLabel, audienceRoles: ['admin', 'manager', 'member'],
+          targetJobTitles: draft.targetJobTitles, targetGrades: draft.targetGrades,
+          surveyName: draft.surveyName, surveyPeriodFrom: draft.surveyPeriodFrom, surveyPeriodUntil: draft.surveyPeriodUntil,
+          surveyQuestions: draft.surveyQuestions, targetPopulation: draft.targetPopulation,
+          populationCount: isSurvey ? Number(populationInput) : null,
+          responseCount: isSurvey ? Number(responseInput) : null,
+          usageScope: draft.usageScope, aggregateConfirmed: (document.getElementById(`aggregate-${item.id}`) as HTMLInputElement | null)?.checked ?? false,
+          knowledgeChunks: draft.chunks,
+        }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error === 'version_exists' ? '同じ版が既に登録されています。登録済み一覧を再読み込みしてください。' : '下書きを保存できませんでした。入力を確認してください。');
+      if (approve) {
+        const approved = await fetch(`/api/admin/company-knowledge/${body.item.id}`, {
+          method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ companyId, action: 'approve' }),
+        });
+        if (!approved.ok) throw new Error('下書きは保存しましたが、承認できませんでした。登録済み一覧で確認してください。');
+      }
+      setImportResults((current) => current.map((entry) => entry.id === item.id ? { ...entry, status: approve ? '登録済み' : '下書き保存済み', draft: undefined } : entry));
+      setActiveImportId(null); setMessage(approve ? '資料を承認して登録しました。' : '資料を下書き保存しました。承認前は検索に使われません。');
+      await loadItems();
+    } catch (error) { setMessage(error instanceof Error ? error.message : '保存できませんでした。'); }
+    finally { setSaving(false); }
+  }
+
+  function onDrop(event: DragEvent<HTMLDivElement>) { event.preventDefault(); setDragging(false); void analyzeFiles(event.dataTransfer.files); }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -150,12 +291,58 @@ export default function CompanyKnowledgeAdminPage() {
       <p className="mt-2 text-sm text-gray-600">正式方針・人事評価基準・管理者が確認した集計要約を登録します。個人査定、給与、アンケート回答原文、回答者名簿は登録できません。登録データは会社のDBに保持され、期限切れ・取消・削除後は検索対象から外れます。</p>
     </header>
     {message && <p role="status" className="rounded border bg-gray-50 p-3 text-sm">{message}</p>}
-    <form onSubmit={submit} className="space-y-4 rounded-lg border bg-white p-5">
+    <section className="space-y-4 rounded-lg border bg-white p-5">
+      <div><h2 className="text-lg font-semibold">資料を取り込む</h2><p className="mt-1 text-sm text-gray-600">資料原本は保存しません。読み取った内容は画面内の一時状態で確認し、管理者が保存するまでDBに登録されません。</p></div>
+      <div onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}
+        className={`rounded-lg border-2 border-dashed p-8 text-center ${dragging ? 'border-blue-600 bg-blue-50' : 'border-slate-300'}`}>
+        <p className="font-medium">ここに資料をドラッグ＆ドロップ</p><p className="mt-1 text-sm text-gray-500">PDF・Word（DOCX）・Excel（XLSX）・PowerPoint（PPTX）・CSV・TXT。各ファイル4 MiB以下、最大12件を順番に処理します。</p>
+        <input ref={fileInput} className="sr-only" type="file" multiple accept=".pdf,.docx,.xlsx,.pptx,.csv,.txt" onChange={(event) => event.currentTarget.files && void analyzeFiles(event.currentTarget.files)} />
+        <button type="button" onClick={() => fileInput.current?.click()} disabled={importBusy} className="mt-3 rounded bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">ファイルを選択</button>
+      </div>
+      <button type="button" onClick={() => setShowPaste((value) => !value)} className="text-sm font-semibold text-blue-800">文章を直接貼り付ける</button>
+      {showPaste && <form onSubmit={(event) => void analyzePastedText(event)} className="space-y-2"><textarea className={inputClass} rows={5} maxLength={50000} value={pasteText} onChange={(event) => setPasteText(event.target.value)} placeholder="資料本文を貼り付けます（最大50,000文字）" /><button disabled={importBusy || !pasteText.trim()} className="rounded border px-3 py-2 text-sm disabled:opacity-50">AIで読み取る</button></form>}
+      {importResults.length > 0 && <div className="space-y-2" aria-live="polite"><h3 className="font-semibold">取り込み結果</h3>{importResults.map((result) => <div key={result.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 text-sm"><span>{result.filename}</span><span>{result.status}{result.error ? ` — ${result.error}` : ''}</span>{result.draft && <button onClick={() => setActiveImportId(result.id)} className="rounded border px-3 py-1">確認・編集</button>}</div>)}</div>}
+      {activeImportId && importResults.find((item) => item.id === activeImportId)?.draft && (() => {
+        const item = importResults.find((entry) => entry.id === activeImportId)!; const draft = item.draft!;
+        const isSurveyDraft = draft.kind === 'survey_summary' || draft.kind === 'organization_assessment_summary';
+        return <div role="dialog" aria-modal="true" aria-labelledby="import-review-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><section className="max-h-[90vh] w-full max-w-3xl space-y-4 overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
+          <h3 id="import-review-title" className="text-xl font-semibold">AIが整理した資料を確認</h3>
+          <p className="text-sm text-gray-600">候補内容は資料原文から再構成されています。事実・対象・期間・出所を確認し、誤りや個人情報を修正してください。未承認の詳細が検索に使われることはありません。</p>
+          {draft.warnings.length > 0 && <ul className="list-disc rounded bg-amber-50 p-4 pl-8 text-sm text-amber-900">{draft.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
+          <div className="grid gap-3 md:grid-cols-2">
+            <label className="space-y-1 text-sm">情報の種類<select className={inputClass} value={draft.kind} onChange={(e) => updateImportDraft(item.id, { kind: e.target.value as CompanyKnowledgeKind })}>{[['official_policy','会社の正式方針'],['evaluation_criteria','人事評価基準'],['survey_summary','社員アンケート'],['organization_assessment_summary','組織アセスメント'],['internal_regulation','社内規程'],['other_internal_material','その他の社内資料']].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+            <label className="space-y-1 text-sm">資料名称<input className={inputClass} value={draft.title} maxLength={200} onChange={(e) => updateImportDraft(item.id, { title: e.target.value })} /></label>
+            <label className="space-y-1 text-sm">出所・資料名<input className={inputClass} value={draft.sourceLabel} maxLength={250} onChange={(e) => updateImportDraft(item.id, { sourceLabel: e.target.value })} /></label>
+            <label className="space-y-1 text-sm">適用開始日（資料記載を確認）<input className={inputClass} type="date" value={draft.effectiveFrom ?? ''} onChange={(e) => updateImportDraft(item.id, { effectiveFrom: e.target.value || null })} /></label>
+            <label className="space-y-1 text-sm">適用終了日<input className={inputClass} type="date" value={draft.effectiveUntil ?? ''} onChange={(e) => updateImportDraft(item.id, { effectiveUntil: e.target.value || null })} /></label>
+            <label className="space-y-1 text-sm">対象職種<textarea className={inputClass} value={draft.targetJobTitles.join('\n')} onChange={(e) => updateImportDraft(item.id, { targetJobTitles: splitLines(e.target.value) })} /></label>
+            <label className="space-y-1 text-sm">対象等級<textarea className={inputClass} value={draft.targetGrades.join('\n')} onChange={(e) => updateImportDraft(item.id, { targetGrades: splitLines(e.target.value) })} /></label>
+            <label className="space-y-1 text-sm md:col-span-2">AIが整理した内容<textarea className={inputClass} rows={5} value={draft.summary} onChange={(e) => updateImportDraft(item.id, { summary: e.target.value })} /></label>
+          </div>
+          {isSurveyDraft && <div className="grid gap-3 rounded bg-slate-50 p-4 md:grid-cols-2">
+            <label className="space-y-1 text-sm">調査名<input className={inputClass} value={draft.surveyName ?? ''} onChange={(e) => updateImportDraft(item.id, { surveyName: e.target.value || null })} /></label>
+            <label className="space-y-1 text-sm">対象母集団<input className={inputClass} value={draft.targetPopulation ?? ''} onChange={(e) => updateImportDraft(item.id, { targetPopulation: e.target.value || null })} /></label>
+            <label className="space-y-1 text-sm">実施開始日<input className={inputClass} type="date" value={draft.surveyPeriodFrom ?? ''} onChange={(e) => updateImportDraft(item.id, { surveyPeriodFrom: e.target.value || null })} /></label>
+            <label className="space-y-1 text-sm">実施終了日<input className={inputClass} type="date" value={draft.surveyPeriodUntil ?? ''} onChange={(e) => updateImportDraft(item.id, { surveyPeriodUntil: e.target.value || null })} /></label>
+            <label className="space-y-1 text-sm">対象母数<input className={inputClass} id={`population-${item.id}`} type="number" min={0} required /></label>
+            <label className="space-y-1 text-sm">回答数（資料記載を確認）<input className={inputClass} id={`responses-${item.id}`} type="number" min={0} required /></label>
+            <label className="space-y-1 text-sm">設問<textarea className={inputClass} value={draft.surveyQuestions.join('\n')} onChange={(e) => updateImportDraft(item.id, { surveyQuestions: splitLines(e.target.value) })} /></label>
+            <label className="space-y-1 text-sm">利用範囲<input className={inputClass} value={draft.usageScope ?? ''} onChange={(e) => updateImportDraft(item.id, { usageScope: e.target.value || null })} /></label>
+            <label className="flex items-start gap-2 text-sm md:col-span-2"><input id={`aggregate-${item.id}`} type="checkbox" />回答原文・回答者名簿・個人情報・少数集団の推測につながる内容が含まれず、集計のみであることを確認しました。</label>
+          </div>}
+          <details className="rounded border p-3"><summary className="cursor-pointer text-sm font-semibold">検索対象になる詳細チャンク（{draft.chunks.length}件）</summary><div className="mt-2 max-h-60 space-y-2 overflow-auto">{draft.chunks.map((chunk, index) => <article key={index} className="border-t pt-2 text-xs"><b>{chunk.heading}</b><span className="ml-2 text-gray-500">{chunk.sourceRef}</span><p className="mt-1 whitespace-pre-wrap">{chunk.content}</p><textarea aria-label={`詳細チャンク${index + 1}の編集`} className={`${inputClass} mt-1`} value={chunk.content} onChange={(event) => updateImportDraft(item.id, { chunks: draft.chunks.map((entry, i) => i === index ? { ...entry, content: event.target.value } : entry) })} /></article>)}</div></details>
+          <p className="text-xs text-gray-500">検出した表の行数は回答数・回答者数とは区別されます。調査数値と回答者母数は資料で確認してください。原本ファイルは永続保存しません。登録後は管理者確認済みの要約・詳細チャンクのみが会社ナレッジDBに保存されます。検索期限は登録日から1年です。</p>
+          <div className="flex justify-end gap-2"><button onClick={() => setActiveImportId(null)} className="rounded border px-4 py-2">キャンセル</button><button disabled={saving || !draft.effectiveFrom} onClick={() => void saveImport(item, false)} className="rounded border px-4 py-2 disabled:opacity-50">下書き保存</button><button disabled={saving || !draft.effectiveFrom} onClick={() => void saveImport(item, true)} className="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50">承認して登録</button></div>
+        </section></div>;
+      })()}
+    </section>
+    <details className="rounded-lg border bg-white p-5"><summary className="cursor-pointer text-lg font-semibold">手入力で登録</summary><form onSubmit={submit} className="mt-4 space-y-4">
       <h2 className="text-lg font-semibold">情報を下書き登録</h2>
       <div className="grid gap-4 md:grid-cols-2">
         <label className="space-y-1 text-sm">情報の種類<select className={inputClass} value={kind} onChange={(e) => setKind(e.target.value as CompanyKnowledgeKind)}>
           <option value="official_policy">会社の正式方針</option><option value="evaluation_criteria">人事評価基準</option>
           <option value="survey_summary">社員アンケート集計</option><option value="organization_assessment_summary">組織アセスメント集計</option>
+          <option value="internal_regulation">社内規程</option><option value="other_internal_material">その他の社内資料</option>
         </select></label>
         <label className="space-y-1 text-sm">トピックID（版を通じて同じ値）<input className={inputClass} name="topicKey" required maxLength={80} pattern="[A-Za-z0-9][A-Za-z0-9._-]*" placeholder="evaluation.engineering" /></label>
         <label className="space-y-1 text-sm">名称<input className={inputClass} name="title" required maxLength={200} /></label>
@@ -189,7 +376,7 @@ export default function CompanyKnowledgeAdminPage() {
       </section>}
       {kind === 'evaluation_criteria' && <p className="text-sm text-amber-800">個人別の評価結果や給与情報は登録できません。対象職種または等級を指定してください。</p>}
       <button disabled={saving} className="rounded bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving ? '登録中…' : '下書きを登録'}</button>
-    </form>
+    </form></details>
     <section className="space-y-3 rounded-lg border bg-white p-5">
       <h2 className="text-lg font-semibold">検索対象者の職種・等級を確認</h2>
       <p className="text-sm text-gray-600">利用者が自己申告した職種・等級は、それだけでは対象検索に使いません。社内で確認した情報をここで登録すると、対象条件に合う承認済み情報だけをその利用者へ検索します。利用者がプロフィールの職種・等級を変更すると、確認状態は解除されます。</p>
