@@ -26,21 +26,60 @@ function request(body: unknown) {
 describe('admin review of consented organization knowledge', () => {
   beforeEach(() => {
     mockUpdate.mockReset(); mockMaybeSingle.mockReset(); mockEq.mockReset(); mockSelect.mockReset(); mockFrom.mockReset();
+    const query = { maybeSingle: mockMaybeSingle, eq: mockEq, is: mockEq, select: mockSelect };
     mockFrom.mockReturnValue({ select: mockSelect, update: mockUpdate });
-    mockSelect.mockReturnValue({ eq: mockEq });
-    mockEq.mockReturnValue({ maybeSingle: mockMaybeSingle, eq: mockEq });
+    mockUpdate.mockReturnValue(query);
+    mockSelect.mockReturnValue(query);
+    mockEq.mockReturnValue(query);
     mockMaybeSingle.mockResolvedValue({ data: {
-      id: ENTRY_ID, approval_status: 'pending_review', share_consent_at: '2026-12-18T10:00:00.000Z',
+      id: ENTRY_ID, content_version: 4, approval_status: 'pending_review', share_consent_at: '2026-12-18T10:00:00.000Z',
       ai_reuse_consent_at: '2026-12-18T10:00:00.000Z', expires_at: '2027-03-18T23:59:59.000Z', revoked_at: null,
     }, error: null });
   });
 
   it('does not approve unless all required moderation checks were affirmatively completed', async () => {
     const response = await PATCH(request({
-      companyId: COMPANY_ID, action: 'approve',
+      companyId: COMPANY_ID, action: 'approve', contentVersion: 4, reviewedAiReuseConsentAt: '2026-12-18T10:00:00.000Z',
       reviewChecklist: { noPersonalIdentifiers: true, noThirdPartySensitive: true, noAbuse: true, appropriateUse: true },
     }), { params: Promise.resolve({ id: ENTRY_ID }) }) as Response;
     expect(response.status).toBe(400);
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects a stale version before an approval update', async () => {
+    const response = await PATCH(request({ companyId: COMPANY_ID, action: 'approve', contentVersion: 3, reviewedAiReuseConsentAt: '2026-12-18T10:00:00.000Z',
+      reviewChecklist: { noPersonalIdentifiers: true, noThirdPartySensitive: true, noAbuse: true, appropriateUse: true, factsAndHypothesesSeparated: true },
+    }), { params: Promise.resolve({ id: ENTRY_ID }) }) as Response;
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'review_changed_reload' });
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not approve when consent is withdrawn after the read and asks the reviewer to reload', async () => {
+    mockMaybeSingle.mockResolvedValueOnce({ data: {
+      id: ENTRY_ID, content_version: 4, approval_status: 'pending_review', share_consent_at: '2026-12-18T10:00:00.000Z',
+      ai_reuse_consent_at: '2026-12-18T10:00:00.000Z', expires_at: '2027-03-18T23:59:59.000Z', revoked_at: null,
+    }, error: null }).mockResolvedValueOnce({ data: null, error: null });
+    const response = await PATCH(request({ companyId: COMPANY_ID, action: 'approve', contentVersion: 4, reviewedAiReuseConsentAt: '2026-12-18T10:00:00.000Z',
+      reviewChecklist: { noPersonalIdentifiers: true, noThirdPartySensitive: true, noAbuse: true, appropriateUse: true, factsAndHypothesesSeparated: true },
+    }), { params: Promise.resolve({ id: ENTRY_ID }) }) as Response;
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'review_changed_reload' });
+    expect(mockEq).toHaveBeenCalledWith('content_version', 4);
+    expect(mockEq).toHaveBeenCalledWith('ai_reuse_consent_at', '2026-12-18T10:00:00.000Z');
+  });
+
+  it('detects consent withdrawal before the request reads the row and requires review reload', async () => {
+    mockMaybeSingle.mockResolvedValueOnce({ data: {
+      id: ENTRY_ID, content_version: 4, approval_status: 'pending_review', share_consent_at: '2026-12-18T10:00:00.000Z',
+      ai_reuse_consent_at: null, expires_at: '2027-03-18T23:59:59.000Z', revoked_at: null,
+    }, error: null });
+    const response = await PATCH(request({ companyId: COMPANY_ID, action: 'approve', contentVersion: 4,
+      reviewedAiReuseConsentAt: '2026-12-18T10:00:00.000Z',
+      reviewChecklist: { noPersonalIdentifiers: true, noThirdPartySensitive: true, noAbuse: true, appropriateUse: true, factsAndHypothesesSeparated: true },
+    }), { params: Promise.resolve({ id: ENTRY_ID }) }) as Response;
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'review_changed_reload' });
     expect(mockUpdate).not.toHaveBeenCalled();
   });
 });

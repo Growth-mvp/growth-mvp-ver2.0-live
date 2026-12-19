@@ -844,13 +844,6 @@ export default function OrgTransformationPage() {
 
         <ConsentedOrgKnowledgePanel
           sourceCaseId={savedCaseId}
-          source={intakeInput && alignmentResult ? {
-            situationText: intakeInput.situationText,
-            myRecognitionText: intakeInput.myRecognitionText,
-            idealText: intakeInput.idealText,
-            expectationText: intakeInput.expectationText,
-            aiResult: alignmentResult as unknown as Record<string, unknown>,
-          } : null}
         />
 
         <OrgAlignmentMyRequestsSection companyId={currentCompanyId} refreshKey={requestsRefreshKey} />

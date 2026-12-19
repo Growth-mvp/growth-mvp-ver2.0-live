@@ -4,10 +4,8 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 import { useUserStore } from '@/store/userStore';
 import { safeGetSession } from '@/utils/supabase/client';
 import {
-  buildOrgAlignmentShareDraft,
   sanitizeOrgAlignmentShareText,
   type OrgAlignmentShareContent,
-  type OrgAlignmentShareSource,
   type OrgKnowledgeRole,
 } from '@/lib/orgAlignment/consentedKnowledge';
 
@@ -28,7 +26,7 @@ type ConsentItem = {
   revoked_at: string | null;
 };
 
-type Props = { sourceCaseId: string | null; source: OrgAlignmentShareSource | null };
+type Props = { sourceCaseId: string | null };
 const ROLES: { value: OrgKnowledgeRole; label: string }[] = [
   { value: 'admin', label: '管理者' }, { value: 'manager', label: '管理職' }, { value: 'member', label: '一般社員' },
 ];
@@ -46,7 +44,7 @@ const dateAfter = (days: number) => new Date(Date.now() + days * 86400000).toISO
 const summarize = (content: OrgAlignmentShareContent) => fields.map(({ key, label }) => content[key]?.trim() ? `${label}: ${content[key]!.trim()}` : '').filter(Boolean).join('\n').slice(0, 1200);
 const statusLabel = (item: ConsentItem) => Date.parse(item.expires_at) <= Date.now() ? '期限切れ・検索対象外' : ({ pending_review: '管理者確認待ち', approved: '管理者確認済み', rejected: '管理者が不承認', revoked: '管理者が利用停止' })[item.approval_status];
 
-export default function ConsentedOrgKnowledgePanel({ sourceCaseId, source }: Props) {
+export default function ConsentedOrgKnowledgePanel({ sourceCaseId }: Props) {
   const companyId = useUserStore((state) => state.companyId);
   const userId = useUserStore((state) => state.user?.id ?? null);
   const [items, setItems] = useState<ConsentItem[]>([]);
@@ -92,15 +90,27 @@ export default function ConsentedOrgKnowledgePanel({ sourceCaseId, source }: Pro
     if (!token) throw new Error('ログイン情報を確認できません。');
     return token;
   };
-  function openReview() {
-    if (!sourceCaseId || !source) return;
-    const generated = buildOrgAlignmentShareDraft(source);
-    setTitle(generated.title);
-    setContent(generated.content);
-    setEditingItemId(null);
-    setExpiresOn(dateAfter(90)); setAudienceRoles(['admin', 'manager', 'member']);
-    setShareConsent(false); setAiReuseConsent(false); setError(''); setOpen(true);
-    if (generated.needsReview) setError('特定につながる可能性がある表現を一般化しました。共有前に編集し、該当箇所が残っていないことを確認してください。');
+  async function openReview() {
+    if (!sourceCaseId || !companyId) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const token = await tokenForRequest();
+      const response = await fetch(`/api/org-alignment/cases/${encodeURIComponent(sourceCaseId)}/share-draft`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ companyId }), cache: 'no-store',
+      });
+      const generated = await response.json();
+      if (!response.ok) throw new Error(generated.error === 'share_draft_generation_unavailable'
+        ? '共有案のAI生成を利用できません。時間をおいて再度お試しください。'
+        : '保存済みの本人専用情報から共有案を作成できませんでした。元の文章は共有候補として表示していません。');
+      setTitle(generated.title);
+      setContent(generated.content);
+      setEditingItemId(null);
+      setExpiresOn(dateAfter(90)); setAudienceRoles(['admin', 'manager', 'member']);
+      setShareConsent(false); setAiReuseConsent(false); setOpen(true);
+      if (generated.needsReview) setError('識別や少人数からの推測につながる可能性のある表現を除去・一般化しました。共有前に内容を確認してください。');
+    } catch (failure) { setError(failure instanceof Error ? failure.message : '共有案を作成できませんでした。'); }
+    finally { setBusy(false); }
   }
   function editExisting(item: ConsentItem) {
     setEditingItemId(item.id); setTitle(item.title); setContent(item.structured_content ?? {});
@@ -150,9 +160,9 @@ export default function ConsentedOrgKnowledgePanel({ sourceCaseId, source }: Pro
     <div>
       <h2 className="text-xl font-bold text-slate-950">あなたの気づきを、会社の改善に役立てませんか？</h2>
       <p className="mt-1 text-sm leading-6 text-slate-600">今回の内容を、個人が特定されにくい形に整理し、他の社員へのAI経営コンサルタントのアドバイスに活用できます。</p>
-      {sourceCaseId && source && (items.some((item) => item.source_case_id === sourceCaseId)
+      {sourceCaseId && (items.some((item) => item.source_case_id === sourceCaseId)
         ? <button type="button" onClick={() => editExisting(items.find((item) => item.source_case_id === sourceCaseId)!)} className="mt-3 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-900">共有内容を確認・編集する</button>
-        : <button type="button" onClick={openReview} className="mt-3 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-900">AIが整理した共有内容を確認する</button>)}
+        : <button type="button" disabled={busy} onClick={() => void openReview()} className="mt-3 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-900 disabled:opacity-50">{busy ? 'AIが共有案を作成中…' : 'AIが整理した共有内容を確認する'}</button>)}
     </div>
     {error && <p role="alert" className="rounded bg-amber-50 p-3 text-sm text-amber-900">{error}</p>}
     {notice && <p role="status" className="rounded bg-slate-100 p-3 text-sm text-slate-800">{notice}</p>}
