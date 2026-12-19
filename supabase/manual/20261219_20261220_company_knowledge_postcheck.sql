@@ -10,7 +10,7 @@ SELECT column_name, data_type FROM information_schema.columns
 WHERE table_schema = 'public' AND table_name = 'company_knowledge_items'
   AND column_name IN ('survey_metrics', 'content_version') ORDER BY column_name;
 
-\echo '== 3. survey_metrics を authenticated が読めない（期待: false）。除外されるのは survey_metrics の 1 列だけ（期待: 0 行）'
+\echo '== 3. survey_metrics を authenticated が読めない（期待: false）。authenticated が参照できない列は survey_metrics の 1 列だけ（期待: 1 行、列名 survey_metrics）'
 SELECT has_column_privilege('authenticated', 'public.company_knowledge_items', 'survey_metrics', 'SELECT') AS authenticated_can_read_survey_metrics;
 SELECT column_name FROM information_schema.columns c
 WHERE c.table_schema = 'public' AND c.table_name = 'company_knowledge_items'
