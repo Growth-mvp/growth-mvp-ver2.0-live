@@ -5,6 +5,7 @@ import AdminGuard from '@/app/admin/AdminGuard';
 import { useUserStore } from '@/store/userStore';
 import { safeGetSession } from '@/utils/supabase/client';
 import type { CompanyKnowledgeRow, CompanyKnowledgeKind } from '@/lib/companyKnowledge/schema';
+import { buildSurveyAggregateChunk, withSurveyDirection, type SurveyMetrics, type SurveyNumericQuestion, type SurveyDirection } from '@/lib/companyKnowledge/surveyAnalytics';
 
 const inputClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm';
 const dateInDays = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
@@ -24,9 +25,18 @@ type ImportDraft = {
   populationCount: number | null; responseCount: number | null; aggregateConfirmed: boolean;
   audienceRoles: Array<'admin' | 'manager' | 'member'>; detailsReviewed: boolean;
   itemId?: string; contentVersion?: number; expiresAt?: string;
-  surveyMetrics?: { dataRowCount: number; freeTextQuestions: Array<{ question: string; validAnswers: number; withheld: boolean; themes: Array<{ theme: string; count: number; percentage: number }> }>; numericQuestions: Array<{ question: string; count: number; mean: number; scale: string | null; favorablePercentage: number | null; unfavorablePercentage: number | null }> };
+  surveyMetrics?: SurveyMetrics; surveyGeneralizedTopics?: string;
 };
 type ImportResult = { id: string; filename: string; status: string; error?: string; draft?: ImportDraft };
+
+function updateSurveyChunks(draft: ImportDraft): ImportDraft {
+  if (draft.kind !== 'survey_summary' && draft.kind !== 'organization_assessment_summary') return draft;
+  const facts = buildSurveyAggregateChunk({ surveyName: draft.surveyName, periodFrom: draft.surveyPeriodFrom, periodUntil: draft.surveyPeriodUntil,
+    surveyQuestions: draft.surveyQuestions, targetPopulation: draft.targetPopulation, populationCount: draft.populationCount,
+    responseCount: draft.responseCount, usageScope: draft.usageScope, metrics: draft.surveyMetrics, generalizedTopics: draft.surveyGeneralizedTopics });
+  const otherChunks = draft.chunks.filter((chunk) => chunk.heading !== facts.heading);
+  return { ...draft, chunks: [...otherChunks, facts] };
+}
 
 export default function CompanyKnowledgeAdminPage() {
   const companyId = useUserStore((state) => state.companyId);
@@ -38,6 +48,7 @@ export default function CompanyKnowledgeAdminPage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [kind, setKind] = useState<CompanyKnowledgeKind>('official_policy');
+  const [sourceKind, setSourceKind] = useState<'' | 'official_policy' | 'evaluation_criteria' | 'survey_summary' | 'other_internal_material'>('');
   const [importResults, setImportResults] = useState<ImportResult[]>([]);
   const [activeImportId, setActiveImportId] = useState<string | null>(null);
   const [importBusy, setImportBusy] = useState(false);
@@ -88,6 +99,7 @@ export default function CompanyKnowledgeAdminPage() {
       if (!token || !companyId) throw new Error('ログインまたは会社を確認できません。');
       const form = new FormData();
       form.set('companyId', companyId);
+      form.set('sourceKind', sourceKind);
       form.set('file', file);
       const response = await fetch('/api/admin/company-knowledge/import', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form, cache: 'no-store' });
       const body = await response.json();
@@ -111,13 +123,14 @@ export default function CompanyKnowledgeAdminPage() {
         warnings: Array.isArray(candidate.warnings) ? candidate.warnings : [],
         audienceRoles: ['admin'], detailsReviewed: false, populationCount: null, responseCount: null, aggregateConfirmed: false,
       } as ImportDraft;
-      setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '確認待ち', draft } : item));
+      setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '確認待ち', draft: updateSurveyChunks(draft) } : item));
     } catch (error) {
       setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '読み取り失敗', error: error instanceof Error ? error.message : '読み取りに失敗しました。' } : item));
     }
   }
 
   async function analyzeFiles(files: FileList | File[]) {
+    if (!sourceKind) { setMessage('外部AIへ送る前に、資料の種類を選んでください。'); return; }
     const selected = Array.from(files).slice(0, 12);
     if (files.length > 12) setMessage('1回に選べるファイルは12件までです。');
     setImportBusy(true);
@@ -137,7 +150,8 @@ export default function CompanyKnowledgeAdminPage() {
       const { ok, data } = await safeGetSession();
       const token = ok ? data?.session?.access_token : null;
       if (!token) throw new Error('ログインセッションを確認できません。');
-      const form = new FormData(); form.set('companyId', companyId); form.set('text', pasteText);
+      if (!sourceKind) { setMessage('外部AIへ送る前に、貼り付けた文章の種類を選んでください。'); return; }
+      const form = new FormData(); form.set('companyId', companyId); form.set('text', pasteText); form.set('sourceKind', sourceKind);
       const response = await fetch('/api/admin/company-knowledge/import', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form, cache: 'no-store' });
       const body = await response.json();
       if (!response.ok) throw new Error('文章の読み取りに失敗しました。');
@@ -154,7 +168,7 @@ export default function CompanyKnowledgeAdminPage() {
           warnings: Array.isArray(candidate.warnings) ? candidate.warnings : [],
           audienceRoles: ['admin'], detailsReviewed: false, populationCount: null, responseCount: null, aggregateConfirmed: false,
         } as ImportDraft;
-        setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '確認待ち', draft } : item));
+        setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '確認待ち', draft: updateSurveyChunks(draft) } : item));
       }
       setPasteText('');
     } catch (error) {
@@ -163,7 +177,13 @@ export default function CompanyKnowledgeAdminPage() {
   }
 
   function updateImportDraft(id: string, updates: Partial<ImportDraft>) {
-    setImportResults((current) => current.map((item) => item.id === id && item.draft ? { ...item, draft: { ...item.draft, ...updates, ...(updates.chunks ? { detailsReviewed: false } : {}) } } : item));
+    const surveySourceChanged = ['surveyName', 'surveyPeriodFrom', 'surveyPeriodUntil', 'surveyQuestions', 'targetPopulation', 'usageScope', 'populationCount', 'responseCount', 'surveyMetrics', 'surveyGeneralizedTopics'].some((key) => key in updates);
+    setImportResults((current) => current.map((item) => {
+      if (item.id !== id || !item.draft) return item;
+      let next: ImportDraft = { ...item.draft, ...updates, ...(updates.chunks || surveySourceChanged ? { detailsReviewed: false } : {}) };
+      if (surveySourceChanged && !('chunks' in updates)) next = updateSurveyChunks(next);
+      return { ...item, draft: next };
+    }));
   }
 
   function openStoredDraft(item: CompanyKnowledgeRow) {
@@ -350,15 +370,18 @@ export default function CompanyKnowledgeAdminPage() {
     </header>
     {message && <p role="status" className="rounded border bg-gray-50 p-3 text-sm">{message}</p>}
     <section className="space-y-4 rounded-lg border bg-white p-5">
-      <div><h2 className="text-lg font-semibold">資料を取り込む</h2><p className="mt-1 text-sm text-gray-600">資料原本は保存しません。読み取った内容は画面内の一時状態で確認し、管理者が保存するまでDBに登録されません。</p></div>
+      <div><h2 className="text-lg font-semibold">資料を取り込む</h2><p className="mt-1 text-sm text-gray-600">資料種別を選んでから取込を始めます。アンケート回答原文や個人別回答が疑われる資料は、形式を問わず外部AIへの送信を保留します。原本は保存せず、候補は管理者確認前にDBへ登録しません。</p></div>
+      <label className="block max-w-xl space-y-1 text-sm">取り込む資料の種類<select className={inputClass} value={sourceKind} onChange={(event) => setSourceKind(event.target.value as typeof sourceKind)}>
+        <option value="">資料種別を確認してください</option><option value="official_policy">会社の経営方針・社内規程</option><option value="evaluation_criteria">人事評価基準</option><option value="survey_summary">社員アンケート・組織調査（自由記述を含む可能性）</option><option value="other_internal_material">その他の社内資料</option>
+      </select><span className="text-xs text-gray-500">不明な表列や個別回答らしい文章は自動で保留します。調査報告書は集計済みの記述だけを確認後に送信します。</span></label>
       <div onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}
         className={`rounded-lg border-2 border-dashed p-8 text-center ${dragging ? 'border-blue-600 bg-blue-50' : 'border-slate-300'}`}>
         <p className="font-medium">ここに資料をドラッグ＆ドロップ</p><p className="mt-1 text-sm text-gray-500">PDF・Word（DOCX）・Excel（XLSX）・PowerPoint（PPTX）・CSV・TXT。各ファイル4 MiB以下、最大12件を順番に処理します。</p>
         <input ref={fileInput} className="sr-only" type="file" multiple accept=".pdf,.docx,.xlsx,.pptx,.csv,.txt" onChange={(event) => event.currentTarget.files && void analyzeFiles(event.currentTarget.files)} />
-        <button type="button" onClick={() => fileInput.current?.click()} disabled={importBusy} className="mt-3 rounded bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">ファイルを選択</button>
+        <button type="button" onClick={() => fileInput.current?.click()} disabled={importBusy || !sourceKind} className="mt-3 rounded bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">ファイルを選択</button>
       </div>
       <button type="button" onClick={() => setShowPaste((value) => !value)} className="text-sm font-semibold text-blue-800">文章を直接貼り付ける</button>
-      {showPaste && <form onSubmit={(event) => void analyzePastedText(event)} className="space-y-2"><textarea className={inputClass} rows={5} maxLength={50000} value={pasteText} onChange={(event) => setPasteText(event.target.value)} placeholder="資料本文を貼り付けます（最大50,000文字）" /><button disabled={importBusy || !pasteText.trim()} className="rounded border px-3 py-2 text-sm disabled:opacity-50">AIで読み取る</button></form>}
+      {showPaste && <form onSubmit={(event) => void analyzePastedText(event)} className="space-y-2"><textarea className={inputClass} rows={5} maxLength={50000} value={pasteText} onChange={(event) => setPasteText(event.target.value)} placeholder="資料本文を貼り付けます（最大50,000文字）" /><button disabled={importBusy || !pasteText.trim() || !sourceKind} className="rounded border px-3 py-2 text-sm disabled:opacity-50">AIで読み取る</button></form>}
       {importResults.length > 0 && <div className="space-y-2" aria-live="polite"><h3 className="font-semibold">取り込み結果</h3>{importResults.map((result) => <div key={result.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 text-sm"><span>{result.filename}</span><span>{result.status}{result.error ? ` — ${result.error}` : ''}</span>{result.draft && <button onClick={() => setActiveImportId(result.id)} className="rounded border px-3 py-1">確認・編集</button>}</div>)}</div>}
       {activeImportId && importResults.find((item) => item.id === activeImportId)?.draft && (() => {
         const item = importResults.find((entry) => entry.id === activeImportId)!; const draft = item.draft!;
@@ -389,10 +412,11 @@ export default function CompanyKnowledgeAdminPage() {
             <label className="space-y-1 text-sm">対象人数（資料で確認）<input className={inputClass} type="number" min={0} value={draft.populationCount ?? ''} onChange={(e) => updateImportDraft(item.id, { populationCount: e.target.value === '' ? null : Number(e.target.value) })} required /></label>
             <label className="space-y-1 text-sm">回答人数（資料で確認）<input className={inputClass} type="number" min={0} value={draft.responseCount ?? ''} onChange={(e) => updateImportDraft(item.id, { responseCount: e.target.value === '' ? null : Number(e.target.value) })} required /></label>
             <p className="text-sm md:col-span-2">データ行数: {draft.surveyMetrics?.dataRowCount ?? draft.detectedRows ?? '未検出'} · 回答人数: {draft.responseCount ?? '未確認'} · 自由記述は設問ごとに有効回答数を判定します。{draft.responseCount != null && draft.populationCount != null && draft.populationCount > 0 && draft.responseCount <= draft.populationCount ? ` 回答率（確認した人数から計算）: ${(draft.responseCount / draft.populationCount * 100).toFixed(1)}%` : ''}</p>
-            {draft.surveyMetrics?.numericQuestions.map((metric, index) => <p key={`numeric-${index}`} className="text-xs md:col-span-2">{metric.question}: 有効回答{metric.count}件・平均{metric.mean}（尺度{metric.scale}）・肯定{metric.favorablePercentage}%・否定{metric.unfavorablePercentage}%</p>)}
-            {draft.surveyMetrics?.freeTextQuestions.map((metric, index) => <p key={`free-${index}`} className="text-xs md:col-span-2">{metric.question}: 有効回答{metric.validAnswers}件 · {metric.withheld ? '保留（少数回答または再識別リスク）' : metric.themes.map((theme) => `${theme.theme} ${theme.count}件 (${theme.percentage}%)`).join('、') || '該当テーマなし'}</p>)}
+            {draft.surveyMetrics?.numericQuestions.map((metric, index) => <fieldset key={`numeric-${index}`} className="space-y-2 rounded border p-3 text-xs md:col-span-2"><legend className="px-1 font-medium">数値設問: {metric.question}</legend><p>有効回答{metric.count}件・平均{metric.mean}・尺度 {metric.scale ?? '不明'}</p><label className="mr-3">高得点の意味<select className="ml-2 rounded border px-2 py-1" value={metric.direction} onChange={(event) => { const direction = event.target.value as SurveyDirection; updateImportDraft(item.id, { surveyMetrics: { ...draft.surveyMetrics!, numericQuestions: draft.surveyMetrics!.numericQuestions.map((value, i) => i === index ? withSurveyDirection(value, direction, false) : value) } }); }}><option value="unknown">不明・未確認</option><option value="higher_positive">肯定側（高いほど良い）</option><option value="higher_negative">否定側（高いほど負担・不満が大きい）</option></select></label><label className="inline-flex items-center gap-2"><input type="checkbox" checked={metric.directionConfirmed} disabled={metric.direction === 'unknown'} onChange={(event) => updateImportDraft(item.id, { surveyMetrics: { ...draft.surveyMetrics!, numericQuestions: draft.surveyMetrics!.numericQuestions.map((value, i) => i === index ? withSurveyDirection(value, value.direction, event.target.checked) : value) } })} />尺度と方向性を資料で確認しました。</label><p>肯定率: {metric.favorablePercentage == null ? '未算出（尺度の方向性を確認してください）' : `${metric.favorablePercentage}%`} · 否定率: {metric.unfavorablePercentage == null ? '未算出' : `${metric.unfavorablePercentage}%`}</p></fieldset>)}
+            {draft.surveyMetrics?.freeTextQuestions.map((metric, index) => <p key={`free-${index}`} className="text-xs md:col-span-2">{metric.question}: 有効回答{metric.validAnswers}件 · {metric.withheld ? '保留（少数回答または再識別リスク）' : `${metric.themes.map((theme) => `${theme.theme} ${theme.count}/${metric.validAnswers}件 (${theme.percentage}%)`).join('、') || '該当テーマなし'} · 未分類 ${metric.unclassifiedCount}件`}</p>)}
             <label className="space-y-1 text-sm">設問<textarea className={inputClass} value={draft.surveyQuestions.join('\n')} onChange={(e) => updateImportDraft(item.id, { surveyQuestions: splitLines(e.target.value) })} /></label>
             <label className="space-y-1 text-sm">利用範囲<input className={inputClass} value={draft.usageScope ?? ''} onChange={(e) => updateImportDraft(item.id, { usageScope: e.target.value || null })} /></label>
+            <label className="space-y-1 text-sm md:col-span-2">固定分類に当てはまらない、個人が特定されない形に一般化した論点<textarea className={inputClass} rows={3} maxLength={1200} value={draft.surveyGeneralizedTopics ?? ''} onChange={(e) => updateImportDraft(item.id, { surveyGeneralizedTopics: e.target.value })} placeholder="自由記述の原文や社員を推測できる情報は入力せず、組織的な論点だけを一般化して記入します。" /></label>
             <label className="flex items-start gap-2 text-sm md:col-span-2"><input checked={draft.aggregateConfirmed} onChange={(e) => updateImportDraft(item.id, { aggregateConfirmed: e.target.checked })} type="checkbox" />回答原文・回答者名簿・個人情報・少数集団の推測につながる内容が含まれず、集計のみであることを確認しました。</label>
           </div>}
           <section className="space-y-3 rounded border p-3"><h4 className="text-sm font-semibold">AIが回答に使用する詳細情報（{draft.chunks.length}件）</h4>

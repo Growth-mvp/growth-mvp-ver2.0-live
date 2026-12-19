@@ -3,6 +3,7 @@ import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import Papa from 'papaparse';
 import { parsePdf } from '@/utils/stage1/importers/pdfImporter';
+import { suggestSurveyDirection, withSurveyDirection, type SurveyNumericQuestion } from './surveyAnalytics';
 
 export type ImportSourceRef = { label: string; text: string };
 export type ParsedCompanyKnowledgeSource = {
@@ -12,8 +13,8 @@ export type ParsedCompanyKnowledgeSource = {
   detectedRows?: number;
   surveyMetrics?: {
     dataRowCount: number;
-    freeTextQuestions: Array<{ question: string; validAnswers: number; withheld: boolean; themes: Array<{ theme: string; count: number; percentage: number }> }>;
-    numericQuestions: Array<{ question: string; count: number; mean: number; scale: string | null; favorablePercentage: number | null; unfavorablePercentage: number | null }>;
+    freeTextQuestions: Array<{ question: string; validAnswers: number; withheld: boolean; themes: Array<{ theme: string; count: number; percentage: number }>; unclassifiedCount: number }>;
+    numericQuestions: SurveyNumericQuestion[];
   };
   blockedReason?: string;
 };
@@ -60,8 +61,12 @@ async function loadZip(buffer: Buffer): Promise<JSZip> {
   return zip;
 }
 
-const FREE_TEXT_HEADER = /自由\s*(?:記述|回答|入力)|コメント|ご意見|意見|感想|理由|課題|改善|要望|提案|どのような|どう思う|何かありますか|回答内容/iu;
+const FREE_TEXT_HEADER = /自由\s*(?:記述|回答|入力|欄)|コメント|ご意見|意見|感想|理由|課題|改善|要望|提案|どのような|どう思う|何かありますか|回答内容|回答|記入内容|feedback|free.?text|open.?ended|response|answer|remark/iu;
+const SURVEY_HEADER = /アンケート|設問|質問|Q\s*\d|満足|意識|エンゲージメント|調査|回答|score|survey|question|rating/iu;
 const SMALL_GROUP_SIGNAL = /(?:特定の部署|特定のチーム|少人数|一人だけ|ひとりだけ|唯一の|わずか\s*\d+\s*人|\d+人だけ|[0-9０-９]{1,2}月[0-9０-９]{1,2}日|プロジェクト名|案件名)/u;
+const RAW_SURVEY_CONTEXT = /アンケート|意識調査|社員調査|自由記述|回答一覧|回答者|survey|poll/iu;
+const RAW_SURVEY_MARKER = /(?:回答|自由記述|コメント|社員の声|記入例|回答例)\s*[0-9０-９A-Za-z一二三四五六七八九十]*\s*[：:]\s*\S.{8,}|(?:回答|意見|コメント)\s*[（(][^）)]{1,20}[）)]\s*[：:]\s*\S.{8,}|[「“"]([^」”"]{20,})[」”"]/u;
+const AGGREGATE_REPORT_MARKER = /集計|回答率|有効回答数|平均値|割合|構成比|分布|件数|スコア/u;
 const THEME_RULES: Array<[string, RegExp]> = [
   ['経営と現場の認識のズレ', /経営|現場|方針|戦略|実態|認識|優先順位|方向性/u],
   ['部門間連携の問題', /部門|部署|連携|共有|引き継ぎ|協力|連絡|営業|製造|生産/u],
@@ -69,15 +74,21 @@ const THEME_RULES: Array<[string, RegExp]> = [
   ['改善提案', /改善|提案|見直し|仕組み|手順|会議|研修|制度を/u],
 ];
 
-function tabularText(rows: unknown[][], ref: string): { text: string; rowCount: number; warnings: string[]; numeric: Array<{ column: string; count: number; mean: number; distribution: Record<string, number> }>; surveyMetrics: ParsedCompanyKnowledgeSource['surveyMetrics'] } {
+function tabularText(rows: unknown[][], ref: string, forceSurvey = false): { text: string; rowCount: number; warnings: string[]; numeric: Array<{ column: string; count: number; mean: number; distribution: Record<string, number> }>; surveyMetrics: ParsedCompanyKnowledgeSource['surveyMetrics']; blockedReason?: string } {
   if (!rows.length) throw new Error('表の内容を読み取れませんでした。');
   if (rows.length > MAX_ROWS || rows.reduce((sum, row) => sum + row.length, 0) > MAX_CELLS) throw new Error('行数またはセル数が上限を超えています。');
   const headers = rows[0].map((value, index) => String(value ?? '').trim() || `項目${index + 1}`);
   const kept = headers.map((_header, index) => index).filter((index) => !PERSONAL_HEADERS.test(headers[index]));
   const freeTextColumns = headers.map((header, index) => ({ header, index })).filter(({ header }) => FREE_TEXT_HEADER.test(header) && !PERSONAL_HEADERS.test(header));
   const hasFreeText = freeTextColumns.length > 0;
-  const hasSurveyData = hasFreeText || headers.some((header) => /アンケート|設問|質問|Q\s*\d|満足|意識|エンゲージメント|自由記述/iu.test(header));
   const dataRows = rows.slice(1).filter((row) => row.some((value) => String(value ?? '').trim()));
+  const unknownNarrative = dataRows.some((row) => row.some((value, index) => {
+    if (freeTextColumns.some((column) => column.index === index) || PERSONAL_HEADERS.test(headers[index])) return false;
+    const text = String(value ?? '').trim();
+    return text.length >= 36 && Number.isNaN(Number(text.replace(/,/gu, '')));
+  }));
+  const hasSurveyData = forceSurvey || hasFreeText || headers.some((header) => SURVEY_HEADER.test(header));
+  const needsManualReview = unknownNarrative && (!hasFreeText || !hasSurveyData);
   const warnings: string[] = [];
   if (kept.length < headers.length) warnings.push('氏名・所属・個人評価など識別性の高い列をAI送信前に除外しました。');
   const questionColumn = headers.findIndex((header) => /^(?:設問|質問|question)$/iu.test(header.trim()));
@@ -103,7 +114,8 @@ function tabularText(rows: unknown[][], ref: string): { text: string; rowCount: 
         const count = answers.filter((answer) => rule.test(answer)).length;
         return count > 0 ? [{ theme, count, percentage: Number((count / validAnswers * 100).toFixed(1)) }] : [];
       });
-      freeTextQuestions.push({ question, validAnswers, withheld, themes });
+      const classifiedRows = withheld ? 0 : answers.filter((answer) => THEME_RULES.some(([, rule]) => rule.test(answer))).length;
+      freeTextQuestions.push({ question, validAnswers, withheld, themes, unclassifiedCount: validAnswers - classifiedRows });
     }
   }
   if (hasSurveyData && dataRows.length < 10) warnings.push('調査データ行が10件未満です。自由記述は設問ごとの有効回答数で別途判定します。');
@@ -127,21 +139,27 @@ function tabularText(rows: unknown[][], ref: string): { text: string; rowCount: 
     for (const value of values) distribution[String(value)] = (distribution[String(value)] ?? 0) + 1;
     const mean = Number((values.reduce((a, b) => a + b, 0) / values.length).toFixed(2));
     if (hasSurveyData && isQuestion && minScale != null && maxScale != null) {
-      const midpoint = (minScale + maxScale) / 2;
-      const favorableCount = values.filter((value) => value > midpoint).length;
-      const unfavorableCount = values.filter((value) => value < midpoint).length;
-      numericQuestions.push({ question: scrub(headers[index]), count: values.length, mean, scale: `${minScale}〜${maxScale}`, favorablePercentage: Number((favorableCount / values.length * 100).toFixed(1)), unfavorablePercentage: Number((unfavorableCount / values.length * 100).toFixed(1)) });
+      const question = scrub(headers[index]);
+      const suggestedDirection = suggestSurveyDirection(question);
+      numericQuestions.push(withSurveyDirection({
+        question, count: values.length, mean, scale: `${minScale}〜${maxScale}`, scaleMin: minScale, scaleMax: maxScale,
+        distribution: { ...distribution }, suggestedDirection,
+      }, suggestedDirection, false));
     }
     return { column: headers[index], count: values.length, mean, distribution };
   }).filter((value): value is NonNullable<typeof value> => Boolean(value));
 
   const displayedNumeric = numeric.map((value) => ({ 項目: value.column, 件数: value.count, 平均値: value.mean, 分布: value.distribution }));
-  const freeTextCounts = freeTextQuestions.map(({ question, validAnswers, withheld }) => ({ question, validAnswers, withheld }));
-  const content = `${ref}\nデータ行数（回答人数とは別概念）: ${dataRows.length}\n数値集計（プログラム計算・確認できる尺度/分母の項目のみ）: ${JSON.stringify(displayedNumeric)}\n自由記述回答数（原文・テーマ分類結果は外部AIへ送信しない。10件未満・少人数リスクの設問は保留）: ${JSON.stringify(freeTextCounts)}\n${lines.join('\n')}`;
-  return { text: content.slice(0, MAX_TEXT_CHARS), rowCount: dataRows.length, warnings, numeric, surveyMetrics: hasSurveyData ? { dataRowCount: dataRows.length, freeTextQuestions, numericQuestions } : undefined };
+  const freeTextCounts = freeTextQuestions.map(({ question, validAnswers, withheld, themes, unclassifiedCount }) => ({ question, validAnswers, withheld, themes, unclassifiedCount }));
+  const content = `${ref}\nデータ行数（回答人数とは別概念）: ${dataRows.length}\n数値集計（プログラム計算・確認できる尺度/分母の項目のみ）: ${JSON.stringify(displayedNumeric)}\n自由記述の安全な集計（原文は外部AIへ送信しない。10件未満・少人数リスクの設問は保留）: ${JSON.stringify(freeTextCounts)}\n${lines.join('\n')}`;
+  return {
+    text: content.slice(0, MAX_TEXT_CHARS), rowCount: dataRows.length, warnings, numeric,
+    surveyMetrics: hasSurveyData ? { dataRowCount: dataRows.length, freeTextQuestions, numericQuestions } : undefined,
+    blockedReason: needsManualReview ? '自由記述または個人別回答の可能性がある長文列を検出しました。管理者が集計済み・非識別の内容に置き換えてから取り込んでください。' : undefined,
+  };
 }
 
-export async function parseCompanyKnowledgeSource(input: { filename: string; mimeType: string; buffer: Buffer }): Promise<ParsedCompanyKnowledgeSource> {
+export async function parseCompanyKnowledgeSource(input: { filename: string; mimeType: string; buffer: Buffer; sourceKind?: string }): Promise<ParsedCompanyKnowledgeSource> {
   const { filename, buffer } = input;
   if (buffer.length === 0 || buffer.length > MAX_FILE_BYTES) throw new Error('ファイルは1件あたり4 MiB以下にしてください。');
   const extension = filename.toLowerCase().split('.').pop() ?? '';
@@ -159,6 +177,8 @@ export async function parseCompanyKnowledgeSource(input: { filename: string; mim
   const sourceRefs: ImportSourceRef[] = [];
   const warnings: string[] = [];
   let detectedRows: number | undefined;
+  let blockedReason: string | undefined;
+  const declaredSurvey = input.sourceKind === 'survey_summary' || input.sourceKind === 'organization_assessment_summary';
   const surveyMetrics: Array<NonNullable<ParsedCompanyKnowledgeSource['surveyMetrics']>> = [];
 
   if (extension === 'pdf') {
@@ -191,22 +211,24 @@ export async function parseCompanyKnowledgeSource(input: { filename: string; mim
           if (range.e.r + 1 > MAX_ROWS || (range.e.r + 1) * (range.e.c + 1) > MAX_CELLS) throw new Error('行数またはセル数が上限を超えています。');
         }
         const sheetLabel = `シート${sheetIndex + 1}`;
-        const parsed = tabularText(XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: '' }), sheetLabel);
+        const parsed = tabularText(XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: '' }), sheetLabel, declaredSurvey);
         sourceRefs.push({ label: `sheet.${sheetIndex + 1}`, text: parsed.text });
         detectedRows = (detectedRows ?? 0) + parsed.rowCount;
         if (parsed.surveyMetrics) surveyMetrics.push(parsed.surveyMetrics);
         warnings.push(...parsed.warnings);
+        if (parsed.blockedReason) { warnings.push(parsed.blockedReason); blockedReason = parsed.blockedReason; }
       }
     }
   } else if (extension === 'csv') {
     const decoded = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
     const parsed = Papa.parse<string[]>(decoded, { skipEmptyLines: 'greedy' });
     if (parsed.errors.some((error) => error.code !== 'UndetectableDelimiter')) throw new Error('CSVの形式を解析できませんでした。');
-    const table = tabularText(parsed.data, 'CSV');
+    const table = tabularText(parsed.data, 'CSV', declaredSurvey);
     sourceRefs.push({ label: 'CSV', text: table.text });
     detectedRows = table.rowCount;
     if (table.surveyMetrics) surveyMetrics.push(table.surveyMetrics);
     warnings.push(...table.warnings);
+    if (table.blockedReason) { warnings.push(table.blockedReason); blockedReason = table.blockedReason; }
   } else if (extension === 'txt') {
     if (/\0/u.test(buffer.toString('utf8'))) throw new Error('テキストファイルの実体を確認できません。');
     const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
@@ -221,10 +243,18 @@ export async function parseCompanyKnowledgeSource(input: { filename: string; mim
   if (content.length > MAX_TEXT_CHARS) warnings.push('解析用テキストは先頭100,000文字までです。未解析部分がないか管理者が確認してください。');
   content = content.slice(0, MAX_TEXT_CHARS);
   if (!content.trim()) throw new Error('読み取り可能な本文がありません。');
-  let blockedReason: string | undefined;
   if (HIGH_RISK_CONTENT.test(content)) {
     warnings.push('個人査定・給与・機微情報に関する記載が検出されたため、AI解析を保留しました。');
     blockedReason = '個人査定・給与・機微情報を含む可能性があるため、該当箇所を除去してから再度取り込んでください。';
+  }
+  const tabularSource = extension === 'xlsx' || extension === 'csv';
+  if (!tabularSource && (RAW_SURVEY_CONTEXT.test(content) && RAW_SURVEY_MARKER.test(content) || declaredSurvey && RAW_SURVEY_MARKER.test(content))) {
+    warnings.push('アンケートの個別回答らしい記述を検出しました。原文を外部AIへ送らず、集計済み・一般化済みの報告に置き換えてください。');
+    blockedReason = '個別回答の可能性がある記述を検出したため、AI送信を保留しました。';
+  }
+  if (declaredSurvey && !tabularSource && !AGGREGATE_REPORT_MARKER.test(content) && content.split(/[。！？\n]/u).filter((line) => line.trim().length >= 20).length >= 3) {
+    warnings.push('アンケート資料に個別回答が含まれていないか確認できません。集計済みの内容を用意してください。');
+    blockedReason = 'アンケートの個別回答と集計済み情報を区別できないため、AI送信を保留しました。';
   }
   if (PERSONAL_CONTENT.test(content)) warnings.push('識別情報らしい記載を除去しました。管理者が再確認してください。');
   const combinedSurveyMetrics = surveyMetrics.length ? {

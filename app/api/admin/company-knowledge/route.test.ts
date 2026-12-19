@@ -1,4 +1,5 @@
 import { POST } from './route';
+import { buildSurveyAggregateChunk } from '@/lib/companyKnowledge/surveyAnalytics';
 
 const mockRpc = jest.fn();
 const mockAudit = jest.fn();
@@ -31,6 +32,25 @@ describe('company knowledge atomic draft persistence', () => {
       p_chunks: payload.knowledgeChunks, p_mark_chunks_reviewed: true,
     }));
     expect(mockAudit).toHaveBeenCalledTimes(1);
+  });
+
+  it('persists confirmed theme counts, valid-answer denominator and reporting period into the searchable chunk RPC', async () => {
+    const aggregate = buildSurveyAggregateChunk({ surveyName: '株式会社ジャーナル 社員アンケート', periodFrom: '2026-01-01', periodUntil: '2026-01-31',
+      surveyQuestions: ['宅配事業への挑戦は評価されるか'], targetPopulation: '全社員', populationCount: 60, responseCount: 36, usageScope: '経営改善',
+      metrics: { dataRowCount: 36, freeTextQuestions: [{ question: '宅配事業への挑戦は評価されるか', validAnswers: 36, withheld: false, themes: [{ theme: '人事評価制度への不満', count: 36, percentage: 100 }], unclassifiedCount: 0 }], numericQuestions: [] } });
+    const surveyPayload = { ...payload, kind: 'survey_summary', topicKey: 'journal.survey.2026', title: '株式会社ジャーナル社員アンケート',
+      summary: '架空の社員アンケート集計', targetJobTitles: [], surveyName: '株式会社ジャーナル 社員アンケート', surveyPeriodFrom: '2026-01-01', surveyPeriodUntil: '2026-01-31',
+      surveyQuestions: ['宅配事業への挑戦は評価されるか'], targetPopulation: '全社員', populationCount: 60, responseCount: 36, usageScope: '経営改善', aggregateConfirmed: true,
+      knowledgeChunks: [aggregate], knowledgeChunksReviewed: true };
+    const response = await POST(request(surveyPayload));
+    if (!response) throw new Error('POST returned no response');
+    expect(response.status).toBe(201);
+    const sentChunks = mockRpc.mock.calls[0][1].p_chunks as Array<{ content: string }>;
+    expect(sentChunks[0].content).toContain('36/36件');
+    expect(sentChunks[0].content).toContain('分母=設問の有効回答数');
+    expect(sentChunks[0].content).toContain('2026-01-01〜2026-01-31');
+    expect(sentChunks[0].content).toContain('人事評価制度への不満');
+    expect(sentChunks[0].content).not.toContain('回答原文');
   });
 
   it('maps atomic version conflicts to HTTP 409 without attempting compensating deletes', async () => {

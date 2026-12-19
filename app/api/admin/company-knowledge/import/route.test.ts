@@ -11,12 +11,13 @@ const result = {
   kind: 'official_policy', title: '架空方針', summary: '架空会社の評価方針です。',
   effectiveFrom: null, effectiveUntil: null, targetJobTitles: [], targetGrades: [], surveyName: null,
   surveyPeriodFrom: null, surveyPeriodUntil: null, surveyQuestions: [], targetPopulation: null, usageScope: null,
-  sections: [{ heading: '評価方針', content: '職種ごとの評価観点を明確にします。', sourceRef: 'テキスト資料' }], adminWarnings: [],
+  sections: [{ heading: '評価方針', content: '職種ごとの評価観点を明確にします。', sourceRef: 'テキスト資料' }], surveyInterpretations: [], adminWarnings: [],
 };
 
-function request(filename: string, contents: string) {
+function request(filename: string, contents: string, sourceKind = 'official_policy') {
   const form = new FormData();
   form.set('companyId', '11111111-1111-4111-8111-111111111111');
+  form.set('sourceKind', sourceKind);
   form.set('file', new Blob([contents], { type: 'text/plain' }), filename);
   return new Request('http://localhost/api/admin/company-knowledge/import', { method: 'POST', body: form }) as unknown as import('next/server').NextRequest;
 }
@@ -25,6 +26,7 @@ function surveyRequest() {
   const csv = rows.map((row) => row.map((value) => `"${value}"`).join(',')).join('\n');
   const form = new FormData();
   form.set('companyId', '11111111-1111-4111-8111-111111111111');
+  form.set('sourceKind', 'survey_summary');
   form.set('file', new Blob([csv], { type: 'text/csv' }), 'survey.csv');
   return new Request('http://localhost/api/admin/company-knowledge/import', { method: 'POST', body: form }) as unknown as import('next/server').NextRequest;
 }
@@ -67,5 +69,32 @@ describe('company knowledge import analysis API', () => {
     expect(body.draft.surveyMetrics.dataRowCount).toBe(100);
     expect(body.draft.surveyMetrics.freeTextQuestions[0]).toMatchObject({ validAnswers: 3, withheld: true, themes: [] });
     expect(body.draft.surveyMetrics.numericQuestions[0]).toMatchObject({ count: 100, scale: '1〜5' });
+  });
+
+  it('sends only safe aggregate themes for a fictional 36-response Journal survey', async () => {
+    const comments = Array.from({ length: 36 }, (_value, index) => `宅配事業${index + 1}番の挑戦が評価されず、新しい収益の柱を育てにくいと感じる`);
+    const rows = [['設問', '自由記述回答', '評価満足度（1〜5）'], ...comments.map((comment, index) => ['宅配事業への挑戦は評価されるか', comment, String(index % 5 + 1)])];
+    const csv = rows.map((row) => row.map((value) => `"${value}"`).join(',')).join('\n');
+    const form = new FormData(); form.set('companyId', '11111111-1111-4111-8111-111111111111'); form.set('sourceKind', 'survey_summary');
+    form.set('file', new Blob([csv], { type: 'text/csv' }), 'journal-survey.csv');
+    mockCreate.mockResolvedValue({ choices: [{ message: { content: JSON.stringify({ ...result, sections: [{ heading: '集計', content: '36件で集計されたテーマです。', sourceRef: 'CSV' }], surveyInterpretations: [{ topic: '評価制度と経営戦略の整合性の仮説', content: '新規事業への挑戦が既存業務より評価されにくい可能性があります。' }] }) } }] });
+    const response = await POST(new Request('http://localhost/api/admin/company-knowledge/import', { method: 'POST', body: form }) as any) as Response;
+    const body = await response.json();
+    const sent = JSON.stringify(mockCreate.mock.calls[0][0].messages);
+    expect(response.status).toBe(200);
+    expect(sent).toContain('人事評価制度への不満');
+    expect(sent).toContain('36');
+    expect(sent).not.toContain(comments[0]);
+    expect(body.draft.surveyMetrics.freeTextQuestions[0]).toMatchObject({ validAnswers: 36, withheld: false, themes: expect.arrayContaining([expect.objectContaining({ theme: '人事評価制度への不満', count: 36 })]) });
+    expect(body.draft.surveyInterpretations[0].topic).toContain('仮説');
+    expect(body.draft.chunks.some((chunk: { heading: string }) => chunk.heading.startsWith('AI解釈（未確認仮説）'))).toBe(true);
+  });
+
+  it('does not call the external model if a survey document contains raw answer markers', async () => {
+    const raw = '社員アンケート回答一覧\n回答1: 宅配事業に挑戦したが評価されず、納得できないと感じました。\n回答2: 新規事業に時間を使うと既存業務の評価が下がります。';
+    const response = await POST(request('survey.txt', raw, 'survey_summary') as any) as Response;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: 'needs_review' });
+    expect(mockCreate).not.toHaveBeenCalled();
   });
 });

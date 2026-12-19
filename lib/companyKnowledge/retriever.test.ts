@@ -1,4 +1,4 @@
-import { buildCompanyKnowledgeContextBlock, eligibleCompanyKnowledge, isCompanyKnowledgeQuery, searchEligibleCompanyKnowledge } from './retriever';
+import { buildCompanyKnowledgeContextBlock, eligibleCompanyKnowledge, isCompanyKnowledgeQuery, rankCompanyChunkCandidates, searchEligibleCompanyKnowledge } from './retriever';
 import type { CompanyKnowledgeRow } from './schema';
 
 const BASE = {
@@ -77,5 +77,27 @@ describe('company knowledge retrieval', () => {
     const top1 = cases.filter(([query, expected]) => searchEligibleCompanyKnowledge(query, fictional, scope, 4, now).hits[0]?.chunk.chunkId === expected).length;
     const recallAt4 = cases.filter(([query, expected]) => searchEligibleCompanyKnowledge(query, fictional, scope, 4, now).hits.some((hit) => hit.chunk.chunkId === expected)).length;
     expect({ top1, recallAt4, total: cases.length }).toEqual({ top1: 4, recallAt4: 4, total: 4 });
+  });
+
+  it('retrieves strategy, evaluation and survey evidence for a natural Journal-company growth question', () => {
+    const journalDocs = [
+      row({ id: 'journal-policy', topic_key: 'journal-strategy', kind: 'official_policy', title: '株式会社ジャーナル 経営方針', summary: '新聞配達事業への依存を減らし、宅配事業を新たな収益の柱に育てる。', source_label: '株式会社ジャーナル 経営計画' }),
+      row({ id: 'journal-evaluation', topic_key: 'journal-review', kind: 'evaluation_criteria', title: '人事評価基準', summary: '既存事業の売上達成や配達品質への評価が高く、新規事業への挑戦は十分に評価されていない。', target_job_titles: ['営業部長'], source_label: '株式会社ジャーナル 人事評価基準' }),
+      row({ id: 'journal-survey', topic_key: 'journal-survey-2026', kind: 'survey_summary', title: '新規事業に関する社員アンケート', summary: '回答集計（プログラム計算）: 宅配事業への挑戦が評価されないというテーマ36件/36件、有効回答数36、分母36。未確認のAI仮説: 既存事業を優先する評価構造が新規事業の実行を妨げている可能性。', survey_name: '新規事業に関する社員アンケート', survey_period_from: '2026-01-01', survey_period_until: '2026-01-31', survey_questions: ['宅配事業への挑戦は評価されるか'], target_population: '全社員', population_count: 60, response_count: 36, usage_scope: '経営改善の検討', source_label: '株式会社ジャーナル 2026年アンケート' }),
+    ];
+    const query = 'なぜ当社の宅配事業は経営者が期待するほど成長しないのでしょうか？';
+    expect(isCompanyKnowledgeQuery(query)).toBe(true);
+    const hits = rankCompanyChunkCandidates(query, journalDocs.map((doc) => ({
+      chunk: { docId: `company:${doc.kind}:${doc.id}`, title: doc.title, chunkId: doc.id, content: `分類: ${doc.kind}\n出所: ${doc.source_label}\n時期: 2026-01\n${doc.summary}`, tokensApprox: doc.summary.length / 3, headings: [doc.title] },
+      matchScore: doc.id === 'journal-policy' ? 11 : doc.id === 'journal-evaluation' ? 8 : 12,
+    })), 4);
+    const ids = hits.map((hit) => hit.chunk.chunkId);
+    expect(ids).toEqual(expect.arrayContaining(['journal-policy', 'journal-evaluation', 'journal-survey']));
+    const context = buildCompanyKnowledgeContextBlock(hits);
+    expect(context).toContain('新聞配達事業への依存を減らし');
+    expect(context).toContain('新規事業への挑戦は十分に評価されていない');
+    expect(context).toContain('36件/36件');
+    expect(context).toContain('AIによる未確認仮説');
+    expect(isCompanyKnowledgeQuery('今日の天気は？')).toBe(false);
   });
 });
