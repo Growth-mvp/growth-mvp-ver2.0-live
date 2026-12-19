@@ -5,6 +5,16 @@ ALTER TABLE public.company_knowledge_items ADD COLUMN survey_metrics jsonb;
 COMMENT ON COLUMN public.company_knowledge_items.survey_metrics IS
   '個人回答原文を含まないアンケート集計の再編集用構造化データ。閲覧は会社ナレッジ管理者APIに限定。';
 
+-- テーブル全体の SELECT を取り消し、survey_metrics を除く列だけを authenticated に許可する。
+-- 行単位の RLS では列を隠せないため、会社メンバーの直接取得を DB 権限で遮断する。
+REVOKE SELECT ON public.company_knowledge_items FROM authenticated;
+GRANT SELECT (
+  id, company_id, topic_key, kind, title, summary, version_no, effective_from, effective_until, expires_at,
+  source_label, audience_roles, target_job_titles, target_grades, survey_name, survey_period_from,
+  survey_period_until, survey_questions, target_population, population_count, response_count, usage_scope,
+  approval_status, created_by, created_at, updated_at, approved_by, approved_at, revoked_by, revoked_at, content_version
+) ON public.company_knowledge_items TO authenticated;
+
 CREATE OR REPLACE FUNCTION public.guard_company_knowledge_content_write()
 RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$
 DECLARE changed boolean;
