@@ -157,6 +157,7 @@ import { buildMilestoneGuard, isMilestone } from '@/lib/companion/companionAdvic
 import { isCompanionKilled, canLeadCompanyConsulting } from '@/lib/companion/companionPolicy';
 import { loadPersonalContextBlock } from '@/lib/personalProfile/server';
 import { loadCompanyKnowledgeContext } from '@/lib/companyKnowledge/server';
+import { loadConsentedOrgKnowledgeContext } from '@/lib/orgAlignment/consentedKnowledgeServer';
 import { retrieveGrowthKnowledge } from '@/lib/rag/retriever';
 import { buildRagContextBlock, buildRagDebugFooter } from '@/lib/rag/prompt';
 import type { StrategyData } from '@/types/strategy';
@@ -1115,6 +1116,19 @@ export async function POST(req: Request) {
       return '';
     });
     if (companyKnowledgeContext) systemBase += `\n\n${companyKnowledgeContext}`;
+
+    // Only separately stored, doubly-consented, admin-reviewed org room summaries are eligible.
+    const consentedOrgKnowledgeContext = await loadConsentedOrgKnowledgeContext(admin, {
+      companyId,
+      userId: authUserId,
+      memberRole: membership.role,
+      question: lastUser,
+      consultationQuery,
+    }).catch((error) => {
+      console.warn('[org-alignment-consented-knowledge] retrieval skipped', error instanceof Error ? error.name : 'unknown');
+      return '';
+    });
+    if (consentedOrgKnowledgeContext) systemBase += `\n\n${consentedOrgKnowledgeContext}`;
 
     const companionMilestone = meta?.companion?.milestone;
     if (isMilestone(companionMilestone)) {

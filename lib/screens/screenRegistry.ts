@@ -59,7 +59,7 @@ export const SCREENS: readonly ScreenEntry[] = [
     note: 'ナビ未掲載。見出しは「OKRレビュー画面」',
   },
 
-  { id: 'org-personal', helpEnabled: true, pathname: '/org-transformation', label: '組織変革・違和感を伝えるルーム', area: 'org', navVisible: true, status: 'active', note: '違和感を整理し、氏名を伏せるか添えるかを選んで管理者に届ける。依頼の状況と返答を確認する' },
+  { id: 'org-personal', helpEnabled: true, pathname: '/org-transformation', label: '組織変革・違和感を伝えるルーム', area: 'org', navVisible: true, status: 'active', note: '違和感とAI整理結果は本人専用履歴へ自動保存され、本人が確認・削除する。ボタン操作で保存済みケースから共有案をAI再生成し、送信前の識別情報除去を経て本人が確認・編集する。保存同意と任意のAI二次利用同意を行う。管理者相談は別操作' },
   { id: 'org-shared', helpEnabled: true, pathname: '/org-transformation/shared', label: '組織変革・全社すり合わせルーム', area: 'org', navVisible: true, status: 'active', note: '公開済みの論点と会社の対応、STAGE3・4での採用先を閲覧する' },
 
   { id: 'plan-hub', helpEnabled: true, pathname: '/report', label: '経営計画書', area: 'plan', navVisible: true, status: 'active' },
@@ -111,7 +111,8 @@ export const SCREENS: readonly ScreenEntry[] = [
   { id: 'admin-members', helpEnabled: true, pathname: '/admin/members', label: '管理者専用：メンバー管理', area: 'admin', requiredRole: 'admin', navVisible:true, status: 'active' },
   { id: 'admin-invites', helpEnabled: true, pathname: '/admin/invites', label: '招待', area: 'admin', requiredRole: 'admin', navVisible:false, status: 'active' },
   { id: 'admin-data', pathname: '/admin/data-management', label: 'データ管理', area: 'admin', requiredRole: 'admin', navVisible:false, status: 'active' },
-  { id: 'admin-org-insights', pathname: '/admin/org-insights', label: '組織論点ダッシュボード', area: 'admin', requiredRole: 'admin', navVisible:false, status: 'active', note: '依頼を一覧で管理し、依頼が届いた時点からAI論点案を作成でき、管理者が確認・公開する' },
+  { id: 'admin-org-insights', pathname: '/admin/org-insights', label: '組織論点ダッシュボード', area: 'admin', requiredRole: 'admin', navVisible:false, status: 'active', note: '依頼を一覧で管理し、依頼が届いた時点からAI論点案を作成でき、管理者が確認・公開する。同意済み要約のAI二次利用を別途審査する' },
+  { id: 'admin-company-knowledge', pathname: '/admin/company-knowledge', label: '会社情報の管理', area: 'admin', requiredRole: 'admin', navVisible: false, status: 'active', note: '会社固有の方針・評価基準・集計済み情報を管理者が登録、承認、停止する' },
 
   { id: 'login', pathname: '/login', label: 'ログイン', area: 'auth', navVisible: true, status: 'active' },
   { id: 'signup', lifecycle: 'legacy', pathname: '/signup', label: '新規登録（ログインへ）', area: 'auth', navVisible: true, status: 'redirect', redirectTo: '/login' },

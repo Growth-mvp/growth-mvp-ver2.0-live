@@ -89,6 +89,11 @@
       "maxCompletionTokens": 2500,
       "jsonMode": true
     },
+    "orgAlignmentShareDraft": {
+      "modelRole": "reasoning",
+      "maxCompletionTokens": 2200,
+      "jsonMode": true
+    },
     "planGenerate": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 8000,
