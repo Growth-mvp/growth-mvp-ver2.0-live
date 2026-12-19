@@ -96,7 +96,16 @@ export async function POST(req: NextRequest) {
     if (source.blockedReason) return knowledgeJson({ status: 'needs_review', blockedReason: source.blockedReason, warnings: source.warnings });
     const refs = source.sourceRefs.map((ref) => ref.label);
     const result = await analyze(source.content, refs);
-    return knowledgeJson({ status: 'review', draft: { ...result, warnings: [...result.adminWarnings, ...source.warnings], detectedRows: source.detectedRows ?? null } });
+    const surveyQuestions = source.surveyMetrics
+      ? [...new Set([...source.surveyMetrics.freeTextQuestions.map((metric) => metric.question), ...source.surveyMetrics.numericQuestions.map((metric) => metric.question)])]
+      : result.surveyQuestions;
+    const finalWarnings = [...result.adminWarnings, ...source.warnings];
+    if (source.surveyMetrics) finalWarnings.push('自由記述の原文は外部AIへ送信せず、設問別の件数とルールによるテーマ集計だけを渡しました。10件以上でも匿名性を保証しません。');
+    return knowledgeJson({ status: 'review', draft: {
+      ...result,
+      ...(source.surveyMetrics ? { kind: 'survey_summary', surveyQuestions } : {}),
+      adminWarnings: finalWarnings, warnings: finalWarnings, detectedRows: source.detectedRows ?? null, surveyMetrics: source.surveyMetrics,
+    } });
   } catch (error) {
     const detail = error instanceof Error ? error.message : '';
     if (detail === 'unavailable') return knowledgeJson({ error: 'analysis_unavailable' }, 503);

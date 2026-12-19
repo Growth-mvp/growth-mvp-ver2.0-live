@@ -96,6 +96,60 @@ describeDb('private org-alignment case RLS integration (isolated PGlite)', () =>
     finally { await db.exec('RESET ROLE; SELECT set_config(\'request.jwt.claim.sub\', \'\', false); SELECT set_config(\'request.jwt.claim.role\', \'\', false);'); }
   }
 
+  async function asService<T>(work: () => Promise<T>): Promise<T> {
+    await db.exec(`SET ROLE service_role; SELECT set_config('request.jwt.claim.role', 'service_role', false);`);
+    try { return await work(); }
+    finally { await db.exec('RESET ROLE; SELECT set_config(\'request.jwt.claim.role\', \'\', false);'); }
+  }
+
+  it('saves parent and chunks atomically, excludes unreviewed chunks, and enforces role and content-version guards', async () => {
+    const item = {
+      topic_key: 'fixture.remote', kind: 'official_policy', title: '架空の在宅方針', summary: '架空の概要', version_no: 1,
+      effective_from: '2026-01-01', effective_until: null, expires_at: '2027-01-01T00:00:00Z',
+      source_label: '架空規程 p.1', audience_roles: ['manager'], target_job_titles: [], target_grades: [],
+      survey_name: null, survey_period_from: null, survey_period_until: null, survey_questions: null,
+      target_population: null, population_count: null, response_count: null, usage_scope: null,
+    };
+    const save = (itemId: string | null, expected: number | null, content: string, reviewed: boolean) => asService(() => db.query<{ item_id: string; content_version: number }>(
+      `SELECT * FROM public.save_company_knowledge_draft_with_chunks($1::uuid,$2::uuid,$3::uuid,$4::integer,$5::jsonb,$6::jsonb,$7::boolean)`,
+      [ADMIN, COMPANY_A, itemId, expected, JSON.stringify(item), JSON.stringify([{ heading: '在宅勤務', content, sourceRef: 'p.1' }]), reviewed],
+    ));
+    const created = await save(null, null, '在宅勤務の架空条件です。', false);
+    const itemId = created.rows[0].item_id;
+    expect(created.rows[0].content_version).toBe(1);
+    const unreviewedSearch = await asService(() => db.query(
+      `SELECT * FROM public.search_company_knowledge_chunks($1,'manager',NULL,NULL,false,ARRAY['在宅'],10)`, [COMPANY_A],
+    ));
+    expect(unreviewedSearch.rows).toHaveLength(0);
+    await expect(asService(() => db.query(`SELECT public.approve_company_knowledge_item($1,$2,$3,1)`, [ADMIN, COMPANY_A, itemId]))).rejects.toMatchObject({ code: 'PT409' });
+
+    await save(itemId, 1, '在宅勤務は週2日までです。', true);
+    const staleApproval = asService(() => db.query(`SELECT public.approve_company_knowledge_item($1,$2,$3,1)`, [ADMIN, COMPANY_A, itemId]));
+    await expect(staleApproval).rejects.toMatchObject({ code: 'PT409' });
+
+    const beforeFailure = await asService(() => db.query<{ content_version: number }>(`SELECT content_version FROM public.company_knowledge_items WHERE id=$1`, [itemId]));
+    const badUpdate = asService(() => db.query(
+      `SELECT * FROM public.save_company_knowledge_draft_with_chunks($1::uuid,$2::uuid,$3::uuid,2,$4::jsonb,$5::jsonb,true)`,
+      [ADMIN, COMPANY_A, itemId, JSON.stringify(item), JSON.stringify([{ heading: 'bad', content: '', sourceRef: 'p.1' }])],
+    ));
+    await expect(badUpdate).rejects.toMatchObject({ code: '23514' });
+    const afterFailure = await asService(() => db.query<{ content_version: number }>(`SELECT content_version FROM public.company_knowledge_items WHERE id=$1`, [itemId]));
+    const persistedChunks = await asService(() => db.query<{ content: string }>(`SELECT content FROM public.company_knowledge_item_chunks WHERE item_id=$1`, [itemId]));
+    expect(beforeFailure.rows[0].content_version).toBe(afterFailure.rows[0].content_version);
+    expect(persistedChunks.rows[0].content).toBe('在宅勤務は週2日までです。');
+    const goodApproval = await asService(() => db.query<{ approve_company_knowledge_item: number }>(`SELECT public.approve_company_knowledge_item($1,$2,$3,2)`, [ADMIN, COMPANY_A, itemId]));
+    expect(goodApproval.rows[0].approve_company_knowledge_item).toBe(2);
+
+    const memberCannotSearch = await asService(() => db.query<{ content: string }>(`SELECT * FROM public.search_company_knowledge_chunks($1,'member',NULL,NULL,false,ARRAY['在宅'],10)`, [COMPANY_A]));
+    const otherCompanyCannotSearch = await asService(() => db.query<{ content: string }>(`SELECT * FROM public.search_company_knowledge_chunks($1,'manager',NULL,NULL,false,ARRAY['在宅'],10)`, [COMPANY_B]));
+    const allowedManager = await asService(() => db.query<{ content: string }>(`SELECT * FROM public.search_company_knowledge_chunks($1,'manager',NULL,NULL,false,ARRAY['在宅'],10)`, [COMPANY_A]));
+    expect(memberCannotSearch.rows).toHaveLength(0);
+    expect(otherCompanyCannotSearch.rows).toHaveLength(0);
+    expect(allowedManager.rows[0].content).toBe('在宅勤務は週2日までです。');
+
+    await expect(asService(() => db.query(`UPDATE public.company_knowledge_items SET summary='上書き' WHERE id=$1`, [itemId]))).rejects.toMatchObject({ code: 'PT409' });
+  });
+
   async function savePrivateCase(situation: string) {
     await db.exec(`SET ROLE service_role; SELECT set_config('request.jwt.claim.role', 'service_role', false); SELECT set_config('request.jwt.claim.sub', '', false);`);
     try {
@@ -202,10 +256,10 @@ describeDb('private org-alignment case RLS integration (isolated PGlite)', () =>
         (company_id, topic_key, kind, title, summary, version_no, effective_from, expires_at, source_label, audience_roles, approval_status, created_by, approved_at)
         VALUES ('${COMPANY_A}', 'phase4-policy', 'internal_regulation', '架空の在宅勤務規程', '在宅勤務の適用条件。', 1, '2026-01-01', now() + interval '1 year', '架空資料 p.2', ARRAY['member'], 'approved', '${ADMIN}', now()) RETURNING id`);
       itemId = created.rows[0].id;
-      await db.query(`INSERT INTO public.company_knowledge_item_chunks(company_id,item_id,chunk_no,heading,content,source_ref)
-        VALUES ('${COMPANY_A}','${itemId}',0,'在宅勤務の頻度','在宅勤務は週2日まで利用できます。','p.2')`);
-      await db.query(`INSERT INTO public.company_knowledge_item_chunks(company_id,item_id,chunk_no,heading,content,source_ref)
-        VALUES ('${COMPANY_B}','${itemId}',1,'他社情報','別会社の秘密の架空情報。','p.3')`);
+      await db.query(`INSERT INTO public.company_knowledge_item_chunks(company_id,item_id,chunk_no,heading,content,source_ref,reviewed)
+        VALUES ('${COMPANY_A}','${itemId}',0,'在宅勤務の頻度','在宅勤務は週2日まで利用できます。','p.2',true)`);
+      await db.query(`INSERT INTO public.company_knowledge_item_chunks(company_id,item_id,chunk_no,heading,content,source_ref,reviewed)
+          VALUES ('${COMPANY_B}','${itemId}',1,'他社情報','別会社の秘密の架空情報。','p.3',true)`);
     } finally { await db.exec('RESET ROLE;'); }
 
     await expect(Promise.resolve().then(() => db.exec(`SET ROLE authenticated; SELECT * FROM public.company_knowledge_item_chunks`))).rejects.toThrow(/permission denied/);
@@ -227,7 +281,7 @@ describeDb('private org-alignment case RLS integration (isolated PGlite)', () =>
           CASE i WHEN 3 THEN '在宅勤務方針' WHEN 17 THEN '人事評価基準' WHEN 60 THEN '社員アンケート集計' WHEN 72 THEN '有休規則' ELSE '架空業務資料' END,
           '架空の承認済み要約。', 1, '2026-01-01', now() + interval '1 year', '架空資料', ARRAY['member'], 'approved', '${ADMIN}', now()
         FROM generate_series(1, 100) AS i;
-        INSERT INTO public.company_knowledge_item_chunks(company_id,item_id,chunk_no,heading,content,source_ref)
+        INSERT INTO public.company_knowledge_item_chunks(company_id,item_id,chunk_no,heading,content,source_ref,reviewed)
         SELECT '${COMPANY_A}', item.id, chunk_no,
           CASE WHEN item.topic_key = 'bench-3' AND chunk_no = 6 THEN '在宅勤務の頻度'
             WHEN item.topic_key = 'bench-17' AND chunk_no = 2 THEN '評価基準'
@@ -239,7 +293,7 @@ describeDb('private org-alignment case RLS integration (isolated PGlite)', () =>
             WHEN item.topic_key = 'bench-60' AND chunk_no = 5 THEN '社員アンケートで部門間連携が改善課題となりました。'
             WHEN item.topic_key = 'bench-72' AND chunk_no = 7 THEN '有休の申請手続きは就業規則に従います。'
             ELSE '架空会社の一般業務計画と実行事項を記録しています。' END,
-          '架空資料'
+          '架空資料', true
         FROM public.company_knowledge_items item CROSS JOIN generate_series(0, 9) AS chunk_no
         WHERE item.company_id = '${COMPANY_A}' AND item.topic_key LIKE 'bench-%';`);
     } finally { await db.exec('RESET ROLE;'); }

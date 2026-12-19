@@ -24,23 +24,39 @@ describe('company knowledge document importer', () => {
     expect(slides.sourceRefs[0]).toMatchObject({ label: 'slide.1' });
 
     const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['設問','評価'], ['連携','4'], ['連携','3']]), '集計');
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['設問','評価（1〜5）'], ['連携','4'], ['連携','3']]), '集計');
     const sheet = await parseCompanyKnowledgeSource({ filename: 'survey.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Uint8Array) });
     expect(sheet.content).toContain('平均値');
   });
 
-  it('removes identity columns, redacts obvious contact details, calculates numeric aggregates, and blocks small-n comments', async () => {
-    const records = [['氏名', '部署', '自由記述', '満足度'], ...Array.from({ length: 10 }, (_, index) => [`架空社員${index}`, '営業部', index === 0 ? '田中さんの連携課題です。 example@example.test' : '情報共有の改善が必要です。', String(index % 5 + 1)])];
+  it('removes identity columns, calculates labeled-scale metrics, and never forwards free-text originals', async () => {
+    const records = [['氏名', '部署', '設問', '自由記述', '満足度（1〜5）'], ...Array.from({ length: 10 }, (_, index) => [`架空社員${index}`, '営業部', '部門連携', index === 0 ? '田中さんの連携課題です。 example@example.test' : '情報共有の改善が必要です。', String(index % 5 + 1)])];
     const csvText = records.map((row) => row.map((value) => `"${value.replace(/"/gu, '""')}"`).join(',')).join('\n');
     const csv = await parseCompanyKnowledgeSource({ filename: 'survey.csv', mimeType: 'text/csv', buffer: Buffer.from(csvText) });
     expect(csv.content).not.toContain('架空社員');
     expect(csv.content).not.toContain('営業部');
     expect(csv.content).not.toContain('example@example.test');
-    expect(csv.content).toContain('数値集計（プログラム計算）');
-    expect(csv.content).toContain('[個人名を除外]');
+    expect(csv.content).not.toContain('田中さん');
+    expect(csv.content).not.toContain('情報共有の改善が必要です');
+    expect(csv.content).toContain('数値集計（プログラム計算・確認できる尺度/分母の項目のみ）');
+    expect(csv.surveyMetrics?.freeTextQuestions).toMatchObject([{ question: '部門連携', validAnswers: 10, withheld: false }]);
+    expect(csv.surveyMetrics?.numericQuestions[0]).toMatchObject({ count: 10, scale: '1〜5', mean: 3, favorablePercentage: 40, unfavorablePercentage: 40 });
 
-    const small = await parseCompanyKnowledgeSource({ filename: 'small.csv', mimeType: 'text/csv', buffer: Buffer.from('自由記述\n架空の回答です\n別の架空の回答です') });
-    expect(small.blockedReason).toContain('10件未満');
+    const small = await parseCompanyKnowledgeSource({ filename: 'small.csv', mimeType: 'text/csv', buffer: Buffer.from('設問,自由回答欄,満足度（1〜5）\n連携,架空の自由回答です,4\n連携,別の架空の回答です,5') });
+    expect(small.blockedReason).toBeUndefined(); // safe quantitative aggregates remain importable
+    expect(small.content).not.toContain('架空の自由回答です');
+    expect(small.surveyMetrics?.freeTextQuestions).toMatchObject([{ validAnswers: 2, withheld: true, themes: [] }]);
+  });
+
+  it('withholds individual free-text answers when 100 data rows contain only three valid comments', async () => {
+    const rows = [['設問', '自由記述', '満足度（1〜5）'], ...Array.from({ length: 100 }, (_value, index) => ['部門間連携', index < 3 ? `架空コメント${index} 部門間連携の改善を希望` : '', String(index % 5 + 1)])];
+    const csvText = rows.map((row) => row.map((value) => `"${value}"`).join(',')).join('\n');
+    const parsed = await parseCompanyKnowledgeSource({ filename: 'survey.csv', mimeType: 'text/csv', buffer: Buffer.from(csvText) });
+    expect(parsed.surveyMetrics?.dataRowCount).toBe(100);
+    expect(parsed.surveyMetrics?.freeTextQuestions[0]).toMatchObject({ validAnswers: 3, withheld: true, themes: [] });
+    expect(parsed.content).not.toContain('架空コメント');
+    expect(parsed.content).not.toContain('部門間連携の改善を希望');
+    expect(parsed.content).toContain('平均値'); // numeric survey data is retained separately
   });
 
   it('does not read unsupported formats or image-only PDFs as successful imports', async () => {

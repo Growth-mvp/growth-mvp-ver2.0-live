@@ -51,6 +51,13 @@ describe('company knowledge retrieval', () => {
     expect(result.hits.some((hit) => hit.chunk.chunkId === 'draft')).toBe(false);
   });
 
+  it('does not return a manager/admin-only document to a general employee', () => {
+    const memberScope = { ...scope, memberRole: 'member' as const };
+    const restricted = [row({ id: 'admin-only', topic_key: 'restricted', title: '管理者限定方針', summary: '一般社員には渡さない架空情報。', audience_roles: ['admin'] })];
+    expect(eligibleCompanyKnowledge(restricted, memberScope, now)).toHaveLength(0);
+    expect(searchEligibleCompanyKnowledge('管理者限定方針', restricted, memberScope, 4, now).hits).toHaveLength(0);
+  });
+
   it('keeps distinct source and period labels in model context', () => {
     const surveyResult = searchEligibleCompanyKnowledge('2026年職場意識調査 部門間連携', fictional, scope, 4, now);
     const criteriaResult = searchEligibleCompanyKnowledge('営業職G3評価基準', fictional, scope, 4, now);

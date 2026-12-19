@@ -20,6 +20,14 @@ function request(filename: string, contents: string) {
   form.set('file', new Blob([contents], { type: 'text/plain' }), filename);
   return new Request('http://localhost/api/admin/company-knowledge/import', { method: 'POST', body: form }) as unknown as import('next/server').NextRequest;
 }
+function surveyRequest() {
+  const rows = [['設問', '自由記述欄', '満足度（1〜5）'], ...Array.from({ length: 100 }, (_value, index) => ['部門連携', index < 3 ? `秘密の架空コメント${index}` : '', String(index % 5 + 1)])];
+  const csv = rows.map((row) => row.map((value) => `"${value}"`).join(',')).join('\n');
+  const form = new FormData();
+  form.set('companyId', '11111111-1111-4111-8111-111111111111');
+  form.set('file', new Blob([csv], { type: 'text/csv' }), 'survey.csv');
+  return new Request('http://localhost/api/admin/company-knowledge/import', { method: 'POST', body: form }) as unknown as import('next/server').NextRequest;
+}
 
 describe('company knowledge import analysis API', () => {
   beforeEach(() => { process.env.OPENAI_API_KEY = 'fixture-key'; mockCreate.mockReset(); });
@@ -44,5 +52,20 @@ describe('company knowledge import analysis API', () => {
     const response = await POST(request('private.txt', '機密の原文は表示しない。') as any) as Response;
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({ error: 'analysis_failed' });
+  });
+
+  it('does not send three free-text answers from 100 rows to external AI while retaining numeric aggregates', async () => {
+    mockCreate.mockResolvedValue({ choices: [{ message: { content: JSON.stringify({ ...result, kind: 'official_policy', sections: [{ ...result.sections[0], sourceRef: 'CSV' }] }) } }] });
+    const response = await POST(surveyRequest() as any) as Response;
+    const body = await response.json();
+    const sent = JSON.stringify(mockCreate.mock.calls[0][0].messages);
+    expect(response.status).toBe(200);
+    expect(sent).not.toContain('秘密の架空コメント');
+    expect(sent).toContain('validAnswers');
+    expect(sent).toContain('平均値');
+    expect(body.draft.kind).toBe('survey_summary');
+    expect(body.draft.surveyMetrics.dataRowCount).toBe(100);
+    expect(body.draft.surveyMetrics.freeTextQuestions[0]).toMatchObject({ validAnswers: 3, withheld: true, themes: [] });
+    expect(body.draft.surveyMetrics.numericQuestions[0]).toMatchObject({ count: 100, scale: '1〜5' });
   });
 });

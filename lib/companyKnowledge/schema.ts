@@ -41,10 +41,16 @@ export const CompanyKnowledgeDraftSchema = z.object({
   responseCount: z.number().int().min(0).max(1000000).nullable().optional(),
   usageScope: z.string().trim().max(500).nullable().optional(),
   aggregateConfirmed: z.boolean().optional(),
+  itemId: z.string().uuid().optional(),
+  expectedContentVersion: z.number().int().min(1).optional(),
+  knowledgeChunksReviewed: z.boolean().default(false),
   knowledgeChunks: z.array(z.object({
     heading: shortText(200), content: shortText(4000), sourceRef: z.string().trim().max(160).default(''),
   }).strict()).max(100).optional(),
 }).strict().superRefine((input, ctx) => {
+  if ((input.itemId == null) !== (input.expectedContentVersion == null)) {
+    ctx.addIssue({ code: 'custom', path: ['expectedContentVersion'], message: '下書き編集には対象IDと内容版番号が必要です。' });
+  }
   if (input.effectiveUntil && input.effectiveUntil < input.effectiveFrom) {
     ctx.addIssue({ code: 'custom', path: ['effectiveUntil'], message: '適用終了日は開始日以降にしてください。' });
   }
@@ -108,4 +114,6 @@ export type CompanyKnowledgeRow = {
   approved_at: string | null;
   revoked_by: string | null;
   revoked_at: string | null;
+  content_version?: number;
+  knowledge_chunks?: Array<{ id: string; item_id: string; chunk_no: number; heading: string; content: string; source_ref: string; reviewed: boolean }>;
 };
