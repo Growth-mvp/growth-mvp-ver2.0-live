@@ -76,7 +76,10 @@ const FALLBACK_SAMPLE_PAGES = 10;
 /**
  * PDFバッファからテキストを抽出
  */
-export async function parsePdf(buffer: Buffer): Promise<PdfExtractResult> {
+export async function parsePdf(buffer: Buffer, options: { maxPages?: number } = {}): Promise<PdfExtractResult> {
+  const maxPages = Number.isInteger(options.maxPages) && (options.maxPages ?? 0) > 0
+    ? Math.min(options.maxPages!, 80)
+    : MAX_PAGES;
   const warnings: string[] = [];
   const { PDFParse } = await loadPdfParse();
   const parser = new PDFParse({ data: new Uint8Array(buffer), cMapUrl: CMAP_DIR, cMapPacked: true });
@@ -94,11 +97,11 @@ export async function parsePdf(buffer: Buffer): Promise<PdfExtractResult> {
       };
     }
 
-    if (totalPages > MAX_PAGES) {
-      warnings.push(`PDFが${totalPages}ページあります。先頭${MAX_PAGES}ページを解析します。`);
+    if (totalPages > maxPages) {
+      warnings.push(`PDFが${totalPages}ページあります。先頭${maxPages}ページを解析します。`);
     }
 
-    const text = await parser.getText({ first: Math.min(totalPages, MAX_PAGES) });
+    const text = await parser.getText({ first: Math.min(totalPages, maxPages) });
 
     const analyzedPages: PdfPageText[] = text.pages.map((page: { num: number; text: string }) => {
       const pageText = normalizePdfText(page.text);

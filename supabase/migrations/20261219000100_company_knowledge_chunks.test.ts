@@ -9,6 +9,7 @@ const ONE_STEP_APPROVAL_MIGRATION = fs.readFileSync(path.join(__dirname, '202612
 const LEGACY_TOPIC_SCOPE_MIGRATION = fs.readFileSync(path.join(__dirname, '20261222000100_company_knowledge_legacy_material_topic_scope.sql'), 'utf8');
 const ADMIN_SURVEY_CONTEXT_MIGRATION = fs.readFileSync(path.join(__dirname, '20261223000100_company_knowledge_admin_scope_survey_context.sql'), 'utf8');
 const EMPLOYEE_SHARING_MIGRATION = fs.readFileSync(path.join(__dirname, '20261224000100_company_knowledge_employee_sharing.sql'), 'utf8');
+const PARSE_COVERAGE_MIGRATION = fs.readFileSync(path.join(__dirname, '20261225000100_company_knowledge_parse_coverage.sql'), 'utf8');
 const MIGRATION_PRECHECK = fs.readFileSync(path.join(__dirname, '../manual/20261221_company_knowledge_precheck.sql'), 'utf8');
 const EMPLOYEE_SHARING_POSTCHECK = fs.readFileSync(path.join(__dirname, '../manual/20261224_company_knowledge_employee_sharing_postcheck.sql'), 'utf8');
 const describeDb = process.env.DB_MIGRATION_TEST === '1' ? describe : describe.skip;
@@ -57,8 +58,25 @@ describeDb('company knowledge chunks migration', () => {
     await db.exec(LEGACY_TOPIC_SCOPE_MIGRATION);
     await db.exec(ADMIN_SURVEY_CONTEXT_MIGRATION);
     await db.exec(EMPLOYEE_SHARING_MIGRATION);
+    await db.exec(PARSE_COVERAGE_MIGRATION);
   }, 120_000);
   afterAll(async () => { await db.close(); });
+
+  it('keeps legacy parse coverage unknown and lets service_role record partial coverage only on drafts', async () => {
+    const legacy = await db.query<{ parse_status: string }>(`SELECT parse_status FROM public.company_knowledge_items WHERE company_id='${COMPANY}' ORDER BY topic_key`);
+    expect(legacy.rows.length).toBeGreaterThanOrEqual(3);
+    expect(legacy.rows.every((row) => row.parse_status === 'unknown')).toBe(true);
+    await db.exec(`SET ROLE service_role;
+      SELECT public.set_company_knowledge_parse_coverage('${ADMIN}','${COMPANY}',
+        (SELECT id FROM public.company_knowledge_items WHERE topic_key='legacy-evaluation-draft'), 'partial', ARRAY['PDFは先頭40ページまで解析しました。']);
+      RESET ROLE;`);
+    const saved = await db.query<{ parse_status: string; parse_warnings: string[] }>(`SELECT parse_status,parse_warnings FROM public.company_knowledge_items WHERE topic_key='legacy-evaluation-draft'`);
+    expect(saved.rows[0]).toEqual({ parse_status: 'partial', parse_warnings: ['PDFは先頭40ページまで解析しました。'] });
+    const approved = await db.query<{ parse_status: string }>(`SELECT parse_status FROM public.company_knowledge_items WHERE topic_key='legacy-evaluation-approved'`);
+    expect(approved.rows[0].parse_status).toBe('unknown');
+    const privileges = await db.query<{ anon_exec: boolean; auth_exec: boolean; service_exec: boolean }>(`SELECT has_function_privilege('anon','public.set_company_knowledge_parse_coverage(uuid,uuid,uuid,text,text[])','EXECUTE') anon_exec, has_function_privilege('authenticated','public.set_company_knowledge_parse_coverage(uuid,uuid,uuid,text,text[])','EXECUTE') auth_exec, has_function_privilege('service_role','public.set_company_knowledge_parse_coverage(uuid,uuid,uuid,text,text[])','EXECUTE') service_exec`);
+    expect(privileges.rows[0]).toEqual({ anon_exec: false, auth_exec: false, service_exec: true });
+  });
 
   it('applies over legacy approved, draft, null-metrics survey, and reviewed chunk rows without modifying them', async () => {
     expect(legacyPrecheck.find((check) => check.check_name === 'existing_survey_metrics_null')?.affected_rows).toBe(1);

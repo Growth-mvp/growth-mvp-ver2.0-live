@@ -10,6 +10,8 @@ export type ParsedCompanyKnowledgeSource = {
   content: string;
   sourceRefs: ImportSourceRef[];
   warnings: string[];
+  coverageStatus: 'complete' | 'partial';
+  coverageWarnings: string[];
   detectedRows?: number;
   surveyMetrics?: {
     dataRowCount: number;
@@ -23,8 +25,8 @@ const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_UNCOMPRESSED_BYTES = 24 * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 2500;
 const MAX_TEXT_CHARS = 100_000;
-const MAX_ROWS = 2000;
-const MAX_CELLS = 50_000;
+const MAX_ROWS = 5000;
+const MAX_CELLS = 100_000;
 const PERSONAL_HEADERS = /氏名|名前|社員番号|従業員番号|社員id|user.?id|email|メール|電話|携帯|所属部署|所属|部署|部門|役職|回答者|記入者|評価対象者|評価結果|個人評価|評価コメント|個人コメント|査定結果|給与|賞与|年収|月給|住所|生年月日/iu;
 const PERSONAL_CONTENT = /(?:[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|(?:\+?81[-( ]?)?0\d{1,4}[-) ]?\d{1,4}[- ]?\d{3,4}|\b\d{8,12}\b)/iu;
 const HIGH_RISK_CONTENT = /個人別査定|個人の査定|社員別評価|個人別給与|個人別賞与|人事考課の個人コメント|病歴|診断名|家庭事情/iu;
@@ -48,6 +50,21 @@ function scrub(text: string): string {
     .replace(/\b\d{8,12}\b/gu, '[識別番号を除外]')
     .replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{2,6}(?:さん|氏|様)/gu, '[個人名を除外]')
     .replace(/<|>/gu, (char) => char === '<' ? '＜' : '＞');
+}
+
+function expandMergedCells(rows: unknown[][], merges: XLSX.Range[] = []): unknown[][] {
+  const copy = rows.map((row) => [...row]);
+  for (const merge of merges) {
+    const anchor = copy[merge.s.r]?.[merge.s.c];
+    if (anchor == null || String(anchor).trim() === '') continue;
+    for (let row = merge.s.r; row <= merge.e.r; row += 1) {
+      copy[row] ??= [];
+      for (let column = merge.s.c; column <= merge.e.c; column += 1) {
+        if (copy[row][column] == null || String(copy[row][column]).trim() === '') copy[row][column] = anchor;
+      }
+    }
+  }
+  return copy;
 }
 
 async function loadZip(buffer: Buffer): Promise<JSZip> {
@@ -74,14 +91,18 @@ const THEME_RULES: Array<[string, RegExp]> = [
   ['改善提案', /改善|提案|見直し|仕組み|手順|会議|研修|制度を/u],
 ];
 
-function tabularText(rows: unknown[][], ref: string, forceSurvey = false): { text: string; rowCount: number; warnings: string[]; numeric: Array<{ column: string; count: number; mean: number; distribution: Record<string, number> }>; surveyMetrics: ParsedCompanyKnowledgeSource['surveyMetrics']; blockedReason?: string } {
+function tabularText(rows: unknown[][], ref: string, forceSurvey = false, headerDepth = 1): { text: string; rowCount: number; warnings: string[]; numeric: Array<{ column: string; count: number; mean: number; distribution: Record<string, number> }>; surveyMetrics: ParsedCompanyKnowledgeSource['surveyMetrics']; blockedReason?: string } {
   if (!rows.length) throw new Error('表の内容を読み取れませんでした。');
   if (rows.length > MAX_ROWS || rows.reduce((sum, row) => sum + row.length, 0) > MAX_CELLS) throw new Error('行数またはセル数が上限を超えています。');
-  const headers = rows[0].map((value, index) => String(value ?? '').trim() || `項目${index + 1}`);
+  const width = Math.max(...rows.slice(0, Math.max(1, headerDepth)).map((row) => row.length));
+  const headers = Array.from({ length: width }, (_value, index) => {
+    const labels = rows.slice(0, Math.max(1, headerDepth)).map((row) => String(row[index] ?? '').trim()).filter(Boolean);
+    return [...new Set(labels)].join(' / ') || `項目${index + 1}`;
+  });
   const kept = headers.map((_header, index) => index).filter((index) => !PERSONAL_HEADERS.test(headers[index]));
   const freeTextColumns = headers.map((header, index) => ({ header, index })).filter(({ header }) => FREE_TEXT_HEADER.test(header) && !PERSONAL_HEADERS.test(header));
   const hasFreeText = freeTextColumns.length > 0;
-  const dataRows = rows.slice(1).filter((row) => row.some((value) => String(value ?? '').trim()));
+  const dataRows = rows.slice(Math.max(1, headerDepth)).filter((row) => row.some((value) => String(value ?? '').trim()));
   const unknownNarrative = dataRows.some((row) => row.some((value, index) => {
     if (freeTextColumns.some((column) => column.index === index) || PERSONAL_HEADERS.test(headers[index])) return false;
     const text = String(value ?? '').trim();
@@ -123,7 +144,10 @@ function tabularText(rows: unknown[][], ref: string, forceSurvey = false): { tex
   const numericQuestions: NonNullable<ParsedCompanyKnowledgeSource['surveyMetrics']>['numericQuestions'] = [];
   const lines = hasSurveyData
     ? [headers.map((header, index) => kept.includes(index) && !freeTextColumns.some((column) => column.index === index) ? scrub(header) : '').filter(Boolean).join(' | ')]
-    : rows.map((row) => kept.map((index) => scrub(String(row[index] ?? '').replace(/\s+/gu, ' ').trim())).filter(Boolean).join(' | ')).filter(Boolean);
+    : dataRows.map((row) => kept.map((index) => {
+      const value = scrub(String(row[index] ?? '').replace(/\s+/gu, ' ').trim());
+      return value ? `${headers[index]}: ${value}` : '';
+    }).filter(Boolean).join(' | ')).filter(Boolean);
   const numeric = kept.map((index) => {
     const values = dataRows.map((row) => String(row[index] ?? '').trim()).filter(Boolean).map((value) => Number(value.replace(/,/gu, ''))).filter(Number.isFinite);
     if (values.length < 2 || values.length / Math.max(dataRows.length, 1) < 0.7) return null;
@@ -176,6 +200,7 @@ export async function parseCompanyKnowledgeSource(input: { filename: string; mim
   let content = '';
   const sourceRefs: ImportSourceRef[] = [];
   const warnings: string[] = [];
+  const coverageWarnings: string[] = [];
   let detectedRows: number | undefined;
   let blockedReason: string | undefined;
   const declaredSurvey = input.sourceKind === 'survey_summary' || input.sourceKind === 'organization_assessment_summary';
@@ -183,9 +208,12 @@ export async function parseCompanyKnowledgeSource(input: { filename: string; mim
 
   if (extension === 'pdf') {
     if (buffer.subarray(0, 5).toString('ascii') !== '%PDF-') throw new Error('PDFのファイル実体を確認できません。');
-    const pdf = await parsePdf(buffer);
+    const pdf = await parsePdf(buffer, { maxPages: 40 });
     if (!pdf.pages.length || pdf.pages.every((page) => !page.text.trim())) throw new Error('テキストを抽出できませんでした。画像のみのPDFはOCR未対応のため、テキスト付き資料またはOCR済みPDFをご用意ください。');
-    if (pdf.totalPages > pdf.processedPages) warnings.push(`PDFは${pdf.processedPages}ページまで解析しました（全${pdf.totalPages}ページ）。未解析ページを確認してください。`);
+    if (pdf.totalPages > pdf.processedPages) {
+      const warning = `PDFは${pdf.processedPages}ページまで解析しました（全${pdf.totalPages}ページ）。未解析ページを確認してください。`;
+      warnings.push(warning); coverageWarnings.push(warning);
+    }
     for (const page of pdf.pages) if (page.text.trim()) sourceRefs.push({ label: `p.${page.pageNumber}`, text: scrub(page.text) });
   } else if (['docx', 'pptx', 'xlsx'].includes(extension)) {
     const zip = await loadZip(buffer);
@@ -200,7 +228,7 @@ export async function parseCompanyKnowledgeSource(input: { filename: string; mim
         const xml = await zip.file(path)?.async('string');
         if (xml) sourceRefs.push({ label: `slide.${index + 1}`, text: scrub(plainXml(xml)) });
       }
-      if (slides.length > 100) warnings.push('PowerPointは先頭100スライドまで解析しました。');
+      if (slides.length > 100) { const warning = 'PowerPointは先頭100スライドまで解析しました。'; warnings.push(warning); coverageWarnings.push(warning); }
     } else {
       const workbook = XLSX.read(buffer, { type: 'buffer', cellFormula: false, bookVBA: false, sheetRows: MAX_ROWS + 1 });
       if (workbook.SheetNames.length > 30) throw new Error('シート数が上限を超えています。');
@@ -210,9 +238,17 @@ export async function parseCompanyKnowledgeSource(input: { filename: string; mim
           const range = XLSX.utils.decode_range(sheet['!ref']);
           if (range.e.r + 1 > MAX_ROWS || (range.e.r + 1) * (range.e.c + 1) > MAX_CELLS) throw new Error('行数またはセル数が上限を超えています。');
         }
-        const sheetLabel = `シート${sheetIndex + 1}`;
-        const parsed = tabularText(XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: '' }), sheetLabel, declaredSurvey);
-        sourceRefs.push({ label: `sheet.${sheetIndex + 1}`, text: parsed.text });
+        const sheetLabel = scrub(name.replace(/[\\/]/gu, ' ').replace(/\p{Cc}/gu, ' ').trim()).slice(0, 80) || `シート${sheetIndex + 1}`;
+        const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: '' });
+        const merges = (sheet['!merges'] ?? []) as XLSX.Range[];
+        const rows = expandMergedCells(rawRows, merges);
+        // Preserve multi-row grouped headings only when the first row explicitly spans
+        // multiple rows (a common layout for職種・等級 tables).
+        const hasSecondHeaderRow = merges.some((merge) => merge.s.r === 0 && merge.e.c > merge.s.c) &&
+          Boolean(rows[1]?.some((value) => String(value ?? '').trim()));
+        const headerDepth = Math.max(1, hasSecondHeaderRow ? 2 : 1, ...merges.filter((merge) => merge.s.r === 0 && merge.e.r < 3).map((merge) => merge.e.r + 1));
+        const parsed = tabularText(rows, sheetLabel, declaredSurvey, headerDepth);
+        sourceRefs.push({ label: `sheet.${sheetIndex + 1} ${sheetLabel}`, text: parsed.text });
         detectedRows = (detectedRows ?? 0) + parsed.rowCount;
         if (parsed.surveyMetrics) surveyMetrics.push(parsed.surveyMetrics);
         warnings.push(...parsed.warnings);
@@ -234,13 +270,16 @@ export async function parseCompanyKnowledgeSource(input: { filename: string; mim
     const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
     if (!text.trim()) throw new Error('テキストが空です。');
     sourceRefs.push({ label: 'テキスト資料', text: scrub(text.slice(0, MAX_TEXT_CHARS)) });
-    if (text.length > MAX_TEXT_CHARS) warnings.push('テキスト資料は先頭100,000文字まで解析しました。');
+    if (text.length > MAX_TEXT_CHARS) { const warning = 'テキスト資料は先頭100,000文字まで解析しました。'; warnings.push(warning); coverageWarnings.push(warning); }
   } else {
     throw new Error('PDF・DOCX・XLSX・CSV・TXTのみ読み込めます。マクロ付き・旧形式・画像専用の資料には対応していません。');
   }
 
   content = sourceRefs.map((ref) => `【${ref.label}】\n${ref.text}`).join('\n\n');
-  if (content.length > MAX_TEXT_CHARS) warnings.push('解析用テキストは先頭100,000文字までです。未解析部分がないか管理者が確認してください。');
+  if (content.length > MAX_TEXT_CHARS) {
+    const warning = '解析用テキストは先頭100,000文字までです。未解析部分がないか管理者が確認してください。';
+    warnings.push(warning); coverageWarnings.push(warning);
+  }
   content = content.slice(0, MAX_TEXT_CHARS);
   if (!content.trim()) throw new Error('読み取り可能な本文がありません。');
   if (HIGH_RISK_CONTENT.test(content)) {
@@ -262,7 +301,7 @@ export async function parseCompanyKnowledgeSource(input: { filename: string; mim
     freeTextQuestions: surveyMetrics.flatMap((sheet) => sheet.freeTextQuestions),
     numericQuestions: surveyMetrics.flatMap((sheet) => sheet.numericQuestions),
   } : undefined;
-  return { content, sourceRefs, warnings: [...new Set(warnings)], detectedRows, surveyMetrics: combinedSurveyMetrics, blockedReason };
+  return { content, sourceRefs, warnings: [...new Set(warnings)], coverageStatus: coverageWarnings.length ? 'partial' : 'complete', coverageWarnings: [...new Set(coverageWarnings)], detectedRows, surveyMetrics: combinedSurveyMetrics, blockedReason };
 }
 
 export function buildKnowledgeChunks(sections: Array<{ heading: string; text: string; sourceRef: string }>, maxChars = 1200) {

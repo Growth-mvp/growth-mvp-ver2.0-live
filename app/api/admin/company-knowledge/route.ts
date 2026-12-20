@@ -12,7 +12,7 @@ const SELECT_COLUMNS = [
   'expires_at', 'source_label', 'audience_roles', 'target_job_titles', 'target_grades', 'survey_name',
   'survey_period_from', 'survey_period_until', 'survey_questions', 'target_population', 'population_count',
   'response_count', 'usage_scope', 'survey_metrics', 'approval_status', 'created_by', 'created_at', 'updated_at', 'approved_by',
-  'approved_at', 'revoked_by', 'revoked_at', 'content_version',
+  'approved_at', 'revoked_by', 'revoked_at', 'content_version', 'parse_status', 'parse_warnings',
 ].join(',');
 
 export async function GET(req: NextRequest) {
@@ -57,6 +57,7 @@ export async function POST(req: NextRequest) {
     survey_period_until: input.surveyPeriodUntil ?? null, survey_questions: screening.surveyQuestions ?? null,
     target_population: screening.targetPopulation ?? null, population_count: input.populationCount ?? null,
     response_count: input.responseCount ?? null, usage_scope: screening.usageScope ?? null, survey_metrics: screening.surveyMetrics ?? null,
+    parse_status: input.parseStatus, parse_warnings: input.parseWarnings,
   };
   const { data, error } = await access.admin.rpc('save_company_knowledge_draft_with_chunks', {
     p_actor_id: access.userId, p_company_id: access.companyId, p_item_id: input.itemId ?? null,
@@ -70,6 +71,11 @@ export async function POST(req: NextRequest) {
     if (error?.code === '42501') return knowledgeJson({ error: 'admin_required' }, 403);
     return knowledgeJson({ error: 'save_failed' }, 503);
   }
+  const coverageResult = await access.admin.rpc('set_company_knowledge_parse_coverage', {
+    p_actor_id: access.userId, p_company_id: access.companyId, p_item_id: saved.item_id,
+    p_parse_status: input.parseStatus, p_parse_warnings: input.parseWarnings,
+  });
+  if (coverageResult.error) return knowledgeJson({ error: 'parse_coverage_save_failed', item: { id: saved.item_id, content_version: saved.content_version }, heldChunkCount }, 503);
   await logAuditEvent({ companyId: access.companyId, actorUserId: access.userId, action: input.itemId ? 'COMPANY_KNOWLEDGE_DRAFT_UPDATED' : 'COMPANY_KNOWLEDGE_DRAFT_CREATED', targetType: 'company_knowledge_item', targetId: saved.item_id });
   await logAuditEvent({ companyId: access.companyId, actorUserId: access.userId, action: 'COMPANY_KNOWLEDGE_DETAILS_AUTO_SCREENED', targetType: 'company_knowledge_item', targetId: saved.item_id, metadata: { safeCount: screenedChunks.length, heldCount: heldChunkCount, administratorReviewed: input.knowledgeChunksReviewed } });
   return knowledgeJson({ item: { id: saved.item_id, approval_status: 'draft', content_version: saved.content_version }, heldChunkCount }, input.itemId ? 200 : 201);

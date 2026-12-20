@@ -50,6 +50,8 @@ export const CompanyKnowledgeDraftSchema = z.object({
   responseCount: z.number().int().min(0).max(1000000).nullable().optional(),
   usageScope: z.string().trim().max(500).nullable().optional(),
   aggregateConfirmed: z.boolean().optional(),
+  parseStatus: z.enum(['complete', 'partial']).default('complete'),
+  parseWarnings: z.array(z.string().trim().min(1).max(300)).max(50).default([]),
   surveyMetrics: z.object({ metrics: surveyMetricsSchema, generalizedTopics: z.string().max(1200), excludedChunkKeys: z.array(z.string().max(160)).max(100) }).strict().nullable().optional(),
   itemId: z.string().uuid().optional(),
   expectedContentVersion: z.number().int().min(1).optional(),
@@ -103,6 +105,8 @@ export type CompanyKnowledgeRow = {
   response_count: number | null;
   usage_scope: string | null;
   survey_metrics?: { metrics: import('./surveyAnalytics').SurveyMetrics; generalizedTopics: string; excludedChunkKeys: string[] } | null;
+  parse_status?: 'unknown' | 'complete' | 'partial';
+  parse_warnings?: string[];
   approval_status: 'draft' | 'approved' | 'revoked';
   created_by: string;
   created_at: string;
