@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildKnowledgeChunks, parseCompanyKnowledgeSource } from '@/lib/companyKnowledge/importer';
+import { buildCompanyKnowledgeContextBlock } from '@/lib/companyKnowledge/retriever';
 
 type PGliteType = import('@electric-sql/pglite').PGlite;
 const BASE_MIGRATION = fs.readFileSync(path.join(__dirname, '20261218000100_company_knowledge.sql'), 'utf8');
@@ -14,7 +16,42 @@ const MIGRATION_PRECHECK = fs.readFileSync(path.join(__dirname, '../manual/20261
 const EMPLOYEE_SHARING_POSTCHECK = fs.readFileSync(path.join(__dirname, '../manual/20261224_company_knowledge_employee_sharing_postcheck.sql'), 'utf8');
 const describeDb = process.env.DB_MIGRATION_TEST === '1' ? describe : describe.skip;
 const COMPANY = '11111111-1111-4111-8111-111111111111';
+const PDF_FIXTURE_COMPANY = '22222222-2222-4222-8222-222222222222';
 const ADMIN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+type FixturePdfDocument = {
+  on(event: 'data', listener: (chunk: Buffer) => void): void;
+  on(event: 'end', listener: () => void): void;
+  on(event: 'error', listener: (error: Error) => void): void;
+  registerFont(name: string, filePath: string): FixturePdfDocument;
+  addPage(options: { size: string }): FixturePdfDocument;
+  font(name: string): FixturePdfDocument;
+  fontSize(size: number): FixturePdfDocument;
+  text(value: string): FixturePdfDocument;
+  end(): void;
+};
+const FixturePDF = require('pdfkit') as new (options: { autoFirstPage: boolean; compress: boolean }) => FixturePdfDocument;
+
+async function make31PageJapanesePolicyPdf(): Promise<Buffer> {
+  const document = new FixturePDF({ autoFirstPage: false, compress: false });
+  const data: Buffer[] = [];
+  const result = new Promise<Buffer>((resolve, reject) => {
+    document.on('data', (chunk) => data.push(chunk));
+    document.on('end', () => resolve(Buffer.concat(data)));
+    document.on('error', reject);
+  });
+  document.registerFont('NotoSansJP', path.join(process.cwd(), 'public/fonts/NotoSansJP-Regular.ttf'));
+  for (let page = 1; page <= 31; page += 1) {
+    const text = page === 26
+      ? '第26頁 固有施策コード P26-施工条件確認。受注前の施工条件と採算を確認する。'
+      : page === 31
+        ? '第31頁 固有施策コード P31-部署横断レビュー。営業・設計・制作の連携レビューを月次で実施する。'
+        : `第${page}頁 架空の経営方針本文です。`;
+    document.addPage({ size: 'A4' }).font('NotoSansJP').fontSize(12).text(text);
+  }
+  document.end();
+  return result;
+}
 
 describeDb('company knowledge chunks migration', () => {
   let db: PGliteType;
@@ -152,6 +189,54 @@ describeDb('company knowledge chunks migration', () => {
     expect(search.rows.some((row) => row.item_id === saved.rows[0].id && row.content.includes('テーマ54件'))).toBe(true);
     expect(search.rows.every((row) => row.survey_name === '架空調査（再編集）')).toBe(true);
   }, 120_000);
+
+  it('carries unique page 26 and final-page facts from a generated Japanese PDF into the approved RPC search context', async () => {
+    await db.exec(`INSERT INTO public.companies(id) VALUES ('${PDF_FIXTURE_COMPANY}'); INSERT INTO public.company_members(company_id,user_id,role) VALUES ('${PDF_FIXTURE_COMPANY}','${ADMIN}','admin');`);
+    const binary = await make31PageJapanesePolicyPdf();
+    const parsed = await parseCompanyKnowledgeSource({ filename: '架空経営方針31頁.pdf', mimeType: 'application/pdf', buffer: binary, sourceKind: 'official_policy' });
+    const sourceChunks = buildKnowledgeChunks(parsed.sourceRefs.map((ref) => ({ heading: ref.label, text: ref.text, sourceRef: ref.label })));
+    expect(parsed.coverageStatus).toBe('complete');
+    expect(sourceChunks.some((chunk) => chunk.sourceRef === 'p.26' && chunk.content.includes('P26-施工条件確認'))).toBe(true);
+    expect(sourceChunks.some((chunk) => chunk.sourceRef === 'p.31' && chunk.content.includes('P31-部署横断レビュー'))).toBe(true);
+
+    const item = {
+      topic_key: 'fictional-31-page-policy', kind: 'official_policy', title: '架空経営方針31頁',
+      summary: '受注前に施工条件と採算を確認し、部署横断レビューを毎月行います。', version_no: 1,
+      effective_from: new Date().toISOString().slice(0, 10), expires_at: new Date(Date.now() + 365 * 86400000).toISOString(),
+      source_label: '架空PDF', audience_roles: ['admin', 'manager', 'member'], target_job_titles: [], target_grades: [],
+    };
+    const safeChunks = sourceChunks.map((chunk) => ({ ...chunk, autoSafetyStatus: 'safe' }));
+    const saved = await db.query<{ item_id: string; content_version: number }>(
+      'SELECT * FROM public.save_company_knowledge_draft_with_chunks($1,$2,NULL,NULL,$3::jsonb,$4::jsonb,false)',
+      [ADMIN, PDF_FIXTURE_COMPANY, JSON.stringify(item), JSON.stringify(safeChunks)],
+    );
+    await db.query('SELECT public.approve_company_knowledge_item($1,$2,$3,$4)', [ADMIN, PDF_FIXTURE_COMPANY, saved.rows[0].item_id, saved.rows[0].content_version]);
+
+    const contextHits = [] as Array<{ chunk: { docId: string; title: string; chunkId: string; content: string; tokensApprox: number; headings: string[] }; score: number; reasons: string[] }>;
+    for (const sourceRef of ['p.26', 'p.31']) {
+      const tokens = await db.query<{ search_tokens: string[] }>(
+        'SELECT search_tokens FROM public.company_knowledge_item_chunks WHERE item_id=$1 AND source_ref=$2',
+        [saved.rows[0].item_id, sourceRef],
+      );
+      const found = await db.query<{ item_id: string; kind: string; title: string; chunk_id: string; heading: string; content: string; source_ref: string }>(
+        "SELECT item_id,kind,title,chunk_id,heading,content,source_ref FROM public.search_company_knowledge_chunks($1,'member',NULL,NULL,false,$2::text[],100) WHERE item_id=$3 AND source_ref=$4",
+        [PDF_FIXTURE_COMPANY, tokens.rows[0].search_tokens, saved.rows[0].item_id, sourceRef],
+      );
+      expect(found.rows).toHaveLength(1);
+      const row = found.rows[0];
+      contextHits.push({
+        chunk: { docId: `company:${row.kind}:${row.item_id}`, title: `会社の正式方針：${row.title}（${row.heading}）`, chunkId: row.chunk_id,
+          content: `分類: 会社の正式方針\n資料箇所: ${row.source_ref}\n区分: ${row.heading}\n${row.content}`, tokensApprox: Math.ceil(row.content.length / 3.5), headings: [row.title, row.heading] },
+        score: 1, reasons: [],
+      });
+    }
+    const promptContext = buildCompanyKnowledgeContextBlock(contextHits);
+    expect(promptContext).toContain('p.26');
+    expect(promptContext).toContain('P26-施工条件確認');
+    expect(promptContext).toContain('p.31');
+    expect(promptContext).toContain('P31-部署横断レビュー');
+  }, 120_000);
+
   it('approves the parent without auto-reviewing details and accepts unknown optional survey metadata', async () => {
     const saved = await db.query<{ item_id: string; content_version: number }>(`
       SELECT * FROM public.save_company_knowledge_draft_with_chunks(

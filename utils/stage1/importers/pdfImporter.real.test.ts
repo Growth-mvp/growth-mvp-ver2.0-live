@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parsePdf } from './pdfImporter';
+import { buildKnowledgeChunks, parseCompanyKnowledgeSource } from '@/lib/companyKnowledge/importer';
 
 type TestPdfDocument = {
   on(event: 'data', listener: (chunk: Buffer) => void): void;
@@ -26,20 +27,34 @@ async function makeJapanesePolicyPdf(): Promise<Buffer> {
   document.registerFont('NotoSansJP', path.join(process.cwd(), 'public/fonts/NotoSansJP-Regular.ttf'));
   for (let page = 1; page <= 31; page += 1) {
     document.addPage({ size: 'A4' }).font('NotoSansJP').fontSize(12)
-      .text(page === 26 ? '第26頁 経営方針 受注前に施工条件と採算を確認する。' : `第${page}頁 架空の方針説明です。`);
+      .text(page === 26
+        ? '第26頁 固有施策コード P26-施工条件確認。経営方針として受注前に施工条件と採算を確認する。'
+        : page === 31
+          ? '第31頁 固有施策コード P31-部署横断レビュー。営業・設計・制作の連携レビューを月次で実施する。'
+          : `第${page}頁 架空の方針説明です。`);
   }
   document.end();
   return completed;
 }
 
 describe('PDF importer using generated Japanese binary PDF', () => {
-  it('extracts Japanese text on page 26 of a 31-page PDF when the company knowledge cap is 40', async () => {
+  it('extracts page 26 and the final page through import sections and searchable chunks within the 40-page company knowledge cap', async () => {
     const buffer = await makeJapanesePolicyPdf();
     const result = await parsePdf(buffer, { maxPages: 40 });
     expect(result.totalPages).toBe(31);
     expect(result.processedPages).toBe(31);
-    expect(result.pages[25].text).toContain('受注前に施工条件と採算を確認する');
+    expect(result.pages[25].text).toContain('P26-施工条件確認');
+    expect(result.pages[25].text.replace(/\s+/gu, '')).toContain('受注前に施工条件と採算を確認する');
+    expect(result.pages[30].text).toContain('P31-部署横断レビュー');
     expect(result.warnings).toHaveLength(0);
+
+    const parsed = await parseCompanyKnowledgeSource({ filename: '架空方針31ページ.pdf', mimeType: 'application/pdf', buffer });
+    expect(parsed.coverageStatus).toBe('complete');
+    expect(parsed.sourceRefs.find((ref) => ref.label === 'p.26')?.text).toContain('P26-施工条件確認');
+    expect(parsed.sourceRefs.find((ref) => ref.label === 'p.31')?.text).toContain('P31-部署横断レビュー');
+    const chunks = buildKnowledgeChunks(parsed.sourceRefs.map((ref) => ({ heading: ref.label, text: ref.text, sourceRef: ref.label })));
+    expect(chunks.some((chunk) => chunk.sourceRef === 'p.26' && chunk.content.includes('P26-施工条件確認'))).toBe(true);
+    expect(chunks.some((chunk) => chunk.sourceRef === 'p.31' && chunk.content.includes('P31-部署横断レビュー'))).toBe(true);
   });
 
   it('uses the packaged Japanese fixture as a real parser input', async () => {

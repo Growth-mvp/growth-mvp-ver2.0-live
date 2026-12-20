@@ -246,7 +246,7 @@ export default function CompanyKnowledgeAdminPage() {
     }));
   }
 
-  function openStoredDraft(item: CompanyKnowledgeRow) {
+  function openStoredDraft(item: CompanyKnowledgeRow, asRevision = false) {
     const storedChunks = item.knowledge_chunks ?? [];
     const draft = {
       kind: item.kind, title: item.title, summary: item.summary, effectiveFrom: item.effective_from, effectiveUntil: item.effective_until,
@@ -259,14 +259,16 @@ export default function CompanyKnowledgeAdminPage() {
       audienceRoles: item.audience_roles as ImportDraft['audienceRoles'],
       parseStatus: item.parse_status === 'complete' ? 'complete' : 'partial', parseWarnings: item.parse_warnings ?? (item.parse_status === 'unknown' ? ['旧資料は解析範囲を記録していません。完全な解析を確認するには原本を再添付してください。'] : []),
       detailsReviewed: storedChunks.length === 0 || storedChunks.every((chunk) => chunk.reviewed),
-      itemId: item.id, contentVersion: item.content_version ?? 1,
+      ...(!asRevision ? { itemId: item.id, contentVersion: item.content_version ?? 1 } : {}),
       surveyMetrics: item.survey_metrics?.metrics,
       surveyGeneralizedTopics: item.survey_metrics?.generalizedTopics,
       excludedSurveyChunkKeys: item.survey_metrics?.excludedChunkKeys ?? [],
       expiresAt: item.expires_at,
+      ...(asRevision ? { revisionOfTopicKey: item.topic_key } : {}),
     } as ImportDraft;
-    setImportResults((current) => [...current.filter((entry) => entry.id !== item.id), { id: item.id, filename: item.source_label, status: '確認中', draft }]);
-    setActiveImportId(item.id);
+    const entryId = asRevision ? `share-${crypto.randomUUID()}` : item.id;
+    setImportResults((current) => [...current.filter((entry) => entry.id !== entryId), { id: entryId, filename: item.source_label, status: asRevision ? '共有範囲の変更候補' : '確認中', draft }]);
+    setActiveImportId(entryId);
   }
 
   async function saveImport(item: ImportResult, approve: boolean) {
@@ -497,13 +499,14 @@ export default function CompanyKnowledgeAdminPage() {
               {item.parse_status === 'partial' && <ul className="mt-2 list-disc pl-4 text-xs text-amber-900">{(item.parse_warnings ?? []).map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
               {item.parse_status === 'unknown' && <p className="mt-2 text-xs text-amber-800">旧資料の解析範囲は記録されていません。確認するには原本を再添付してください。</p>}
               <div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={() => setViewItemId(item.id)} className="rounded border px-2 py-1 text-xs">内容を確認</button>
-                {item.approval_status === 'approved' && <><button type="button" disabled={importBusy} onClick={() => selectUploadArea(category.kind, item.topic_key)} className="rounded border px-2 py-1 text-xs disabled:opacity-50">差し替え</button><button type="button" onClick={() => void act(item, 'revoke')} className="rounded border px-2 py-1 text-xs">参照停止</button></>}
+                {item.approval_status === 'approved' && <><button type="button" onClick={() => openStoredDraft(item, true)} className="rounded border px-2 py-1 text-xs">共有範囲を変更</button><button type="button" disabled={importBusy} onClick={() => selectUploadArea(category.kind, item.topic_key)} className="rounded border px-2 py-1 text-xs disabled:opacity-50">資料を差し替え</button><button type="button" onClick={() => void act(item, 'revoke')} className="rounded border px-2 py-1 text-xs">参照停止</button></>}
                 <button type="button" onClick={() => void act(item, 'delete')} className="rounded border border-red-300 px-2 py-1 text-xs text-red-700">削除</button></div>
             </article>)}
         </div>
       </section>)}
     </section>
     {replacementTopicKey && <p className="rounded border border-blue-200 bg-blue-50 p-3 text-sm">差し替え対象を選択中です。添付した資料は指定した資料の次の版として登録します。別の資料なら「差し替え」を解除して通常の添付を選んでください。</p>}
+    {importResults.some((entry) => entry.draft?.revisionOfTopicKey && entry.status === '共有範囲の変更候補') && <p className="rounded border border-blue-200 bg-blue-50 p-3 text-sm">共有範囲の変更は次の版として保存します。登録が完了すると旧版は検索対象から外れます。原本の再添付は不要です。</p>}
     {importResults.length > 0 && <section aria-label="解析した資料" className="space-y-3 rounded-xl border bg-white p-5">
       <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-lg font-semibold">解析した資料</h2><p className="text-sm text-gray-600">資料名・種別・要点・AI回答への利用範囲を確認できます。通常の安全な資料は登録ボタン一度で承認・登録します。</p></div>
         <button disabled={batchRegistering || saving || !importResults.some((entry) => entry.draft && !entry.error && !batchBlockReason(entry.draft))} onClick={() => void registerSafeImports()} className="rounded bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{batchRegistering ? '一括登録中…' : '安全な資料をまとめて登録'}</button></div>

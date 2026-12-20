@@ -135,7 +135,7 @@ describe('POST /api/ask-ceo-agent 会社スコープ', () => {
     expect(loadCompanyKnowledgeContext).toHaveBeenCalledWith(adminFake, expect.objectContaining({
       companyId: COMPANY_A, userId: USER, memberRole: 'admin', question, consultationQuery: question,
     }));
-    const modelMessages = (mockChatCreate.mock.calls[0][0] as { messages: Array<{ role: string; content: string }> }).messages;
+    const modelMessages = (mockChatCreate.mock.calls.at(-1)?.[0] as { messages: Array<{ role: string; content: string }> }).messages;
     expect(modelMessages[0].role).toBe('system');
     expect(modelMessages[0].content).toContain('成果50点、業務遂行30点、共通貢献20点');
     expect(modelMessages.some((message) => message.content.includes('添付された資料が見当たりません'))).toBe(false);
@@ -151,7 +151,7 @@ describe('POST /api/ask-ceo-agent 会社スコープ', () => {
     const res = await POST(req({ ...validBody, messages: [{ role: 'user', content: question }] }));
     expect(res.status).toBe(200);
     expect(loadCompanyKnowledgeContext).toHaveBeenCalledWith(adminFake, expect.objectContaining({ companyId: COMPANY_A, userId: USER, memberRole: 'admin', question, consultationQuery: question }));
-    const modelMessages = (mockChatCreate.mock.calls[0][0] as { messages: Array<{ role: string; content: string }> }).messages;
+    const modelMessages = (mockChatCreate.mock.calls.at(-1)?.[0] as { messages: Array<{ role: string; content: string }> }).messages;
     expect(modelMessages[0].role).toBe('system');
     expect(modelMessages[0].content).toContain(evidence);
   });
@@ -168,7 +168,7 @@ describe('POST /api/ask-ceo-agent 会社スコープ', () => {
     (loadCompanyKnowledgeContext as jest.Mock).mockRejectedValue(Object.assign(new Error('private db detail'), { stage: 'chunk_search', code: 'XX123' }));
     const res = await POST(req({ ...validBody, messages: [{ role: 'user', content: '会社方針を確認してください' }] }));
     expect(res.status).toBe(200);
-    const systemPrompt = (mockChatCreate.mock.calls[0][0] as { messages: Array<{ role: string; content: string }> }).messages[0].content;
+    const systemPrompt = (mockChatCreate.mock.calls.at(-1)?.[0] as { messages: Array<{ role: string; content: string }> }).messages[0].content;
     expect(systemPrompt).toContain('検索で一時的な問題');
     expect(systemPrompt).not.toContain('資料を添付してください');
     expect(systemPrompt).not.toContain('private db detail');
@@ -249,6 +249,7 @@ describe('POST /api/ask-ceo-agent 監査ログ', () => {
     const privateText = 'LOG-PRIVATE-6b70';
     const privateError = Object.assign(new Error(privateText), { status: 502, code: 'upstream_error' });
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockChatCreate.mockResolvedValueOnce({ choices: [{ message: { content: '{"relevant":true,"searchTerms":["評価制度"]}' } }] });
     mockChatCreate.mockRejectedValueOnce(privateError);
 
     const res = await POST(req({ ...validBody, messages: [{ role: 'user', content: privateText }] }));
