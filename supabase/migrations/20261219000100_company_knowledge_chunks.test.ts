@@ -7,6 +7,7 @@ const CHUNKS_MIGRATION = fs.readFileSync(path.join(__dirname, '20261219000100_co
 const SURVEY_METRICS_MIGRATION = fs.readFileSync(path.join(__dirname, '20261220000100_company_knowledge_survey_metrics.sql'), 'utf8');
 const ONE_STEP_APPROVAL_MIGRATION = fs.readFileSync(path.join(__dirname, '20261221000100_company_knowledge_one_step_approval.sql'), 'utf8');
 const LEGACY_TOPIC_SCOPE_MIGRATION = fs.readFileSync(path.join(__dirname, '20261222000100_company_knowledge_legacy_material_topic_scope.sql'), 'utf8');
+const ADMIN_SURVEY_CONTEXT_MIGRATION = fs.readFileSync(path.join(__dirname, '20261223000100_company_knowledge_admin_scope_survey_context.sql'), 'utf8');
 const MIGRATION_PRECHECK = fs.readFileSync(path.join(__dirname, '../manual/20261221_company_knowledge_precheck.sql'), 'utf8');
 const MIGRATION_POSTCHECK = fs.readFileSync(path.join(__dirname, '../manual/20261221_company_knowledge_postcheck.sql'), 'utf8');
 const describeDb = process.env.DB_MIGRATION_TEST === '1' ? describe : describe.skip;
@@ -53,6 +54,7 @@ describeDb('company knowledge chunks migration', () => {
     legacyPrecheck = (await db.query<{ check_name: string; affected_rows: number }>(MIGRATION_PRECHECK)).rows;
     await db.exec(ONE_STEP_APPROVAL_MIGRATION);
     await db.exec(LEGACY_TOPIC_SCOPE_MIGRATION);
+    await db.exec(ADMIN_SURVEY_CONTEXT_MIGRATION);
   }, 120_000);
   afterAll(async () => { await db.close(); });
 
@@ -173,7 +175,7 @@ describeDb('company knowledge chunks migration', () => {
 
     const documents = [
       { topic_key: 'cross-policy', kind: 'official_policy', title: '経営方針', summary: '新規事業の売上目標を10%成長とする。', source_label: '方針書', audience_roles: ['admin','manager','member'], target_job_titles: [], target_grades: [] },
-      { topic_key: 'cross-evaluation', kind: 'evaluation_criteria', title: '人事評価基準', summary: '顧客課題の把握を評価項目とする。', source_label: '評価規程', audience_roles: ['manager','member'], target_job_titles: ['経営企画'], target_grades: [] },
+      { topic_key: 'cross-evaluation', kind: 'evaluation_criteria', title: '人事評価基準', summary: '顧客課題の把握を評価項目とする。', source_label: '評価規程', audience_roles: ['admin','manager','member'], target_job_titles: ['経営企画'], target_grades: [] },
       { topic_key: 'cross-survey', kind: 'survey_summary', title: '社員アンケート', summary: 'Q1の平均値は4.2。', source_label: '集計表', audience_roles: ['admin','manager','member'], target_job_titles: [], target_grades: [], survey_metrics: { metrics: { dataRowCount: 25, numericQuestions: [{ question: 'Q1', count: 25, mean: 4.2, scale: '1〜5', scaleMin: 1, scaleMax: 5, distribution: { '1': 0, '2': 1, '3': 3, '4': 10, '5': 11 }, suggestedDirection: 'unknown', direction: 'unknown', directionConfirmed: false, favorablePercentage: null, unfavorablePercentage: null }], freeTextQuestions: [] }, generalizedTopics: '', excludedChunkKeys: [] } },
     ];
     const itemIds: string[] = [];
@@ -192,6 +194,11 @@ describeDb('company knowledge chunks migration', () => {
     const evalTokens = await db.query<{ search_tokens: string[] }>('SELECT search_tokens FROM public.company_knowledge_item_chunks WHERE item_id=$1 AND source_ref=\'fixture.2\'', [itemIds[1]]);
     const mismatchedTarget = await db.query<{ item_id: string }>('SELECT item_id FROM public.search_company_knowledge_chunks($1,\'manager\',\'一般職\',NULL,true,$2::text[],20)', [COMPANY, evalTokens.rows[0].search_tokens]);
     expect(mismatchedTarget.rows.some((row) => row.item_id === itemIds[1])).toBe(false);
+    const adminTargetException = await db.query<{ item_id: string }>("SELECT item_id FROM public.search_company_knowledge_chunks($1,'admin','一般職',NULL,false,$2::text[],20)", [COMPANY, evalTokens.rows[0].search_tokens]);
+    expect(adminTargetException.rows.some((row) => row.item_id === itemIds[1])).toBe(true);
+    const surveyTokens = await db.query<{ search_tokens: string[] }>('SELECT search_tokens FROM public.company_knowledge_item_chunks WHERE item_id=$1 AND source_ref=\'fixture.3\'', [itemIds[2]]);
+    const surveyResult = await db.query<{ survey_metrics: unknown }>("SELECT survey_metrics FROM public.search_company_knowledge_chunks($1,'admin',NULL,NULL,false,$2::text[],20) WHERE item_id=$3", [COMPANY, surveyTokens.rows[0].search_tokens, itemIds[2]]);
+    expect(surveyResult.rows[0].survey_metrics).toEqual(documents[2].survey_metrics);
   }, 120_000);
 
   it('keeps distinct legacy Japanese documents sharing the fallback material topic searchable', async () => {

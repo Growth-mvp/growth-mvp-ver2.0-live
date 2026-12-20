@@ -5,7 +5,7 @@ import AdminGuard from '@/app/admin/AdminGuard';
 import { useUserStore } from '@/store/userStore';
 import { safeGetSession } from '@/utils/supabase/client';
 import type { CompanyKnowledgeRow, CompanyKnowledgeKind } from '@/lib/companyKnowledge/schema';
-import { buildSurveyAggregateChunk, withSurveyDirection, type SurveyMetrics, type SurveyNumericQuestion, type SurveyDirection } from '@/lib/companyKnowledge/surveyAnalytics';
+import { buildSurveyAggregateChunk, formatSurveyNumericQuestion, withSurveyDirection, type SurveyMetrics, type SurveyNumericQuestion, type SurveyDirection } from '@/lib/companyKnowledge/surveyAnalytics';
 import { classifyChunkSafety } from '@/lib/companyKnowledge/safety';
 
 const inputClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm';
@@ -558,6 +558,7 @@ export default function CompanyKnowledgeAdminPage() {
         <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-semibold">{item.title}（第{item.version_no}版）</h3><p className="text-xs text-gray-600">{kindLabel[item.kind]} · {item.source_label} · {item.effective_from}〜{item.effective_until ?? '終了日なし'} · 期限 {new Date(item.expires_at).toLocaleDateString()}</p><p className="text-xs text-gray-600">利用対象: {item.audience_roles.map((role) => roleLabel[role] ?? role).join('、')} · 詳細情報: {(item.knowledge_chunks ?? []).filter((chunk) => chunk.reviewed).length}/{(item.knowledge_chunks ?? []).length}件を確認</p></div><span className="rounded bg-gray-100 px-2 py-1 text-xs">{statusLabel[item.approval_status]}</span></div>
         <p className="whitespace-pre-wrap text-sm">{item.summary}</p>
         {(item.kind === 'survey_summary' || item.kind === 'organization_assessment_summary') && <p className="text-xs text-gray-600">調査: {item.survey_name} · {item.survey_period_from}〜{item.survey_period_until ?? ''} · {item.response_count}/{item.population_count}件 · 利用範囲: {item.usage_scope}</p>}
+        {(item.survey_metrics?.metrics.numericQuestions.length ?? 0) > 0 && <section aria-label="設問別尺度集計" className="space-y-2 rounded border bg-slate-50 p-3">{item.survey_metrics!.metrics.numericQuestions.map((metric, index) => <pre key={`${item.id}-metric-${index}`} className="whitespace-pre-wrap text-xs">{formatSurveyNumericQuestion(metric)}</pre>)}</section>}
         <div className="flex flex-wrap gap-2">{item.approval_status === 'draft' && <><button onClick={() => openStoredDraft(item)} className="rounded border px-3 py-1 text-sm">下書きと詳細情報を確認・編集</button><button disabled={(item.knowledge_chunks ?? []).some((chunk) => !chunk.reviewed)} onClick={() => void act(item, 'approve')} className="rounded border px-3 py-1 text-sm disabled:opacity-40">承認</button></>}{item.approval_status === 'approved' && <button onClick={() => void act(item, 'revoke')} className="rounded border px-3 py-1 text-sm">承認取消</button>}<button onClick={() => void act(item, 'delete')} className="rounded border border-red-300 px-3 py-1 text-sm text-red-700">削除</button></div>
       </article>)}
     </section>

@@ -1,6 +1,7 @@
 import { retrieveGrowthKnowledge } from '@/lib/rag/retriever';
 import type { RagChunk, RagHit } from '@/lib/rag/types';
 import type { CompanyKnowledgeKind, CompanyKnowledgeRow } from './schema';
+import { formatSurveyNumericQuestion } from './surveyAnalytics';
 
 export type CompanyKnowledgeScope = {
   companyId: string;
@@ -44,6 +45,9 @@ export function companyKnowledgeSearchTokens(text: string): string[] {
 
 function appliesToMember(row: CompanyKnowledgeRow, scope: CompanyKnowledgeScope): boolean {
   if (!row.audience_roles.includes(scope.memberRole)) return false;
+  // Authenticated company admins may review all approved company knowledge;
+  // audience role, company, approval and effective-date checks still apply.
+  if (scope.memberRole === 'admin') return true;
   if (row.target_job_titles.length > 0) {
     const jobTitle = normalizeTarget(scope.jobTitle);
     if (!jobTitle || !row.target_job_titles.some((title) => normalizeTarget(title) === jobTitle)) return false;
@@ -103,10 +107,10 @@ export function companyKnowledgeExclusionReasons(
     else if (row.effective_until && row.effective_until < today) reason = 'past_effective_period';
     else if (Date.parse(row.expires_at) <= now.getTime()) reason = 'expired';
     else if (!row.audience_roles.includes(scope.memberRole)) reason = 'audience_role';
-    else if (row.target_job_titles.length && !scope.jobTitle) reason = 'target_job_unverified';
-    else if (row.target_job_titles.length && !row.target_job_titles.some((title) => normalizeTarget(title) === normalizeTarget(scope.jobTitle))) reason = 'target_job_mismatch';
-    else if (row.target_grades.length && !scope.gradeLabel) reason = 'target_grade_unverified';
-    else if (row.target_grades.length && !row.target_grades.some((grade) => normalizeTarget(grade) === normalizeTarget(scope.gradeLabel))) reason = 'target_grade_mismatch';
+    else if (scope.memberRole !== 'admin' && row.target_job_titles.length && !scope.jobTitle) reason = 'target_job_unverified';
+    else if (scope.memberRole !== 'admin' && row.target_job_titles.length && !row.target_job_titles.some((title) => normalizeTarget(title) === normalizeTarget(scope.jobTitle))) reason = 'target_job_mismatch';
+    else if (scope.memberRole !== 'admin' && row.target_grades.length && !scope.gradeLabel) reason = 'target_grade_unverified';
+    else if (scope.memberRole !== 'admin' && row.target_grades.length && !row.target_grades.some((grade) => normalizeTarget(grade) === normalizeTarget(scope.gradeLabel))) reason = 'target_grade_mismatch';
     else if (!latestIds.has(row.id)) reason = 'superseded_topic_version';
     return reason ? [{ kind: row.kind, reason }] : [];
   });
@@ -146,6 +150,7 @@ function toChunk(row: CompanyKnowledgeRow): RagChunk {
       `母数: ${row.population_count}、回答数: ${row.response_count}`,
       `利用範囲: ${row.usage_scope}`,
       `設問: ${(row.survey_questions ?? []).join(' / ')}`,
+      ...((row.survey_metrics?.metrics.numericQuestions ?? []).map(formatSurveyNumericQuestion)),
     ] : []),
     `承認済み要約: ${row.summary}`,
   ];

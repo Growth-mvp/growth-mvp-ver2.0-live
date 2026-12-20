@@ -4,12 +4,13 @@ import type { RagChunk } from '@/lib/rag/types';
 import { buildCompanyKnowledgeContextBlock, companyKnowledgeExclusionReasons, companyKnowledgeSearchTokens, isCompanyKnowledgeQuery, mergeCompanyKnowledgeHits, rankCompanyChunkCandidates, searchEligibleCompanyKnowledge } from './retriever';
 import type { CompanyKnowledgeRow } from './schema';
 import type { CompanyKnowledgeExclusionReason } from './retriever';
+import { formatSurveyNumericQuestion, type SurveyMetrics } from './surveyAnalytics';
 
 const KNOWLEDGE_COLUMNS = [
   'id', 'company_id', 'topic_key', 'kind', 'title', 'summary', 'version_no', 'effective_from', 'effective_until',
   'expires_at', 'source_label', 'audience_roles', 'target_job_titles', 'target_grades', 'survey_name',
   'survey_period_from', 'survey_period_until', 'survey_questions', 'target_population', 'population_count',
-  'response_count', 'usage_scope', 'approval_status', 'approved_at', 'revoked_at',
+  'response_count', 'usage_scope', 'survey_metrics', 'approval_status', 'approved_at', 'revoked_at',
 ].join(',');
 
 export type CompanyKnowledgeRetrievalDiagnostics = {
@@ -41,7 +42,8 @@ export async function loadCompanyKnowledgeContext(
     admin.from('company_knowledge_items').select(KNOWLEDGE_COLUMNS)
       .eq('company_id', params.companyId).eq('approval_status', 'approved').limit(500),
   ]);
-  if (knowledgeResult.error) return buildCompanyKnowledgeContextBlock([]);
+  if (knowledgeResult.error) throw Object.assign(new Error('company_knowledge_read_failed'), { stage: 'approved_items_read' });
+  if (profileResult.error) throw Object.assign(new Error('company_knowledge_profile_read_failed'), { stage: 'member_target_read' });
 
   const scope = {
     companyId: params.companyId,
@@ -72,7 +74,8 @@ export async function loadCompanyKnowledgeContext(
       p_tokens: tokens,
       p_limit: 100,
     });
-    if (!error && data?.length) {
+    if (error) throw Object.assign(new Error('company_knowledge_search_failed'), { stage: 'chunk_search' });
+    if (data?.length) {
       rpcRows = data as Record<string, any>[];
       const chunks: Array<{ chunk: RagChunk; matchScore: number }> = rpcRows.map((row: Record<string, any>) => {
         const category = row.kind === 'evaluation_criteria' ? '人事評価基準'
@@ -87,6 +90,7 @@ export async function loadCompanyKnowledgeContext(
             : `${row.effective_from}${row.effective_until ? `〜${row.effective_until}` : '以降'}`}`,
           `版: ${row.version_no}`, `対象: ${[...(row.target_job_titles ?? []), ...(row.target_grades ?? []).map((grade: string) => `等級${grade}`)].join('・') || '限定指定なし'}`,
           ...(row.survey_name ? [`調査名: ${row.survey_name}`, `対象: ${row.target_population}`, `母数: ${row.population_count}、回答数: ${row.response_count}`, `利用範囲: ${row.usage_scope}`] : []),
+          ...(((row.survey_metrics as { metrics?: SurveyMetrics } | null)?.metrics?.numericQuestions ?? []).map((metric) => formatSurveyNumericQuestion(metric))),
           `資料箇所: ${row.source_ref || '未確認'}`, `区分: ${row.heading}`, row.content,
         ].join('\n');
         const chunk: RagChunk = {
@@ -131,5 +135,11 @@ export async function loadCompanyKnowledgeContext(
     selectedItemCount: knowledgeRows.length, selectedByKind, eligibleByKind, excludedByKind, rpcCandidatesByKind, rerankedByKind, finalContextByKind,
     evaluation: { eligibleItems: eligibleEvaluationItems, rpcCandidateChunks: evaluationRpcCandidates, rerankedChunks: evaluationReranked, finalContextItems: evaluationInFinal, exclusionReason: evaluationExclusionReason },
   });
-  return buildCompanyKnowledgeContextBlock(hits);
+  if (hits.length) return buildCompanyKnowledgeContextBlock(hits);
+  const guidance = knowledgeRows.length === 0
+    ? '承認済み会社ナレッジが見つかりません。会話添付が必要という意味ではありません。会社管理者へ登録状況を確認してください。'
+    : legacy.eligibleRows.length === 0
+      ? '登録資料はありますが、現在の利用者の権限または対象条件では参照できません。会話添付を求めず、必要に応じて会社管理者へ利用範囲を確認してください。'
+      : '参照可能な会社ナレッジはありますが、この質問に一致する根拠を検索結果から確認できませんでした。資料の存在や内容を推測しないでください。';
+  return `${buildCompanyKnowledgeContextBlock([])}\n検索状態: ${guidance}`;
 }
