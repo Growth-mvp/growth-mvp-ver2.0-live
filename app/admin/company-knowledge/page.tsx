@@ -5,16 +5,14 @@ import AdminGuard from '@/app/admin/AdminGuard';
 import { useUserStore } from '@/store/userStore';
 import { safeGetSession } from '@/utils/supabase/client';
 import { defaultCompanyKnowledgeAudience, type CompanyKnowledgeRow, type CompanyKnowledgeKind } from '@/lib/companyKnowledge/schema';
-import { buildSurveyAggregateChunk, formatSurveyNumericQuestion, withSurveyDirection, type SurveyMetrics, type SurveyNumericQuestion, type SurveyDirection } from '@/lib/companyKnowledge/surveyAnalytics';
+import { buildSurveyAggregateChunk, formatSurveyNumericQuestion, type SurveyMetrics } from '@/lib/companyKnowledge/surveyAnalytics';
 import { classifyChunkSafety } from '@/lib/companyKnowledge/safety';
 
 const inputClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm';
 const dateInDays = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
-const today = dateInDays(0);
 const splitLines = (value: string) => value.split(/[\n,、]/u).map((item) => item.trim()).filter(Boolean);
 const roleLabel: Record<string, string> = { admin: '管理者', manager: '管理職', member: '一般社員' };
 const kindLabel: Record<CompanyKnowledgeKind, string> = { official_policy: '会社の正式方針', evaluation_criteria: '人事評価基準', survey_summary: '社員アンケート集計', organization_assessment_summary: '組織アセスメント集計', internal_regulation: '社内規程', other_internal_material: 'その他の社内資料' };
-const statusLabel: Record<CompanyKnowledgeRow['approval_status'], string> = { draft: '下書き', approved: '承認済み', revoked: '承認取消' };
 type TargetMember = { userId: string; role: string; job_title?: string | null; grade_label?: string | null; knowledge_target_verified_at?: string | null };
 type ImportDraft = {
   kind: CompanyKnowledgeKind; title: string; summary: string; effectiveFrom: string | null; effectiveUntil: string | null;

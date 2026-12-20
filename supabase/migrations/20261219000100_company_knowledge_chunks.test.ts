@@ -30,6 +30,7 @@ type FixturePdfDocument = {
   text(value: string): FixturePdfDocument;
   end(): void;
 };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const FixturePDF = require('pdfkit') as new (options: { autoFirstPage: boolean; compress: boolean }) => FixturePdfDocument;
 
 async function make31PageJapanesePolicyPdf(): Promise<Buffer> {

@@ -13,8 +13,7 @@ describe('CompanyKnowledgeDraftSchema', () => {
     expect(defaultCompanyKnowledgeAudience('evaluation_criteria')).toEqual(['admin', 'manager', 'member']);
     expect(defaultCompanyKnowledgeAudience('survey_summary')).toEqual(['admin', 'manager', 'member']);
     expect(defaultCompanyKnowledgeAudience('other_internal_material')).toEqual(['admin']);
-    const { audienceRoles: _ignored, ...withoutAudience } = base;
-    expect(CompanyKnowledgeDraftSchema.parse(withoutAudience).audienceRoles).toEqual(['admin', 'manager', 'member']);
+    expect(CompanyKnowledgeDraftSchema.parse({ ...base, audienceRoles: undefined }).audienceRoles).toEqual(['admin', 'manager', 'member']);
   });
   it('accepts optional targets and effective dates without individual appraisal or salary fields', () => {
     expect(CompanyKnowledgeDraftSchema.safeParse(base).success).toBe(true);
@@ -45,8 +44,7 @@ describe('company knowledge audience defaults and sharing confirmation', () => {
   const internal = { ...base, kind: 'internal_regulation', targetJobTitles: [], targetGrades: [], effectiveFrom: null };
 
   it('uses the per-kind default audience when none is sent', () => {
-    const { audienceRoles: _ignored, ...withoutAudience } = internal;
-    expect(CompanyKnowledgeDraftSchema.parse(withoutAudience).audienceRoles).toEqual(['admin']);
+    expect(CompanyKnowledgeDraftSchema.parse({ ...internal, audienceRoles: undefined }).audienceRoles).toEqual(['admin']);
   });
 
   it('rejects widening a non-shared kind to employees without explicit confirmation', () => {
