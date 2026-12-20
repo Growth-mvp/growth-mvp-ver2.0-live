@@ -2,7 +2,7 @@ import { buildCompanyKnowledgeContextBlock, companyKnowledgeSearchTokens, eligib
 import type { CompanyKnowledgeRow } from './schema';
 
 const BASE = {
-  id: '', company_id: '11111111-1111-4111-8111-111111111111', topic_key: '', kind: 'official_policy' as const,
+  id: '', company_id: '11111111-1111-4111-8111-111111111111', topic_key: '', kind: 'action_guidelines' as const,
   title: '', summary: '', version_no: 1, effective_from: '2026-01-01', effective_until: null,
   expires_at: '2027-01-01T00:00:00.000Z', source_label: '架空会社 社内規程', audience_roles: ['manager'],
   target_job_titles: [] as string[], target_grades: [] as string[], survey_name: null, survey_period_from: null,
@@ -16,7 +16,7 @@ const scope = { companyId: BASE.company_id, userId: 'member-a', memberRole: 'man
 const now = new Date('2026-06-01T00:00:00.000Z');
 
 const fictional = [
-  row({ id: 'policy', topic_key: 'remote-work', title: '在宅勤務方針', summary: '在宅勤務は週2日まで。申請は直属上長の事前承認を得る。', kind: 'official_policy' }),
+  row({ id: 'policy', topic_key: 'remote-work', title: '在宅勤務方針', summary: '在宅勤務は週2日まで。申請は直属上長の事前承認を得る。', kind: 'action_guidelines' }),
   row({ id: 'criteria', topic_key: 'sales-review', kind: 'evaluation_criteria', title: '営業職G3評価基準', summary: '顧客課題の把握、提案品質、継続率を評価する。', target_job_titles: ['営業部長'], target_grades: ['G3'], source_label: '架空会社 人事評価基準 v1' }),
   row({ id: 'survey', topic_key: 'engagement-2026', kind: 'survey_summary', title: '2026年職場意識調査', summary: '回答者の集計では、部門間連携の評価が改善課題として挙がった。', source_label: '架空会社 2026年職場意識調査', survey_name: '架空職場意識調査', survey_period_from: '2026-03-01', survey_period_until: '2026-03-15', survey_questions: ['部門間連携に満足していますか'], target_population: '架空会社全社員', population_count: 100, response_count: 72, usage_scope: '全社傾向の把握' }),
   row({ id: 'assessment', topic_key: 'team-diagnostic', kind: 'organization_assessment_summary', title: 'チーム診断結果', summary: '架空の組織診断では、会議の意思決定速度が改善候補となった。', source_label: '架空会社 組織診断', survey_name: '架空チーム診断', survey_period_from: '2026-02-01', survey_questions: ['意思決定の速さ'], target_population: '架空会社の部門', population_count: 40, response_count: 33, usage_scope: '部門改善の検討' }),
@@ -62,7 +62,7 @@ describe('company knowledge retrieval', () => {
 
   it('allows manager/member to search shared policies, criteria and survey aggregates regardless of target metadata', () => {
     const shared = [
-      row({ id: 'shared-policy', topic_key: 'shared-policy', kind: 'official_policy', audience_roles: ['admin', 'manager', 'member'], target_job_titles: ['営業'], target_grades: ['G3'] }),
+      row({ id: 'shared-policy', topic_key: 'shared-policy', kind: 'action_guidelines', audience_roles: ['admin', 'manager', 'member'], target_job_titles: ['営業'], target_grades: ['G3'] }),
       row({ id: 'shared-eval', topic_key: 'shared-eval', kind: 'evaluation_criteria', audience_roles: ['admin', 'manager', 'member'], target_job_titles: ['設計'], target_grades: ['G7'] }),
       row({ id: 'shared-survey', topic_key: 'shared-survey', kind: 'survey_summary', audience_roles: ['admin', 'manager', 'member'], target_job_titles: ['制作'], target_grades: ['G4'] }),
     ];
@@ -94,7 +94,7 @@ describe('company knowledge retrieval', () => {
 
   it('retrieves strategy, evaluation and survey evidence for a natural Journal-company growth question', () => {
     const journalDocs = [
-      row({ id: 'journal-policy', topic_key: 'journal-strategy', kind: 'official_policy', title: '株式会社ジャーナル 経営方針', summary: '新聞配達事業への依存を減らし、宅配事業を新たな収益の柱に育てる。', source_label: '株式会社ジャーナル 経営計画' }),
+      row({ id: 'journal-policy', topic_key: 'journal-strategy', kind: 'action_guidelines', title: '株式会社ジャーナル 経営方針', summary: '新聞配達事業への依存を減らし、宅配事業を新たな収益の柱に育てる。', source_label: '株式会社ジャーナル 経営計画' }),
       row({ id: 'journal-evaluation', topic_key: 'journal-review', kind: 'evaluation_criteria', title: '人事評価基準', summary: '既存事業の売上達成や配達品質への評価が高く、新規事業への挑戦は十分に評価されていない。', target_job_titles: ['営業部長'], source_label: '株式会社ジャーナル 人事評価基準' }),
       row({ id: 'journal-survey', topic_key: 'journal-survey-2026', kind: 'survey_summary', title: '新規事業に関する社員アンケート', summary: '回答集計（プログラム計算）: 宅配事業への挑戦が評価されないというテーマ36件/36件、有効回答数36、分母36。未確認のAI仮説: 既存事業を優先する評価構造が新規事業の実行を妨げている可能性。', survey_name: '新規事業に関する社員アンケート', survey_period_from: '2026-01-01', survey_period_until: '2026-01-31', survey_questions: ['宅配事業への挑戦は評価されるか'], target_population: '全社員', population_count: 60, response_count: 36, usage_scope: '経営改善の検討', source_label: '株式会社ジャーナル 2026年アンケート' }),
     ];
@@ -110,7 +110,7 @@ describe('company knowledge retrieval', () => {
     expect(context).toContain('新聞配達事業への依存を減らし');
     expect(context).toContain('新規事業への挑戦は十分に評価されていない');
     expect(context).toContain('36件/36件');
-    expect(context).toContain('AIによる未確認仮説');
+    expect(context).toContain('未確認のAI仮説');
     expect(isCompanyKnowledgeQuery('今日の天気は？')).toBe(false);
   });
 
@@ -125,7 +125,7 @@ describe('company knowledge retrieval', () => {
       makeHit('detail-eval-1', 'company:evaluation_criteria:e1', 0.9, '資料箇所:営業 40点'),
       makeHit('detail-eval-2', 'company:evaluation_criteria:e1', 0.85, '資料箇所:設計 30点'),
       makeHit('detail-eval-3', 'company:evaluation_criteria:e1', 0.8, '資料箇所:制作 30点'),
-      makeHit('policy', 'company:official_policy:p1', 0.5, '資料箇所:方針'),
+      makeHit('policy', 'company:action_guidelines:p1', 0.5, '資料箇所:方針'),
     ], 4);
     expect(merged.map((hit) => hit.chunk.chunkId)).toEqual(['detail-eval-1', 'detail-eval-2', 'detail-eval-3', 'policy']);
   });

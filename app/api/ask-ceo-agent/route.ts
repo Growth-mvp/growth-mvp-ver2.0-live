@@ -159,6 +159,7 @@ import { isCompanionKilled, canLeadCompanyConsulting } from '@/lib/companion/com
 import { loadPersonalContextBlock } from '@/lib/personalProfile/server';
 import { loadCompanyKnowledgeContext } from '@/lib/companyKnowledge/server';
 import { expandCompanyKnowledgeQuery, shouldExpandCompanyKnowledgeQuery } from '@/lib/companyKnowledge/queryIntent';
+import { INFORMATION_STATE_RULE } from '@/lib/ceoChat/informationState';
 import { loadConsentedOrgKnowledgeContext } from '@/lib/orgAlignment/consentedKnowledgeServer';
 import { retrieveGrowthKnowledge } from '@/lib/rag/retriever';
 import { buildRagContextBlock, buildRagDebugFooter } from '@/lib/rag/prompt';
@@ -381,8 +382,6 @@ async function fetchStrategyContext(args: {
     }
     progressLogs = safeArray<any>(logs);
     console.log('[ask-ceo-agent] progress_logs fetched', {
-      userId: userId.substring(0, 8),
-      companyId: companyId.substring(0, 8),
       count: progressLogs.length,
     });
   } catch (e: any) {
@@ -390,8 +389,6 @@ async function fetchStrategyContext(args: {
     console.error('[ask-ceo-agent] progress_logs select exception:', {
       errorName: e?.name,
       errorCode: e?.code,
-      userId: userId.substring(0, 8),
-      companyId: companyId.substring(0, 8),
     });
   }
 
@@ -518,15 +515,13 @@ export async function POST(req: Request) {
     // ★ TASK 3: strategyId が undefined の場合ログ出力
     if (!strategyId) {
       console.warn('[ask-ceo-agent]', requestId, 'strategyId_undefined', {
-        userId: userId.substring(0, 8),
-        companyId: companyId ? companyId.substring(0, 8) : 'unresolved',
+        hasCompanyId: Boolean(companyId),
       });
     }
 
     if (!companyId) {
       console.error('[ask-ceo-agent]', requestId, 'companyId_not_found', {
-        userId: userId.substring(0, 8),
-        strategyId: strategyId ? strategyId.substring(0, 8) : 'undefined',
+        hasStrategyId: Boolean(strategyId),
       });
       return NextResponse.json(
         { content: '戦略データが見つかりません。', error: 'strategy not found', requestId },
@@ -537,9 +532,8 @@ export async function POST(req: Request) {
     // --- コンテキスト取得（会社IDに紐づくフル → 最小フォールバック） ---
     // ★ TASK 3: デバッグ出力強化（companyId / strategyId / 取得結果）
     console.log('[ask-ceo-agent]', requestId, 'fetching_strategy_context', {
-      companyId: companyId.substring(0, 8),
-      strategyId: strategyId ? strategyId.substring(0, 8) : 'undefined',
-      userId: userId.substring(0, 8),
+      hasCompanyId: Boolean(companyId),
+      hasStrategyId: Boolean(strategyId),
     });
 
     const lastUser = (messages || []).slice().reverse().find((m) => m.role === 'user')?.content || '';
@@ -602,8 +596,7 @@ export async function POST(req: Request) {
 
     if (!strategy) {
       console.error('[ask-ceo-agent]', requestId, 'context_missing', {
-        companyId: companyId.substring(0, 8),
-        strategyId: strategyId ? strategyId.substring(0, 8) : 'undefined',
+        hasStrategyId: Boolean(strategyId),
       });
       return NextResponse.json(
         {
@@ -631,6 +624,32 @@ export async function POST(req: Request) {
       resolvedMode =
         autoModeResult.mode === 'help' && !isExplicitWebSearchRequest(lastUser) && !isCapabilityQuestion(lastUser) ? 'help' : 'advisor';
     }
+
+    // Company knowledge is fetched afresh and scoped before retrieval. For consultations, the same Luna call that
+    // proposes search terms also judges relevance from the summaries this member may already see. It starts here,
+    // so it runs alongside the intent check below and is awaited only where the answer prompt is built.
+    const companyKnowledgeIsConsult = isConsultDialogue({
+      resolvedMode,
+      output: meta?.output ?? 'text',
+      insights: meta?.insights ?? 'none',
+      hasCompanion: !!meta?.companion,
+    });
+    const companyKnowledgePromise = loadCompanyKnowledgeContext(admin, {
+      companyId,
+      userId: authUserId,
+      memberRole: membership.role,
+      question: lastUser,
+      consultationQuery,
+      judge: companyKnowledgeIsConsult && shouldExpandCompanyKnowledgeQuery(consultationQuery)
+        ? (catalog) => expandCompanyKnowledgeQuery(openai, consultationQuery, catalog)
+        : undefined,
+    }).catch((error) => {
+      const failure = error as { stage?: unknown; code?: unknown } | null;
+      const stage = typeof failure?.stage === 'string' ? failure.stage : 'retrieval';
+      const errorClass = typeof failure?.code === 'string' && /^[A-Z0-9_]{2,32}$/u.test(failure.code) ? failure.code : 'unexpected';
+      console.warn('[company-knowledge] retrieval failed', { stage, errorClass });
+      return '【会社固有情報の検索状況】会社ナレッジ検索で一時的な問題が発生したため、登録済み資料の有無や内容を判定できませんでした。資料不足とは限りません。時間をおいて再度お試しください。';
+    });
 
     // --- 意図判定（ヒューリスティック → LLM 併用） ---
     let intent: IntentResult = classifyHeuristic(lastUser);
@@ -857,7 +876,9 @@ export async function POST(req: Request) {
         '\n' +
         FEATURE_CLAIM_RULE +
         '\n' +
-        INPUT_AND_IMAGE_RULE;
+        INPUT_AND_IMAGE_RULE +
+        '\n' +
+        INFORMATION_STATE_RULE;
 
       // facilitator モード時のみファシリテーション指示を追加
       if (resolvedMode === 'facilitator') {
@@ -1105,29 +1126,8 @@ export async function POST(req: Request) {
       }
     }
 
-    // Company-specific knowledge is fetched afresh and fully scoped before lexical retrieval.
-    // The existing static Growth RAG index above remains unchanged.
-    // Vague employee相談 can need company evidence even when the user does not say
-    // "policy", "evaluation" or "survey". Luna only returns bounded search terms;
-    // the existing server-side company/role/approval filters remain authoritative.
-    const companyKnowledgeIntent = isConsultPersona && shouldExpandCompanyKnowledgeQuery(consultationQuery)
-      ? expandCompanyKnowledgeQuery(openai, consultationQuery)
-      : undefined;
-    const companyKnowledgeContext = await loadCompanyKnowledgeContext(admin, {
-      companyId,
-      userId: authUserId,
-      memberRole: membership.role,
-      question: lastUser,
-      consultationQuery,
-      intent: companyKnowledgeIntent,
-      includeCompanyBasics: isConsultPersona,
-    }).catch((error) => {
-      const failure = error as { stage?: unknown; code?: unknown } | null;
-      const stage = typeof failure?.stage === 'string' ? failure.stage : 'retrieval';
-      const errorClass = typeof failure?.code === 'string' && /^[A-Z0-9_]{2,32}$/u.test(failure.code) ? failure.code : 'unexpected';
-      console.warn('[company-knowledge] retrieval failed', { stage, errorClass });
-      return '【会社固有情報の検索状況】会社ナレッジ検索で一時的な問題が発生したため、登録済み資料の有無や内容を判定できませんでした。資料不足とは限りません。時間をおいて再度お試しください。';
-    });
+    // The company knowledge lookup was started before the intent check and runs in parallel with it.
+    const companyKnowledgeContext = await companyKnowledgePromise;
     if (companyKnowledgeContext) systemBase += `\n\n${companyKnowledgeContext}`;
 
     // Only separately stored, doubly-consented, admin-reviewed org room summaries are eligible.

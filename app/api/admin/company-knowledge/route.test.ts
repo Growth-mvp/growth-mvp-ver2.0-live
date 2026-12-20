@@ -10,7 +10,7 @@ jest.mock('@/lib/companyKnowledge/adminAuth', () => ({
 jest.mock('@/lib/server/auditLog', () => ({ logAuditEvent: (...args: unknown[]) => mockAudit(...args) }));
 
 const payload = {
-  companyId: '11111111-1111-4111-8111-111111111111', topicKey: 'policy.remote', kind: 'official_policy',
+  companyId: '11111111-1111-4111-8111-111111111111', topicKey: 'policy.remote', kind: 'action_guidelines',
   title: '架空の勤務方針', summary: '在宅勤務は週2日まで。', versionNo: 1,
   effectiveFrom: '2026-01-01', effectiveUntil: null, expiresAt: '2027-01-01T00:00:00.000Z',
   sourceLabel: '架空資料 p.2', audienceRoles: ['admin'], targetJobTitles: ['企画職'], targetGrades: [],

@@ -39,3 +39,12 @@ describe('extraBlock の組み立て', () => {
     expect(composeExtraBlock(PARTS, { execution: false, progress: false })).toBe('');
   });
 });
+
+describe('他部署の戦略・取り組み・進捗を尋ねる問いは、実行の情報を選ぶ', () => {
+  it.each([
+    '他部署は今どんな戦略や取り組みを進めていて、どこまで進んでいますか。',
+    '各部署の取り組みを教えてください',
+  ])('%s', (text) => {
+    expect(isExecutionQuestion(text, [])).toBe(true);
+  });
+});

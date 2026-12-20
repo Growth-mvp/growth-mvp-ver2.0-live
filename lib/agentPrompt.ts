@@ -2,6 +2,7 @@
 import { StrategyData, ChapterAnswers, ChapterStory } from '@/types/strategy';
 import { formatAmount, buildFinanceSummaryBlock, buildValueAnalysisBlock } from '@/lib/ceoChat/stage1Blocks';
 import { CONSULTANT_PERSONA } from '@/lib/ceoChat/consultantPersona';
+import { selectCanonicalStory } from '@/lib/ceoChat/strategyRationale';
 
 function oneLine(str?: string) {
   return (str || '').replace(/\s+/g, ' ').trim();
@@ -102,11 +103,12 @@ export function buildAgentSystemPrompt(
 
   parts.push(`${role}\n`);
 
+  // 経営情報は同一会社の全社員に共有する。下の情報の状態（登録値・実績・検討中など）で区別して示す。
   parts.push(
     `【会社の前提】
-業種:${s.industry ?? ''} / 売上:${s.revenue ?? ''} / 従業員:${s.employees ?? ''}
-MVV: M=${oneLine(s.mission)} / V=${oneLine(s.vision)} / Va=${oneLine(s.value)}
-SWOT: S=${oneLine(s.strength)} / W=${oneLine(s.weakness)} / O=${oneLine(s.opportunity)} / T=${oneLine(s.threat)}`
+業種:${s.industry ?? ''} / 売上:${s.revenue ?? ''}（STAGE1の登録値・実績） / 従業員:${s.employees ?? ''}
+MVV（経営理念・ビジョン・価値観。STAGE2の登録値）: M=${oneLine(s.mission)} / V=${oneLine(s.vision)} / Va=${oneLine(s.value)}
+SWOT（STAGE2の分析。検討中の内容を含む）: S=${oneLine(s.strength)} / W=${oneLine(s.weakness)} / O=${oneLine(s.opportunity)} / T=${oneLine(s.threat)}`
   );
 
   // STAGE1 財務データを埋め込む
@@ -120,7 +122,10 @@ SWOT: S=${oneLine(s.strength)} / W=${oneLine(s.weakness)} / O=${oneLine(s.opport
   );
 
   if (finalStory?.length) {
-    parts.push('【戦略ストーリー要約】\n' + compactStory(finalStory));
+    const confirmed = selectCanonicalStory(s as Record<string, unknown>).status === 'confirmed';
+    parts.push(confirmed
+      ? '【戦略ストーリー要約（確定版）】\n' + compactStory(finalStory)
+      : '【戦略ストーリー要約（下書き・未確定。確定版ではないと明示して扱う）】\n' + compactStory(finalStory));
   }
 
   if (a2?.length) {
