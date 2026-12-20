@@ -25,6 +25,7 @@ type ImportDraft = {
   populationCount: number | null; responseCount: number | null; aggregateConfirmed: boolean;
   audienceRoles: Array<'admin' | 'manager' | 'member'>; detailsReviewed: boolean;
   itemId?: string; contentVersion?: number; expiresAt?: string;
+  revisionOfTopicKey?: string;
   surveyMetrics?: SurveyMetrics; surveyGeneralizedTopics?: string; excludedSurveyChunkKeys?: string[];
   surveyChunkError?: string;
 };
@@ -118,6 +119,9 @@ export default function CompanyKnowledgeAdminPage() {
         : body.error === 'ocr_unsupported' ? '画像のみのPDFはOCR未対応です。テキスト付き資料またはOCR済みPDFを用意してください。'
           : body.error === 'unsupported_file_type' ? '対応形式とファイルのMIMEタイプを確認してください。'
             : body.error === 'file_limits_exceeded' ? 'ファイルサイズ・ページ数・行数などの上限を超えています。'
+              : body.error === 'pdf_parse_failed' ? 'PDF解析に失敗しました。テキスト付きPDFかOCR済みPDFで再試行してください。'
+                : body.error === 'xlsx_parse_failed' ? 'Excel解析に失敗しました。ブックを開いて再保存し、暗号化・破損・マクロを含まないXLSXで再試行してください。'
+                  : body.error === 'structured_output_invalid' ? 'AIの構造化結果を確認できませんでした。資料種別と内容を確認して再試行してください。'
               : '読み取りに失敗しました。ファイル形式・内容を確認してください。');
       if (body.status === 'needs_review') {
         setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '要修正', error: body.blockedReason } : item));
@@ -240,15 +244,19 @@ export default function CompanyKnowledgeAdminPage() {
     if (approve && draft.chunks.length > 0 && !draft.detailsReviewed) {
       setMessage('AIが回答に使用する詳細情報を一覧で確認し、一括確認してください。'); return;
     }
+    setMessage('');
     setSaving(true);
     try {
       const { ok, data } = await safeGetSession(); const token = ok ? data?.session?.access_token : null;
       if (!token) throw new Error('ログインセッションを確認できません。');
-      const slug = draft.title.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '').slice(0, 48) || 'material';
-      const existing = (draft.itemId ? items.find((entry) => entry.id === draft.itemId) : undefined)
-        ?? items.filter((entry) => entry.title === draft.title || entry.source_label === draft.sourceLabel).sort((a, b) => b.version_no - a.version_no)[0];
-      const topicKey = existing?.topic_key ?? `import.${slug}`;
-      const versionNo = draft.itemId ? existing?.version_no ?? 1 : existing ? existing.version_no + 1 : 1;
+      const existing = draft.itemId ? items.find((entry) => entry.id === draft.itemId) : undefined;
+      const revision = !draft.itemId && draft.revisionOfTopicKey
+        ? items.filter((entry) => entry.topic_key === draft.revisionOfTopicKey).sort((a, b) => b.version_no - a.version_no)[0]
+        : undefined;
+      // New imports always get an independent opaque key. A revision is possible only
+      // after the administrator explicitly selects an existing topic in the review UI.
+      const topicKey = existing?.topic_key ?? revision?.topic_key ?? `import.${crypto.randomUUID()}`;
+      const versionNo = draft.itemId ? existing?.version_no ?? 1 : revision ? revision.version_no + 1 : 1;
       const expiresAt = draft.expiresAt ?? new Date(Date.now() + 365 * 86400000).toISOString();
       const payload = {
           companyId, topicKey, kind: draft.kind, title: draft.title, summary: draft.summary, versionNo,
@@ -271,13 +279,17 @@ export default function CompanyKnowledgeAdminPage() {
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error === 'version_exists' ? '同じ版が既に登録されています。登録済み一覧を再読み込みしてください。' : body.error === 'content_version_conflict' ? '内容が更新されています。一覧を再読み込みして、最新の内容を確認してください。' : '下書きを保存できませんでした。入力を確認してください。');
+      const savedItemId = draft.itemId ?? body.item.id;
       const savedContentVersion = draft.itemId ? body.contentVersion : body.item.content_version;
+      // Keep the persisted draft identity if approval fails so retry edits/approves
+      // the same row instead of creating another draft.
+      if (!draft.itemId) updateImportDraft(item.id, { itemId: savedItemId, contentVersion: savedContentVersion });
       if (approve) {
-        const approved = await fetch(`/api/admin/company-knowledge/${draft.itemId ?? body.item.id}`, {
+        const approved = await fetch(`/api/admin/company-knowledge/${savedItemId}`, {
           method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ companyId, action: 'approve', expectedContentVersion: savedContentVersion }),
         });
-        if (!approved.ok) throw new Error(approved.status === 409 ? '内容が更新されているか詳細未確認です。最新情報を開き直し、再確認してください。' : '下書きは保存しましたが、承認できませんでした。登録済み一覧で確認してください。');
+        if (!approved.ok) throw new Error(approved.status === 409 ? '下書きは保存済みですが、内容が更新されているか詳細未確認です。内容を確認して再試行してください。' : '下書きは保存済みですが承認に失敗しました。入力を保持したまま再試行できます。');
       }
       setImportResults((current) => current.map((entry) => entry.id === item.id ? { ...entry, status: approve ? '登録済み' : '下書き保存済み', draft: undefined } : entry));
       setActiveImportId(null); setMessage(approve ? '資料を承認して登録しました。' : '資料を下書き保存しました。承認前は検索に使われません。');
@@ -409,14 +421,26 @@ export default function CompanyKnowledgeAdminPage() {
       {activeImportId && importResults.find((item) => item.id === activeImportId)?.draft && (() => {
         const item = importResults.find((entry) => entry.id === activeImportId)!; const draft = item.draft!;
         const isSurveyDraft = draft.kind === 'survey_summary' || draft.kind === 'organization_assessment_summary';
+        const missing = [
+          !draft.effectiveFrom ? '適用開始日' : null,
+          isSurveyDraft && !draft.surveyName ? '調査名' : null,
+          isSurveyDraft && !draft.surveyPeriodFrom ? '調査開始日' : null,
+          isSurveyDraft && !draft.targetPopulation ? '対象母集団' : null,
+          isSurveyDraft && !draft.usageScope ? '利用範囲' : null,
+          isSurveyDraft && (draft.populationCount == null || draft.responseCount == null) ? '対象人数・回答人数' : null,
+          isSurveyDraft && !draft.aggregateConfirmed ? '集計内容の安全確認' : null,
+          draft.chunks.length > 0 && !draft.detailsReviewed ? '詳細情報の確認' : null,
+        ].filter((value): value is string => Boolean(value));
         return <div role="dialog" aria-modal="true" aria-labelledby="import-review-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><section className="max-h-[90vh] w-full max-w-3xl space-y-4 overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
           <h3 id="import-review-title" className="text-xl font-semibold">AIが整理した資料を確認</h3>
+          {message && <p role="alert" className="sticky top-0 z-10 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">{message}</p>}
           <p className="text-sm text-gray-600">候補内容は資料原文から再構成されています。事実・対象・期間・出所を確認し、誤りや個人情報を修正してください。未承認の詳細が検索に使われることはありません。</p>
           {draft.warnings.length > 0 && <ul className="list-disc rounded bg-amber-50 p-4 pl-8 text-sm text-amber-900">{draft.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
           <div className="grid gap-3 md:grid-cols-2">
             <label className="space-y-1 text-sm">情報の種類<select className={inputClass} value={draft.kind} onChange={(e) => updateImportDraft(item.id, { kind: e.target.value as CompanyKnowledgeKind })}>{[['official_policy','会社の正式方針'],['evaluation_criteria','人事評価基準'],['survey_summary','社員アンケート'],['organization_assessment_summary','組織アセスメント'],['internal_regulation','社内規程'],['other_internal_material','その他の社内資料']].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
             <label className="space-y-1 text-sm">資料名称<input className={inputClass} value={draft.title} maxLength={200} onChange={(e) => updateImportDraft(item.id, { title: e.target.value })} /></label>
             <label className="space-y-1 text-sm">出所・資料名<input className={inputClass} value={draft.sourceLabel} maxLength={250} onChange={(e) => updateImportDraft(item.id, { sourceLabel: e.target.value })} /></label>
+            {!draft.itemId && <label className="space-y-1 text-sm">改訂対象（新規資料は選択不要）<select className={inputClass} value={draft.revisionOfTopicKey ?? ''} onChange={(e) => updateImportDraft(item.id, { revisionOfTopicKey: e.target.value || undefined })}><option value="">新しい独立資料として登録</option>{Array.from(new Map(items.map((entry) => [entry.topic_key, entry])).values()).map((entry) => <option key={entry.topic_key} value={entry.topic_key}>{entry.title}（{kindLabel[entry.kind]}）</option>)}</select><span className="text-xs text-gray-500">同名・同じ出所でも自動で改訂扱いにはしません。</span></label>}
             <label className="space-y-1 text-sm">適用開始日（資料記載を確認）<input className={inputClass} type="date" value={draft.effectiveFrom ?? ''} onChange={(e) => updateImportDraft(item.id, { effectiveFrom: e.target.value || null })} /></label>
             <label className="space-y-1 text-sm">適用終了日<input className={inputClass} type="date" value={draft.effectiveUntil ?? ''} onChange={(e) => updateImportDraft(item.id, { effectiveUntil: e.target.value || null })} /></label>
             <label className="space-y-1 text-sm">対象職種<textarea className={inputClass} value={draft.targetJobTitles.join('\n')} onChange={(e) => updateImportDraft(item.id, { targetJobTitles: splitLines(e.target.value) })} /></label>
@@ -450,7 +474,7 @@ export default function CompanyKnowledgeAdminPage() {
             </>}
           </section>
           <p className="text-xs text-gray-500">検出した表の行数は回答数・回答者数とは区別されます。調査数値と回答者母数は資料で確認してください。原本ファイルは永続保存しません。登録後は管理者確認済みの要約・AIが回答に使用する詳細情報のみが会社ナレッジDBに保存されます。検索期限は登録日から1年です。</p>
-          <div className="flex justify-end gap-2"><button onClick={() => setActiveImportId(null)} className="rounded border px-4 py-2">キャンセル</button><button disabled={saving || !draft.effectiveFrom} onClick={() => void saveImport(item, false)} className="rounded border px-4 py-2 disabled:opacity-50">下書き保存</button><button disabled={saving || !draft.effectiveFrom || (draft.chunks.length > 0 && !draft.detailsReviewed)} onClick={() => void saveImport(item, true)} className="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50">承認して登録</button></div>
+          <div className="sticky bottom-0 border-t bg-white py-3"><p className="mb-2 text-xs text-gray-700">{missing.length ? `承認前に確認してください: ${missing.join('、')}` : '必要項目と詳細情報を確認済みです。'}</p><div className="flex flex-wrap justify-end gap-2"><button onClick={() => setActiveImportId(null)} className="rounded border px-4 py-2">キャンセル</button><button disabled={saving || !draft.effectiveFrom} onClick={() => void saveImport(item, false)} className="rounded border px-4 py-2 disabled:opacity-50">{saving ? '保存中…' : '下書き保存'}</button><button disabled={saving || missing.length > 0} onClick={() => void saveImport(item, true)} className="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50">{saving ? '保存・承認中…' : '承認して登録'}</button></div></div>
         </section></div>;
       })()}
     </section>

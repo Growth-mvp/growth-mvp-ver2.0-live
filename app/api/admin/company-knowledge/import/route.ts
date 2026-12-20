@@ -92,6 +92,8 @@ async function analyze(source: string, refs: string[], surveyMetrics?: NonNullab
 }
 
 export async function POST(req: NextRequest) {
+  let phase: 'request' | 'parse' | 'analysis' = 'request';
+  let extension = '';
   try {
     const form = await req.formData();
     const companyId = form.get('companyId');
@@ -106,15 +108,20 @@ export async function POST(req: NextRequest) {
     let source;
     if (file instanceof File && file.size > 0) {
       const filename = file.name.slice(0, 240);
+      extension = filename.toLowerCase().split('.').pop() ?? '';
       const buffer = Buffer.from(await file.arrayBuffer());
+      phase = 'parse';
       source = await parseCompanyKnowledgeSource({ filename, mimeType: file.type, buffer, sourceKind: declaredSourceKind });
     } else if (typeof pastedText === 'string' && pastedText.trim()) {
       if (pastedText.length > 50_000) return knowledgeJson({ error: 'text_too_large' }, 413);
+      extension = 'txt';
+      phase = 'parse';
       source = await parseCompanyKnowledgeSource({ filename: 'pasted.txt', mimeType: 'text/plain', buffer: Buffer.from(pastedText, 'utf8'), sourceKind: declaredSourceKind });
     } else return knowledgeJson({ error: 'source_required' }, 400);
 
     if (source.blockedReason) return knowledgeJson({ status: 'needs_review', blockedReason: source.blockedReason, warnings: source.warnings });
     const refs = source.sourceRefs.map((ref) => ref.label);
+    phase = 'analysis';
     const result = await analyze(source.content, refs, source.surveyMetrics, declaredSourceKind === 'survey_summary' || declaredSourceKind === 'organization_assessment_summary');
     const surveyQuestions = source.surveyMetrics
       ? [...new Set([...source.surveyMetrics.freeTextQuestions.map((metric) => metric.question), ...source.surveyMetrics.numericQuestions.map((metric) => metric.question)])]
@@ -135,6 +142,8 @@ export async function POST(req: NextRequest) {
       return knowledgeJson({ error: 'unsupported_file_type' }, 422);
     }
     if (detail.includes('4 MiB以下') || detail.includes('上限を超えています')) return knowledgeJson({ error: 'file_limits_exceeded' }, 413);
-    return knowledgeJson({ error: 'analysis_failed' }, 422);
+    if (phase === 'parse') return knowledgeJson({ error: extension === 'pdf' ? 'pdf_parse_failed' : extension === 'xlsx' ? 'xlsx_parse_failed' : 'source_parse_failed' }, 422);
+    if (phase === 'analysis' && ['invalid_output', 'unsafe_output'].includes(detail)) return knowledgeJson({ error: 'structured_output_invalid' }, 422);
+    return knowledgeJson({ error: phase === 'analysis' ? 'analysis_failed' : 'request_failed' }, 422);
   }
 }
