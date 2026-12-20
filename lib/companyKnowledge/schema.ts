@@ -10,6 +10,11 @@ export const COMPANY_KNOWLEDGE_KINDS = [
 ] as const;
 export type CompanyKnowledgeKind = (typeof COMPANY_KNOWLEDGE_KINDS)[number];
 export const COMPANY_KNOWLEDGE_ROLES = ['admin', 'manager', 'member'] as const;
+export function defaultCompanyKnowledgeAudience(kind: CompanyKnowledgeKind): Array<(typeof COMPANY_KNOWLEDGE_ROLES)[number]> {
+  return ['official_policy', 'evaluation_criteria', 'survey_summary'].includes(kind)
+    ? ['admin', 'manager', 'member']
+    : ['admin'];
+}
 
 const shortText = (max: number) => z.string().trim().min(1).max(max);
 const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -33,7 +38,7 @@ export const CompanyKnowledgeDraftSchema = z.object({
   effectiveUntil: optionalDate,
   expiresAt: z.string().datetime({ offset: true }),
   sourceLabel: shortText(250),
-  audienceRoles: z.array(z.enum(COMPANY_KNOWLEDGE_ROLES)).min(1).max(3),
+  audienceRoles: z.array(z.enum(COMPANY_KNOWLEDGE_ROLES)).min(1).max(3).optional(),
   targetJobTitles: targetList,
   targetGrades: targetList,
   surveyName: z.string().trim().max(200).nullable().optional(),
@@ -70,10 +75,7 @@ export const CompanyKnowledgeDraftSchema = z.object({
       ctx.addIssue({ code: 'custom', path: ['surveyMetrics'], message: '検索用のプログラム集計がありません。設問集計を確認してください。' });
     }
   }
-  if (input.kind === 'evaluation_criteria' && input.targetJobTitles.length === 0 && input.targetGrades.length === 0 && input.audienceRoles.some((role) => role !== 'admin')) {
-    ctx.addIssue({ code: 'custom', path: ['audienceRoles'], message: '対象職種または等級が不明な評価基準は管理者のみ登録できます。' });
-  }
-});
+}).transform((input) => ({ ...input, audienceRoles: input.audienceRoles ?? defaultCompanyKnowledgeAudience(input.kind) }));
 
 export type CompanyKnowledgeDraft = z.infer<typeof CompanyKnowledgeDraftSchema>;
 

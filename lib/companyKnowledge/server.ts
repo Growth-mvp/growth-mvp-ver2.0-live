@@ -135,11 +135,16 @@ export async function loadCompanyKnowledgeContext(
     selectedItemCount: knowledgeRows.length, selectedByKind, eligibleByKind, excludedByKind, rpcCandidatesByKind, rerankedByKind, finalContextByKind,
     evaluation: { eligibleItems: eligibleEvaluationItems, rpcCandidateChunks: evaluationRpcCandidates, rerankedChunks: evaluationReranked, finalContextItems: evaluationInFinal, exclusionReason: evaluationExclusionReason },
   });
-  if (hits.length) return buildCompanyKnowledgeContextBlock(hits);
+  const verifiedJob = profileResult.data?.knowledge_target_verified_at ? profileResult.data.job_title?.trim() : null;
+  const verifiedGrade = profileResult.data?.knowledge_target_verified_at ? profileResult.data.grade_label?.trim() : null;
+  const memberHint = verifiedJob || verifiedGrade
+    ? `【職種別項目を整理する任意のヒント】社内確認済み職種・等級: ${[verifiedJob, verifiedGrade ? `等級${verifiedGrade}` : null].filter(Boolean).join(' / ')}。これは資料へのアクセス条件ではありません。資料内に複数職種の基準があれば全体を説明し、該当する記載だけを本人向けの参考として先に整理してください。資料に明記されていない適用関係は推測しないでください。`
+    : '【職種別項目を整理する任意のヒント】利用者の職種・等級は未確認です。職種別の基準が資料にあれば職種ごとに分けて説明し、本人に該当する項目は断定しないでください。';
+  if (hits.length) return `${buildCompanyKnowledgeContextBlock(hits)}\n\n${memberHint}`;
   const guidance = knowledgeRows.length === 0
     ? '承認済み会社ナレッジが見つかりません。会話添付が必要という意味ではありません。会社管理者へ登録状況を確認してください。'
     : legacy.eligibleRows.length === 0
       ? '登録資料はありますが、現在の利用者の権限または対象条件では参照できません。会話添付を求めず、必要に応じて会社管理者へ利用範囲を確認してください。'
       : '参照可能な会社ナレッジはありますが、この質問に一致する根拠を検索結果から確認できませんでした。資料の存在や内容を推測しないでください。';
-  return `${buildCompanyKnowledgeContextBlock([])}\n検索状態: ${guidance}`;
+  return `${buildCompanyKnowledgeContextBlock([])}\n検索状態: ${guidance}\n${memberHint}`;
 }

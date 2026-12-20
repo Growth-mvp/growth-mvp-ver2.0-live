@@ -25,7 +25,7 @@ const fictional = [
   row({ id: 'revoked', topic_key: 'revoked-policy', title: '旧在宅方針', summary: '取消済み。', revoked_at: '2026-05-01T00:00:00.000Z' }),
   row({ id: 'expired', topic_key: 'expired-policy', title: '期限切れ方針', summary: '期限切れ。', expires_at: '2026-05-01T00:00:00.000Z' }),
   row({ id: 'wrong-role', topic_key: 'admin-policy', title: '管理者限定規程', summary: '管理者限定。', audience_roles: ['admin'] }),
-  row({ id: 'wrong-target', topic_key: 'other-grade', kind: 'evaluation_criteria', title: '開発職G7基準', summary: '開発職G7だけの基準。', target_job_titles: ['開発職'], target_grades: ['G7'] }),
+  row({ id: 'wrong-target', topic_key: 'other-grade', kind: 'other_internal_material', title: '開発職G7向け資料', summary: '開発職G7だけの架空資料。', target_job_titles: ['開発職'], target_grades: ['G7'] }),
   row({ id: 'future', topic_key: 'future-policy', title: '将来方針', summary: '来期開始。', effective_from: '2027-01-01' }),
   row({ id: 'old-version', topic_key: 'remote-work', title: '旧版 在宅勤務方針', summary: '旧版は週1日。', version_no: 0, effective_from: '2025-01-01', effective_until: '2025-12-31' }),
 ];
@@ -36,6 +36,7 @@ describe('company knowledge retrieval', () => {
     expect(isCompanyKnowledgeQuery('有休のルールは？')).toBe(true);
     expect(isCompanyKnowledgeQuery('評価は何を見て決まる？')).toBe(true);
     expect(isCompanyKnowledgeQuery('アンケートでどんな声があった？')).toBe(true);
+    expect(isCompanyKnowledgeQuery('職場のもやもやを相談したい')).toBe(true);
     expect(isCompanyKnowledgeQuery('それは誰に適用される？')).toBe(false);
     expect(isCompanyKnowledgeQuery('在宅勤務は何日まで？\nそれは誰に適用される？')).toBe(true);
     expect(isCompanyKnowledgeQuery('新規顧客を増やすにはどうしたらいい？')).toBe(false);
@@ -57,6 +58,17 @@ describe('company knowledge retrieval', () => {
     const restricted = [row({ id: 'admin-only', topic_key: 'restricted', title: '管理者限定方針', summary: '一般社員には渡さない架空情報。', audience_roles: ['admin'] })];
     expect(eligibleCompanyKnowledge(restricted, memberScope, now)).toHaveLength(0);
     expect(searchEligibleCompanyKnowledge('管理者限定方針', restricted, memberScope, 4, now).hits).toHaveLength(0);
+  });
+
+  it('allows manager/member to search shared policies, criteria and survey aggregates regardless of target metadata', () => {
+    const shared = [
+      row({ id: 'shared-policy', topic_key: 'shared-policy', kind: 'official_policy', audience_roles: ['admin', 'manager', 'member'], target_job_titles: ['営業'], target_grades: ['G3'] }),
+      row({ id: 'shared-eval', topic_key: 'shared-eval', kind: 'evaluation_criteria', audience_roles: ['admin', 'manager', 'member'], target_job_titles: ['設計'], target_grades: ['G7'] }),
+      row({ id: 'shared-survey', topic_key: 'shared-survey', kind: 'survey_summary', audience_roles: ['admin', 'manager', 'member'], target_job_titles: ['制作'], target_grades: ['G4'] }),
+    ];
+    for (const memberRole of ['manager', 'member'] as const) {
+      expect(eligibleCompanyKnowledge(shared, { ...scope, memberRole, jobTitle: null, gradeLabel: null }, now).map((item) => item.id)).toEqual(expect.arrayContaining(['shared-policy', 'shared-eval', 'shared-survey']));
+    }
   });
 
   it('keeps distinct source and period labels in model context', () => {

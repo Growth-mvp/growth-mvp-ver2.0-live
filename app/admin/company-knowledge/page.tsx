@@ -4,7 +4,7 @@ import { DragEvent, FormEvent, useCallback, useEffect, useRef, useState } from '
 import AdminGuard from '@/app/admin/AdminGuard';
 import { useUserStore } from '@/store/userStore';
 import { safeGetSession } from '@/utils/supabase/client';
-import type { CompanyKnowledgeRow, CompanyKnowledgeKind } from '@/lib/companyKnowledge/schema';
+import { defaultCompanyKnowledgeAudience, type CompanyKnowledgeRow, type CompanyKnowledgeKind } from '@/lib/companyKnowledge/schema';
 import { buildSurveyAggregateChunk, formatSurveyNumericQuestion, withSurveyDirection, type SurveyMetrics, type SurveyNumericQuestion, type SurveyDirection } from '@/lib/companyKnowledge/surveyAnalytics';
 import { classifyChunkSafety } from '@/lib/companyKnowledge/safety';
 
@@ -58,9 +58,6 @@ function importSafetyCounts(draft: ImportDraft) {
 }
 
 function batchBlockReason(draft: ImportDraft) {
-  if (draft.kind === 'evaluation_criteria' && !draft.targetJobTitles.length && !draft.targetGrades.length && draft.audienceRoles.some((role) => role !== 'admin')) {
-    return '対象職種・等級が不明なため管理者のみ登録可能です。利用範囲を管理者のみにするか、詳細設定で対象職種・等級を設定してください。';
-  }
   if ((draft.kind === 'survey_summary' || draft.kind === 'organization_assessment_summary') && (!draft.surveyMetrics || (!draft.surveyMetrics.numericQuestions.length && !draft.surveyMetrics.freeTextQuestions.length))) {
     return '検索用の集計情報が不足しています。詳細を確認・編集から設問別集計を補ってください。';
   }
@@ -78,6 +75,7 @@ export default function CompanyKnowledgeAdminPage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [kind, setKind] = useState<CompanyKnowledgeKind>('official_policy');
+  const [manualAudienceRoles, setManualAudienceRoles] = useState<ImportDraft['audienceRoles']>(['admin', 'manager', 'member']);
   const [sourceKind, setSourceKind] = useState<'' | 'official_policy' | 'evaluation_criteria' | 'survey_summary' | 'other_internal_material'>('');
   const [importResults, setImportResults] = useState<ImportResult[]>([]);
   const [activeImportId, setActiveImportId] = useState<string | null>(null);
@@ -161,7 +159,7 @@ export default function CompanyKnowledgeAdminPage() {
         sections: Array.isArray(candidate.sections) ? candidate.sections : [],
         chunks: Array.isArray(candidate.chunks) ? candidate.chunks : [],
         warnings: Array.isArray(candidate.warnings) ? candidate.warnings : [],
-        audienceRoles: ['admin'], detailsReviewed: false, populationCount: candidate.populationCount ?? null, responseCount: candidate.responseCount ?? null, aggregateConfirmed: false,
+        audienceRoles: defaultCompanyKnowledgeAudience(candidate.kind ?? 'other_internal_material'), detailsReviewed: false, populationCount: candidate.populationCount ?? null, responseCount: candidate.responseCount ?? null, aggregateConfirmed: false,
       } as ImportDraft;
       setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '確認待ち', draft: tryUpdateSurveyChunks(draft) } : item));
     } catch (error) {
@@ -205,7 +203,7 @@ export default function CompanyKnowledgeAdminPage() {
           sections: Array.isArray(candidate.sections) ? candidate.sections : [],
           chunks: Array.isArray(candidate.chunks) ? candidate.chunks : [],
           warnings: Array.isArray(candidate.warnings) ? candidate.warnings : [],
-          audienceRoles: ['admin'], detailsReviewed: false, populationCount: candidate.populationCount ?? null, responseCount: candidate.responseCount ?? null, aggregateConfirmed: false,
+          audienceRoles: defaultCompanyKnowledgeAudience(candidate.kind ?? 'other_internal_material'), detailsReviewed: false, populationCount: candidate.populationCount ?? null, responseCount: candidate.responseCount ?? null, aggregateConfirmed: false,
         } as ImportDraft;
         setImportResults((current) => current.map((item) => item.id === id ? { ...item, status: '確認待ち', draft: tryUpdateSurveyChunks(draft) } : item));
       }
@@ -351,7 +349,7 @@ export default function CompanyKnowledgeAdminPage() {
           versionNo: currentVersion ? currentVersion.version_no + 1 : 1, effectiveFrom: form.get('effectiveFrom'),
           effectiveUntil: form.get('effectiveUntil') || null,
           expiresAt: new Date(`${form.get('expiresAt')}T23:59:59+09:00`).toISOString(),
-          sourceLabel: form.get('sourceLabel'), audienceRoles: form.getAll('audienceRoles'),
+          sourceLabel: form.get('sourceLabel'), audienceRoles: manualAudienceRoles,
           targetJobTitles: splitLines(String(form.get('targetJobTitles') || '')),
           targetGrades: splitLines(String(form.get('targetGrades') || '')),
           ...(isSurvey ? {
@@ -367,7 +365,7 @@ export default function CompanyKnowledgeAdminPage() {
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || '下書きを登録できませんでした。');
       formElement.reset();
-      setKind('official_policy');
+      setKind('official_policy'); setManualAudienceRoles(defaultCompanyKnowledgeAudience('official_policy'));
       setMessage('下書きを登録しました。承認後に、適用対象の利用者への検索でのみ使われます。');
       await loadItems();
     } catch (error) {
@@ -471,8 +469,8 @@ export default function CompanyKnowledgeAdminPage() {
             <label className="space-y-1 text-sm">対象等級<textarea className={inputClass} value={draft.targetGrades.join('\n')} onChange={(e) => updateImportDraft(item.id, { targetGrades: splitLines(e.target.value) })} /></label>
           </div>
           </details>
-          <label className="block space-y-1 rounded border p-3 text-sm">AI回答に利用できる範囲<select className={inputClass} value={draft.audienceRoles.includes('member') ? 'admin,manager,member' : draft.audienceRoles.includes('manager') ? 'admin,manager' : 'admin'} onChange={(event) => updateImportDraft(item.id, { audienceRoles: event.target.value.split(',') as ImportDraft['audienceRoles'] })}><option value="admin">管理者のみ</option><option value="admin,manager">管理職以上</option><option value="admin,manager,member">全社員</option></select>
-            <p className="text-xs text-gray-500">初期設定は管理者のみです。対象職種・対象等級を指定した場合は、その条件も追加で照合します。</p>
+          <label className="block space-y-1 rounded border p-3 text-sm">AI回答に利用できる範囲<select className={inputClass} value={draft.audienceRoles.includes('member') ? 'admin,manager,member' : draft.audienceRoles.includes('manager') ? 'admin,manager' : 'admin'} onChange={(event) => updateImportDraft(item.id, { audienceRoles: event.target.value.split(',') as ImportDraft['audienceRoles'] })}><option value="admin,manager,member">全社員</option><option value="admin,manager">管理職以上</option><option value="admin">管理者のみ</option></select>
+            <p className="text-xs text-gray-500">正式方針、人事評価基準、アンケート集計は全社員が初期値です。職種・等級は閲覧制限に使いません。範囲を狭める場合は社内での理由を確認してください。</p>
           </label>
           <details className="rounded border p-3"><summary className="cursor-pointer text-sm font-semibold">調査・設問・適用期間・詳細情報</summary>
           {isSurveyDraft && <div className="grid gap-3 rounded bg-slate-50 p-4 md:grid-cols-2">
@@ -505,7 +503,7 @@ export default function CompanyKnowledgeAdminPage() {
     <details className="rounded-lg border bg-white p-5"><summary className="cursor-pointer text-lg font-semibold">手入力で登録</summary><form onSubmit={submit} className="mt-4 space-y-4">
       <h2 className="text-lg font-semibold">情報を下書き登録</h2>
       <div className="grid gap-4 md:grid-cols-2">
-        <label className="space-y-1 text-sm">情報の種類<select className={inputClass} value={kind} onChange={(e) => setKind(e.target.value as CompanyKnowledgeKind)}>
+        <label className="space-y-1 text-sm">情報の種類<select className={inputClass} value={kind} onChange={(e) => { const nextKind = e.target.value as CompanyKnowledgeKind; setKind(nextKind); setManualAudienceRoles(defaultCompanyKnowledgeAudience(nextKind)); }}>
           <option value="official_policy">会社の正式方針</option><option value="evaluation_criteria">人事評価基準</option>
           <option value="survey_summary">社員アンケート集計</option><option value="organization_assessment_summary">組織アセスメント集計</option>
           <option value="internal_regulation">社内規程</option><option value="other_internal_material">その他の社内資料</option>
@@ -519,10 +517,9 @@ export default function CompanyKnowledgeAdminPage() {
         <label className="space-y-1 text-sm">対象職種（任意、行・読点区切り）<textarea className={inputClass} name="targetJobTitles" rows={2} placeholder="営業部長" /></label>
         <label className="space-y-1 text-sm">対象等級（任意、行・読点区切り）<textarea className={inputClass} name="targetGrades" rows={2} placeholder="G3" /></label>
       </div>
-      <fieldset className="space-y-2 text-sm"><legend className="font-semibold">AI回答に利用できる社員の範囲</legend>
-        {([['admin', '管理者'], ['manager', '管理職'], ['member', '一般社員']] as const).map(([role, label]) => <label key={role} className="mr-4 inline-flex gap-2"><input type="checkbox" name="audienceRoles" value={role} defaultChecked={role === 'admin'} />{label}</label>)}
-        <p className="text-xs text-gray-500">これは会社メンバー権限の絞り込みです。対象職種・等級も別に照合します。職種・等級は利用者プロフィールの自己申告です。</p>
-      </fieldset>
+      <label className="block max-w-xl space-y-1 text-sm">AI回答に利用できる社員の範囲<select className={inputClass} value={manualAudienceRoles.includes('member') ? 'all' : manualAudienceRoles.includes('manager') ? 'manager' : 'admin'} onChange={(event) => setManualAudienceRoles((event.target.value === 'all' ? ['admin', 'manager', 'member'] : event.target.value === 'manager' ? ['admin', 'manager'] : ['admin']) as ImportDraft['audienceRoles'])}><option value="all">全社員</option><option value="manager">管理職以上</option><option value="admin">管理者のみ</option></select>
+        <span className="text-xs text-gray-500">正式方針・評価基準・社員アンケートは全社員が初期値です。管理者のみ・管理職以上は管理者が選んだ場合だけ適用します。職種・等級は閲覧制限に使いません。</span>
+      </label>
       {survey && <section className="space-y-3 rounded border border-amber-200 bg-amber-50 p-4">
         <h3 className="font-semibold">承認済み集計の記録</h3>
         <p className="text-xs">回答原文・自由記述の個人特定可能な内容・回答者名簿は入力しないでください。個人を特定しうる少数集団の集計も含めず、組織の傾向だけを記録します。</p>
@@ -536,14 +533,12 @@ export default function CompanyKnowledgeAdminPage() {
           <label className="space-y-1 text-sm">設問（1行1設問）<textarea className={inputClass} name="surveyQuestions" rows={3} required /></label>
           <label className="space-y-1 text-sm">利用範囲<input className={inputClass} name="usageScope" required maxLength={500} placeholder="全社傾向の把握" /></label>
         </div>
-        <label className="flex items-start gap-2 text-sm"><input name="aggregateConfirmed" type="checkbox" required />原文・回答者名簿・個人査定・給与情報を含まない、管理者確認済み集計だけであることを確認しました。</label>
       </section>}
-      {kind === 'evaluation_criteria' && <p className="text-sm text-amber-800">個人別の評価結果や給与情報は登録できません。対象職種または等級を指定してください。</p>}
+      {kind === 'evaluation_criteria' && <p className="text-sm text-amber-800">個人別の評価結果や給与情報は登録できません。対象職種・等級は任意で、社員の閲覧制限には使いません。</p>}
       <button disabled={saving} className="rounded bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving ? '登録中…' : '下書きを登録'}</button>
     </form></details>
-    <section className="space-y-3 rounded-lg border bg-white p-5">
-      <h2 className="text-lg font-semibold">検索対象者の職種・等級を確認</h2>
-      <p className="text-sm text-gray-600">利用者が自己申告した職種・等級は、それだけでは対象検索に使いません。社内で確認した情報をここで登録すると、対象条件に合う承認済み情報だけをその利用者へ検索します。利用者がプロフィールの職種・等級を変更すると、確認状態は解除されます。</p>
+    <details className="rounded-lg border bg-white p-5"><summary className="cursor-pointer text-lg font-semibold">職種・等級の管理（その他の社内資料のみ）</summary><section className="mt-4 space-y-3">
+      <p className="text-sm text-gray-600">登録済みの正式方針・評価基準・アンケート集計の閲覧制限には、職種・等級を使いません。その他の社内資料で対象を限定する場合だけ、ここで社内確認済みの情報を登録してください。質問時の職種整理の参考には使えますが、未確認情報から本人に適用する基準を断定しません。</p>
       {members.map((member, index) => <form key={member.userId} onSubmit={(event) => void verifyTarget(event, member)} className="grid gap-3 border-t pt-3 md:grid-cols-[minmax(0,1fr)_1fr_1fr_auto] md:items-end">
         <div className="text-xs"><div className="font-medium">対象者 {index + 1}</div><div className="text-gray-500">{roleLabel[member.role] ?? '会社メンバー'} · {member.knowledge_target_verified_at ? '確認済み' : '未確認'}</div></div>
         <label className="space-y-1 text-xs">確認した職種<input className={inputClass} name="jobTitle" defaultValue={member.job_title ?? ''} maxLength={100} /></label>
@@ -551,7 +546,7 @@ export default function CompanyKnowledgeAdminPage() {
         <div className="space-y-2"><label className="flex gap-1 text-xs"><input name="sourceConfirmed" type="checkbox" required />社内の確認済み情報を照合</label><button className="rounded border px-3 py-2 text-xs">対象を保存</button></div>
       </form>)}
       {members.length === 0 && !loading && <p className="text-sm text-gray-500">会社メンバーが見つかりません。</p>}
-    </section>
+    </section></details>
     <section className="space-y-3">
       <h2 className="text-lg font-semibold">登録済みの版</h2>
       {loading ? <p>読み込み中…</p> : items.length === 0 ? <p className="text-sm text-gray-500">登録はありません。</p> : items.map((item) => <article key={item.id} className="space-y-2 rounded-lg border bg-white p-4">

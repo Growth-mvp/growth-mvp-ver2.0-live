@@ -1,4 +1,4 @@
-import { CompanyKnowledgeDraftSchema } from './schema';
+import { CompanyKnowledgeDraftSchema, defaultCompanyKnowledgeAudience } from './schema';
 
 const base = {
   companyId: '11111111-1111-4111-8111-111111111111', topicKey: 'evaluation.sales', kind: 'evaluation_criteria',
@@ -8,10 +8,18 @@ const base = {
 };
 
 describe('CompanyKnowledgeDraftSchema', () => {
+  it('defaults shared source kinds to all employees and private material to admins', () => {
+    expect(defaultCompanyKnowledgeAudience('official_policy')).toEqual(['admin', 'manager', 'member']);
+    expect(defaultCompanyKnowledgeAudience('evaluation_criteria')).toEqual(['admin', 'manager', 'member']);
+    expect(defaultCompanyKnowledgeAudience('survey_summary')).toEqual(['admin', 'manager', 'member']);
+    expect(defaultCompanyKnowledgeAudience('other_internal_material')).toEqual(['admin']);
+    const { audienceRoles: _ignored, ...withoutAudience } = base;
+    expect(CompanyKnowledgeDraftSchema.parse(withoutAudience).audienceRoles).toEqual(['admin', 'manager', 'member']);
+  });
   it('accepts optional targets and effective dates without individual appraisal or salary fields', () => {
     expect(CompanyKnowledgeDraftSchema.safeParse(base).success).toBe(true);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, summary: '田中さんの個人別査定は給与を月給30万円にする。' }).success).toBe(true);
-    expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, kind: 'evaluation_criteria', targetJobTitles: [], targetGrades: [], effectiveFrom: null }).success).toBe(false);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, kind: 'evaluation_criteria', targetJobTitles: [], targetGrades: [], audienceRoles: ['admin', 'manager', 'member'], effectiveFrom: null }).success).toBe(true);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, kind: 'evaluation_criteria', targetJobTitles: [], targetGrades: [], audienceRoles: ['admin'], effectiveFrom: null }).success).toBe(true);
   });
 

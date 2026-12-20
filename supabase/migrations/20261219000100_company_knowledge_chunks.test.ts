@@ -8,8 +8,9 @@ const SURVEY_METRICS_MIGRATION = fs.readFileSync(path.join(__dirname, '202612200
 const ONE_STEP_APPROVAL_MIGRATION = fs.readFileSync(path.join(__dirname, '20261221000100_company_knowledge_one_step_approval.sql'), 'utf8');
 const LEGACY_TOPIC_SCOPE_MIGRATION = fs.readFileSync(path.join(__dirname, '20261222000100_company_knowledge_legacy_material_topic_scope.sql'), 'utf8');
 const ADMIN_SURVEY_CONTEXT_MIGRATION = fs.readFileSync(path.join(__dirname, '20261223000100_company_knowledge_admin_scope_survey_context.sql'), 'utf8');
+const EMPLOYEE_SHARING_MIGRATION = fs.readFileSync(path.join(__dirname, '20261224000100_company_knowledge_employee_sharing.sql'), 'utf8');
 const MIGRATION_PRECHECK = fs.readFileSync(path.join(__dirname, '../manual/20261221_company_knowledge_precheck.sql'), 'utf8');
-const MIGRATION_POSTCHECK = fs.readFileSync(path.join(__dirname, '../manual/20261221_company_knowledge_postcheck.sql'), 'utf8');
+const EMPLOYEE_SHARING_POSTCHECK = fs.readFileSync(path.join(__dirname, '../manual/20261224_company_knowledge_employee_sharing_postcheck.sql'), 'utf8');
 const describeDb = process.env.DB_MIGRATION_TEST === '1' ? describe : describe.skip;
 const COMPANY = '11111111-1111-4111-8111-111111111111';
 const ADMIN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -55,6 +56,7 @@ describeDb('company knowledge chunks migration', () => {
     await db.exec(ONE_STEP_APPROVAL_MIGRATION);
     await db.exec(LEGACY_TOPIC_SCOPE_MIGRATION);
     await db.exec(ADMIN_SURVEY_CONTEXT_MIGRATION);
+    await db.exec(EMPLOYEE_SHARING_MIGRATION);
   }, 120_000);
   afterAll(async () => { await db.close(); });
 
@@ -70,11 +72,11 @@ describeDb('company knowledge chunks migration', () => {
     expect(rows.rows.find((row) => row.topic_key === 'legacy-survey-null-metrics')).toMatchObject({ approval_status: 'approved', survey_metrics: null });
     const legacyChunk = await db.query<{ reviewed: boolean; auto_safety_status: string }>(`SELECT reviewed, auto_safety_status FROM public.company_knowledge_item_chunks WHERE source_ref='legacy.pdf:p2'`);
     expect(legacyChunk.rows).toEqual([{ reviewed: true, auto_safety_status: 'pending' }]);
-    const postcheck = await db.query<{ check_name: string; value: number }>(MIGRATION_POSTCHECK);
-    expect(postcheck.rows.find((check) => check.check_name === 'survey_constraint_violations')?.value).toBe(0);
-    expect(postcheck.rows.find((check) => check.check_name === 'evaluation_scope_violations')?.value).toBe(0);
-    expect(postcheck.rows.find((check) => check.check_name === 'required_constraints_present')?.value).toBe(3);
-    expect(postcheck.rows.find((check) => check.check_name === 'search_function_rejects_held')?.value).toBe(1);
+    const postcheck = await db.query<{ check_name: string; value: number }>(EMPLOYEE_SHARING_POSTCHECK);
+    expect(postcheck.rows.find((check) => check.check_name === 'evaluation_target_gate_removed')?.value).toBe(1);
+    expect(postcheck.rows.find((check) => check.check_name === 'survey_constraints_present')?.value).toBe(2);
+    expect(postcheck.rows.find((check) => check.check_name === 'search_function_service_role_only')?.value).toBe(1);
+    expect(postcheck.rows.find((check) => check.check_name === 'search_function_shared_kinds_ignore_targets')?.value).toBe(1);
   });
 
   it('adds reviewed searchable chunks, token generation and versioned atomic-save RPCs without RLS reads', async () => {
@@ -167,8 +169,8 @@ describeDb('company knowledge chunks migration', () => {
 
   it('enforces targeting and aggregate-only constraints and searches policy, evaluation, and survey facts by audience', async () => {
     await db.exec('SET ROLE service_role');
-    await expect(db.exec(`INSERT INTO public.company_knowledge_items(company_id, topic_key, kind, title, summary, version_no, effective_from, expires_at, source_label, audience_roles, target_job_titles, target_grades, created_by)
-      VALUES ('${COMPANY}','eval-no-target','evaluation_criteria','評価基準','項目を評価',1,current_date,now()+interval '1 year','架空',ARRAY['manager'],'{}','{}','${ADMIN}')`)).rejects.toThrow();
+    await db.exec(`INSERT INTO public.company_knowledge_items(company_id, topic_key, kind, title, summary, version_no, effective_from, expires_at, source_label, audience_roles, target_job_titles, target_grades, created_by)
+      VALUES ('${COMPANY}','eval-no-target','evaluation_criteria','評価基準','項目を評価',1,current_date,now()+interval '1 year','架空',ARRAY['admin','manager','member'],'{}','{}','${ADMIN}')`);
     await expect(db.exec(`INSERT INTO public.company_knowledge_items(company_id, topic_key, kind, title, summary, version_no, effective_from, expires_at, source_label, audience_roles, target_job_titles, target_grades, created_by)
       VALUES ('${COMPANY}','survey-no-metrics','survey_summary','未集計調査','表だけ',1,current_date,now()+interval '1 year','架空',ARRAY['admin'],'{}','{}','${ADMIN}')`)).rejects.toThrow();
     await db.exec('RESET ROLE');
@@ -192,13 +194,36 @@ describeDb('company knowledge chunks migration', () => {
       expect(result.rows.some((row) => row.item_id === itemIds[index] && row.kind === kind)).toBe(true);
     }
     const evalTokens = await db.query<{ search_tokens: string[] }>('SELECT search_tokens FROM public.company_knowledge_item_chunks WHERE item_id=$1 AND source_ref=\'fixture.2\'', [itemIds[1]]);
-    const mismatchedTarget = await db.query<{ item_id: string }>('SELECT item_id FROM public.search_company_knowledge_chunks($1,\'manager\',\'一般職\',NULL,true,$2::text[],20)', [COMPANY, evalTokens.rows[0].search_tokens]);
-    expect(mismatchedTarget.rows.some((row) => row.item_id === itemIds[1])).toBe(false);
+    const mismatchedTarget = await db.query<{ item_id: string }>('SELECT item_id FROM public.search_company_knowledge_chunks($1,\'manager\',\'総務人事部\',NULL,true,$2::text[],20)', [COMPANY, evalTokens.rows[0].search_tokens]);
+    expect(mismatchedTarget.rows.some((row) => row.item_id === itemIds[1])).toBe(true);
+    const unverifiedMember = await db.query<{ item_id: string }>("SELECT item_id FROM public.search_company_knowledge_chunks($1,'member',NULL,NULL,false,$2::text[],20)", [COMPANY, evalTokens.rows[0].search_tokens]);
+    expect(unverifiedMember.rows.some((row) => row.item_id === itemIds[1])).toBe(true);
     const adminTargetException = await db.query<{ item_id: string }>("SELECT item_id FROM public.search_company_knowledge_chunks($1,'admin','一般職',NULL,false,$2::text[],20)", [COMPANY, evalTokens.rows[0].search_tokens]);
     expect(adminTargetException.rows.some((row) => row.item_id === itemIds[1])).toBe(true);
     const surveyTokens = await db.query<{ search_tokens: string[] }>('SELECT search_tokens FROM public.company_knowledge_item_chunks WHERE item_id=$1 AND source_ref=\'fixture.3\'', [itemIds[2]]);
     const surveyResult = await db.query<{ survey_metrics: unknown }>("SELECT survey_metrics FROM public.search_company_knowledge_chunks($1,'admin',NULL,NULL,false,$2::text[],20) WHERE item_id=$3", [COMPANY, surveyTokens.rows[0].search_tokens, itemIds[2]]);
     expect(surveyResult.rows[0].survey_metrics).toEqual(documents[2].survey_metrics);
+  }, 120_000);
+
+  it('keeps company, approval, expiry, revocation, audience, and held filters in the employee-sharing RPC', async () => {
+    const cases = [
+      { topic: 'guard-draft', status: 'draft', approvedAt: null, revokedAt: null, expiresAt: '2099-01-01T00:00:00Z', roles: ['admin', 'manager', 'member'] },
+      { topic: 'guard-expired', status: 'approved', approvedAt: new Date().toISOString(), revokedAt: null, expiresAt: '2000-01-01T00:00:00Z', roles: ['admin', 'manager', 'member'] },
+      { topic: 'guard-revoked', status: 'revoked', approvedAt: new Date().toISOString(), revokedAt: new Date().toISOString(), expiresAt: '2099-01-01T00:00:00Z', roles: ['admin', 'manager', 'member'] },
+      { topic: 'guard-private', status: 'approved', approvedAt: new Date().toISOString(), revokedAt: null, expiresAt: '2099-01-01T00:00:00Z', roles: ['admin'] },
+    ];
+    const ids: string[] = [];
+    for (const entry of cases) {
+      const saved = await db.query<{ id: string }>(`INSERT INTO public.company_knowledge_items(company_id,topic_key,kind,title,summary,version_no,effective_from,expires_at,source_label,audience_roles,target_job_titles,target_grades,created_by,approval_status,approved_by,approved_at,revoked_at)
+        VALUES ($1::uuid,$2::text,'official_policy','Guard fixture','共有テスト語句',1,current_date,$3::timestamptz,'fixture',$4::text[],'{}','{}',$5::uuid,$6::text,CASE WHEN $6::text='approved' THEN $5::uuid ELSE NULL::uuid END,$7::timestamptz,$8::timestamptz) RETURNING id`, [COMPANY, entry.topic, entry.expiresAt, entry.roles, ADMIN, entry.status, entry.approvedAt, entry.revokedAt]);
+      ids.push(saved.rows[0].id);
+      await db.query(`INSERT INTO public.company_knowledge_item_chunks(company_id,item_id,chunk_no,heading,content,source_ref,reviewed,auto_safety_status) VALUES ($1,$2,0,'Guard fixture','共有テスト語句','guard',false,'safe')`, [COMPANY, saved.rows[0].id]);
+    }
+    const tokenRow = await db.query<{ search_tokens: string[] }>('SELECT search_tokens FROM public.company_knowledge_item_chunks WHERE item_id=$1', [ids[0]]);
+    const memberHits = await db.query<{ item_id: string }>("SELECT item_id FROM public.search_company_knowledge_chunks($1,'member',NULL,NULL,false,$2::text[],100)", [COMPANY, tokenRow.rows[0].search_tokens]);
+    expect(memberHits.rows.map((row) => row.item_id)).toEqual([]);
+    const wrongCompanyHits = await db.query("SELECT * FROM public.search_company_knowledge_chunks('22222222-2222-4222-8222-222222222222','admin',NULL,NULL,false,$1::text[],100)", [tokenRow.rows[0].search_tokens]);
+    expect(wrongCompanyHits.rows).toHaveLength(0);
   }, 120_000);
 
   it('keeps distinct legacy Japanese documents sharing the fallback material topic searchable', async () => {
