@@ -100,8 +100,9 @@ CREATE POLICY company_knowledge_company_scoped_read
     )
   );
 
--- The register action approves the parent metadata/summary. Unreviewed chunks remain
--- stored with reviewed=false and are excluded by search_company_knowledge_chunks.
+-- Approving the parent item is the single administrator action. Its detailed chunks become
+-- searchable with it when automatic screening marked them safe or they were reviewed.
+-- Chunks held by screening are never searchable, even when reviewed.
 CREATE OR REPLACE FUNCTION public.approve_company_knowledge_item(
   p_actor_id uuid, p_company_id uuid, p_item_id uuid, p_expected_content_version integer
 )
@@ -175,8 +176,8 @@ REVOKE ALL ON FUNCTION public.search_company_knowledge_chunks(uuid, text, text, 
 GRANT EXECUTE ON FUNCTION public.search_company_knowledge_chunks(uuid, text, text, text, boolean, text[], integer) TO service_role;
 
 
--- The admin's register click approves the extracted summary. Detailed chunks are
--- independently searchable only if the administrator explicitly reviewed them.
+-- The admin's register click approves the summary and stores its detailed chunks. Chunks
+-- marked safe by automatic screening, or reviewed, are searchable with the approved parent.
 CREATE OR REPLACE FUNCTION public.save_company_knowledge_draft_with_chunks(
   p_actor_id uuid, p_company_id uuid, p_item_id uuid, p_expected_content_version integer,
   p_item jsonb, p_chunks jsonb, p_mark_chunks_reviewed boolean
