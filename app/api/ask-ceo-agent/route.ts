@@ -381,8 +381,6 @@ async function fetchStrategyContext(args: {
     }
     progressLogs = safeArray<any>(logs);
     console.log('[ask-ceo-agent] progress_logs fetched', {
-      userId: userId.substring(0, 8),
-      companyId: companyId.substring(0, 8),
       count: progressLogs.length,
     });
   } catch (e: any) {
@@ -390,8 +388,6 @@ async function fetchStrategyContext(args: {
     console.error('[ask-ceo-agent] progress_logs select exception:', {
       errorName: e?.name,
       errorCode: e?.code,
-      userId: userId.substring(0, 8),
-      companyId: companyId.substring(0, 8),
     });
   }
 
@@ -518,15 +514,13 @@ export async function POST(req: Request) {
     // ★ TASK 3: strategyId が undefined の場合ログ出力
     if (!strategyId) {
       console.warn('[ask-ceo-agent]', requestId, 'strategyId_undefined', {
-        userId: userId.substring(0, 8),
-        companyId: companyId ? companyId.substring(0, 8) : 'unresolved',
+        hasCompanyId: Boolean(companyId),
       });
     }
 
     if (!companyId) {
       console.error('[ask-ceo-agent]', requestId, 'companyId_not_found', {
-        userId: userId.substring(0, 8),
-        strategyId: strategyId ? strategyId.substring(0, 8) : 'undefined',
+        hasStrategyId: Boolean(strategyId),
       });
       return NextResponse.json(
         { content: '戦略データが見つかりません。', error: 'strategy not found', requestId },
@@ -537,9 +531,8 @@ export async function POST(req: Request) {
     // --- コンテキスト取得（会社IDに紐づくフル → 最小フォールバック） ---
     // ★ TASK 3: デバッグ出力強化（companyId / strategyId / 取得結果）
     console.log('[ask-ceo-agent]', requestId, 'fetching_strategy_context', {
-      companyId: companyId.substring(0, 8),
-      strategyId: strategyId ? strategyId.substring(0, 8) : 'undefined',
-      userId: userId.substring(0, 8),
+      hasCompanyId: Boolean(companyId),
+      hasStrategyId: Boolean(strategyId),
     });
 
     const lastUser = (messages || []).slice().reverse().find((m) => m.role === 'user')?.content || '';
@@ -602,8 +595,7 @@ export async function POST(req: Request) {
 
     if (!strategy) {
       console.error('[ask-ceo-agent]', requestId, 'context_missing', {
-        companyId: companyId.substring(0, 8),
-        strategyId: strategyId ? strategyId.substring(0, 8) : 'undefined',
+        hasStrategyId: Boolean(strategyId),
       });
       return NextResponse.json(
         {
@@ -1120,7 +1112,6 @@ export async function POST(req: Request) {
       question: lastUser,
       consultationQuery,
       intent: companyKnowledgeIntent,
-      includeCompanyBasics: isConsultPersona,
     }).catch((error) => {
       const failure = error as { stage?: unknown; code?: unknown } | null;
       const stage = typeof failure?.stage === 'string' ? failure.stage : 'retrieval';

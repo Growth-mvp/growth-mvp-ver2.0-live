@@ -4,7 +4,7 @@ import type { CompanyKnowledgeRow } from './schema';
 
 const companyId = '11111111-1111-4111-8111-111111111111';
 const makeRow = (overrides: Partial<CompanyKnowledgeRow> = {}): CompanyKnowledgeRow => ({
-  id: 'row-a', company_id: companyId, topic_key: 'remote-work', kind: 'official_policy', title: '架空の在宅方針',
+  id: 'row-a', company_id: companyId, topic_key: 'remote-work', kind: 'action_guidelines', title: '架空の在宅方針',
   summary: '架空会社の在宅勤務は週2日まで。', version_no: 1, effective_from: '2026-01-01', effective_until: null,
   expires_at: '2027-01-01T00:00:00.000Z', source_label: '架空会社規程', audience_roles: ['manager'],
   target_job_titles: [], target_grades: [], survey_name: null, survey_period_from: null, survey_period_until: null,
@@ -69,27 +69,48 @@ describe('loadCompanyKnowledgeContext', () => {
     const context = await loadCompanyKnowledgeContext(admin, {
       companyId, userId: 'member-a', memberRole: 'manager', question: '会社方針を教えて', consultationQuery: '会社方針を教えて', now: new Date('2026-06-01T00:00:00.000Z'),
     });
-    expect(context).toContain('現在の利用者に適用される承認済み情報');
+    expect(context).toBe('');
     expect(context).not.toContain('期限切れの秘密');
   });
 
-  it('provides a fresh, role-scoped company overview for a natural advice turn without requiring a keyword match', async () => {
-    const rows = [
-      makeRow({ id: 'policy-overview', topic_key: 'policy-overview', kind: 'official_policy', title: '架空会社の方針', summary: '受注前に施工条件を確認し、採算を継続して把握する。', audience_roles: ['admin', 'manager', 'member'] }),
+  it('adds no company material for an unrelated turn, even when approved material exists', async () => {
+    const { admin, rpcCalls } = fakeAdmin([
+      makeRow({ id: 'eval-overview', topic_key: 'eval-overview', kind: 'evaluation_criteria', title: '架空の評価制度', summary: '成果、業務遂行、共通貢献を評価する。', audience_roles: ['admin', 'manager', 'member'] }),
+    ]);
+    const context = await loadCompanyKnowledgeContext(admin, {
+      companyId, userId: 'member-a', memberRole: 'member', question: '今日は疲れた。少し話を聞いてほしい',
+      consultationQuery: '今日は疲れた。少し話を聞いてほしい', now: new Date('2026-06-01T00:00:00.000Z'),
+    });
+    expect(context).toBe('');
+    expect(rpcCalls).toHaveLength(0);
+  });
+
+  it('adds only the approved material that matches the consultation, never a uniform overview', async () => {
+    const { admin, rpcCalls } = fakeAdmin([
+      makeRow({ id: 'action', topic_key: 'action', kind: 'action_guidelines', title: '架空の行動指針', summary: '顧客の課題を先に確認し、部署を越えて協力する。', audience_roles: ['admin', 'manager', 'member'] }),
       makeRow({ id: 'eval-overview', topic_key: 'eval-overview', kind: 'evaluation_criteria', title: '架空の評価制度', summary: '成果、業務遂行、共通貢献を評価する。', audience_roles: ['admin', 'manager', 'member'] }),
       makeRow({ id: 'survey-private', topic_key: 'survey-private', kind: 'survey_summary', title: '管理者限定の調査', summary: '閲覧制限された調査情報。', audience_roles: ['admin'] }),
-      makeRow({ id: 'expired-overview', topic_key: 'expired-overview', kind: 'official_policy', title: '期限切れ方針', summary: '期限切れの秘密。', expires_at: '2026-05-01T00:00:00.000Z', audience_roles: ['admin', 'manager', 'member'] }),
-    ];
-    const { admin, rpcCalls } = fakeAdmin(rows);
+      makeRow({ id: 'expired-overview', topic_key: 'expired-overview', kind: 'action_guidelines', title: '期限切れ指針', summary: '期限切れの秘密。', expires_at: '2026-05-01T00:00:00.000Z', audience_roles: ['admin', 'manager', 'member'] }),
+    ]);
     const context = await loadCompanyKnowledgeContext(admin, {
-      companyId, userId: 'member-a', memberRole: 'member', question: '最近、仕事を頑張る意味が分からない',
-      consultationQuery: '最近、仕事を頑張る意味が分からない', includeCompanyBasics: true, now: new Date('2026-06-01T00:00:00.000Z'),
+      companyId, userId: 'member-a', memberRole: 'member', question: '行動指針に沿って、他部署へ協力する考え方を教えて',
+      consultationQuery: '行動指針に沿って、他部署へ協力する考え方を教えて', now: new Date('2026-06-01T00:00:00.000Z'),
     });
-    expect(context).toContain('受注前に施工条件を確認');
-    expect(context).toContain('成果、業務遂行、共通貢献を評価する');
+    expect(context).toContain('顧客の課題を先に確認');
+    expect(context).not.toContain('成果、業務遂行、共通貢献を評価する');
     expect(context).not.toContain('閲覧制限された調査情報');
     expect(context).not.toContain('期限切れの秘密');
     expect(rpcCalls).toHaveLength(1);
+  });
+
+  it('never retrieves legacy action_guidelines rows as company knowledge', async () => {
+    const { admin } = fakeAdmin([
+      makeRow({ id: 'legacy', topic_key: 'legacy', kind: 'official_policy', title: '旧経営方針', summary: '旧方針の秘密本文。', audience_roles: ['admin', 'manager', 'member'] }),
+    ]);
+    const context = await loadCompanyKnowledgeContext(admin, {
+      companyId, userId: 'member-a', memberRole: 'admin', question: '経営方針を教えて', consultationQuery: '経営方針を教えて', now: new Date('2026-06-01T00:00:00.000Z'),
+    });
+    expect(context).not.toContain('旧方針の秘密本文');
   });
 
   it('does not treat self-reported title or grade as an approved target', async () => {
@@ -152,7 +173,7 @@ describe('loadCompanyKnowledgeContext', () => {
 
   it('searches three approved Journal sources for a natural company-growth question without explicit category terms', async () => {
     const { admin, rpcCalls } = fakeAdmin([], true, [
-      { item_id: 'policy', kind: 'official_policy', title: '株式会社ジャーナル 経営方針', source_label: '経営計画', version_no: 1, effective_from: '2026-01-01', effective_until: null, expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'policy', heading: '宅配事業の成長', content: '新聞配達事業への依存を減らし、宅配事業を新たな収益の柱に育てる。', source_ref: '経営計画', match_score: 11 },
+      { item_id: 'policy', kind: 'action_guidelines', title: '株式会社ジャーナル 経営方針', source_label: '経営計画', version_no: 1, effective_from: '2026-01-01', effective_until: null, expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'policy', heading: '宅配事業の成長', content: '新聞配達事業への依存を減らし、宅配事業を新たな収益の柱に育てる。', source_ref: '経営計画', match_score: 11 },
       { item_id: 'evaluation', kind: 'evaluation_criteria', title: '人事評価基準', source_label: '人事評価基準 v1', version_no: 1, effective_from: '2026-01-01', effective_until: null, expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'evaluation', heading: '評価の重点', content: '既存事業の売上達成や配達品質への評価が高く、新規事業への挑戦は十分に評価されていない。', source_ref: '第2章', match_score: 8 },
       { item_id: 'survey', kind: 'survey_summary', title: '新規事業に関する社員アンケート', source_label: '2026年調査', version_no: 1, effective_from: '2026-01-01', effective_until: null, expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'survey', heading: '集計事実・未確認仮説', content: 'プログラム計算された集計: 宅配事業への挑戦が評価されない36件/36件、有効回答数36、分母36。未確認のAI仮説: 既存事業を優先する評価構造が新規事業を妨げている可能性。', source_ref: '設問別集計', survey_name: '新規事業に関する社員アンケート', survey_period_from: '2026-01-01', survey_period_until: '2026-01-31', target_population: '全社員', population_count: 60, response_count: 36, usage_scope: '経営改善', match_score: 12 },
     ]);
@@ -169,14 +190,14 @@ describe('loadCompanyKnowledgeContext', () => {
   it('retrieves fictional evaluation, policy and survey evidence for the three reported questions and exposes privacy-safe diagnostics', async () => {
     const docs = [
       makeRow({ id: 'fiction-evaluation', topic_key: 'fiction-evaluation', kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', source_label: '架空の評価基準', summary: '職種別の営業・設計・制作の評価項目と配点。', target_job_titles: ['営業部長'], target_grades: ['G3'] }),
-      makeRow({ id: 'fiction-policy', topic_key: 'fiction-policy', kind: 'official_policy', title: '経営方針と重点施策', source_label: '架空の経営方針', summary: '受注前の連携と採算確認を重点施策とする。' }),
+      makeRow({ id: 'fiction-policy', topic_key: 'fiction-policy', kind: 'action_guidelines', title: '経営方針と重点施策', source_label: '架空の経営方針', summary: '受注前の連携と採算確認を重点施策とする。' }),
       makeRow({ id: 'fiction-survey', topic_key: 'fiction-survey', kind: 'survey_summary', title: '受注前の連携・採算に関するアンケート集計', source_label: '架空の集計', summary: '受注前連携に関する設問別の回答数と平均値。', survey_name: '受注前の連携・採算', population_count: 30, response_count: 25 }),
     ];
     const chunks = [
       { item_id: 'fiction-evaluation', kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', source_label: '架空の評価基準 p.2', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: ['営業部長'], target_grades: ['G3'], chunk_id: 'fiction-eval-sales', heading: '営業の受注金額', content: '資料箇所: 営業の受注金額と粗利の確保を40点で評価する。', source_ref: 'p.2' },
       { item_id: 'fiction-evaluation', kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', source_label: '架空の評価基準 p.3', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: ['営業部長'], target_grades: ['G3'], chunk_id: 'fiction-eval-design', heading: '設計の受注前検討工数', content: '資料箇所: 設計は受注前検討工数と提案品質を30点で評価する。', source_ref: 'p.3' },
       { item_id: 'fiction-evaluation', kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', source_label: '架空の評価基準 p.4', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: ['営業部長'], target_grades: ['G3'], chunk_id: 'fiction-eval-production', heading: '制作の実際原価と共通貢献', content: '資料箇所: 制作の実際原価管理は20点、共通貢献は10点で評価する。', source_ref: 'p.4' },
-      { item_id: 'fiction-policy', kind: 'official_policy', title: '経営方針と重点施策', source_label: '架空の経営方針 p.1', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'fiction-policy-chunk', heading: '重点施策', content: '資料箇所: 受注前の連携と採算確認を重点施策として進める。', source_ref: 'p.1' },
+      { item_id: 'fiction-policy', kind: 'action_guidelines', title: '経営方針と重点施策', source_label: '架空の経営方針 p.1', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'fiction-policy-chunk', heading: '重点施策', content: '資料箇所: 受注前の連携と採算確認を重点施策として進める。', source_ref: 'p.1' },
       { item_id: 'fiction-survey', kind: 'survey_summary', title: '受注前の連携・採算に関するアンケート集計', source_label: '架空の集計', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'fiction-survey-chunk', heading: '受注前連携の設問別集計', content: '資料箇所: 有効回答25人。連携設問の平均値は2.68。回答者の負担と受注前情報の不足が複数の自由記述で一般化テーマになった。', source_ref: '集計済み設問別結果' },
     ].map((row) => ({ ...row, survey_name: null, survey_period_from: null, survey_period_until: null, target_population: null, population_count: null, response_count: null, usage_scope: null }));
     const questions = [
@@ -200,7 +221,7 @@ describe('loadCompanyKnowledgeContext', () => {
       expect(diagnostics.evaluation.finalContextItems).toBeGreaterThan(0);
       expect(JSON.stringify(diagnostics)).not.toMatch(/fiction|40点|受注前/u);
       if (i === 2) {
-        expect(diagnostics.finalContextByKind).toMatchObject({ official_policy: 1, evaluation_criteria: 3, survey_summary: 1 });
+        expect(diagnostics.finalContextByKind).toMatchObject({ action_guidelines: 1, evaluation_criteria: 3, survey_summary: 1 });
       }
     }
   });
@@ -209,13 +230,13 @@ describe('loadCompanyKnowledgeContext', () => {
     const sharedTopicDocs = [
       makeRow({ id: 'legacy-evaluation', topic_key: 'material', kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', summary: '成果50点、業務遂行30点、共通貢献20点。', version_no: 2, audience_roles: ['admin', 'manager', 'member'] }),
       makeRow({ id: 'legacy-evaluation-v1', topic_key: 'material', kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', summary: '旧版の評価点。', version_no: 1, audience_roles: ['admin', 'manager', 'member'] }),
-      makeRow({ id: 'legacy-policy', topic_key: 'material', kind: 'official_policy', title: '経営方針と重点施策', summary: '受注前の施工条件確認、受注採算モニタリング、BIM連携拡大。', audience_roles: ['admin', 'manager', 'member'] }),
+      makeRow({ id: 'legacy-policy', topic_key: 'material', kind: 'action_guidelines', title: '経営方針と重点施策', summary: '受注前の施工条件確認、受注採算モニタリング、BIM連携拡大。', audience_roles: ['admin', 'manager', 'member'] }),
       makeRow({ id: 'legacy-survey', topic_key: 'material', kind: 'survey_summary', title: '受注前の連携・採算アンケート集計', summary: '方針納得度4.12、連携実感2.68、評価反映実感2.64。', audience_roles: ['admin', 'manager', 'member'] }),
     ];
     let diagnostics: any;
     const sharedTopicChunks = [
       { item_id: 'legacy-evaluation', kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', source_label: '架空評価基準', version_no: 2, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'legacy-eval-current', heading: '評価項目と配点', content: '人事評価基準の成果50点、業務遂行30点、共通貢献20点。', source_ref: 'p.1', auto_safety_status: 'safe' },
-      { item_id: 'legacy-policy', kind: 'official_policy', title: '経営方針と重点施策', source_label: '架空方針書', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'legacy-policy-chunk', heading: '重点施策', content: '経営方針は受注前の施工条件確認、受注採算モニタリング、BIM連携拡大。', source_ref: 'p.1', auto_safety_status: 'safe' },
+      { item_id: 'legacy-policy', kind: 'action_guidelines', title: '経営方針と重点施策', source_label: '架空方針書', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'legacy-policy-chunk', heading: '重点施策', content: '経営方針は受注前の施工条件確認、受注採算モニタリング、BIM連携拡大。', source_ref: 'p.1', auto_safety_status: 'safe' },
       { item_id: 'legacy-survey', kind: 'survey_summary', title: '受注前の連携・採算アンケート集計', source_label: '架空集計', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'legacy-survey-chunk', heading: '設問別集計', content: '社員アンケートの方針納得度4.12、連携実感2.68、評価反映実感2.64。', source_ref: '集計表', survey_name: '架空調査', survey_period_from: '2026-01-01', survey_period_until: '2026-01-31', target_population: '社員', population_count: 30, response_count: 25, usage_scope: '組織改善', auto_safety_status: 'safe' },
     ];
     const { admin } = fakeAdmin(sharedTopicDocs, true, sharedTopicChunks, true);
@@ -224,12 +245,12 @@ describe('loadCompanyKnowledgeContext', () => {
     expect(context).toContain('成果50点、業務遂行30点、共通貢献20点');
     expect(context).toContain('受注前の施工条件確認、受注採算モニタリング、BIM連携拡大');
     expect(context).toContain('方針納得度4.12、連携実感2.68、評価反映実感2.64');
-    expect(diagnostics.selectedByKind).toMatchObject({ evaluation_criteria: 2, official_policy: 1, survey_summary: 1 });
-    expect(diagnostics.eligibleByKind).toMatchObject({ evaluation_criteria: 1, official_policy: 1, survey_summary: 1 });
+    expect(diagnostics.selectedByKind).toMatchObject({ evaluation_criteria: 2, action_guidelines: 1, survey_summary: 1 });
+    expect(diagnostics.eligibleByKind).toMatchObject({ evaluation_criteria: 1, action_guidelines: 1, survey_summary: 1 });
     expect(diagnostics.excludedByKind.evaluation_criteria.superseded_topic_version).toBe(1);
-    expect(diagnostics.rpcCandidatesByKind).toMatchObject({ evaluation_criteria: 1, official_policy: 1, survey_summary: 1 });
-    expect(diagnostics.rerankedByKind).toMatchObject({ evaluation_criteria: 1, official_policy: 1, survey_summary: 1 });
-    expect(diagnostics.finalContextByKind).toMatchObject({ evaluation_criteria: 1, official_policy: 1, survey_summary: 1 });
+    expect(diagnostics.rpcCandidatesByKind).toMatchObject({ evaluation_criteria: 1, action_guidelines: 1, survey_summary: 1 });
+    expect(diagnostics.rerankedByKind).toMatchObject({ evaluation_criteria: 1, action_guidelines: 1, survey_summary: 1 });
+    expect(diagnostics.finalContextByKind).toMatchObject({ evaluation_criteria: 1, action_guidelines: 1, survey_summary: 1 });
     expect(JSON.stringify(diagnostics)).not.toMatch(/legacy-|成果50点|BIM|4\.12/u);
   });
 });

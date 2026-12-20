@@ -16,7 +16,7 @@ let failNextApproval = false;
 function draftFor(filename) {
   const isSurvey = filename.includes('アンケート');
   const isEvaluation = filename.includes('評価');
-  const kind = isSurvey ? 'survey_summary' : isEvaluation ? 'evaluation_criteria' : 'official_policy';
+  const kind = isSurvey ? 'survey_summary' : isEvaluation ? 'evaluation_criteria' : 'action_guidelines';
   return {
     kind,
     title: isSurvey ? '社員意識調査 2026' : isEvaluation ? '人事評価基準 2026' : '中期経営方針 2026',

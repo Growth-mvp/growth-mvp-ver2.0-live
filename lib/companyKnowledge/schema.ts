@@ -1,16 +1,21 @@
 import { z } from 'zod';
 
 export const COMPANY_KNOWLEDGE_KINDS = [
-  'official_policy',
+  'action_guidelines',
   'evaluation_criteria',
   'survey_summary',
   'organization_assessment_summary',
   'internal_regulation',
   'other_internal_material',
 ] as const;
-export type CompanyKnowledgeKind = (typeof COMPANY_KNOWLEDGE_KINDS)[number];
+// Rows saved before 行動指針・バリュー remain readable; they are never created or retrieved as company knowledge.
+export const LEGACY_COMPANY_KNOWLEDGE_KINDS = ['official_policy'] as const;
+export type CompanyKnowledgeKind = (typeof COMPANY_KNOWLEDGE_KINDS)[number] | (typeof LEGACY_COMPANY_KNOWLEDGE_KINDS)[number];
 export const COMPANY_KNOWLEDGE_ROLES = ['admin', 'manager', 'member'] as const;
-const COMPANY_WIDE_KINDS: ReadonlyArray<CompanyKnowledgeKind> = ['official_policy', 'evaluation_criteria', 'survey_summary'];
+export const COMPANY_WIDE_KINDS: ReadonlyArray<CompanyKnowledgeKind> = ['action_guidelines', 'evaluation_criteria', 'survey_summary'];
+export function isLegacyCompanyKnowledgeKind(kind: CompanyKnowledgeKind): boolean {
+  return (LEGACY_COMPANY_KNOWLEDGE_KINDS as ReadonlyArray<string>).includes(kind);
+}
 export function defaultCompanyKnowledgeAudience(kind: CompanyKnowledgeKind): Array<(typeof COMPANY_KNOWLEDGE_ROLES)[number]> {
   return COMPANY_WIDE_KINDS.includes(kind)
     ? ['admin', 'manager', 'member']

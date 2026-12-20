@@ -8,7 +8,7 @@ jest.mock('@/lib/companyKnowledge/adminAuth', () => ({
 }));
 
 const result = {
-  kind: 'official_policy', title: '架空方針', summary: '架空会社の評価方針です。',
+  kind: 'action_guidelines', title: '架空方針', summary: '架空会社の評価方針です。',
   effectiveFrom: null, effectiveUntil: null, targetJobTitles: [], targetGrades: [], surveyName: null,
   surveyPeriodFrom: null, surveyPeriodUntil: null, surveyQuestions: [], targetPopulation: null, usageScope: null,
   sections: [{ heading: '評価方針', content: '職種ごとの評価観点を明確にします。', sourceRef: 'テキスト資料' }], surveyInterpretations: [], adminWarnings: [],
@@ -51,29 +51,36 @@ describe('company knowledge import analysis API', () => {
 
   it('returns no raw content as fallback when the model response is malformed', async () => {
     mockCreate.mockResolvedValue({ choices: [{ message: { content: 'invalid output' } }] });
-    const response = await POST(request('private.txt', '機密の原文は表示しない。', 'official_policy') as any) as Response;
+    const response = await POST(request('private.txt', '機密の原文は表示しない。', 'action_guidelines') as any) as Response;
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({ error: 'structured_output_invalid' });
   });
 
-  it('classifies a clear policy locally before calling the model', async () => {
+  it('classifies a clear action guideline locally before calling the model', async () => {
     mockCreate.mockResolvedValue({ choices: [{ message: { content: JSON.stringify(result) } }] });
-    const response = await POST(request('経営方針.txt', '中期経営計画の基本方針を記載する。') as any) as Response;
+    const response = await POST(request('行動指針.txt', '当社の行動指針とバリューを記載する。') as any) as Response;
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body.draft.kind).toBe('official_policy');
+    expect(body.draft.kind).toBe('action_guidelines');
     expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not convert an existing 経営方針 document into action guidelines automatically', async () => {
+    const response = await POST(request('経営方針.txt', '中期経営計画の基本方針を記載する。')) as Response;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: 'kind_review_required', options: expect.not.arrayContaining(['official_policy']) });
+    expect(mockCreate).not.toHaveBeenCalled();
   });
 
   it('asks for the ambiguous file type before sending content to the model', async () => {
     const response = await POST(request('資料.txt', '社内向けの情報をまとめます。') as any) as Response;
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ status: 'kind_review_required', options: expect.arrayContaining(['official_policy', 'survey_summary']) });
+    expect(await response.json()).toMatchObject({ status: 'kind_review_required', options: expect.arrayContaining(['action_guidelines', 'survey_summary']) });
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
   it('does not send three free-text answers from 100 rows to external AI while retaining numeric aggregates', async () => {
-    mockCreate.mockResolvedValue({ choices: [{ message: { content: JSON.stringify({ ...result, kind: 'official_policy', sections: [{ ...result.sections[0], sourceRef: 'CSV' }] }) } }] });
+    mockCreate.mockResolvedValue({ choices: [{ message: { content: JSON.stringify({ ...result, kind: 'action_guidelines', sections: [{ ...result.sections[0], sourceRef: 'CSV' }] }) } }] });
     const response = await POST(surveyRequest() as any) as Response;
     const body = await response.json();
     const sent = JSON.stringify(mockCreate.mock.calls[0][0].messages);

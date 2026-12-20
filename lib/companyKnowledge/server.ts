@@ -1,7 +1,7 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { RagChunk } from '@/lib/rag/types';
-import { buildCompanyKnowledgeContextBlock, companyKnowledgeExclusionReasons, companyKnowledgeSearchTokens, isCompanyKnowledgeQuery, mergeCompanyKnowledgeHits, rankCompanyChunkCandidates, searchEligibleCompanyKnowledge } from './retriever';
+import { buildCompanyKnowledgeContextBlock, companyKnowledgeExclusionReasons, companyKnowledgeKindLabel, companyKnowledgeSearchTokens, isCompanyKnowledgeQuery, mergeCompanyKnowledgeHits, rankCompanyChunkCandidates, searchEligibleCompanyKnowledge } from './retriever';
 import type { CompanyKnowledgeRow } from './schema';
 import type { CompanyKnowledgeExclusionReason } from './retriever';
 import type { CompanyKnowledgeIntent } from './queryIntent';
@@ -42,7 +42,7 @@ const countsByKind = (kinds: string[]) => kinds.reduce<Partial<Record<CompanyKno
 /** Each question gets a fresh company-scoped read; dynamic approved content is never cached. */
 export async function loadCompanyKnowledgeContext(
   admin: SupabaseClient,
-  params: { companyId: string; userId: string; memberRole: 'admin' | 'manager' | 'member'; question: string; consultationQuery: string; intent?: Promise<CompanyKnowledgeIntent | null>; includeCompanyBasics?: boolean; now?: Date; onDiagnostics?: (diagnostics: CompanyKnowledgeRetrievalDiagnostics) => void },
+  params: { companyId: string; userId: string; memberRole: 'admin' | 'manager' | 'member'; question: string; consultationQuery: string; intent?: Promise<CompanyKnowledgeIntent | null>; now?: Date; onDiagnostics?: (diagnostics: CompanyKnowledgeRetrievalDiagnostics) => void },
 ): Promise<string> {
   const consultationQuery = params.consultationQuery.trim() || params.question;
   const hasCompanyCue = isCompanyKnowledgeQuery(params.question) || isCompanyKnowledgeQuery(consultationQuery) || hasCompanyReference(consultationQuery);
@@ -90,11 +90,7 @@ export async function loadCompanyKnowledgeContext(
       if (data?.length) {
         rows = data as KnowledgeSearchRow[];
         const chunks: Array<{ chunk: RagChunk; matchScore: number }> = rows.map((row) => {
-          const category = row.kind === 'evaluation_criteria' ? '人事評価基準'
-            : row.kind === 'survey_summary' ? '社員アンケートの承認済み集計'
-              : row.kind === 'organization_assessment_summary' ? '組織アセスメントの承認済み集計'
-                : row.kind === 'internal_regulation' ? '社内規程'
-                  : row.kind === 'other_internal_material' ? 'その他の社内資料' : '会社の正式方針';
+          const category = companyKnowledgeKindLabel(row.kind);
           const content = [
             `分類: ${category}`, `名称: ${row.title}`, `出所: ${row.source_label}`,
             `時期: ${row.kind === 'survey_summary' || row.kind === 'organization_assessment_summary'
@@ -164,29 +160,6 @@ export async function loadCompanyKnowledgeContext(
   const memberHint = verifiedJob || verifiedGrade
     ? `【職種別項目を整理する任意のヒント】社内確認済み職種・等級: ${[verifiedJob, verifiedGrade ? `等級${verifiedGrade}` : null].filter(Boolean).join(' / ')}。これは資料へのアクセス条件ではありません。資料内に複数職種の基準があれば全体を説明し、該当する記載だけを本人向けの参考として先に整理してください。資料に明記されていない適用関係は推測しないでください。`
     : '【職種別項目を整理する任意のヒント】利用者の職種・等級は未確認です。職種別の基準が資料にあれば職種ごとに分けて説明し、本人に該当する項目は断定しないでください。';
-  // Build a small, fresh company overview from currently eligible approved summaries.
-  // It is intentionally not persisted, so revocation, expiry, scope changes and replacement
-  // are reflected on the next request and restricted summaries cannot outlive their source.
-  const basicsKinds: CompanyKnowledgeRow['kind'][] = ['official_policy', 'evaluation_criteria', 'survey_summary'];
-  const basics = basicsKinds.flatMap((kind) => {
-    const row = [...legacy.eligibleRows]
-      .filter((candidate) => candidate.kind === kind && candidate.summary.trim())
-      .sort((a, b) => b.version_no - a.version_no || (b.effective_from ?? '').localeCompare(a.effective_from ?? ''))[0];
-    return row ? [{ kind, row }] : [];
-  });
-  const basicsBlock = params.includeCompanyBasics && basics.length ? `【会社の基本情報（現在参照可能な承認済み要約）】\n${basics.map(({ kind, row }) => {
-    const label = kind === 'official_policy' ? '経営方針' : kind === 'evaluation_criteria' ? '人事評価制度' : '社員アンケート';
-    const summary = row.summary.slice(0, 1000);
-    const date = kind === 'survey_summary'
-      ? `${row.survey_period_from ?? '時期未確認'}${row.survey_period_until ? `〜${row.survey_period_until}` : ''}`
-      : `${row.effective_from ?? '適用開始日未確認'}${row.effective_until ? `〜${row.effective_until}` : row.effective_from ? '以降' : ''}`;
-    return `- ${label}「${row.title}」（${date}）\n  ${summary}${row.summary.length > 1000 ? '…（要約を短縮）' : ''}`;
-  }).join('\n')}\n\nこの基本情報は相談に関係する場合だけ使い、毎回引用したり、相談者に会社の考えを押し付けたりしないでください。資料の記述を事実、そこからの推測を仮説として扱ってください。気持ちや体験を話している相談では、会社の基本情報を引用しないでください（相談者が評価基準・方針・アンケートなどの話題を出した場合を除く）。数値（平均値・割合など）は、相談者が数字や資料を尋ねた場合だけ示してください。会社の方針を回答の結論や説教の根拠にしないでください。` : '';
-  if (hits.length) return [basicsBlock, buildCompanyKnowledgeContextBlock(hits), memberHint].filter(Boolean).join('\n\n');
-  const guidance = knowledgeRows.length === 0
-    ? '承認済み会社ナレッジが見つかりません。会話添付が必要という意味ではありません。会社管理者へ登録状況を確認してください。'
-    : legacy.eligibleRows.length === 0
-      ? '登録資料はありますが、現在の利用者の権限または対象条件では参照できません。会話添付を求めず、必要に応じて会社管理者へ利用範囲を確認してください。'
-      : '参照可能な会社ナレッジはありますが、この質問に一致する根拠を検索結果から確認できませんでした。資料の存在や内容を推測しないでください。';
-  return [basicsBlock, `${buildCompanyKnowledgeContextBlock([])}\n検索状態: ${guidance}`, memberHint].filter(Boolean).join('\n\n');
+  if (!hits.length) return '';
+  return [buildCompanyKnowledgeContextBlock(hits), memberHint].join('\n\n');
 }

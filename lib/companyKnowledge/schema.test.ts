@@ -9,7 +9,7 @@ const base = {
 
 describe('CompanyKnowledgeDraftSchema', () => {
   it('defaults shared source kinds to all employees and private material to admins', () => {
-    expect(defaultCompanyKnowledgeAudience('official_policy')).toEqual(['admin', 'manager', 'member']);
+    expect(defaultCompanyKnowledgeAudience('action_guidelines')).toEqual(['admin', 'manager', 'member']);
     expect(defaultCompanyKnowledgeAudience('evaluation_criteria')).toEqual(['admin', 'manager', 'member']);
     expect(defaultCompanyKnowledgeAudience('survey_summary')).toEqual(['admin', 'manager', 'member']);
     expect(defaultCompanyKnowledgeAudience('other_internal_material')).toEqual(['admin']);
@@ -58,7 +58,7 @@ describe('company knowledge audience defaults and sharing confirmation', () => {
   });
 
   it('keeps company-wide kinds open to employees without an extra confirmation', () => {
-    expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, kind: 'official_policy', targetJobTitles: [], targetGrades: [], audienceRoles: ['admin', 'manager', 'member'], effectiveFrom: null }).success).toBe(true);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, kind: 'action_guidelines', targetJobTitles: [], targetGrades: [], audienceRoles: ['admin', 'manager', 'member'], effectiveFrom: null }).success).toBe(true);
   });
 
   it('rejects malformed save request ids', () => {
