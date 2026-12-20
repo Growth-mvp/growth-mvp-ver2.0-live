@@ -18,7 +18,7 @@ describe('dry-run（実API呼び出しなし）', () => {
 
   it('3件 × 2方式 = 6回。予算とガードの上限の内側に収まる', () => {
     expect(report.plannedCalls).toBe(6);
-    expect(report.model).toBe('gpt-5.6-luna');
+    expect(report.model).toBe('gpt-6-luna');
     expect(report.worstCaseTotalUsd).toBeLessThan(BUDGET_USD);
     expect(report.estTotalUsd).toBeLessThanOrEqual(report.worstCaseTotalUsd);
   });

@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export const runtime = 'nodejs';
 
+import { TEXT_MODEL } from '@/lib/modelConfig';
 import { NextResponse } from 'next/server';
 
 /* ========= requestId 生成 ========= */
@@ -1260,7 +1261,7 @@ export async function POST(req: Request) {
 
     // --- OpenAI 呼び出し ---
     const openaiReq: any = {
-      model: 'gpt-5.6-luna',
+      model: TEXT_MODEL,
       reasoning_effort: consultingEffort(consultingPlan, process.env.CEO_CHAT_CONSULTING_HIGHER_EFFORT === '1'),
       max_completion_tokens: 6000,
       messages: [

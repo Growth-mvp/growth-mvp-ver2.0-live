@@ -4,6 +4,7 @@
  * 公開企業の決算資料URL と情報を取得
  */
 
+import { TEXT_MODEL } from '@/lib/modelConfig';
 import { OpenAI } from 'openai';
 
 export interface ExternalFinancialData {
@@ -39,7 +40,8 @@ async function searchWithResponsesAPI(companyName: string): Promise<ExternalFina
     const searchQuery = `${companyName} 決算説明資料`;
 
     const response = await openai.responses.create({
-      model: 'gpt-4o',
+      model: TEXT_MODEL,
+      reasoning: { effort: 'low' },
       tools: [{ type: 'web_search' }],
       input: searchQuery,
     });

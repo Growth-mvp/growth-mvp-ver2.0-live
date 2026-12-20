@@ -1,13 +1,14 @@
+import { TEXT_MODEL } from '@/lib/modelConfig';
 /* 実回答品質評価の比較条件。
  * 条件A・B は同じモデル・設定・経営相談用の基本指示（振る舞い規範・基礎ガイド・禁則）を使い、
  * 違いは「自社データの有無」に限定する。 */
 import agentPrompt, { CONSULT_BEHAVIOR, CONSULT_ROLE } from '@/lib/agentPrompt';
 import { withConsultTone } from '@/lib/ceoChat/consultInstruction';
 
-export const EVAL_MODEL = 'gpt-5.6-luna';
+export const EVAL_MODEL = TEXT_MODEL;
 export const EVAL_REASONING_EFFORT = 'low';
 export const EVAL_MAX_COMPLETION_TOKENS = 6000;
-export const INTENT_MODEL = 'gpt-4o-mini';
+export const INTENT_MODEL = TEXT_MODEL;
 
 const COMPANY_HEADER_START = '【会社の前提】';
 const BEHAVIOR_START = '【振る舞い規範】';

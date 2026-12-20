@@ -1,4 +1,5 @@
 // /app/api/org-alignment/intake/route.ts
+import { TEXT_MODEL } from '@/lib/modelConfig';
 import 'server-only';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -501,7 +502,8 @@ ${questionPrompt}
   ];
 
   const completion = await openai.chat.completions.create({
-    model: 'gpt-6-luna',
+    model: TEXT_MODEL,
+    reasoning_effort: 'low',
     messages: messages as any,
     max_completion_tokens: 150,
   });
@@ -542,7 +544,8 @@ ${JSON.stringify(currentDraft, null, 2)}
 上記の入力から新たに抽出できる情報を反映してください。JSON のみを返してください。`;
 
   const completion = await openai.chat.completions.create({
-    model: 'gpt-6-luna',
+    model: TEXT_MODEL,
+    reasoning_effort: 'low',
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt },

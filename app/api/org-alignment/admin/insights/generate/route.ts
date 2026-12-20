@@ -1,4 +1,5 @@
 // /app/api/org-alignment/admin/insights/generate/route.ts
+import { TEXT_MODEL } from '@/lib/modelConfig';
 import 'server-only';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -136,8 +137,8 @@ export async function POST(req: NextRequest) {
     // ===== 4. OpenAI API 実行 =====
     const openai = new OpenAI({ apiKey });
     const completion = await openai.chat.completions.create({
-      model: process.env.OPENAI_MODEL || 'gpt-4o',
-      temperature: 0.3,
+      model: TEXT_MODEL,
+      reasoning_effort: 'medium',
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: systemPrompt },

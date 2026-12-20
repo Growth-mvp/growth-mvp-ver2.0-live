@@ -1,4 +1,5 @@
 // /app/api/generate/route.ts
+import { TEXT_MODEL } from '@/lib/modelConfig';
 import 'server-only';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -109,15 +110,15 @@ export async function POST(req: NextRequest) {
       project: cleanApiKey(process.env.OPENAI_PROJECT) || undefined,
     });
 
-    // 4) モデル（env優先。未設定なら軽量安定版）
-    const model = (process.env.OPENAI_MODEL || 'gpt-4o-mini').trim();
+    // 4) 共通テキストモデル
+    const model = TEXT_MODEL;
 
     // 5) 呼び出し
     const resp = await client.chat.completions.create({
       model,
       messages: [{ role: 'user', content: prompt }],
-      temperature: 0.7,
-      max_tokens: 800,
+      reasoning_effort: 'low',
+      max_completion_tokens: 800,
     });
 
     const text =
@@ -140,7 +141,7 @@ export async function GET() {
   const debug = (process.env.DEBUG_GENERATE || '').trim() === '1';
   const rawKey = process.env.OPENAI_API_KEY ?? '';
   const apiKey = cleanApiKey(rawKey);
-  const model = (process.env.OPENAI_MODEL || 'gpt-4o-mini').trim();
+  const model = TEXT_MODEL;
   const org = cleanApiKey(process.env.OPENAI_ORG_ID || '');
   const proj = cleanApiKey(process.env.OPENAI_PROJECT || '');
 

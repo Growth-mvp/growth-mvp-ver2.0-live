@@ -1,148 +1,182 @@
 {
   "ai_models": {
-    "reasoning": "gpt-5.6-luna",
-    "lightweight": "gpt-6-luna"
+    "text": "gpt-6-luna"
   },
+  "intentMaxTokens": 1000,
   "process_configs": {
     "stage2Draft": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 8000,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "high"
     },
     "stage2DraftRepair": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 4000,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "low"
     },
     "stage2Final": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 5200,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "high"
     },
     "stage2FinalRepair": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 3600,
-      "jsonMode": false
+      "jsonMode": false,
+      "effort": "low"
     },
     "stage2DeepDive": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 3000,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "medium"
     },
     "stage2Midterm": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 1100,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "low"
     },
     "stage2Emotion": {
       "modelRole": "lightweight",
       "maxCompletionTokens": 1200,
-      "jsonMode": false
+      "jsonMode": false,
+      "effort": "low"
     },
     "stage2Conclusion": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 600,
-      "jsonMode": false
+      "jsonMode": false,
+      "effort": "low"
     },
     "stage2OtSearch": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 2500,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "low"
     },
     "ceoChatWebSearch": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 2500,
-      "jsonMode": false
+      "jsonMode": false,
+      "effort": "low"
     },
     "ceoChatSearchJudge": {
       "modelRole": "lightweight",
       "maxCompletionTokens": 1000,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "low"
     },
     "ceoRiskReview": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 1500,
-      "jsonMode": false
+      "jsonMode": false,
+      "effort": "low"
     },
     "stage2Ot": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 3000,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "low"
     },
     "stage2Roles": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 1200,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "low"
     },
     "stage2CustomerDiscovery": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 4000,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "low"
     },
     "stage3Bridge": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 6000,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "high"
     },
     "orgAlignmentGenerate": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 2500,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "medium"
     },
     "orgAlignmentShareDraft": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 2200,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "medium"
     },
     "companyKnowledgeImport": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 5000,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "low"
     },
     "planGenerate": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 8000,
-      "jsonMode": false
+      "jsonMode": false,
+      "effort": "medium"
     },
     "stage4PlanDraft": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 8000,
-      "jsonMode": false
+      "jsonMode": false,
+      "effort": "medium"
     },
     "stage3AdjustmentAnalyze": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 8000,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "high"
     },
     "stage3AdjustmentRegenerate": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 6000,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "high"
     },
     "deptQuestion": {
       "modelRole": "lightweight",
       "maxCompletionTokens": 2000,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "low"
     },
     "deptQuestionRewrite": {
       "modelRole": "lightweight",
       "maxCompletionTokens": 1000,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "low"
     },
     "stage5MeetingMinutes": {
       "modelRole": "lightweight",
       "maxCompletionTokens": 2500,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "low"
     },
     "stage5ConsultDraft": {
       "modelRole": "lightweight",
       "maxCompletionTokens": 1000,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "low"
     },
     "stage2ConsultIntent": {
       "modelRole": "lightweight",
       "maxCompletionTokens": 1000,
-      "jsonMode": true
+      "jsonMode": true,
+      "effort": "low"
+    },
+    "stage2OtFallback": {
+      "modelRole": "lightweight",
+      "maxCompletionTokens": 1500,
+      "jsonMode": true,
+      "effort": "low"
     }
   }
 }

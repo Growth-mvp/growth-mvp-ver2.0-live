@@ -247,8 +247,8 @@ describe('評価ランナー（偽の送信関数で end-to-end。API は呼ば�
     expect(guard.callCount).toBeLessThanOrEqual(MAX_TOTAL_CALLS);
     // A が7回、B の回答が7回、B の意図判定が7回（ヒューリスティックの確信度が低い質問）
     expect(guard.records.filter((r) => r.tag.startsWith('A-')).length).toBe(7);
-    expect(guard.records.filter((r) => r.tag.startsWith('B-') && r.model === 'gpt-5.6-luna').length).toBe(7);
-    expect(guard.records.filter((r) => r.tag.startsWith('B-') && r.model === 'gpt-4o-mini').length).toBe(7);
+    expect(guard.records.filter((r) => r.tag.startsWith('B-') && r.model === 'gpt-6-luna' && r.reasoningEffort === 'low').length).toBe(7);
+    expect(guard.records.filter((r) => r.tag.startsWith('B-') && r.model === 'gpt-6-luna' && r.reasoningEffort === 'none').length).toBe(7);
     expect(guard.spentUsd).toBeLessThan(BUDGET_USD);
 
     const files = readdirSync(OUT);
@@ -302,7 +302,7 @@ const LIVE = process.env.QUALITY_LIVE === '1' && process.env.QUALITY_APPROVED ==
     // 回答の前にモデルの利用可否を確認する。利用できなければ、ここで止まる（推論は行わない）
     // 利用可否は前回の実行で確認済み（上限のための呼び出しを増やさないため、QUALITY_SKIP_MODEL_CHECK=1 で省略できる）
     if (process.env.QUALITY_SKIP_MODEL_CHECK !== '1') {
-      for (const model of ['gpt-5.6-luna', 'gpt-4o-mini']) {
+      for (const model of ['gpt-6-luna']) {
         await real.models.retrieve(model);
       }
     }

@@ -1,6 +1,8 @@
+import { TEXT_MODEL, INTENT_MAX_TOKENS } from '@/lib/modelConfig';
 /* 評価の費用・呼び出し回数の上限。実 API 呼び出しの直前に必ず確認する。 */
 
 export const PRICES_USD_PER_MTOK: Record<string, { input: number; output: number }> = {
+  'gpt-6-luna': { input: 0.1, output: 0.5 },
   'gpt-5.6-luna': { input: 0.2, output: 1.2 },
   'gpt-4o-mini': { input: 0.15, output: 0.6 },
 };
@@ -11,8 +13,7 @@ export const MAX_INTENT_CALLS = 7;
 export const MAX_TOTAL_CALLS = MAX_ANSWER_CALLS + MAX_INTENT_CALLS;
 /** 自動再試行は行わない（SDK 既定の再試行を無効化する） */
 export const SDK_MAX_RETRIES = 0;
-/** 意図判定は本番が max_tokens を指定していないため、モデルの既定上限で見積もる（gpt-4o-mini は 16,384） */
-export const INTENT_OUTPUT_CAP_TOKENS = 16384;
+export const INTENT_OUTPUT_CAP_TOKENS = INTENT_MAX_TOKENS;
 export const ANSWER_OUTPUT_CAP_TOKENS = 6000;
 
 export type Usage = { prompt_tokens: number; completion_tokens: number };
@@ -69,9 +70,9 @@ export class EvalCallGuard {
   }
 
   /** 送信の直前に呼ぶ。上限を超えるなら送らずに例外にする。 */
-  beforeCall(model: string, estInputTokens: number, maxOutputTokens: number): void {
-    const isIntent = model === 'gpt-4o-mini';
-    const intentCount = this.records.filter((r) => r.model === 'gpt-4o-mini').length;
+  beforeCall(model: string, estInputTokens: number, maxOutputTokens: number, effort?: string): void {
+    const isIntent = model === 'gpt-4o-mini' || effort === 'none';
+    const intentCount = this.records.filter((r) => r.model === 'gpt-4o-mini' || r.reasoningEffort === 'none').length;
     const answerCount = this.records.length - intentCount;
     if (this.calls + 1 > this.limits.maxTotalCalls) {
       throw new EvalBudgetExceeded(`呼び出し回数の上限（${this.limits.maxTotalCalls}）を超えます`);
@@ -120,10 +121,11 @@ export class EvalCallGuard {
       const est = Math.ceil(
         params.messages.reduce((n, m) => n + String(m.content ?? '').length, 0) / 1.5
       );
-      const cap = params.max_completion_tokens ?? INTENT_OUTPUT_CAP_TOKENS;
-      this.beforeCall(params.model, est, cap);
+      const cap = params.max_completion_tokens ?? 16384; // Legacy evaluation fixtures omit their output limit.
+
       const started = Date.now();
       const reasoningEffort = (params as { reasoning_effort?: string }).reasoning_effort ?? null;
+      this.beforeCall(params.model, est, cap, reasoningEffort ?? undefined);
       try {
         const res = await raw(params);
         this.afterCall(params.model, res.usage ?? null, null, Date.now() - started, reasoningEffort);
@@ -137,11 +139,11 @@ export class EvalCallGuard {
 
   /** 計画の最悪ケース（実行前の見積もり）。 */
   static plannedWorstCaseUsd(estAnswerInputTokens: number, estIntentInputTokens: number): number {
-    const answers = costUsd('gpt-5.6-luna', {
+    const answers = costUsd(TEXT_MODEL, {
       prompt_tokens: estAnswerInputTokens,
       completion_tokens: MAX_ANSWER_CALLS * ANSWER_OUTPUT_CAP_TOKENS,
     });
-    const intents = costUsd('gpt-4o-mini', {
+    const intents = costUsd(TEXT_MODEL, {
       prompt_tokens: estIntentInputTokens,
       completion_tokens: MAX_INTENT_CALLS * INTENT_OUTPUT_CAP_TOKENS,
     });

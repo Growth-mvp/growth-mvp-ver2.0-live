@@ -25,9 +25,9 @@ import { isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 /* =========================
  * モデル設定
  * =======================*/
-import { AI_MODELS, getOpenAIModelParamsForProcess, getTokenLimitParam, getTemperatureParam, getPenaltyParams, MODEL_CONFIGURATIONS } from '@/lib/modelConfig';
+import { AI_MODELS, getOpenAIModelParamsForProcess, getTokenLimitParam, MODEL_CONFIGURATIONS } from '@/lib/modelConfig';
 
-const SUPPORTS_JSON_MODE = /^(gpt-4o|gpt-5\.6-luna)($|-)/;
+
 
 /* =========================
  * 勝ちパターン10選（④連携）
@@ -1048,17 +1048,15 @@ async function callOpenAIChat(args: ChatArgs): Promise<string> {
     // 既存ロジック（互換性のため）
     base = {
       model,
-      ...getTemperatureParam(model, temperature),
       ...getTokenLimitParam(model, max_tokens),
-      ...getPenaltyParams(model, presence_penalty, frequency_penalty),
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: user },
       ],
-      ...(SUPPORTS_JSON_MODE.test(model)
+      ...(model === AI_MODELS.reasoning
         ? { response_format: { type: 'json_object' as const } }
         : {}),
-      ...(model.startsWith('gpt-5.6') ? { reasoning_effort: 'low' } : {}),
+      reasoning_effort: 'low',
     };
   }
 
@@ -1078,10 +1076,11 @@ async function callOpenAIChat(args: ChatArgs): Promise<string> {
     // AbortError は本番 maxDuration を超えやすいため再試行しない。
     if (!isAbort && (status === 429 || status >= 500) && allowFallback) {
       const fallbackModel = AI_MODELS.lightweight;
-      if (model !== fallbackModel) {
+      if (base.reasoning_effort !== 'low') {
         return await callOpenAIChat({
           ...args,
           model: fallbackModel,
+          processKey: undefined,
           allowFallback: false,
           timeoutMs: Math.min(timeoutMs, 24_000),
         });
@@ -1419,7 +1418,6 @@ async function enhanceEmotionIfNeeded(
       const emotionParams = getOpenAIModelParamsForProcess('stage2Emotion');
       base = {
         ...emotionParams,
-        temperature: Math.min(0.45, typeof temperature === 'number' ? temperature : 0.4),
         messages: [
           { role: 'system', content: system },
           { role: 'user', content: user },
@@ -1428,13 +1426,13 @@ async function enhanceEmotionIfNeeded(
     } else {
       base = {
         model,
-        temperature: Math.min(0.45, typeof temperature === 'number' ? temperature : 0.4),
-        max_tokens: 1200,
+        ...getTokenLimitParam(model, MODEL_CONFIGURATIONS.stage2Emotion.maxCompletionTokens),
+        reasoning_effort: 'low',
         messages: [
           { role: 'system', content: system },
           { role: 'user', content: user },
         ],
-        ...(SUPPORTS_JSON_MODE.test(model)
+        ...(model === AI_MODELS.reasoning
           ? { response_format: { type: 'json_object' as const } }
           : {}),
       };

@@ -1,3 +1,4 @@
+import { TEXT_MODEL } from '@/lib/modelConfig';
 import { NextRequest, NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
@@ -82,7 +83,7 @@ export async function POST(req: NextRequest) {
     if (!apiKey) return json({ error: 'AI設定を確認できません。' }, 503);
     try {
       const openai = new OpenAI({ apiKey });
-      const completion = await openai.chat.completions.create({ model: process.env.OPENAI_MODEL || 'gpt-4o', temperature: 0.2, response_format: { type: 'json_object' }, messages: [
+      const completion = await openai.chat.completions.create({ model: TEXT_MODEL, reasoning_effort: 'medium', response_format: { type: 'json_object' }, messages: [
         { role: 'system', content: 'あなたは組織課題を全社論点の下書きに整理する編集者です。入力は管理者が個人を推測できる情報を除いたと確認済みです。投稿の表現を転載せず、単一依頼の場合は繰り返しと断定しないでください。事実と仮説を分け、会社の決定を捏造しないでください。JSONのみで title, summary, companyAxis, decision, actionTitle, actionOwner, actionDueDate を返してください。決まっていない内容はdecisionに「未決定」とし、行動が決まっていない場合はaction系を空文字にしてください。' },
         { role: 'user', content: sourceText },
       ] });

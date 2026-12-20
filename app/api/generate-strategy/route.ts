@@ -1,4 +1,5 @@
 // /app/api/generate-strategy/route.ts
+import { TEXT_MODEL } from '@/lib/modelConfig';
 import 'server-only';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -122,7 +123,8 @@ async function askOpenAI(prompt: string) {
   // 1st: JSON強制
   try {
     const c1 = await openai.chat.completions.create({
-      model: 'gpt-6-luna',
+      model: TEXT_MODEL,
+      reasoning_effort: 'low',
       response_format: { type: 'json_object' },
       max_completion_tokens: 1800,
       messages: [
@@ -134,7 +136,8 @@ async function askOpenAI(prompt: string) {
   } catch (e1: any) {
     // 2nd: プレーン → 整形
     const c2 = await openai.chat.completions.create({
-      model: 'gpt-6-luna',
+      model: TEXT_MODEL,
+      reasoning_effort: 'low',
       max_completion_tokens: 1800,
       messages: [
         { role: 'system', content: 'あなたは戦略コンサルタントです。' },
@@ -143,7 +146,8 @@ async function askOpenAI(prompt: string) {
     });
     const raw2 = c2.choices?.[0]?.message?.content ?? '';
     const c3 = await openai.chat.completions.create({
-      model: 'gpt-6-luna',
+      model: TEXT_MODEL,
+      reasoning_effort: 'low',
       response_format: { type: 'json_object' },
       max_completion_tokens: 1200,
       messages: [
