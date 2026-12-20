@@ -50,7 +50,7 @@ export function eligibleCompanyKnowledge(
     row.approval_status === 'approved' &&
     row.approved_at !== null &&
     row.revoked_at === null &&
-    row.effective_from <= today &&
+    (row.effective_from === null || row.effective_from <= today) &&
     (row.effective_until === null || row.effective_until >= today) &&
     Date.parse(row.expires_at) > now.getTime() &&
     appliesToMember(row, scope),
@@ -60,7 +60,7 @@ export function eligibleCompanyKnowledge(
   const newestByTopic = new Map<string, CompanyKnowledgeRow>();
   for (const row of eligible) {
     const current = newestByTopic.get(row.topic_key);
-    if (!current || row.version_no > current.version_no || (row.version_no === current.version_no && row.effective_from > current.effective_from)) {
+    if (!current || row.version_no > current.version_no || (row.version_no === current.version_no && (row.effective_from ?? '') > (current.effective_from ?? ''))) {
       newestByTopic.set(row.topic_key, row);
     }
   }
@@ -71,7 +71,7 @@ function sourceDate(row: CompanyKnowledgeRow): string {
   if (row.kind === 'survey_summary' || row.kind === 'organization_assessment_summary') {
     return `${row.survey_period_from ?? '時期未確認'}${row.survey_period_until ? `〜${row.survey_period_until}` : ''}`;
   }
-  return `${row.effective_from}${row.effective_until ? `〜${row.effective_until}` : '以降'}`;
+  return `${row.effective_from ?? '適用開始日未確認'}${row.effective_until ? `〜${row.effective_until}` : row.effective_from ? '以降' : ''}`;
 }
 
 function kindLabel(kind: CompanyKnowledgeKind): string {

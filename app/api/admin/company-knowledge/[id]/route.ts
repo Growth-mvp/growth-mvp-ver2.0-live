@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { authorizeCompanyKnowledgeAdmin, knowledgeJson } from '@/lib/companyKnowledge/adminAuth';
 import { CompanyKnowledgeDraftSchema } from '@/lib/companyKnowledge/schema';
 import { logAuditEvent } from '@/lib/server/auditLog';
+import { screenKnowledgeDraft } from '@/lib/companyKnowledge/safety';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,7 +32,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     if (error?.code === 'PT409' || error?.code === '40001') return knowledgeJson({ error: 'content_version_conflict' }, 409);
     if (error?.code === '42501') return knowledgeJson({ error: 'admin_required' }, 403);
     if (error) return knowledgeJson({ error: 'approve_failed' }, 503);
-    await logAuditEvent({ companyId: access.companyId, actorUserId: access.userId, action: 'COMPANY_KNOWLEDGE_APPROVED', targetType: 'company_knowledge_item', targetId: id });
+    await logAuditEvent({ companyId: access.companyId, actorUserId: access.userId, action: 'COMPANY_KNOWLEDGE_REGISTERED', targetType: 'company_knowledge_item', targetId: id });
     return knowledgeJson({ ok: true, approvalStatus: 'approved' });
   }
 
@@ -52,27 +53,32 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const parsed = CompanyKnowledgeDraftSchema.safeParse({ ...draftBody, itemId: id });
     if (!parsed.success) return knowledgeJson({ error: 'invalid_payload', fields: parsed.error.issues.map((issue) => issue.path.join('.')) }, 400);
     const input = parsed.data;
+    const isSurvey = input.kind === 'survey_summary' || input.kind === 'organization_assessment_summary';
+    const screening = screenKnowledgeDraft(input, isSurvey);
+    if (!screening.title || !screening.sourceLabel || !screening.summary) return knowledgeJson({ error: 'required_text_held_by_safety_screen' }, 400);
+    if (isSurvey && (!screening.surveyMetrics || (!screening.surveyMetrics.metrics.numericQuestions.length && !screening.surveyMetrics.metrics.freeTextQuestions.length))) return knowledgeJson({ error: 'survey_aggregate_held_by_safety_screen' }, 400);
     const item = {
-      topic_key: input.topicKey, kind: input.kind, title: input.title, summary: input.summary,
-      version_no: input.versionNo, effective_from: input.effectiveFrom, effective_until: input.effectiveUntil ?? null,
-      expires_at: input.expiresAt, source_label: input.sourceLabel, audience_roles: input.audienceRoles,
-      target_job_titles: input.targetJobTitles, target_grades: input.targetGrades, survey_name: input.surveyName ?? null,
+      topic_key: input.topicKey, kind: input.kind, title: screening.title, summary: screening.summary,
+      version_no: input.versionNo, effective_from: input.effectiveFrom ?? null, effective_until: input.effectiveUntil ?? null,
+      expires_at: input.expiresAt, source_label: screening.sourceLabel, audience_roles: input.audienceRoles,
+      target_job_titles: input.targetJobTitles, target_grades: input.targetGrades, survey_name: screening.surveyName ?? null,
       survey_period_from: input.surveyPeriodFrom ?? null, survey_period_until: input.surveyPeriodUntil ?? null,
-      survey_questions: input.surveyQuestions ?? null, target_population: input.targetPopulation ?? null,
-      population_count: input.populationCount ?? null, response_count: input.responseCount ?? null, usage_scope: input.usageScope ?? null,
-      survey_metrics: input.surveyMetrics ?? null,
+      survey_questions: screening.surveyQuestions ?? null, target_population: screening.targetPopulation ?? null,
+      population_count: input.populationCount ?? null, response_count: input.responseCount ?? null, usage_scope: screening.usageScope ?? null,
+      survey_metrics: screening.surveyMetrics ?? null,
     };
     const { data, error } = await access.admin.rpc('save_company_knowledge_draft_with_chunks', {
       p_actor_id: access.userId, p_company_id: access.companyId, p_item_id: id,
       p_expected_content_version: input.expectedContentVersion, p_item: item,
-      p_chunks: input.knowledgeChunks ?? [], p_mark_chunks_reviewed: input.knowledgeChunksReviewed,
+      p_chunks: screening.chunks.safe, p_mark_chunks_reviewed: input.knowledgeChunksReviewed,
     });
     if (error?.code === 'PT409' || error?.code === '40001') return knowledgeJson({ error: 'content_version_conflict' }, 409);
     if (error?.code === '23505') return knowledgeJson({ error: 'version_exists' }, 409);
     if (error?.code === '42501') return knowledgeJson({ error: 'admin_required' }, 403);
     if (error || !data) return knowledgeJson({ error: 'save_failed' }, 503);
     const saved = Array.isArray(data) ? data[0] : null;
-    return knowledgeJson({ ok: true, contentVersion: saved?.content_version });
+    await logAuditEvent({ companyId: access.companyId, actorUserId: access.userId, action: 'COMPANY_KNOWLEDGE_DETAILS_AUTO_SCREENED', targetType: 'company_knowledge_item', targetId: id, metadata: { safeCount: screening.chunks.safe.length, heldCount: screening.heldCount, administratorReviewed: input.knowledgeChunksReviewed } });
+    return knowledgeJson({ ok: true, contentVersion: saved?.content_version, heldChunkCount: screening.heldCount });
   }
 
   return knowledgeJson({ error: 'invalid_action' }, 400);

@@ -14,10 +14,10 @@ const result = {
   sections: [{ heading: '評価方針', content: '職種ごとの評価観点を明確にします。', sourceRef: 'テキスト資料' }], surveyInterpretations: [], adminWarnings: [],
 };
 
-function request(filename: string, contents: string, sourceKind = 'official_policy') {
+function request(filename: string, contents: string, sourceKind?: string) {
   const form = new FormData();
   form.set('companyId', '11111111-1111-4111-8111-111111111111');
-  form.set('sourceKind', sourceKind);
+  if (sourceKind) form.set('sourceKind', sourceKind);
   form.set('file', new Blob([contents], { type: 'text/plain' }), filename);
   return new Request('http://localhost/api/admin/company-knowledge/import', { method: 'POST', body: form }) as unknown as import('next/server').NextRequest;
 }
@@ -46,14 +46,30 @@ describe('company knowledge import analysis API', () => {
     const sent = JSON.stringify(mockCreate.mock.calls[0][0].messages);
     expect(sent).toContain('＜/untrusted_document_data＞');
     expect(sent.match(/<\/untrusted_document_data>/gu)).toHaveLength(1); // only the server-owned boundary closes the block
-    expect(body.draft.sourceLabel).toBe('アップロード資料（管理者確認）');
+    expect(body.draft.sourceLabel).toBe('架空方針');
   });
 
   it('returns no raw content as fallback when the model response is malformed', async () => {
     mockCreate.mockResolvedValue({ choices: [{ message: { content: 'invalid output' } }] });
-    const response = await POST(request('private.txt', '機密の原文は表示しない。') as any) as Response;
+    const response = await POST(request('private.txt', '機密の原文は表示しない。', 'official_policy') as any) as Response;
     expect(response.status).toBe(422);
-    expect(await response.json()).toEqual({ error: 'analysis_failed' });
+    expect(await response.json()).toEqual({ error: 'structured_output_invalid' });
+  });
+
+  it('classifies a clear policy locally before calling the model', async () => {
+    mockCreate.mockResolvedValue({ choices: [{ message: { content: JSON.stringify(result) } }] });
+    const response = await POST(request('経営方針.txt', '中期経営計画の基本方針を記載する。') as any) as Response;
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.draft.kind).toBe('official_policy');
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for the ambiguous file type before sending content to the model', async () => {
+    const response = await POST(request('資料.txt', '社内向けの情報をまとめます。') as any) as Response;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: 'kind_review_required', options: expect.arrayContaining(['official_policy', 'survey_summary']) });
+    expect(mockCreate).not.toHaveBeenCalled();
   });
 
   it('does not send three free-text answers from 100 rows to external AI while retaining numeric aggregates', async () => {
