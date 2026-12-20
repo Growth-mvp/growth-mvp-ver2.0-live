@@ -158,6 +158,7 @@ import { buildMilestoneGuard, isMilestone } from '@/lib/companion/companionAdvic
 import { isCompanionKilled, canLeadCompanyConsulting } from '@/lib/companion/companionPolicy';
 import { loadPersonalContextBlock } from '@/lib/personalProfile/server';
 import { loadCompanyKnowledgeContext } from '@/lib/companyKnowledge/server';
+import { expandCompanyKnowledgeQuery, shouldExpandCompanyKnowledgeQuery } from '@/lib/companyKnowledge/queryIntent';
 import { loadConsentedOrgKnowledgeContext } from '@/lib/orgAlignment/consentedKnowledgeServer';
 import { retrieveGrowthKnowledge } from '@/lib/rag/retriever';
 import { buildRagContextBlock, buildRagDebugFooter } from '@/lib/rag/prompt';
@@ -1106,12 +1107,20 @@ export async function POST(req: Request) {
 
     // Company-specific knowledge is fetched afresh and fully scoped before lexical retrieval.
     // The existing static Growth RAG index above remains unchanged.
+    // Vague employee相談 can need company evidence even when the user does not say
+    // "policy", "evaluation" or "survey". Luna only returns bounded search terms;
+    // the existing server-side company/role/approval filters remain authoritative.
+    const companyKnowledgeIntent = isConsultPersona && shouldExpandCompanyKnowledgeQuery(consultationQuery)
+      ? await expandCompanyKnowledgeQuery(openai, consultationQuery)
+      : null;
     const companyKnowledgeContext = await loadCompanyKnowledgeContext(admin, {
       companyId,
       userId: authUserId,
       memberRole: membership.role,
       question: lastUser,
       consultationQuery,
+      searchQuery: companyKnowledgeIntent?.relevant ? companyKnowledgeIntent.searchTerms.join(' ') : undefined,
+      includeCompanyBasics: isConsultPersona,
     }).catch((error) => {
       const failure = error as { stage?: unknown; code?: unknown } | null;
       const stage = typeof failure?.stage === 'string' ? failure.stage : 'retrieval';

@@ -73,6 +73,25 @@ describe('loadCompanyKnowledgeContext', () => {
     expect(context).not.toContain('期限切れの秘密');
   });
 
+  it('provides a fresh, role-scoped company overview for a natural advice turn without requiring a keyword match', async () => {
+    const rows = [
+      makeRow({ id: 'policy-overview', topic_key: 'policy-overview', kind: 'official_policy', title: '架空会社の方針', summary: '受注前に施工条件を確認し、採算を継続して把握する。', audience_roles: ['admin', 'manager', 'member'] }),
+      makeRow({ id: 'eval-overview', topic_key: 'eval-overview', kind: 'evaluation_criteria', title: '架空の評価制度', summary: '成果、業務遂行、共通貢献を評価する。', audience_roles: ['admin', 'manager', 'member'] }),
+      makeRow({ id: 'survey-private', topic_key: 'survey-private', kind: 'survey_summary', title: '管理者限定の調査', summary: '閲覧制限された調査情報。', audience_roles: ['admin'] }),
+      makeRow({ id: 'expired-overview', topic_key: 'expired-overview', kind: 'official_policy', title: '期限切れ方針', summary: '期限切れの秘密。', expires_at: '2026-05-01T00:00:00.000Z', audience_roles: ['admin', 'manager', 'member'] }),
+    ];
+    const { admin, rpcCalls } = fakeAdmin(rows);
+    const context = await loadCompanyKnowledgeContext(admin, {
+      companyId, userId: 'member-a', memberRole: 'member', question: '最近、仕事を頑張る意味が分からない',
+      consultationQuery: '最近、仕事を頑張る意味が分からない', includeCompanyBasics: true, now: new Date('2026-06-01T00:00:00.000Z'),
+    });
+    expect(context).toContain('受注前に施工条件を確認');
+    expect(context).toContain('成果、業務遂行、共通貢献を評価する');
+    expect(context).not.toContain('閲覧制限された調査情報');
+    expect(context).not.toContain('期限切れの秘密');
+    expect(rpcCalls).toHaveLength(1);
+  });
+
   it('does not treat self-reported title or grade as an approved target', async () => {
     const { admin } = fakeAdmin([makeRow({ kind: 'internal_regulation', target_job_titles: ['営業部長'], summary: '対象限定の秘密' })], false);
     const context = await loadCompanyKnowledgeContext(admin, {
@@ -181,7 +200,7 @@ describe('loadCompanyKnowledgeContext', () => {
       expect(diagnostics.evaluation.finalContextItems).toBeGreaterThan(0);
       expect(JSON.stringify(diagnostics)).not.toMatch(/fiction|40点|受注前/u);
       if (i === 2) {
-        expect(diagnostics.finalContextByKind).toMatchObject({ official_policy: 1, evaluation_criteria: 2, survey_summary: 1 });
+        expect(diagnostics.finalContextByKind).toMatchObject({ official_policy: 1, evaluation_criteria: 3, survey_summary: 1 });
       }
     }
   });
