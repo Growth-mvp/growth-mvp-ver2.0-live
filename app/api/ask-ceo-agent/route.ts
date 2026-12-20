@@ -159,6 +159,7 @@ import { isCompanionKilled, canLeadCompanyConsulting } from '@/lib/companion/com
 import { loadPersonalContextBlock } from '@/lib/personalProfile/server';
 import { loadCompanyKnowledgeContext } from '@/lib/companyKnowledge/server';
 import { expandCompanyKnowledgeQuery, shouldExpandCompanyKnowledgeQuery } from '@/lib/companyKnowledge/queryIntent';
+import { redactStrategyForMember } from '@/lib/ceoChat/memberVisibility';
 import { loadConsentedOrgKnowledgeContext } from '@/lib/orgAlignment/consentedKnowledgeServer';
 import { retrieveGrowthKnowledge } from '@/lib/rag/retriever';
 import { buildRagContextBlock, buildRagDebugFooter } from '@/lib/rag/prompt';
@@ -296,9 +297,10 @@ async function fetchStrategyContext(args: {
   strategyId: string;
   userId: string;
   question: string;
+  role: 'admin' | 'manager' | 'member' | null;
   supabaseAdmin?: SupabaseClient;
 }) {
-  const { companyId, strategyId, userId, question, supabaseAdmin } = args;
+  const { companyId, strategyId, userId, question, role, supabaseAdmin } = args;
 
   // strategyId + companyId で直接取得（データ混在防止）
   let strategy: StrategyData | null = null;
@@ -404,6 +406,8 @@ async function fetchStrategyContext(args: {
     return { strategy: null, answers2: [], finalStory: [], extraParts: null, refFacts: null };
   }
 
+  // General employees never receive drafts, raw answers, finance or stage 3 working state.
+  if (role === 'member' && strategy) strategy = redactStrategyForMember(strategy);
   const answers2 = safeArray<any>((strategy as any)?.answers2);
   const finalStory = safeArray<any>(selectCanonicalStory(strategy as any).chapters);
   const refFacts: FetchRefFacts = {
@@ -544,6 +548,7 @@ export async function POST(req: Request) {
       strategyId,
       userId,
       question: lastUser,
+      role: membership.role,
       supabaseAdmin: admin,
     });
 
@@ -1097,21 +1102,18 @@ export async function POST(req: Request) {
       }
     }
 
-    // Company-specific knowledge is fetched afresh and fully scoped before lexical retrieval.
-    // The existing static Growth RAG index above remains unchanged.
-    // Vague employee相談 can need company evidence even when the user does not say
-    // "policy", "evaluation" or "survey". Luna only returns bounded search terms;
-    // the existing server-side company/role/approval filters remain authoritative.
-    const companyKnowledgeIntent = isConsultPersona && shouldExpandCompanyKnowledgeQuery(consultationQuery)
-      ? expandCompanyKnowledgeQuery(openai, consultationQuery)
-      : undefined;
+    // Company knowledge is fetched afresh and scoped before retrieval. For consultations, the same Luna call
+    // that proposes search terms also judges relevance from the summaries this member may already see.
+    // The static Growth RAG index above is unchanged.
     const companyKnowledgeContext = await loadCompanyKnowledgeContext(admin, {
       companyId,
       userId: authUserId,
       memberRole: membership.role,
       question: lastUser,
       consultationQuery,
-      intent: companyKnowledgeIntent,
+      judge: isConsultPersona && shouldExpandCompanyKnowledgeQuery(consultationQuery)
+        ? (catalog) => expandCompanyKnowledgeQuery(openai, consultationQuery, catalog)
+        : undefined,
     }).catch((error) => {
       const failure = error as { stage?: unknown; code?: unknown } | null;
       const stage = typeof failure?.stage === 'string' ? failure.stage : 'retrieval';

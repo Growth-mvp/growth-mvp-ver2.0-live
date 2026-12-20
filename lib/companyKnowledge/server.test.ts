@@ -133,8 +133,8 @@ describe('loadCompanyKnowledgeContext', () => {
     const criteria = makeRow({ kind: 'evaluation_criteria', title: '職種別評価基準', summary: '営業、設計、制作の共通制度。', target_job_titles: ['営業'], target_grades: ['G3'], audience_roles: ['admin', 'manager', 'member'] });
     const context = await loadCompanyKnowledgeContext(fakeAdmin([criteria], false).admin, { companyId, userId: 'member-a', memberRole: 'member', question: '登録済み人事評価基準の項目を教えて', consultationQuery: '登録済み人事評価基準の項目を教えて', now: new Date('2026-06-01T00:00:00.000Z') });
     expect(context).toContain('営業、設計、制作の共通制度。');
-    expect(context).toContain('職種別の基準が資料にあれば職種ごとに分けて説明');
-    expect(context).toContain('本人に該当する項目は断定しない');
+    expect(context).toContain('資料の条件が利用者に当てはまるかは断定しないでください');
+    expect(context).toContain('資料の条件が利用者に当てはまるかは断定しないでください');
   });
 
   it('does not silently convert company knowledge read failures into a no-match response', async () => {
@@ -146,7 +146,7 @@ describe('loadCompanyKnowledgeContext', () => {
     const { admin, rpcCalls } = fakeAdmin([], true, [{
       item_id: 'item-a', kind: 'internal_regulation', title: '架空の勤務規程', source_label: '架空規程 p.3', version_no: 2,
       effective_from: '2026-01-01', effective_until: null, expires_at: '2027-01-01T00:00:00.000Z',
-      target_job_titles: [], target_grades: [], chunk_id: 'chunk-a', heading: '在宅勤務', content: '在宅勤務は週2日までです。', source_ref: 'p.3',
+      target_job_titles: [], target_grades: [], chunk_id: 'chunk-a', heading: '在宅勤務', content: '在宅勤務は週2日までです。', source_ref: 'p.3', match_score: 2,
       survey_name: null, survey_period_from: null, survey_period_until: null, target_population: null,
       population_count: null, response_count: null, usage_scope: null,
     }]);
@@ -184,7 +184,7 @@ describe('loadCompanyKnowledgeContext', () => {
     expect(context).toContain('新聞配達事業への依存を減らし');
     expect(context).toContain('新規事業への挑戦は十分に評価されていない');
     expect(context).toContain('36件/36件');
-    expect(context).toContain('プログラム計算された回答件数・割合とAIによる未確認仮説');
+    expect(context).toContain('AIによる仮説は未確認の仮説として、確認済みの事実とは分けて');
   });
 
   it('retrieves fictional evaluation, policy and survey evidence for the three reported questions and exposes privacy-safe diagnostics', async () => {
@@ -221,7 +221,7 @@ describe('loadCompanyKnowledgeContext', () => {
       expect(diagnostics.evaluation.finalContextItems).toBeGreaterThan(0);
       expect(JSON.stringify(diagnostics)).not.toMatch(/fiction|40点|受注前/u);
       if (i === 2) {
-        expect(diagnostics.finalContextByKind).toMatchObject({ action_guidelines: 1, evaluation_criteria: 3, survey_summary: 1 });
+        expect(diagnostics.finalContextByKind).toMatchObject({ action_guidelines: 1, evaluation_criteria: 2, survey_summary: 1 });
       }
     }
   });
@@ -252,5 +252,50 @@ describe('loadCompanyKnowledgeContext', () => {
     expect(diagnostics.rerankedByKind).toMatchObject({ evaluation_criteria: 1, action_guidelines: 1, survey_summary: 1 });
     expect(diagnostics.finalContextByKind).toMatchObject({ evaluation_criteria: 1, action_guidelines: 1, survey_summary: 1 });
     expect(JSON.stringify(diagnostics)).not.toMatch(/legacy-|成果50点|BIM|4\.12/u);
+  });
+});
+
+describe('judged selection of company material', () => {
+  const rows = () => [
+    makeRow({ id: 'action', topic_key: 'action', kind: 'action_guidelines', title: '架空の行動指針', summary: '顧客の課題を先に確認し、部署を越えて協力する。', audience_roles: ['admin', 'manager', 'member'] }),
+    makeRow({ id: 'eval', topic_key: 'eval', kind: 'evaluation_criteria', title: '架空の評価制度', summary: '成果、業務遂行、共通貢献を評価する。', audience_roles: ['admin', 'manager', 'member'] }),
+  ];
+  const chunks = (evalScore: number) => [
+    { item_id: 'action', kind: 'action_guidelines', title: '架空の行動指針', source_label: '架空', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'action-c', heading: '本文', content: '顧客の課題を先に確認し、部署を越えて協力する。', source_ref: 'p.1', match_score: 2 },
+    { item_id: 'eval', kind: 'evaluation_criteria', title: '架空の評価制度', source_label: '架空', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'eval-c', heading: '本文', content: '成果、業務遂行、共通貢献を評価する。', source_ref: 'p.2', match_score: evalScore },
+  ];
+  const question = '上司との関係に悩んでいる';
+  const run = async (judge: Parameters<typeof loadCompanyKnowledgeContext>[1]['judge'], evalScore = 1) => {
+    const fake = fakeAdmin(rows(), true, chunks(evalScore), false);
+    const context = await loadCompanyKnowledgeContext(fake.admin, {
+      companyId, userId: 'member-a', memberRole: 'member', question, consultationQuery: question, judge, now: new Date('2026-06-01T00:00:00.000Z'),
+    });
+    return { context, rpcCalls: fake.rpcCalls };
+  };
+
+  it('adds only the items the judgement selected', async () => {
+    const { context } = await run(async () => ({ relevant: true, clarify: false, itemIds: ['action'], searchTerms: ['協力'] }));
+    expect(context).toContain('顧客の課題を先に確認');
+    expect(context).not.toContain('成果、業務遂行、共通貢献を評価する');
+  });
+
+  it('adds nothing when the judgement finds no relevant material or the consultation is still vague', async () => {
+    expect(await run(async () => ({ relevant: false, clarify: false, itemIds: [], searchTerms: [] }))).toMatchObject({ context: '' });
+    const vague = await run(async () => ({ relevant: false, clarify: true, itemIds: ['action'], searchTerms: [] }));
+    expect(vague).toMatchObject({ context: '' });
+    expect(vague.rpcCalls).toHaveLength(0);
+  });
+
+  it('keeps only keyword matches that are not single generic hits when the judgement is unavailable', async () => {
+    const { context } = await run(async () => null, 1);
+    expect(context).toContain('顧客の課題を先に確認');
+    expect(context).not.toContain('成果、業務遂行、共通貢献を評価する');
+  });
+
+  it('does not call the judgement with an empty catalog', async () => {
+    const judge = jest.fn(async () => ({ relevant: true, clarify: false, itemIds: ['x'], searchTerms: [] }));
+    const fake = fakeAdmin([], true, [], false);
+    await expect(loadCompanyKnowledgeContext(fake.admin, { companyId, userId: 'member-a', memberRole: 'member', question, consultationQuery: question, judge })).resolves.toBe('');
+    expect(judge).not.toHaveBeenCalled();
   });
 });

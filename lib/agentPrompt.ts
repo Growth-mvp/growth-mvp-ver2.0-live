@@ -2,6 +2,7 @@
 import { StrategyData, ChapterAnswers, ChapterStory } from '@/types/strategy';
 import { formatAmount, buildFinanceSummaryBlock, buildValueAnalysisBlock } from '@/lib/ceoChat/stage1Blocks';
 import { CONSULTANT_PERSONA } from '@/lib/ceoChat/consultantPersona';
+import { selectCanonicalStory } from '@/lib/ceoChat/strategyRationale';
 
 function oneLine(str?: string) {
   return (str || '').replace(/\s+/g, ' ').trim();
@@ -115,12 +116,19 @@ SWOT: S=${oneLine(s.strength)} / W=${oneLine(s.weakness)} / O=${oneLine(s.opport
     parts.push(financeSummaryBlock);
   }
 
-  parts.push(
-    buildValueAnalysisBlock((s as any)?.valueAnalysis, (s as any)?.stage1Benchmarks)
-  );
+  // The value-analysis block says "データなし" when its input is absent; for members that would misstate the company's data.
+  const visibility = (s as { visibility?: unknown } | null | undefined)?.visibility;
+  if (visibility !== 'member') {
+    parts.push(
+      buildValueAnalysisBlock((s as any)?.valueAnalysis, (s as any)?.stage1Benchmarks)
+    );
+  }
 
   if (finalStory?.length) {
-    parts.push('【戦略ストーリー要約】\n' + compactStory(finalStory));
+    const confirmed = selectCanonicalStory(s as Record<string, unknown>).status === 'confirmed';
+    parts.push(confirmed
+      ? '【戦略ストーリー要約（確定版）】\n' + compactStory(finalStory)
+      : '【戦略ストーリー要約（下書き・未確定。確定版ではないと明示して扱う）】\n' + compactStory(finalStory));
   }
 
   if (a2?.length) {

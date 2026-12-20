@@ -110,7 +110,7 @@ describe('company knowledge retrieval', () => {
     expect(context).toContain('新聞配達事業への依存を減らし');
     expect(context).toContain('新規事業への挑戦は十分に評価されていない');
     expect(context).toContain('36件/36件');
-    expect(context).toContain('AIによる未確認仮説');
+    expect(context).toContain('未確認のAI仮説');
     expect(isCompanyKnowledgeQuery('今日の天気は？')).toBe(false);
   });
 

@@ -1,10 +1,10 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { RagChunk } from '@/lib/rag/types';
-import { buildCompanyKnowledgeContextBlock, companyKnowledgeExclusionReasons, companyKnowledgeKindLabel, companyKnowledgeSearchTokens, isCompanyKnowledgeQuery, mergeCompanyKnowledgeHits, rankCompanyChunkCandidates, searchEligibleCompanyKnowledge } from './retriever';
+import { buildCompanyKnowledgeContextBlock, companyKnowledgeExclusionReasons, companyKnowledgeKindLabel, companyKnowledgeSearchTokens, eligibleCompanyKnowledge, isCompanyKnowledgeQuery, mergeCompanyKnowledgeHits, rankCompanyChunkCandidates, searchEligibleCompanyKnowledge } from './retriever';
 import type { CompanyKnowledgeRow } from './schema';
 import type { CompanyKnowledgeExclusionReason } from './retriever';
-import type { CompanyKnowledgeIntent } from './queryIntent';
+import type { CompanyKnowledgeCatalogItem, CompanyKnowledgeIntent } from './queryIntent';
 import { hasCompanyReference } from '@/lib/ceoChat/contextSelection';
 import { formatSurveyNumericQuestion, type SurveyMetrics } from './surveyAnalytics';
 
@@ -14,6 +14,10 @@ const KNOWLEDGE_COLUMNS = [
   'survey_period_from', 'survey_period_until', 'survey_questions', 'target_population', 'population_count',
   'response_count', 'usage_scope', 'survey_metrics', 'approval_status', 'approved_at', 'revoked_at',
 ].join(',');
+
+// Without a relevance judgement, a chunk needs at least this many distinct keyword matches.
+const LEXICAL_MIN_MATCHES = 2;
+const MAX_CONTEXT_HITS = 6;
 
 export type CompanyKnowledgeRetrievalDiagnostics = {
   selectedItemCount: number;
@@ -39,19 +43,24 @@ const countsByKind = (kinds: string[]) => kinds.reduce<Partial<Record<CompanyKno
   return counts;
 }, {});
 
-/** Each question gets a fresh company-scoped read; dynamic approved content is never cached. */
+const itemIdOf = (docId: string) => docId.split(':')[2] ?? '';
+
+/**
+ * Each question gets a fresh company-scoped read; dynamic approved content is never cached.
+ * `judge` sees only the approved summaries this member may access. Its answer decides which items may be
+ * used; without an answer, a stricter keyword search is used. A "no relevant material" answer adds nothing.
+ */
 export async function loadCompanyKnowledgeContext(
   admin: SupabaseClient,
-  params: { companyId: string; userId: string; memberRole: 'admin' | 'manager' | 'member'; question: string; consultationQuery: string; intent?: Promise<CompanyKnowledgeIntent | null>; now?: Date; onDiagnostics?: (diagnostics: CompanyKnowledgeRetrievalDiagnostics) => void },
+  params: {
+    companyId: string; userId: string; memberRole: 'admin' | 'manager' | 'member'; question: string; consultationQuery: string;
+    judge?: (catalog: CompanyKnowledgeCatalogItem[]) => Promise<CompanyKnowledgeIntent | null>;
+    now?: Date; onDiagnostics?: (diagnostics: CompanyKnowledgeRetrievalDiagnostics) => void;
+  },
 ): Promise<string> {
   const consultationQuery = params.consultationQuery.trim() || params.question;
   const hasCompanyCue = isCompanyKnowledgeQuery(params.question) || isCompanyKnowledgeQuery(consultationQuery) || hasCompanyReference(consultationQuery);
-  // Without a company cue, company data is read only when the intent call judges the consultation relevant.
-  let intent: CompanyKnowledgeIntent | null = null;
-  if (!hasCompanyCue) {
-    intent = params.intent ? await params.intent : null;
-    if (!intent?.relevant) return '';
-  }
+  if (!params.judge && !hasCompanyCue) return '';
   const [profileResult, knowledgeResult] = await Promise.all([
     admin.from('user_company_profiles').select('job_title, grade_label, knowledge_target_verified_at')
       .eq('company_id', params.companyId).eq('user_id', params.userId).maybeSingle(),
@@ -68,28 +77,47 @@ export async function loadCompanyKnowledgeContext(
     jobTitle: profileResult.error || !profileResult.data?.knowledge_target_verified_at ? null : (profileResult.data.job_title ?? null),
     gradeLabel: profileResult.error || !profileResult.data?.knowledge_target_verified_at ? null : (profileResult.data.grade_label ?? null),
   } as const;
+  const now = params.now ?? new Date();
   const knowledgeRows = (knowledgeResult.data ?? []) as unknown as CompanyKnowledgeRow[];
+  const eligibleRows = eligibleCompanyKnowledge(knowledgeRows, scope, now);
   const adminClient = admin as SupabaseClient & { rpc?: (name: string, args: Record<string, unknown>) => Promise<{ data: unknown[] | null; error: unknown }> };
 
-  const runSearch = async (query: string) => {
-    const legacySearch = searchEligibleCompanyKnowledge(query, knowledgeRows, scope, 8, params.now ?? new Date());
-    const searchTokens = companyKnowledgeSearchTokens(query);
-    let rows: KnowledgeSearchRow[] = [];
-    let rankedChunks: ReturnType<typeof rankCompanyChunkCandidates> = [];
-    if (searchTokens.length && typeof adminClient.rpc === 'function') {
-      const { data, error } = await adminClient.rpc('search_company_knowledge_chunks', {
-        p_company_id: params.companyId,
-        p_member_role: params.memberRole,
-        p_job_title: scope.jobTitle,
-        p_grade_label: scope.gradeLabel,
-        p_target_verified: Boolean(scope.jobTitle || scope.gradeLabel),
-        p_tokens: searchTokens,
-        p_limit: 100,
-      });
-      if (error) throw Object.assign(new Error('company_knowledge_search_failed'), { stage: 'chunk_search' });
-      if (data?.length) {
-        rows = data as KnowledgeSearchRow[];
-        const chunks: Array<{ chunk: RagChunk; matchScore: number }> = rows.map((row) => {
+  let selected: Set<string> | null = null;
+  let searchTerms: string[] = [];
+  if (params.judge) {
+    if (eligibleRows.length === 0) return '';
+    const catalog = eligibleRows.map((row) => ({ id: row.id, kind: row.kind, title: row.title, summary: row.summary }));
+    const judgement = await params.judge(catalog);
+    if (judgement && (judgement.clarify || judgement.itemIds.length === 0)) return '';
+    if (judgement) {
+      selected = new Set(judgement.itemIds);
+      searchTerms = judgement.searchTerms;
+    } else if (!hasCompanyCue) {
+      return '';
+    }
+  }
+
+  const searchQuery = selected && searchTerms.length ? searchTerms.join(' ') : consultationQuery;
+  const minMatches = selected ? 1 : LEXICAL_MIN_MATCHES;
+  const legacySearch = searchEligibleCompanyKnowledge(searchQuery, knowledgeRows, scope, 8, now);
+  const searchTokens = companyKnowledgeSearchTokens(searchQuery);
+  let rpcRows: KnowledgeSearchRow[] = [];
+  let chunkHits: ReturnType<typeof rankCompanyChunkCandidates> = [];
+  if (searchTokens.length && typeof adminClient.rpc === 'function') {
+    const { data, error } = await adminClient.rpc('search_company_knowledge_chunks', {
+      p_company_id: params.companyId,
+      p_member_role: params.memberRole,
+      p_job_title: scope.jobTitle,
+      p_grade_label: scope.gradeLabel,
+      p_target_verified: Boolean(scope.jobTitle || scope.gradeLabel),
+      p_tokens: searchTokens,
+      p_limit: 100,
+    });
+    if (error) throw Object.assign(new Error('company_knowledge_search_failed'), { stage: 'chunk_search' });
+    if (data?.length) {
+      rpcRows = data as KnowledgeSearchRow[];
+      const chunks: Array<{ chunk: RagChunk; matchScore: number }> = rpcRows
+        .map((row) => {
           const category = companyKnowledgeKindLabel(row.kind);
           const content = [
             `分類: ${category}`, `名称: ${row.title}`, `出所: ${row.source_label}`,
@@ -107,37 +135,27 @@ export async function loadCompanyKnowledgeContext(
             content, tokensApprox: Math.ceil(content.length / 3.5), headings: [category, row.title, row.heading],
           };
           return { chunk, matchScore: Number(row.match_score) || 0 };
-        });
-        rankedChunks = rankCompanyChunkCandidates(query, chunks, 8);
-      }
+        })
+        .filter((candidate) => candidate.matchScore >= minMatches && (!selected || selected.has(itemIdOf(candidate.chunk.docId))));
+      chunkHits = rankCompanyChunkCandidates(searchQuery, chunks, 8);
     }
-    return { legacyHits: legacySearch.hits, legacyEligible: legacySearch.eligibleRows, rows, rankedChunks };
-  };
+  }
+  const legacyHits = legacySearch.hits.filter((hit) => !selected || selected.has(itemIdOf(hit.chunk.docId)));
+  const hits = mergeCompanyKnowledgeHits(searchQuery, [...legacyHits, ...chunkHits], MAX_CONTEXT_HITS);
 
-  // Keyword retrieval runs while the Luna intent call is in flight; the intent result is awaited only afterwards.
-  const keyword = await runSearch(consultationQuery);
-  if (hasCompanyCue) intent = params.intent ? await params.intent : null;
-  const expansionTerms = intent?.relevant ? intent.searchTerms.join(' ') : '';
-  const expansion = expansionTerms ? await runSearch(expansionTerms) : null;
-  const legacy = { hits: [...keyword.legacyHits, ...(expansion?.legacyHits ?? [])], eligibleRows: keyword.legacyEligible };
-  const rpcRows = [...keyword.rows, ...(expansion?.rows ?? [])];
-  const chunkHits = [...keyword.rankedChunks, ...(expansion?.rankedChunks ?? [])];
-  const queryForRetrieval = [consultationQuery, expansionTerms].filter(Boolean).join('\n');
-  const hits = mergeCompanyKnowledgeHits(queryForRetrieval, [...legacy.hits, ...chunkHits], 6);
   const selectedByKind = countsByKind(knowledgeRows.map((row) => row.kind));
-  const eligibleByKind = countsByKind(legacy.eligibleRows.map((row) => row.kind));
+  const eligibleByKind = countsByKind(legacySearch.eligibleRows.map((row) => row.kind));
   const excludedByKind: CompanyKnowledgeRetrievalDiagnostics['excludedByKind'] = {};
-  for (const exclusion of companyKnowledgeExclusionReasons(knowledgeRows, scope, params.now ?? new Date())) {
+  for (const exclusion of companyKnowledgeExclusionReasons(knowledgeRows, scope, now)) {
     const counts = excludedByKind[exclusion.kind] ?? {};
     counts[exclusion.reason] = (counts[exclusion.reason] ?? 0) + 1;
     excludedByKind[exclusion.kind] = counts;
   }
   const rpcCandidatesByKind = countsByKind(rpcRows.map((row) => row.kind));
   const rerankedByKind = countsByKind(chunkHits.map((hit) => hit.chunk.docId.split(':')[1] ?? 'other_internal_material'));
-  const finalKinds = hits.map((hit) => hit.chunk.docId.split(':')[1] ?? 'other_internal_material');
-  const finalContextByKind = countsByKind(finalKinds);
+  const finalContextByKind = countsByKind(hits.map((hit) => hit.chunk.docId.split(':')[1] ?? 'other_internal_material'));
   const evaluationRows = knowledgeRows.filter((row) => row.kind === 'evaluation_criteria');
-  const eligibleEvaluationItems = legacy.eligibleRows.filter((row) => row.kind === 'evaluation_criteria').length;
+  const eligibleEvaluationItems = legacySearch.eligibleRows.filter((row) => row.kind === 'evaluation_criteria').length;
   const evaluationRpcCandidates = rpcRows.filter((row) => row.kind === 'evaluation_criteria').length;
   const evaluationReranked = chunkHits.filter((hit) => hit.chunk.docId.includes('company:evaluation_criteria:')).length;
   const evaluationInFinal = hits.filter((hit) => hit.chunk.docId.includes('company:evaluation_criteria:')).length;
@@ -155,11 +173,11 @@ export async function loadCompanyKnowledgeContext(
     selectedItemCount: knowledgeRows.length, selectedByKind, eligibleByKind, excludedByKind, rpcCandidatesByKind, rerankedByKind, finalContextByKind,
     evaluation: { eligibleItems: eligibleEvaluationItems, rpcCandidateChunks: evaluationRpcCandidates, rerankedChunks: evaluationReranked, finalContextItems: evaluationInFinal, exclusionReason: evaluationExclusionReason },
   });
+  if (!hits.length) return '';
   const verifiedJob = profileResult.data?.knowledge_target_verified_at ? profileResult.data.job_title?.trim() : null;
   const verifiedGrade = profileResult.data?.knowledge_target_verified_at ? profileResult.data.grade_label?.trim() : null;
   const memberHint = verifiedJob || verifiedGrade
-    ? `【職種別項目を整理する任意のヒント】社内確認済み職種・等級: ${[verifiedJob, verifiedGrade ? `等級${verifiedGrade}` : null].filter(Boolean).join(' / ')}。これは資料へのアクセス条件ではありません。資料内に複数職種の基準があれば全体を説明し、該当する記載だけを本人向けの参考として先に整理してください。資料に明記されていない適用関係は推測しないでください。`
-    : '【職種別項目を整理する任意のヒント】利用者の職種・等級は未確認です。職種別の基準が資料にあれば職種ごとに分けて説明し、本人に該当する項目は断定しないでください。';
-  if (!hits.length) return '';
+    ? `【利用者の確認済み職種・等級】${[verifiedJob, verifiedGrade ? `等級${verifiedGrade}` : null].filter(Boolean).join(' / ')}。資料に該当する条件がある場合だけ、その範囲を参考にしてください。`
+    : '【利用者の確認済み職種・等級】未確認です。資料の条件が利用者に当てはまるかは断定しないでください。';
   return [buildCompanyKnowledgeContextBlock(hits), memberHint].join('\n\n');
 }

@@ -3,7 +3,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 
 // 外部検索の追加では lib/agentPrompt.ts を変更しない。意図して変更する場合のみ、この値を更新する
-const APPROVED_SHA256 = 'd86f720c1c19961559e7d48d974d1f972da2e295aae0a1be0a22add3cc26d2ec';
+const APPROVED_SHA256 = '8b6fe2258a2a9b8f07d99b4ce900b194f66da9f92922e03608ed920a9dcd4330';
 
 it('lib/agentPrompt.ts は外部検索の追加で変更されていない', () => {
   const file = path.resolve(__dirname, '..', '..', 'agentPrompt.ts');

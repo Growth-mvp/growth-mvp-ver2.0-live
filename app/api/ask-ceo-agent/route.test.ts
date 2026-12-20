@@ -249,7 +249,6 @@ describe('POST /api/ask-ceo-agent 監査ログ', () => {
     const privateText = 'LOG-PRIVATE-6b70';
     const privateError = Object.assign(new Error(privateText), { status: 502, code: 'upstream_error' });
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
-    mockChatCreate.mockResolvedValueOnce({ choices: [{ message: { content: '{"relevant":true,"searchTerms":["評価制度"]}' } }] });
     mockChatCreate.mockRejectedValueOnce(privateError);
 
     const res = await POST(req({ ...validBody, messages: [{ role: 'user', content: privateText }] }));
