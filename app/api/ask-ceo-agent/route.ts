@@ -298,9 +298,10 @@ async function fetchStrategyContext(args: {
   userId: string;
   question: string;
   role: 'admin' | 'manager' | 'member' | null;
+  departmentId: string | null;
   supabaseAdmin?: SupabaseClient;
 }) {
-  const { companyId, strategyId, userId, question, role, supabaseAdmin } = args;
+  const { companyId, strategyId, userId, question, role, departmentId, supabaseAdmin } = args;
 
   // strategyId + companyId で直接取得（データ混在防止）
   let strategy: StrategyData | null = null;
@@ -393,11 +394,15 @@ async function fetchStrategyContext(args: {
     });
   }
 
-  const departments = safeArray<any>(strategy?.departments ?? (strategy as any)?.editableCascadeResult);
+  // General employees see only their own department's execution; STAGE4 plan documents (which hold drafts) are not read for them.
+  const allDepartments = safeArray<any>(strategy?.departments ?? (strategy as any)?.editableCascadeResult);
+  const departments = role === 'member'
+    ? allDepartments.filter((dept) => departmentId != null && dept?.id === departmentId)
+    : allDepartments;
   const execSummary = buildExecutionSummaryBlock(departments, question, undefined, departmentsAbsent);
   const executionText = execSummary.text;
-  const stage4PlanRows = supabaseAdmin ? await loadStage4PlanRows(supabaseAdmin, companyId, strategyId) : null;
-  const stage4PlanText = buildStage4PlanBlock({ rows: stage4PlanRows, departments, question });
+  const stage4PlanRows = role === 'member' || !supabaseAdmin ? null : await loadStage4PlanRows(supabaseAdmin, companyId, strategyId);
+  const stage4PlanText = role === 'member' ? '' : buildStage4PlanBlock({ rows: stage4PlanRows, departments, question });
   const progressSummaryText = buildProgressSummary(progressLogs, progressLogsFailed);
   const extraParts: ExtraParts = { execution: executionText, stage4Plan: stage4PlanText, progress: progressSummaryText };
 
@@ -407,7 +412,7 @@ async function fetchStrategyContext(args: {
   }
 
   // General employees never receive drafts, raw answers, finance or stage 3 working state.
-  if (role === 'member' && strategy) strategy = redactStrategyForMember(strategy);
+  if (role === 'member' && strategy) strategy = Object.assign(redactStrategyForMember(strategy), { departments });
   const answers2 = safeArray<any>((strategy as any)?.answers2);
   const finalStory = safeArray<any>(selectCanonicalStory(strategy as any).chapters);
   const refFacts: FetchRefFacts = {
@@ -549,6 +554,7 @@ export async function POST(req: Request) {
       userId,
       question: lastUser,
       role: membership.role,
+      departmentId: membership.departmentId ?? null,
       supabaseAdmin: admin,
     });
 
@@ -628,6 +634,32 @@ export async function POST(req: Request) {
       resolvedMode =
         autoModeResult.mode === 'help' && !isExplicitWebSearchRequest(lastUser) && !isCapabilityQuestion(lastUser) ? 'help' : 'advisor';
     }
+
+    // Company knowledge is fetched afresh and scoped before retrieval. For consultations, the same Luna call that
+    // proposes search terms also judges relevance from the summaries this member may already see. It starts here,
+    // so it runs alongside the intent check below and is awaited only where the answer prompt is built.
+    const companyKnowledgeIsConsult = isConsultDialogue({
+      resolvedMode,
+      output: meta?.output ?? 'text',
+      insights: meta?.insights ?? 'none',
+      hasCompanion: !!meta?.companion,
+    });
+    const companyKnowledgePromise = loadCompanyKnowledgeContext(admin, {
+      companyId,
+      userId: authUserId,
+      memberRole: membership.role,
+      question: lastUser,
+      consultationQuery,
+      judge: companyKnowledgeIsConsult && shouldExpandCompanyKnowledgeQuery(consultationQuery)
+        ? (catalog) => expandCompanyKnowledgeQuery(openai, consultationQuery, catalog)
+        : undefined,
+    }).catch((error) => {
+      const failure = error as { stage?: unknown; code?: unknown } | null;
+      const stage = typeof failure?.stage === 'string' ? failure.stage : 'retrieval';
+      const errorClass = typeof failure?.code === 'string' && /^[A-Z0-9_]{2,32}$/u.test(failure.code) ? failure.code : 'unexpected';
+      console.warn('[company-knowledge] retrieval failed', { stage, errorClass });
+      return '【会社固有情報の検索状況】会社ナレッジ検索で一時的な問題が発生したため、登録済み資料の有無や内容を判定できませんでした。資料不足とは限りません。時間をおいて再度お試しください。';
+    });
 
     // --- 意図判定（ヒューリスティック → LLM 併用） ---
     let intent: IntentResult = classifyHeuristic(lastUser);
@@ -1102,25 +1134,8 @@ export async function POST(req: Request) {
       }
     }
 
-    // Company knowledge is fetched afresh and scoped before retrieval. For consultations, the same Luna call
-    // that proposes search terms also judges relevance from the summaries this member may already see.
-    // The static Growth RAG index above is unchanged.
-    const companyKnowledgeContext = await loadCompanyKnowledgeContext(admin, {
-      companyId,
-      userId: authUserId,
-      memberRole: membership.role,
-      question: lastUser,
-      consultationQuery,
-      judge: isConsultPersona && shouldExpandCompanyKnowledgeQuery(consultationQuery)
-        ? (catalog) => expandCompanyKnowledgeQuery(openai, consultationQuery, catalog)
-        : undefined,
-    }).catch((error) => {
-      const failure = error as { stage?: unknown; code?: unknown } | null;
-      const stage = typeof failure?.stage === 'string' ? failure.stage : 'retrieval';
-      const errorClass = typeof failure?.code === 'string' && /^[A-Z0-9_]{2,32}$/u.test(failure.code) ? failure.code : 'unexpected';
-      console.warn('[company-knowledge] retrieval failed', { stage, errorClass });
-      return '【会社固有情報の検索状況】会社ナレッジ検索で一時的な問題が発生したため、登録済み資料の有無や内容を判定できませんでした。資料不足とは限りません。時間をおいて再度お試しください。';
-    });
+    // The company knowledge lookup was started before the intent check and runs in parallel with it.
+    const companyKnowledgeContext = await companyKnowledgePromise;
     if (companyKnowledgeContext) systemBase += `\n\n${companyKnowledgeContext}`;
 
     // Only separately stored, doubly-consented, admin-reviewed org room summaries are eligible.

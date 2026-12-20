@@ -9,9 +9,11 @@ describe('戦略ストーリーの確定版と下書きの区別', () => {
     expect(p).not.toContain('【戦略ストーリー要約（確定版）】');
   });
 
-  it('does not describe company metrics as missing for a member-visible strategy', () => {
-    const member = buildAgentSystemPrompt({ visibility: 'member', mission: '地域の困りごとを技術で解決する' } as never, [], []);
-    expect(member).toContain('MVV: M=地域の困りごとを技術で解決する');
+  it('omits values, SWOT, revenue and the metric block for a member-visible strategy', () => {
+    const member = buildAgentSystemPrompt({ visibility: 'member', mission: '地域の困りごとを技術で解決する', revenue: '12億円', strength: '加工技術' } as never, [], []);
+    expect(member).not.toContain('MVV:');
+    expect(member).not.toContain('SWOT:');
+    expect(member).not.toContain('12億円');
     expect(member).not.toContain('企業価値5指標');
     const admin = buildAgentSystemPrompt({ mission: '地域の困りごとを技術で解決する' } as never, [], []);
     expect(admin).toContain('企業価値5指標');

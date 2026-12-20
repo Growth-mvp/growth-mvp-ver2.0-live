@@ -6,7 +6,6 @@ import type { CompanyKnowledgeRow } from './schema';
 import type { CompanyKnowledgeExclusionReason } from './retriever';
 import type { CompanyKnowledgeCatalogItem, CompanyKnowledgeIntent } from './queryIntent';
 import { hasCompanyReference } from '@/lib/ceoChat/contextSelection';
-import { formatSurveyNumericQuestion, type SurveyMetrics } from './surveyAnalytics';
 
 const KNOWLEDGE_COLUMNS = [
   'id', 'company_id', 'topic_key', 'kind', 'title', 'summary', 'version_no', 'effective_from', 'effective_until',
@@ -44,6 +43,13 @@ const countsByKind = (kinds: string[]) => kinds.reduce<Partial<Record<CompanyKno
 }, {});
 
 const itemIdOf = (docId: string) => docId.split(':')[2] ?? '';
+
+/** A survey chunk is evidence for one question; it is kept only when that question matches a search term. */
+function surveyQuestionMatches(chunk: RagChunk, terms: readonly string[]): boolean {
+  if (!chunk.docId.startsWith('company:survey_summary:')) return true;
+  const question = chunk.content.split('\n').find((line) => line.startsWith('設問: '))?.slice('設問: '.length);
+  return Boolean(question) && terms.some((term) => question!.includes(term));
+}
 
 /**
  * Each question gets a fresh company-scoped read; dynamic approved content is never cached.
@@ -86,7 +92,10 @@ export async function loadCompanyKnowledgeContext(
   let searchTerms: string[] = [];
   if (params.judge) {
     if (eligibleRows.length === 0) return '';
-    const catalog = eligibleRows.map((row) => ({ id: row.id, kind: row.kind, title: row.title, summary: row.summary }));
+    const catalog = eligibleRows.map((row) => ({
+      id: row.id, kind: row.kind, title: row.title, summary: row.summary,
+      surveyQuestions: row.kind === 'survey_summary' ? row.survey_questions : null,
+    }));
     const judgement = await params.judge(catalog);
     if (judgement && (judgement.clarify || judgement.itemIds.length === 0)) return '';
     if (judgement) {
@@ -126,7 +135,6 @@ export async function loadCompanyKnowledgeContext(
               : `${row.effective_from}${row.effective_until ? `〜${row.effective_until}` : '以降'}`}`,
             `版: ${row.version_no}`, `対象: ${[...(row.target_job_titles ?? []), ...(row.target_grades ?? []).map((grade: string) => `等級${grade}`)].join('・') || '限定指定なし'}`,
             ...(row.survey_name ? [`調査名: ${row.survey_name}`, `対象: ${row.target_population}`, `母数: ${row.population_count}、回答数: ${row.response_count}`, `利用範囲: ${row.usage_scope}`] : []),
-            ...(((row.survey_metrics as { metrics?: SurveyMetrics } | null)?.metrics?.numericQuestions ?? []).map((metric) => formatSurveyNumericQuestion(metric))),
             `資料箇所: ${row.source_ref || '未確認'}`, `区分: ${row.heading}`, row.content,
           ].join('\n');
           const chunk: RagChunk = {
@@ -136,11 +144,13 @@ export async function loadCompanyKnowledgeContext(
           };
           return { chunk, matchScore: Number(row.match_score) || 0 };
         })
-        .filter((candidate) => candidate.matchScore >= minMatches && (!selected || selected.has(itemIdOf(candidate.chunk.docId))));
+        .filter((candidate) => candidate.matchScore >= minMatches && (!selected || selected.has(itemIdOf(candidate.chunk.docId))))
+        .filter((candidate) => !selected || !searchTerms.length || surveyQuestionMatches(candidate.chunk, searchTerms));
       chunkHits = rankCompanyChunkCandidates(searchQuery, chunks, 8);
     }
   }
-  const legacyHits = legacySearch.hits.filter((hit) => !selected || selected.has(itemIdOf(hit.chunk.docId)));
+  // Survey items are judged question by question, so their item-level summary is never used for a judged consultation.
+  const legacyHits = legacySearch.hits.filter((hit) => !selected || (selected.has(itemIdOf(hit.chunk.docId)) && !hit.chunk.docId.startsWith('company:survey_summary:')));
   const hits = mergeCompanyKnowledgeHits(searchQuery, [...legacyHits, ...chunkHits], MAX_CONTEXT_HITS);
 
   const selectedByKind = countsByKind(knowledgeRows.map((row) => row.kind));

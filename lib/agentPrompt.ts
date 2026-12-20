@@ -103,12 +103,16 @@ export function buildAgentSystemPrompt(
 
   parts.push(`${role}\n`);
 
-  parts.push(
-    `【会社の前提】
-業種:${s.industry ?? ''} / 売上:${s.revenue ?? ''} / 従業員:${s.employees ?? ''}
-MVV: M=${oneLine(s.mission)} / V=${oneLine(s.vision)} / Va=${oneLine(s.value)}
-SWOT: S=${oneLine(s.strength)} / W=${oneLine(s.weakness)} / O=${oneLine(s.opportunity)} / T=${oneLine(s.threat)}`
-  );
+  // General employees get no revenue, values or SWOT: none of these is published to employees (see memberVisibility).
+  const memberView = (s as { visibility?: unknown } | null | undefined)?.visibility === 'member';
+  parts.push([
+    '【会社の前提】',
+    [`業種:${s.industry ?? ''}`, ...(memberView ? [] : [`売上:${s.revenue ?? ''}`]), `従業員:${s.employees ?? ''}`].join(' / '),
+    ...(memberView ? [] : [
+      `MVV: M=${oneLine(s.mission)} / V=${oneLine(s.vision)} / Va=${oneLine(s.value)}`,
+      `SWOT: S=${oneLine(s.strength)} / W=${oneLine(s.weakness)} / O=${oneLine(s.opportunity)} / T=${oneLine(s.threat)}`,
+    ]),
+  ].join('\n'));
 
   // STAGE1 財務データを埋め込む
   const financeSummaryBlock = buildFinanceSummaryBlock((s as any)?.financeSummary);

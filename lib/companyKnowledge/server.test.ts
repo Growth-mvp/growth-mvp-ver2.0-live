@@ -299,3 +299,25 @@ describe('judged selection of company material', () => {
     expect(judge).not.toHaveBeenCalled();
   });
 });
+
+describe('judged selection of survey questions', () => {
+  const surveyRow = () => makeRow({
+    id: 'survey', topic_key: 'survey', kind: 'survey_summary', title: '社員意識調査2026（架空）', summary: '2026年の集計。',
+    audience_roles: ['admin', 'manager', 'member'], survey_questions: ['上司は自分の意見を聞いてくれる', '業務量は適切である'],
+  });
+  const surveyChunk = (chunkId: string, question: string) => ({
+    item_id: 'survey', kind: 'survey_summary', title: '社員意識調査2026（架空）', source_label: '架空', version_no: 1, effective_from: '2026-01-01',
+    expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: chunkId, heading: 'アンケート集計（数値設問）',
+    content: `分類: 社員アンケートのプログラム計算済み集計（事実）\n設問: ${question}\n有効回答数: 60\n肯定率: 40%`, source_ref: 'survey', match_score: 1,
+  });
+  it('keeps only the survey questions that match a term the judgement proposed', async () => {
+    const fake = fakeAdmin([surveyRow()], true, [surveyChunk('q-boss', '上司は自分の意見を聞いてくれる'), surveyChunk('q-load', '業務量は適切である')], false);
+    const context = await loadCompanyKnowledgeContext(fake.admin, {
+      companyId, userId: 'member-a', memberRole: 'member', question: '上司に何を言っても聞いてもらえません', consultationQuery: '上司に何を言っても聞いてもらえません',
+      judge: async () => ({ relevant: true, clarify: false, itemIds: ['survey'], searchTerms: ['上司', '意見'] }),
+      now: new Date('2026-06-01T00:00:00.000Z'),
+    });
+    expect(context).toContain('上司は自分の意見を聞いてくれる');
+    expect(context).not.toContain('業務量は適切である');
+  });
+});

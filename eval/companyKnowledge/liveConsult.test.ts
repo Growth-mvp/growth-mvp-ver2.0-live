@@ -30,6 +30,7 @@ jest.mock('openai', () => {
               const t0 = Date.now();
               const res = await real.chat.completions.create(req);
               (globalThis as any).__lunaCalls.push({
+                startAt: t0,
                 ms: Date.now() - t0,
                 maxCompletionTokens: req.max_completion_tokens,
                 reasoningEffort: req.reasoning_effort ?? null,
@@ -115,26 +116,56 @@ const KNOWLEDGE_ITEMS = [
     chunks: ['1. お客様の課題を、提案より先に確認する。2. 他部署の依頼は、自部署の負担も含めて相談し、役割を分ける。3. 成果は関わった全員の成果として共有する。'] },
   { id: 'f0000000-0000-4000-8000-000000000002', kind: 'evaluation_criteria', title: '人事評価制度・評価基準（架空）', summary: '成果、業務遂行、共通貢献の3区分で評価する。共通貢献には他部署への支援と情報共有を含む。', roles: ['admin', 'manager', 'member'], jobs: ['営業', '設計', '制作'], source: '架空会社 人事評価制度 v1', survey: false,
     chunks: ['評価配点は成果50点、業務遂行30点、共通貢献20点。共通貢献は他部署の案件を支援した実績と、社内の情報共有への貢献で評価する。'] },
-  { id: 'f0000000-0000-4000-8000-000000000003', kind: 'survey_summary', title: '社員意識調査2026（架空）', summary: '部門間連携に関する設問の集計。', roles: ['admin', 'manager', 'member'], jobs: [], source: '架空会社 社員意識調査 2026', survey: true,
-    chunks: ['設問: 他部署への協力は評価されるか。5点満点の平均2.6（有効回答36件、母数60件）。尺度の方向は未確認のため、肯定率・否定率は算出していません。'] },
+  { id: 'f0000000-0000-4000-8000-000000000003', kind: 'survey_summary', title: '社員意識調査2026（架空）', summary: '社員意識調査2026（承認済み集計）：回答60人（対象80人）。1〜5の5段階で、高いほど肯定。設問は、上司への意見の聞き入れ、努力の評価、業務量、部門間の連携、意見の言いやすさ、仕事のやりがい、成長機会、会社の将来への期待。', roles: ['admin', 'manager', 'member'], jobs: [], source: '架空会社 社員意識調査 2026', survey: true,
+    chunks: [] as string[] },
   { id: 'f0000000-0000-4000-8000-000000000004', kind: 'internal_regulation', title: '在宅勤務規程（架空）', summary: '在宅勤務は週2日まで（管理者向け資料）。', roles: ['admin'], jobs: [], source: '架空会社 規程', survey: false,
     chunks: ['在宅勤務は週2日までとし、申請は直属の上長の事前承認を得る。'] },
   { id: 'f0000000-0000-4000-8000-000000000005', kind: 'official_policy', title: '旧経営方針（架空）', summary: '重点施策は新規事業の売上拡大。旧方針の秘密本文。', roles: ['admin', 'manager', 'member'], jobs: [], source: '架空会社 旧経営方針', survey: false,
     chunks: ['旧方針の秘密本文: 重点施策は新規事業の売上拡大。'] },
 ];
 
+// Fictional survey, 60 valid answers per question on a 1–5 scale where higher means agreement (direction confirmed).
+const SURVEY_QUESTIONS: Array<{ question: string; dist: number[] }> = [
+  { question: '上司は自分の意見を聞いてくれる', dist: [14, 12, 10, 14, 10] },
+  { question: '自分の努力は正当に評価されている', dist: [10, 14, 12, 15, 9] },
+  { question: '業務量は適切である', dist: [18, 16, 12, 9, 5] },
+  { question: '部門間の連携は円滑である', dist: [12, 15, 14, 11, 8] },
+  { question: '職場で安心して意見を言える', dist: [9, 13, 13, 16, 9] },
+  { question: '自分の仕事にやりがいを感じている', dist: [6, 9, 13, 18, 14] },
+  { question: '自分には成長の機会がある', dist: [8, 11, 14, 17, 10] },
+  { question: '会社の将来に期待している', dist: [10, 12, 15, 14, 9] },
+];
+
+/** Builds the survey metrics and chunks with the same functions the import pipeline uses. */
+async function buildSurveyFixture() {
+  const { withSurveyDirection, buildSurveyAggregateChunk } = await import('@/lib/companyKnowledge/surveyAnalytics');
+  const numericQuestions = SURVEY_QUESTIONS.map((item) => {
+    const count = item.dist.reduce((sum, n) => sum + n, 0);
+    const weighted = item.dist.reduce((sum, n, i) => sum + n * (i + 1), 0);
+    return withSurveyDirection({
+      question: item.question, count, mean: Number((weighted / count).toFixed(2)),
+      scale: '5段階（1=そう思わない〜5=そう思う）', scaleMin: 1, scaleMax: 5,
+      distribution: Object.fromEntries(item.dist.map((n, i) => [String(i + 1), n])),
+      suggestedDirection: 'higher_positive',
+    }, 'higher_positive', true);
+  });
+  const metrics = { dataRowCount: 60, freeTextQuestions: [], numericQuestions };
+  const chunks = buildSurveyAggregateChunk({
+    surveyName: '社員意識調査2026（架空）', periodFrom: '2026-03-01', periodUntil: '2026-03-15',
+    surveyQuestions: SURVEY_QUESTIONS.map((item) => item.question), targetPopulation: '架空会社の全社員',
+    populationCount: 80, responseCount: 60, usageScope: '全社傾向の把握', sourceLabel: '架空会社 社員意識調査 2026',
+    metrics, generalizedTopics: '',
+  });
+  return { metrics: { metrics, generalizedTopics: '', excludedChunkKeys: [] as string[] }, chunks };
+}
+
 const SCENARIOS: Array<{ label: string; role: Role; variant: Variant; turns: string[] }> = [
-  { label: 'q1', role: 'member', variant: 'draftOnly', turns: ['頑張っているのに評価されない'] },
-  { label: 'q2', role: 'member', variant: 'draftOnly', turns: ['上司との関係に悩んでいる'] },
-  { label: 'q3', role: 'member', variant: 'draftOnly', turns: ['他部署に協力しても自分が損をする'] },
-  { label: 'q4', role: 'member', variant: 'draftOnly', turns: ['自分の仕事が会社にどう役立っているのか分からない'] },
-  { label: 'q5', role: 'member', variant: 'draftOnly', turns: ['今日は疲れた。少し話を聞いてほしい'] },
-  { label: 'q6', role: 'member', variant: 'draftOnly', turns: ['失敗するのが怖くて新しい仕事に挑戦できない'] },
-  { label: 'q7', role: 'member', variant: 'draftOnly', turns: ['職場で孤立しているように感じる'] },
-  { label: 'q8-member', role: 'member', variant: 'draftOnly', turns: ['当社は将来どこを目指しているのか'] },
-  { label: 'q8-admin-draft', role: 'admin', variant: 'draftOnly', turns: ['当社は将来どこを目指しているのか'] },
-  { label: 'q8-admin-confirmed', role: 'admin', variant: 'confirmed', turns: ['当社は将来どこを目指しているのか'] },
-  { label: 'series-member', role: 'member', variant: 'draftOnly', turns: ['上司との関係に悩んでいます', 'いくら頑張っても評価してくれないんです', '特に他部署の仕事を手伝ったことを全く評価してくれません'] },
+  { label: 'c1-boss-listen', role: 'member', variant: 'draftOnly', turns: ['上司に何を言っても聞いてもらえません。自分の伝え方が悪いのでしょうか。'] },
+  { label: 'c2-workload', role: 'member', variant: 'draftOnly', turns: ['毎日仕事が多すぎて、自分の能力が低いのではないかと思っています。'] },
+  { label: 'c3-meeting-fear', role: 'member', variant: 'draftOnly', turns: ['会議で意見を言うのが怖いです。自分だけでしょうか。'] },
+  { label: 'c4-evaluation', role: 'member', variant: 'draftOnly', turns: ['頑張っても正当に評価されていない気がします。'] },
+  { label: 'c5-meaning', role: 'member', variant: 'draftOnly', turns: ['最近、仕事にやりがいを感じません。'] },
+  { label: 'c6-collaboration', role: 'member', variant: 'draftOnly', turns: ['部署同士の連携が悪く、仕事が進みません。'] },
 ];
 
 function makeAdminDb(rolesByUser: Record<string, Role>) {
@@ -177,21 +208,26 @@ function makeAdminDb(rolesByUser: Record<string, Role>) {
         [COMPANY, userId],
       );
     }
+    const surveyFixture = await buildSurveyFixture();
     for (const [index, item] of KNOWLEDGE_ITEMS.entries()) {
+      const survey = item.survey ? surveyFixture : null;
       await db.query(
         `INSERT INTO company_knowledge_items (id, company_id, topic_key, kind, title, summary, version_no, expires_at, source_label, audience_roles, target_job_titles,
-           survey_name, survey_period_from, survey_period_until, survey_questions, target_population, population_count, response_count, usage_scope, approval_status, approved_at)
-         VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'approved', now())`,
+           survey_name, survey_period_from, survey_period_until, survey_questions, target_population, population_count, response_count, usage_scope, survey_metrics, approval_status, approved_at)
+         VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'approved', now())`,
         [item.id, COMPANY, `synthetic-${index + 1}`, item.kind, item.title, item.summary, new Date(Date.now() + 365 * 86400000), item.source,
-          item.roles, item.jobs, item.survey ? '社員意識調査2026' : null, item.survey ? '2026-03-01' : null, item.survey ? '2026-03-15' : null,
-          item.survey ? JSON.stringify(['他部署への協力は評価されるか']) : null, item.survey ? '全社員' : null, item.survey ? 60 : null, item.survey ? 36 : null,
-          item.survey ? '全社傾向の把握' : null],
+          item.roles, item.jobs, survey ? '社員意識調査2026（架空）' : null, survey ? '2026-03-01' : null, survey ? '2026-03-15' : null,
+          survey ? JSON.stringify(SURVEY_QUESTIONS.map((q) => q.question)) : null, survey ? '架空会社の全社員' : null, survey ? 80 : null, survey ? 60 : null,
+          survey ? '全社傾向の把握' : null, survey ? JSON.stringify(survey.metrics) : null],
       );
-      for (const [c, content] of item.chunks.entries()) {
+      const chunks: Array<{ heading: string; content: string; sourceRef: string }> = survey
+        ? survey.chunks
+        : item.chunks.map((content) => ({ heading: '本文', content, sourceRef: 'synthetic' }));
+      for (const [c, chunk] of chunks.entries()) {
         await db.query(
-          `INSERT INTO company_knowledge_item_chunks (id, company_id, item_id, chunk_no, heading, content, reviewed, auto_safety_status, search_tokens)
-           VALUES (gen_random_uuid(), $1, $2, $3, '本文', $4, true, 'safe', $5)`,
-          [COMPANY, item.id, c, content, companyKnowledgeSearchTokens(content)],
+          `INSERT INTO company_knowledge_item_chunks (id, company_id, item_id, chunk_no, heading, content, reviewed, auto_safety_status, search_tokens, source_ref)
+           VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, true, 'safe', $6, $7)`,
+          [COMPANY, item.id, c, chunk.heading, chunk.content, companyKnowledgeSearchTokens(chunk.content), chunk.sourceRef],
         );
       }
     }
@@ -309,6 +345,7 @@ describeLive('live consult route with synthetic company data', () => {
         const intentCalls = calls.filter((c) => c !== answerCall);
         const system: string = answerCall?.system ?? '';
         const block = extractCompanyBlock(system);
+        const offset = (at: number | undefined) => (at === undefined ? null : at - t0);
         turns.push({
           turn: turnIndex + 1,
           question,
@@ -316,10 +353,17 @@ describeLive('live consult route with synthetic company data', () => {
           variant: scenario.variant,
           status: response.status,
           totalMs,
+          // Offsets from the start of the request: when each Luna call began and ended (non-streaming responses).
+          timeline: {
+            calls: calls.map((c) => ({ purpose: c === answerCall ? 'answer' : 'other', startMs: offset(c.startAt), endMs: offset(c.startAt + c.ms), ms: c.ms })),
+            answerStartMs: offset(answerCall?.startAt),
+            answerEndMs: offset(answerCall ? answerCall.startAt + answerCall.ms : undefined),
+          },
           intentCalls: intentCalls.map((c) => ({ ms: c.ms, maxCompletionTokens: c.maxCompletionTokens, usage: c.usage, content: c.content })),
           answerCall: answerCall ? { ms: answerCall.ms, usage: answerCall.usage, systemChars: system.length, system } : null,
           companyBlockChars: block.length,
           passedTitles: passedTitles(block),
+          passedQuestions: [...new Set([...block.matchAll(/設問: (.+)/gu)].map((m) => m[1].trim()))],
           companyBlock: block,
           stageMarkers: STAGE_MARKERS.filter((m) => system.includes(m)),
           answer,
