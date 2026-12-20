@@ -140,7 +140,7 @@ await capture('04-survey-registration');
 await page.getByRole('button', { name: 'キャンセル' }).click();
 
 await page.getByRole('button', { name: '安全に解析できた資料を一括登録' }).click();
-await page.getByText('登録済み', { exact: true }).first().waitFor({ timeout: 30_000 });
+await page.getByText('登録済み', { exact: true }).nth(2).waitFor({ timeout: 30_000 });
 await capture('05-batch-registration-complete');
 
 await input.setInputFiles([{ name: '経営方針-エラー検証.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-fixture') }]);
