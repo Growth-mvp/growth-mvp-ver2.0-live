@@ -34,4 +34,10 @@ describe('公開資料からの入力の依頼の判定', () => {
     expect(isAttachmentRequest('添付した資料の内容を教えて')).toBe(false);
     expect(isAttachmentRequest('資料の入力方法は？')).toBe(false);
   });
+
+  it('登録済みの会社ナレッジを資料根拠で整理する質問は、チャット添付の依頼にしない', () => {
+    const question = '登録済みの人事評価基準 営業・設計・制作にある、営業・設計・制作の評価項目と配点を、資料に書かれた事実だけで整理してください。';
+    expect(isAttachmentRequest(question)).toBe(false);
+    expect(isAutofillRequest(question)).toBe(false);
+  });
 });

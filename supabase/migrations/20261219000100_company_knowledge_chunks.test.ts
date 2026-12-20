@@ -6,6 +6,7 @@ const BASE_MIGRATION = fs.readFileSync(path.join(__dirname, '20261218000100_comp
 const CHUNKS_MIGRATION = fs.readFileSync(path.join(__dirname, '20261219000100_company_knowledge_chunks.sql'), 'utf8');
 const SURVEY_METRICS_MIGRATION = fs.readFileSync(path.join(__dirname, '20261220000100_company_knowledge_survey_metrics.sql'), 'utf8');
 const ONE_STEP_APPROVAL_MIGRATION = fs.readFileSync(path.join(__dirname, '20261221000100_company_knowledge_one_step_approval.sql'), 'utf8');
+const LEGACY_TOPIC_SCOPE_MIGRATION = fs.readFileSync(path.join(__dirname, '20261222000100_company_knowledge_legacy_material_topic_scope.sql'), 'utf8');
 const MIGRATION_PRECHECK = fs.readFileSync(path.join(__dirname, '../manual/20261221_company_knowledge_precheck.sql'), 'utf8');
 const MIGRATION_POSTCHECK = fs.readFileSync(path.join(__dirname, '../manual/20261221_company_knowledge_postcheck.sql'), 'utf8');
 const describeDb = process.env.DB_MIGRATION_TEST === '1' ? describe : describe.skip;
@@ -51,11 +52,12 @@ describeDb('company knowledge chunks migration', () => {
     `);
     legacyPrecheck = (await db.query<{ check_name: string; affected_rows: number }>(MIGRATION_PRECHECK)).rows;
     await db.exec(ONE_STEP_APPROVAL_MIGRATION);
+    await db.exec(LEGACY_TOPIC_SCOPE_MIGRATION);
   }, 120_000);
   afterAll(async () => { await db.close(); });
 
   it('applies over legacy approved, draft, null-metrics survey, and reviewed chunk rows without modifying them', async () => {
-    expect(legacyPrecheck.find((check) => check.check_name === 'survey_metrics_null_legacy_aggregate_complete')?.affected_rows).toBe(1);
+    expect(legacyPrecheck.find((check) => check.check_name === 'existing_survey_metrics_null')?.affected_rows).toBe(1);
     expect(legacyPrecheck.find((check) => check.check_name === 'survey_metrics_null_and_legacy_aggregate_incomplete')?.affected_rows).toBe(0);
     const rows = await db.query<{ topic_key: string; approval_status: string; survey_metrics: unknown; target_job_titles: string[]; audience_roles: string[] }>(`
       SELECT topic_key, approval_status, survey_metrics, target_job_titles, audience_roles FROM public.company_knowledge_items WHERE topic_key LIKE 'legacy-%' ORDER BY topic_key
@@ -69,7 +71,7 @@ describeDb('company knowledge chunks migration', () => {
     const postcheck = await db.query<{ check_name: string; value: number }>(MIGRATION_POSTCHECK);
     expect(postcheck.rows.find((check) => check.check_name === 'survey_constraint_violations')?.value).toBe(0);
     expect(postcheck.rows.find((check) => check.check_name === 'evaluation_scope_violations')?.value).toBe(0);
-    expect(postcheck.rows.find((check) => check.check_name === 'required_constraints_present')?.value).toBe(2);
+    expect(postcheck.rows.find((check) => check.check_name === 'required_constraints_present')?.value).toBe(3);
     expect(postcheck.rows.find((check) => check.check_name === 'search_function_rejects_held')?.value).toBe(1);
   });
 
@@ -190,5 +192,37 @@ describeDb('company knowledge chunks migration', () => {
     const evalTokens = await db.query<{ search_tokens: string[] }>('SELECT search_tokens FROM public.company_knowledge_item_chunks WHERE item_id=$1 AND source_ref=\'fixture.2\'', [itemIds[1]]);
     const mismatchedTarget = await db.query<{ item_id: string }>('SELECT item_id FROM public.search_company_knowledge_chunks($1,\'manager\',\'一般職\',NULL,true,$2::text[],20)', [COMPANY, evalTokens.rows[0].search_tokens]);
     expect(mismatchedTarget.rows.some((row) => row.item_id === itemIds[1])).toBe(false);
+  }, 120_000);
+
+  it('keeps distinct legacy Japanese documents sharing the fallback material topic searchable', async () => {
+    const documents = [
+      { kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', summary: '成果50点、業務遂行30点、共通貢献20点。', versionNo: 2, metrics: null, target: ['営業職'] },
+      { kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', summary: '旧版の評価点。', versionNo: 1, metrics: null, target: ['営業職'] },
+      { kind: 'official_policy', title: '経営方針と重点施策', summary: '受注前の施工条件確認、受注採算モニタリング、BIM連携拡大。', versionNo: 3, metrics: null, target: [] },
+      { kind: 'survey_summary', title: '受注前の連携・採算アンケート集計', summary: '方針納得度4.12、連携実感2.68、評価反映実感2.64。', versionNo: 4, metrics: { metrics: { dataRowCount: 25, numericQuestions: [{ question: '連携実感', count: 25, mean: 2.68, scale: '1〜5', scaleMin: 1, scaleMax: 5, distribution: { '1': 0, '2': 10, '3': 10, '4': 5, '5': 0 }, suggestedDirection: 'unknown', direction: 'unknown', directionConfirmed: false, favorablePercentage: null, unfavorablePercentage: null }], freeTextQuestions: [] }, generalizedTopics: '', excludedChunkKeys: [] }, target: [] },
+    ] as const;
+    const itemIds: string[] = [];
+    await db.exec('ALTER TABLE public.company_knowledge_items DISABLE TRIGGER company_knowledge_prevent_overlapping_approved_versions');
+    for (const [index, document] of documents.entries()) {
+      const inserted = await db.query<{ id: string }>(`
+        INSERT INTO public.company_knowledge_items(company_id,topic_key,kind,title,summary,version_no,effective_from,expires_at,source_label,audience_roles,target_job_titles,target_grades,created_by,approval_status,approved_by,approved_at,survey_metrics)
+        VALUES ($1,'material',$2,$3,$4,$5,current_date,now()+interval '1 year','架空資料',ARRAY['admin'],$6::text[],'{}',$7,'approved',$7,now(),$8::jsonb) RETURNING id
+      `, [COMPANY, document.kind, document.title, document.summary, document.versionNo, document.target, ADMIN, document.metrics ? JSON.stringify(document.metrics) : null]);
+      itemIds.push(inserted.rows[0].id);
+      await db.query(`INSERT INTO public.company_knowledge_item_chunks(company_id,item_id,chunk_no,heading,content,source_ref,reviewed,auto_safety_status)
+        VALUES ($1,$2,0,$3,$4,$5,true,'safe')`, [COMPANY, inserted.rows[0].id, document.title, document.summary, `fixture.${index + 1}`]);
+    }
+    await db.exec('ALTER TABLE public.company_knowledge_items ENABLE TRIGGER company_knowledge_prevent_overlapping_approved_versions');
+    const fixtureTokens = await db.query<{ tokens: string[] }>(`
+      SELECT array_agg(DISTINCT token) AS tokens
+      FROM public.company_knowledge_item_chunks chunk, unnest(chunk.search_tokens) AS token
+      WHERE chunk.item_id = ANY($1::uuid[])
+    `, [itemIds]);
+    const hits = await db.query<{ item_id: string; kind: string }>(`
+      SELECT item_id, kind FROM public.search_company_knowledge_chunks($1,'admin','営業職',NULL,true,$2::text[],100)
+    `, [COMPANY, fixtureTokens.rows[0].tokens]);
+    const fixtureHits = hits.rows.filter((hit) => itemIds.includes(hit.item_id));
+    expect(new Set(fixtureHits.map((hit) => hit.item_id))).toEqual(new Set([itemIds[0], itemIds[2], itemIds[3]]));
+    expect(fixtureHits.map((hit) => hit.kind).sort()).toEqual(['evaluation_criteria', 'official_policy', 'survey_summary']);
   }, 120_000);
 });

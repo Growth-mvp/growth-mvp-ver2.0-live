@@ -54,6 +54,7 @@ jest.mock('@/lib/rag/prompt', () => ({
   buildRagDebugFooter: () => '',
 }));
 jest.mock('@/lib/supabaseAdmin', () => ({ getSupabaseAdmin: jest.fn() }));
+jest.mock('@/lib/companyKnowledge/server', () => ({ loadCompanyKnowledgeContext: jest.fn() }));
 jest.mock('@/lib/server/rbacGuard', () => ({
   getAuthUserIdFromBearer: jest.fn(),
   requireMembership: jest.fn(),
@@ -63,6 +64,7 @@ jest.mock('@/lib/server/rbacGuard', () => ({
 import { getFullStrategyDataByStrategyId } from '@/utils/supabase/strategy';
 import { insertAgentLog } from '@/lib/supabase/agentLogs';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { loadCompanyKnowledgeContext } from '@/lib/companyKnowledge/server';
 import {
   getAuthUserIdFromBearer,
   requireMembership,
@@ -120,9 +122,40 @@ beforeEach(() => {
     error: null,
   });
   mockChatCreate.mockResolvedValue({ choices: [{ message: { content: ANSWER_TEXT } }] });
+  (loadCompanyKnowledgeContext as jest.Mock).mockResolvedValue('【会社固有情報（検索結果）】\n人事評価基準: 成果50点、業務遂行30点、共通貢献20点。');
 });
 
 describe('POST /api/ask-ceo-agent 会社スコープ', () => {
+  it('会社ナレッジの事実整理質問を認証済み会社検索に渡し、モデルsystem promptへ渡す', async () => {
+    (resolveCompanyIdFromStrategyId as jest.Mock).mockResolvedValue(COMPANY_A);
+    (requireMembership as jest.Mock).mockResolvedValue({ userId: USER, companyId: COMPANY_A, role: 'admin', departmentId: null });
+    const question = '登録済みの人事評価基準 営業・設計・制作にある、営業・設計・制作の評価項目と配点を、資料に書かれた事実だけで整理してください。';
+    const res = await POST(req({ ...validBody, messages: [{ role: 'user', content: question }] }));
+    expect(res.status).toBe(200);
+    expect(loadCompanyKnowledgeContext).toHaveBeenCalledWith(adminFake, expect.objectContaining({
+      companyId: COMPANY_A, userId: USER, memberRole: 'admin', question, consultationQuery: question,
+    }));
+    const modelMessages = (mockChatCreate.mock.calls[0][0] as { messages: Array<{ role: string; content: string }> }).messages;
+    expect(modelMessages[0].role).toBe('system');
+    expect(modelMessages[0].content).toContain('成果50点、業務遂行30点、共通貢献20点');
+    expect(modelMessages.some((message) => message.content.includes('添付された資料が見当たりません'))).toBe(false);
+  });
+
+  it.each([
+    ['営業の受注金額、設計の受注前検討工数、制作の実際原価、共通貢献の配点を教えてください。', '営業の受注金額・設計の受注前検討工数・制作の実際原価・共通貢献'],
+    ['経営方針、人事評価基準、社員アンケートを踏まえ、受注前の連携を妨げている仕組み上の要因は何でしょうか。資料で確認できる事実と仮説を分けてください。', '経営方針・人事評価基準・アンケート集計'],
+  ])('質問ごとの会社ナレッジコンテキストをsystem promptに追加する (%s)', async (question, evidence) => {
+    (resolveCompanyIdFromStrategyId as jest.Mock).mockResolvedValue(COMPANY_A);
+    (requireMembership as jest.Mock).mockResolvedValue({ userId: USER, companyId: COMPANY_A, role: 'admin', departmentId: null });
+    (loadCompanyKnowledgeContext as jest.Mock).mockResolvedValue(`【会社固有情報（検索結果）】${evidence}`);
+    const res = await POST(req({ ...validBody, messages: [{ role: 'user', content: question }] }));
+    expect(res.status).toBe(200);
+    expect(loadCompanyKnowledgeContext).toHaveBeenCalledWith(adminFake, expect.objectContaining({ companyId: COMPANY_A, userId: USER, memberRole: 'admin', question, consultationQuery: question }));
+    const modelMessages = (mockChatCreate.mock.calls[0][0] as { messages: Array<{ role: string; content: string }> }).messages;
+    expect(modelMessages[0].role).toBe('system');
+    expect(modelMessages[0].content).toContain(evidence);
+  });
+
   it('認証が無ければ 401', async () => {
     (getAuthUserIdFromBearer as jest.Mock).mockResolvedValue(null);
     const res = await POST(req(validBody, false));
