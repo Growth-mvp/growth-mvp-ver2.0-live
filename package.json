@@ -21,7 +21,7 @@
     "rbac:e2e:min": "bash scripts/rbac-e2e-min.sh",
     "predeploy-check": "node scripts/predeploy-check.mjs",
     "smoke-test": "node scripts/smoke-test.mjs",
-    "test": "jest",
+    "test": "jest && node --experimental-vm-modules node_modules/jest/bin/jest.js -c jest.pdf.config.js",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage"
   },

@@ -12,7 +12,7 @@ const SELECT_COLUMNS = [
   'expires_at', 'source_label', 'audience_roles', 'target_job_titles', 'target_grades', 'survey_name',
   'survey_period_from', 'survey_period_until', 'survey_questions', 'target_population', 'population_count',
   'response_count', 'usage_scope', 'survey_metrics', 'approval_status', 'created_by', 'created_at', 'updated_at', 'approved_by',
-  'approved_at', 'revoked_by', 'revoked_at', 'content_version',
+  'approved_at', 'revoked_by', 'revoked_at', 'content_version', 'parse_status', 'parse_warnings',
 ].join(',');
 
 export async function GET(req: NextRequest) {
@@ -57,17 +57,20 @@ export async function POST(req: NextRequest) {
     survey_period_until: input.surveyPeriodUntil ?? null, survey_questions: screening.surveyQuestions ?? null,
     target_population: screening.targetPopulation ?? null, population_count: input.populationCount ?? null,
     response_count: input.responseCount ?? null, usage_scope: screening.usageScope ?? null, survey_metrics: screening.surveyMetrics ?? null,
+    parse_status: input.parseStatus, parse_warnings: input.parseWarnings,
   };
-  const { data, error } = await access.admin.rpc('save_company_knowledge_draft_with_chunks', {
+  const { data, error } = await access.admin.rpc('save_company_knowledge_draft_with_coverage', {
     p_actor_id: access.userId, p_company_id: access.companyId, p_item_id: input.itemId ?? null,
     p_expected_content_version: input.expectedContentVersion ?? null, p_item: item,
     p_chunks: screenedChunks, p_mark_chunks_reviewed: input.knowledgeChunksReviewed,
+    p_parse_status: input.parseStatus, p_parse_warnings: input.parseWarnings, p_request_id: input.requestId ?? null,
   });
   const saved = Array.isArray(data) ? data[0] : null;
   if (error || !saved) {
     if (['PT409', '40001'].includes(error?.code ?? '')) return knowledgeJson({ error: 'content_version_conflict' }, 409);
     if (error?.code === '23505') return knowledgeJson({ error: 'version_exists' }, 409);
     if (error?.code === '42501') return knowledgeJson({ error: 'admin_required' }, 403);
+    if (error?.code === '22023') return knowledgeJson({ error: 'invalid_payload' }, 400);
     return knowledgeJson({ error: 'save_failed' }, 503);
   }
   await logAuditEvent({ companyId: access.companyId, actorUserId: access.userId, action: input.itemId ? 'COMPANY_KNOWLEDGE_DRAFT_UPDATED' : 'COMPANY_KNOWLEDGE_DRAFT_CREATED', targetType: 'company_knowledge_item', targetId: saved.item_id });

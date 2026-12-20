@@ -1,3 +1,4 @@
+jest.mock('@/lib/companyKnowledge/queryIntent', () => ({ shouldExpandCompanyKnowledgeQuery: () => false, expandCompanyKnowledgeQuery: async () => null }));
 /* ask-ceo-agent の実経路で、個人理解ブロックの反映・範囲・所属解除後の停止を確認する。
  * 通常は応答を固定し、DBは架空データ。ASK_ROUTE_LIVE=1 のときだけ実AIを呼び、回答を eval/personal-ai-compare に保存する。 */
 import fs from 'fs';

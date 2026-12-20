@@ -1,3 +1,4 @@
+jest.mock('@/lib/companyKnowledge/queryIntent', () => ({ shouldExpandCompanyKnowledgeQuery: () => false, expandCompanyKnowledgeQuery: async () => null }));
 /* 実 API を呼ばない dry-run。条件A・Bの送信内容、公平性、呼び出し回数を記録する。 */
 import { mkdirSync, writeFileSync } from 'fs';
 import path from 'path';

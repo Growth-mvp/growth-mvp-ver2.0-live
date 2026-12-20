@@ -73,20 +73,47 @@ describe('loadCompanyKnowledgeContext', () => {
     expect(context).not.toContain('期限切れの秘密');
   });
 
+  it('provides a fresh, role-scoped company overview for a natural advice turn without requiring a keyword match', async () => {
+    const rows = [
+      makeRow({ id: 'policy-overview', topic_key: 'policy-overview', kind: 'official_policy', title: '架空会社の方針', summary: '受注前に施工条件を確認し、採算を継続して把握する。', audience_roles: ['admin', 'manager', 'member'] }),
+      makeRow({ id: 'eval-overview', topic_key: 'eval-overview', kind: 'evaluation_criteria', title: '架空の評価制度', summary: '成果、業務遂行、共通貢献を評価する。', audience_roles: ['admin', 'manager', 'member'] }),
+      makeRow({ id: 'survey-private', topic_key: 'survey-private', kind: 'survey_summary', title: '管理者限定の調査', summary: '閲覧制限された調査情報。', audience_roles: ['admin'] }),
+      makeRow({ id: 'expired-overview', topic_key: 'expired-overview', kind: 'official_policy', title: '期限切れ方針', summary: '期限切れの秘密。', expires_at: '2026-05-01T00:00:00.000Z', audience_roles: ['admin', 'manager', 'member'] }),
+    ];
+    const { admin, rpcCalls } = fakeAdmin(rows);
+    const context = await loadCompanyKnowledgeContext(admin, {
+      companyId, userId: 'member-a', memberRole: 'member', question: '最近、仕事を頑張る意味が分からない',
+      consultationQuery: '最近、仕事を頑張る意味が分からない', includeCompanyBasics: true, now: new Date('2026-06-01T00:00:00.000Z'),
+    });
+    expect(context).toContain('受注前に施工条件を確認');
+    expect(context).toContain('成果、業務遂行、共通貢献を評価する');
+    expect(context).not.toContain('閲覧制限された調査情報');
+    expect(context).not.toContain('期限切れの秘密');
+    expect(rpcCalls).toHaveLength(1);
+  });
+
   it('does not treat self-reported title or grade as an approved target', async () => {
-    const { admin } = fakeAdmin([makeRow({ target_job_titles: ['営業部長'], summary: '対象限定の秘密' })], false);
+    const { admin } = fakeAdmin([makeRow({ kind: 'internal_regulation', target_job_titles: ['営業部長'], summary: '対象限定の秘密' })], false);
     const context = await loadCompanyKnowledgeContext(admin, {
       companyId, userId: 'member-a', memberRole: 'manager', question: '在宅勤務', consultationQuery: '在宅勤務', now: new Date('2026-06-01T00:00:00.000Z'),
     });
     expect(context).not.toContain('対象限定の秘密');
   });
 
-  it('allows only admin to retrieve same-company approved target-scoped knowledge when the profile target mismatches', async () => {
-    const scoped = makeRow({ kind: 'evaluation_criteria', title: '評価基準', summary: '成果50点。', target_job_titles: ['設計職'], audience_roles: ['admin', 'manager', 'member'] });
-    const admin = await loadCompanyKnowledgeContext(fakeAdmin([scoped], false).admin, { companyId, userId: 'member-a', memberRole: 'admin', question: '人事評価基準の配点', consultationQuery: '人事評価基準の配点', now: new Date('2026-06-01T00:00:00.000Z') });
-    const manager = await loadCompanyKnowledgeContext(fakeAdmin([scoped], false).admin, { companyId, userId: 'member-a', memberRole: 'manager', question: '人事評価基準の配点', consultationQuery: '人事評価基準の配点', now: new Date('2026-06-01T00:00:00.000Z') });
+  it('allows admin to retrieve same-company approved target-scoped knowledge when the profile target mismatches', async () => {
+    const scoped = makeRow({ kind: 'internal_regulation', title: '対象規程', summary: '成果50点。', target_job_titles: ['設計職'], audience_roles: ['admin', 'manager', 'member'] });
+    const admin = await loadCompanyKnowledgeContext(fakeAdmin([scoped], false).admin, { companyId, userId: 'member-a', memberRole: 'admin', question: '社内規程の配点', consultationQuery: '社内規程の配点', now: new Date('2026-06-01T00:00:00.000Z') });
+    const manager = await loadCompanyKnowledgeContext(fakeAdmin([scoped], false).admin, { companyId, userId: 'member-a', memberRole: 'manager', question: '社内規程の配点', consultationQuery: '社内規程の配点', now: new Date('2026-06-01T00:00:00.000Z') });
     expect(admin).toContain('成果50点');
     expect(manager).not.toContain('成果50点');
+  });
+
+  it('allows general employees to read shared evaluation criteria when their target profile is unverified and avoids personal applicability claims', async () => {
+    const criteria = makeRow({ kind: 'evaluation_criteria', title: '職種別評価基準', summary: '営業、設計、制作の共通制度。', target_job_titles: ['営業'], target_grades: ['G3'], audience_roles: ['admin', 'manager', 'member'] });
+    const context = await loadCompanyKnowledgeContext(fakeAdmin([criteria], false).admin, { companyId, userId: 'member-a', memberRole: 'member', question: '登録済み人事評価基準の項目を教えて', consultationQuery: '登録済み人事評価基準の項目を教えて', now: new Date('2026-06-01T00:00:00.000Z') });
+    expect(context).toContain('営業、設計、制作の共通制度。');
+    expect(context).toContain('職種別の基準が資料にあれば職種ごとに分けて説明');
+    expect(context).toContain('本人に該当する項目は断定しない');
   });
 
   it('does not silently convert company knowledge read failures into a no-match response', async () => {
@@ -173,7 +200,7 @@ describe('loadCompanyKnowledgeContext', () => {
       expect(diagnostics.evaluation.finalContextItems).toBeGreaterThan(0);
       expect(JSON.stringify(diagnostics)).not.toMatch(/fiction|40点|受注前/u);
       if (i === 2) {
-        expect(diagnostics.finalContextByKind).toMatchObject({ official_policy: 1, evaluation_criteria: 2, survey_summary: 1 });
+        expect(diagnostics.finalContextByKind).toMatchObject({ official_policy: 1, evaluation_criteria: 3, survey_summary: 1 });
       }
     }
   });

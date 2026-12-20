@@ -28,6 +28,42 @@ describe('company knowledge document importer', () => {
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['設問','評価（1〜5）'], ['連携','4'], ['連携','3']]), '集計');
     const sheet = await parseCompanyKnowledgeSource({ filename: 'survey.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Uint8Array) });
     expect(sheet.content).toContain('平均値');
+
+    const evaluationBook = XLSX.utils.book_new();
+    const sales = XLSX.utils.aoa_to_sheet([
+      ['評価項目', '営業職', '', '設計職', ''],
+      ['職種', '成果', '業務遂行', '成果', '業務遂行'],
+      ['営業', '50点', '30点', '対象外', '対象外'],
+      ['設計', '対象外', '対象外', '60点', '25点'],
+    ]);
+    sales['!merges'] = [
+      { s: { r: 0, c: 1 }, e: { r: 0, c: 2 } },
+      { s: { r: 0, c: 3 }, e: { r: 0, c: 4 } },
+    ];
+    XLSX.utils.book_append_sheet(evaluationBook, sales, '職種別評価基準');
+    XLSX.utils.book_append_sheet(evaluationBook, XLSX.utils.aoa_to_sheet([
+      ['等級', '共通貢献'], ['G3', '20点'], ['G4', '25点'],
+    ]), '等級別評価');
+    const evaluation = await parseCompanyKnowledgeSource({
+      filename: '職種等級別評価.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: Buffer.from(XLSX.write(evaluationBook, { type: 'buffer', bookType: 'xlsx' }) as Uint8Array),
+    });
+    expect(evaluation.sourceRefs.map((ref) => ref.label)).toEqual(['sheet.1 職種別評価基準', 'sheet.2 等級別評価']);
+    expect(evaluation.content).toContain('営業職 / 成果: 50点');
+    expect(evaluation.content).toContain('設計職 / 業務遂行: 25点');
+    expect(evaluation.content).toContain('共通貢献: 20点');
+  });
+
+  it('retains content after page 25 when the shared parser has successfully extracted it', async () => {
+    mockParsePdf.mockResolvedValueOnce({
+      totalPages: 31, processedPages: 31,
+      pages: Array.from({ length: 31 }, (_value, index) => ({ pageNumber: index + 1, text: index === 25 ? '26ページ目の重要施策。' : `架空ページ${index + 1}`, isPriority: index === 25 })),
+      warnings: [],
+    });
+    const pdf = await parseCompanyKnowledgeSource({ filename: '架空方針.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-fixture') });
+    expect(pdf.content).toContain('26ページ目の重要施策');
+    expect(pdf.sourceRefs).toHaveLength(31);
+    expect(pdf.warnings).toHaveLength(0);
   });
 
   it('removes identity columns, calculates labeled-scale metrics, and never forwards free-text originals', async () => {

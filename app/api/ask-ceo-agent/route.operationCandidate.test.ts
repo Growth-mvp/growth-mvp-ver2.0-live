@@ -1,3 +1,4 @@
+jest.mock('@/lib/companyKnowledge/queryIntent', () => ({ shouldExpandCompanyKnowledgeQuery: () => false, expandCompanyKnowledgeQuery: async () => null }));
 import { NextRequest } from 'next/server';
 import { proposalKeyOf } from '@/lib/aiOperations/proposal';
 

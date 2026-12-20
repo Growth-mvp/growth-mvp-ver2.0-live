@@ -142,6 +142,8 @@ export async function POST(req: NextRequest) {
       kind: declaredSourceKind,
       ...(source.surveyMetrics ? { surveyQuestions } : {}),
       adminWarnings: finalWarnings, warnings: finalWarnings, detectedRows: source.detectedRows ?? null, surveyMetrics: source.surveyMetrics,
+      parseStatus: source.coverageStatus,
+      parseWarnings: source.coverageWarnings,
     } });
   } catch (error) {
     const detail = error instanceof Error ? error.message : '';
