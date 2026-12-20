@@ -1,4 +1,5 @@
 import { loadCompanyKnowledgeContext } from './server';
+import { companyKnowledgeSearchTokens } from './retriever';
 import type { CompanyKnowledgeRow } from './schema';
 
 const companyId = '11111111-1111-4111-8111-111111111111';
@@ -13,7 +14,7 @@ const makeRow = (overrides: Partial<CompanyKnowledgeRow> = {}): CompanyKnowledge
   revoked_by: null, revoked_at: null, ...overrides,
 });
 
-function fakeAdmin(rows: CompanyKnowledgeRow[], targetVerified = true, chunkRows: Record<string, unknown>[] = []) {
+function fakeAdmin(rows: CompanyKnowledgeRow[], targetVerified = true, chunkRows: Record<string, unknown>[] = [], simulateRpcPrefilter = false) {
   const knowledgeFilters: [string, unknown][] = [];
   const profileFilters: [string, unknown][] = [];
   const rpcCalls: Array<[string, Record<string, unknown>]> = [];
@@ -27,7 +28,16 @@ function fakeAdmin(rows: CompanyKnowledgeRow[], targetVerified = true, chunkRows
       chain.limit = async () => ({ data: rows, error: null });
       return chain;
     },
-    async rpc(name: string, args: Record<string, unknown>) { rpcCalls.push([name, args]); return { data: chunkRows, error: null }; },
+    async rpc(name: string, args: Record<string, unknown>) {
+      rpcCalls.push([name, args]);
+      const queryTokens = new Set((args.p_tokens as string[]) ?? []);
+      const data = simulateRpcPrefilter ? chunkRows.map((row) => {
+        const searchTokens = companyKnowledgeSearchTokens(`${row.heading ?? ''} ${row.content ?? ''}`);
+        const matchScore = searchTokens.filter((token) => queryTokens.has(token)).length;
+        return { ...row, match_score: matchScore };
+      }).filter((row) => Number(row.match_score) > 0).sort((a, b) => Number(b.match_score) - Number(a.match_score)).slice(0, Number(args.p_limit)) : chunkRows;
+      return { data, error: null };
+    },
   };
   return { admin: admin as any, knowledgeFilters, profileFilters, rpcCalls };
 }
@@ -102,5 +112,44 @@ describe('loadCompanyKnowledgeContext', () => {
     expect(context).toContain('新規事業への挑戦は十分に評価されていない');
     expect(context).toContain('36件/36件');
     expect(context).toContain('プログラム計算された回答件数・割合とAIによる未確認仮説');
+  });
+
+  it('retrieves fictional evaluation, policy and survey evidence for the three reported questions and exposes privacy-safe diagnostics', async () => {
+    const docs = [
+      makeRow({ id: 'fiction-evaluation', topic_key: 'fiction-evaluation', kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', source_label: '架空の評価基準', summary: '職種別の営業・設計・制作の評価項目と配点。', target_job_titles: ['営業部長'], target_grades: ['G3'] }),
+      makeRow({ id: 'fiction-policy', topic_key: 'fiction-policy', kind: 'official_policy', title: '経営方針と重点施策', source_label: '架空の経営方針', summary: '受注前の連携と採算確認を重点施策とする。' }),
+      makeRow({ id: 'fiction-survey', topic_key: 'fiction-survey', kind: 'survey_summary', title: '受注前の連携・採算に関するアンケート集計', source_label: '架空の集計', summary: '受注前連携に関する設問別の回答数と平均値。', survey_name: '受注前の連携・採算', population_count: 30, response_count: 25 }),
+    ];
+    const chunks = [
+      { item_id: 'fiction-evaluation', kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', source_label: '架空の評価基準 p.2', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: ['営業部長'], target_grades: ['G3'], chunk_id: 'fiction-eval-sales', heading: '営業の受注金額', content: '資料箇所: 営業の受注金額と粗利の確保を40点で評価する。', source_ref: 'p.2' },
+      { item_id: 'fiction-evaluation', kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', source_label: '架空の評価基準 p.3', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: ['営業部長'], target_grades: ['G3'], chunk_id: 'fiction-eval-design', heading: '設計の受注前検討工数', content: '資料箇所: 設計は受注前検討工数と提案品質を30点で評価する。', source_ref: 'p.3' },
+      { item_id: 'fiction-evaluation', kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', source_label: '架空の評価基準 p.4', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: ['営業部長'], target_grades: ['G3'], chunk_id: 'fiction-eval-production', heading: '制作の実際原価と共通貢献', content: '資料箇所: 制作の実際原価管理は20点、共通貢献は10点で評価する。', source_ref: 'p.4' },
+      { item_id: 'fiction-policy', kind: 'official_policy', title: '経営方針と重点施策', source_label: '架空の経営方針 p.1', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'fiction-policy-chunk', heading: '重点施策', content: '資料箇所: 受注前の連携と採算確認を重点施策として進める。', source_ref: 'p.1' },
+      { item_id: 'fiction-survey', kind: 'survey_summary', title: '受注前の連携・採算に関するアンケート集計', source_label: '架空の集計', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'fiction-survey-chunk', heading: '受注前連携の設問別集計', content: '資料箇所: 有効回答25人。連携設問の平均値は2.68。回答者の負担と受注前情報の不足が複数の自由記述で一般化テーマになった。', source_ref: '集計済み設問別結果' },
+    ].map((row) => ({ ...row, survey_name: null, survey_period_from: null, survey_period_until: null, target_population: null, population_count: null, response_count: null, usage_scope: null }));
+    const questions = [
+      '登録済みの人事評価基準、営業・設計・制作の評価項目と配点を、資料に書かれた事実だけで整理してください。',
+      '営業の受注金額、設計の受注前検討工数、制作の実際原価、共通貢献の配点を教えてください。',
+      '経営方針、人事評価基準、アンケートを踏まえ、受注前の連携を妨げている仕組み上の要因を説明してください。',
+    ];
+    const expectedChunks = [
+      ['fiction-eval-sales', 'fiction-eval-design', 'fiction-eval-production'],
+      ['fiction-eval-sales', 'fiction-eval-design', 'fiction-eval-production'],
+      ['fiction-policy-chunk', 'fiction-survey-chunk', 'fiction-eval-sales'],
+    ];
+    for (let i = 0; i < questions.length; i += 1) {
+      let diagnostics: any;
+      const { admin } = fakeAdmin(docs, true, chunks, true);
+      const context = await loadCompanyKnowledgeContext(admin, { companyId, userId: 'member-a', memberRole: 'manager', question: questions[i], consultationQuery: questions[i], now: new Date('2026-06-01T00:00:00.000Z'), onDiagnostics: (value) => { diagnostics = value; } });
+      expect(context).not.toBe('');
+      for (const chunkId of expectedChunks[i]) expect(context).toContain(chunkId === 'fiction-eval-sales' ? '40点' : chunkId === 'fiction-eval-design' ? '30点で評価する' : chunkId === 'fiction-eval-production' ? '共通貢献は10点' : chunkId === 'fiction-policy-chunk' ? '重点施策として' : '平均値は2.68');
+      expect(diagnostics.selectedItemCount).toBe(3);
+      expect(diagnostics.rpcCandidatesByKind.evaluation_criteria).toBe(3);
+      expect(diagnostics.evaluation.finalContextItems).toBeGreaterThan(0);
+      expect(JSON.stringify(diagnostics)).not.toMatch(/fiction|40点|受注前/u);
+      if (i === 2) {
+        expect(diagnostics.finalContextByKind).toMatchObject({ official_policy: 1, evaluation_criteria: 2, survey_summary: 1 });
+      }
+    }
   });
 });

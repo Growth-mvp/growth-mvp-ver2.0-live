@@ -1,7 +1,7 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { RagChunk } from '@/lib/rag/types';
-import { buildCompanyKnowledgeContextBlock, companyKnowledgeSearchTokens, isCompanyKnowledgeQuery, rankCompanyChunkCandidates, searchEligibleCompanyKnowledge } from './retriever';
+import { buildCompanyKnowledgeContextBlock, companyKnowledgeSearchTokens, isCompanyKnowledgeQuery, mergeCompanyKnowledgeHits, rankCompanyChunkCandidates, searchEligibleCompanyKnowledge } from './retriever';
 import type { CompanyKnowledgeRow } from './schema';
 
 const KNOWLEDGE_COLUMNS = [
@@ -11,10 +11,25 @@ const KNOWLEDGE_COLUMNS = [
   'response_count', 'usage_scope', 'approval_status', 'approved_at', 'revoked_at',
 ].join(',');
 
+export type CompanyKnowledgeRetrievalDiagnostics = {
+  selectedItemCount: number;
+  selectedByKind: Partial<Record<CompanyKnowledgeRow['kind'], number>>;
+  eligibleByKind: Partial<Record<CompanyKnowledgeRow['kind'], number>>;
+  rpcCandidatesByKind: Partial<Record<CompanyKnowledgeRow['kind'], number>>;
+  rerankedByKind: Partial<Record<CompanyKnowledgeRow['kind'], number>>;
+  finalContextByKind: Partial<Record<CompanyKnowledgeRow['kind'], number>>;
+  evaluation: { eligibleItems: number; rpcCandidateChunks: number; rerankedChunks: number; finalContextItems: number; exclusionReason: string };
+};
+
+const countsByKind = (kinds: string[]) => kinds.reduce<Partial<Record<CompanyKnowledgeRow['kind'], number>>>((counts, kind) => {
+  counts[kind as CompanyKnowledgeRow['kind']] = (counts[kind as CompanyKnowledgeRow['kind']] ?? 0) + 1;
+  return counts;
+}, {});
+
 /** Each question gets a fresh company-scoped read; dynamic approved content is never cached. */
 export async function loadCompanyKnowledgeContext(
   admin: SupabaseClient,
-  params: { companyId: string; userId: string; memberRole: 'admin' | 'manager' | 'member'; question: string; consultationQuery: string; now?: Date },
+  params: { companyId: string; userId: string; memberRole: 'admin' | 'manager' | 'member'; question: string; consultationQuery: string; now?: Date; onDiagnostics?: (diagnostics: CompanyKnowledgeRetrievalDiagnostics) => void },
 ): Promise<string> {
   const consultationQuery = params.consultationQuery.trim() || params.question;
   if (!isCompanyKnowledgeQuery(params.question) && !isCompanyKnowledgeQuery(consultationQuery)) return '';
@@ -33,9 +48,10 @@ export async function loadCompanyKnowledgeContext(
     jobTitle: profileResult.error || !profileResult.data?.knowledge_target_verified_at ? null : (profileResult.data.job_title ?? null),
     gradeLabel: profileResult.error || !profileResult.data?.knowledge_target_verified_at ? null : (profileResult.data.grade_label ?? null),
   } as const;
+  const knowledgeRows = (knowledgeResult.data ?? []) as unknown as CompanyKnowledgeRow[];
   const legacy = searchEligibleCompanyKnowledge(
     consultationQuery,
-    (knowledgeResult.data ?? []) as unknown as CompanyKnowledgeRow[],
+    knowledgeRows,
     scope,
     8,
     params.now ?? new Date(),
@@ -43,6 +59,7 @@ export async function loadCompanyKnowledgeContext(
   const adminClient = admin as SupabaseClient & { rpc?: (name: string, args: Record<string, unknown>) => Promise<{ data: any[] | null; error: unknown }> };
   const tokens = companyKnowledgeSearchTokens(consultationQuery);
   let chunkHits: ReturnType<typeof rankCompanyChunkCandidates> = [];
+  let rpcRows: Record<string, any>[] = [];
   if (tokens.length && typeof adminClient.rpc === 'function') {
     const { data, error } = await adminClient.rpc('search_company_knowledge_chunks', {
       p_company_id: params.companyId,
@@ -54,7 +71,8 @@ export async function loadCompanyKnowledgeContext(
       p_limit: 100,
     });
     if (!error && data?.length) {
-      const chunks: Array<{ chunk: RagChunk; matchScore: number }> = data.map((row: Record<string, any>) => {
+      rpcRows = data as Record<string, any>[];
+      const chunks: Array<{ chunk: RagChunk; matchScore: number }> = rpcRows.map((row: Record<string, any>) => {
         const category = row.kind === 'evaluation_criteria' ? '人事評価基準'
           : row.kind === 'survey_summary' ? '社員アンケートの承認済み集計'
             : row.kind === 'organization_assessment_summary' ? '組織アセスメントの承認済み集計'
@@ -79,9 +97,31 @@ export async function loadCompanyKnowledgeContext(
       chunkHits = rankCompanyChunkCandidates(consultationQuery, chunks, 8);
     }
   }
-  const hits = [...legacy.hits, ...chunkHits]
-    .sort((left, right) => right.score - left.score)
-    .filter((hit, index, all) => all.findIndex((candidate) => candidate.chunk.chunkId === hit.chunk.chunkId) === index)
-    .slice(0, 4);
+  const hits = mergeCompanyKnowledgeHits(consultationQuery, [...legacy.hits, ...chunkHits], 4);
+  const selectedByKind = countsByKind(knowledgeRows.map((row) => row.kind));
+  const eligibleByKind = countsByKind(legacy.eligibleRows.map((row) => row.kind));
+  const rpcCandidatesByKind = countsByKind(rpcRows.map((row) => row.kind));
+  const rerankedByKind = countsByKind(chunkHits.map((hit) => hit.chunk.docId.split(':')[1] ?? 'other_internal_material'));
+  const finalKinds = hits.map((hit) => hit.chunk.docId.split(':')[1] ?? 'other_internal_material');
+  const finalContextByKind = countsByKind(finalKinds);
+  const evaluationRows = knowledgeRows.filter((row) => row.kind === 'evaluation_criteria');
+  const eligibleEvaluationItems = legacy.eligibleRows.filter((row) => row.kind === 'evaluation_criteria').length;
+  const evaluationRpcCandidates = rpcRows.filter((row) => row.kind === 'evaluation_criteria').length;
+  const evaluationReranked = chunkHits.filter((hit) => hit.chunk.docId.includes('company:evaluation_criteria:')).length;
+  const evaluationInFinal = hits.filter((hit) => hit.chunk.docId.includes('company:evaluation_criteria:')).length;
+  let evaluationExclusionReason = evaluationInFinal ? 'included' : 'not_applicable';
+  if (!evaluationInFinal && evaluationRows.length) {
+    const mismatch = evaluationRows.find((row) => !row.audience_roles.includes(params.memberRole))
+      ? 'audience_role'
+      : evaluationRows.find((row) => row.target_job_titles.length && !row.target_job_titles.some((title) => title.normalize('NFKC').trim().toLocaleLowerCase('ja-JP') === (scope.jobTitle ?? '').normalize('NFKC').trim().toLocaleLowerCase('ja-JP')))
+        ? 'target_job_title'
+        : evaluationRows.find((row) => row.target_grades.length && !row.target_grades.some((grade) => grade.normalize('NFKC').trim().toLocaleLowerCase('ja-JP') === (scope.gradeLabel ?? '').normalize('NFKC').trim().toLocaleLowerCase('ja-JP')))
+          ? 'target_grade' : null;
+    evaluationExclusionReason = mismatch ?? (eligibleEvaluationItems === 0 ? 'inactive_or_not_applicable' : evaluationRpcCandidates === 0 ? 'no_rpc_candidate_or_db_limit' : evaluationReranked === 0 ? 'reranker_top_k' : 'merged_top_k');
+  }
+  params.onDiagnostics?.({
+    selectedItemCount: knowledgeRows.length, selectedByKind, eligibleByKind, rpcCandidatesByKind, rerankedByKind, finalContextByKind,
+    evaluation: { eligibleItems: eligibleEvaluationItems, rpcCandidateChunks: evaluationRpcCandidates, rerankedChunks: evaluationReranked, finalContextItems: evaluationInFinal, exclusionReason: evaluationExclusionReason },
+  });
   return buildCompanyKnowledgeContextBlock(hits);
 }
