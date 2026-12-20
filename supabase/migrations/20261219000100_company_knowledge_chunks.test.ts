@@ -42,7 +42,7 @@ describeDb('company knowledge chunks migration', () => {
 
   it('adds reviewed searchable chunks, token generation and versioned atomic-save RPCs without RLS reads', async () => {
     const columns = await db.query<{ column_name: string }>(`SELECT column_name FROM information_schema.columns WHERE table_name = 'company_knowledge_item_chunks'`);
-    expect(columns.rows.map((row) => row.column_name)).toEqual(expect.arrayContaining(['content', 'reviewed', 'search_tokens', 'company_id', 'item_id']));
+    expect(columns.rows.map((row) => row.column_name)).toEqual(expect.arrayContaining(['content', 'reviewed', 'auto_safety_status', 'search_tokens', 'company_id', 'item_id']));
     const rls = await db.query<{ rowsecurity: boolean }>(`SELECT relrowsecurity AS rowsecurity FROM pg_class WHERE oid='public.company_knowledge_item_chunks'::regclass`);
     expect(rls.rows[0].rowsecurity).toBe(true);
     const publicSelect = await db.query<{ allowed: boolean }>(`SELECT has_table_privilege('authenticated', 'public.company_knowledge_item_chunks', 'SELECT') AS allowed`);
@@ -65,9 +65,9 @@ describeDb('company knowledge chunks migration', () => {
     const metrics = { metrics: { dataRowCount: 200, freeTextQuestions: [{ question: '新規事業への挑戦', validAnswers: 180, withheld: false, themes: [{ theme: '評価への不満', count: 54, percentage: 30 }], unclassifiedCount: 2 }], numericQuestions: [{ question: '仕事の負担', count: 200, mean: 3.2, scale: '1〜5', scaleMin: 1, scaleMax: 5, distribution: { '1': 10, '2': 30, '3': 60, '4': 70, '5': 30 }, suggestedDirection: 'higher_negative', direction: 'higher_negative', directionConfirmed: true, favorablePercentage: 20, unfavorablePercentage: 50 }] }, generalizedTopics: '新規事業評価を見直す論点。', excludedChunkKeys: ['survey:free:0'] };
     const item = { topic_key: 'journal-survey', kind: 'survey_summary', title: '架空調査', summary: '架空の集計', version_no: 1, effective_from: new Date().toISOString().slice(0, 10), expires_at: new Date(Date.now() + 365 * 86400000).toISOString(), source_label: '架空資料', audience_roles: ['admin'], target_job_titles: [], target_grades: [], survey_name: '架空調査', survey_period_from: '2026-01-01', survey_period_until: '2026-01-31', survey_questions: ['新規事業への挑戦', '仕事の負担'], target_population: '全社員', population_count: 250, response_count: 200, usage_scope: '架空検証', survey_metrics: metrics };
     const chunks = [
-      { heading: '調査概要', content: '調査概要と出所', sourceRef: 'survey:overview' },
-      { heading: '自由記述', content: 'テーマ: 評価への不満 54/180件', sourceRef: 'survey:free:0' },
-      { heading: '数値設問', content: '肯定率 20%、否定率 50%', sourceRef: 'survey:numeric:0' },
+      { heading: '調査概要', content: '調査概要と出所', sourceRef: 'survey:overview', autoSafetyStatus: 'safe' },
+      { heading: '自由記述', content: 'テーマ: 評価への不満 54/180件', sourceRef: 'survey:free:0', autoSafetyStatus: 'safe' },
+      { heading: '数値設問', content: '肯定率 20%、否定率 50%', sourceRef: 'survey:numeric:0', autoSafetyStatus: 'safe' },
     ];
     await db.query(`SELECT * FROM public.save_company_knowledge_draft_with_chunks($1, $2, NULL, NULL, $3::jsonb, $4::jsonb, true)`, [ADMIN, COMPANY, JSON.stringify(item), JSON.stringify(chunks)]);
     const saved = await db.query<{ id: string; survey_metrics: typeof metrics; content_version: number }>(`SELECT id, survey_metrics, content_version FROM public.company_knowledge_items WHERE topic_key='journal-survey'`);
@@ -80,9 +80,9 @@ describeDb('company knowledge chunks migration', () => {
 
     const revisedItem = { ...item, survey_name: '架空調査（再編集）', response_count: 190 };
     const revisedChunks = [
-      { heading: '調査概要', content: '調査概要と出所', sourceRef: 'survey:overview' },
-      { heading: '数値設問', content: '宅配事業への挑戦の集計。テーマ54件、分母180件。', sourceRef: 'survey:free:0' },
-      { heading: '数値設問', content: '仕事の負担の数値集計', sourceRef: 'survey:numeric:0' },
+      { heading: '調査概要', content: '調査概要と出所', sourceRef: 'survey:overview', autoSafetyStatus: 'safe' },
+      { heading: '数値設問', content: '宅配事業への挑戦の集計。テーマ54件、分母180件。', sourceRef: 'survey:free:0', autoSafetyStatus: 'safe' },
+      { heading: '数値設問', content: '仕事の負担の数値集計', sourceRef: 'survey:numeric:0', autoSafetyStatus: 'safe' },
     ];
     const updated = await db.query<{ item_id: string; content_version: number }>(`SELECT * FROM public.save_company_knowledge_draft_with_chunks($1, $2, $3, 1, $4::jsonb, $5::jsonb, true)`, [ADMIN, COMPANY, saved.rows[0].id, JSON.stringify(revisedItem), JSON.stringify(revisedChunks)]);
     expect(updated.rows[0].content_version).toBe(2);
@@ -99,23 +99,57 @@ describeDb('company knowledge chunks migration', () => {
     const saved = await db.query<{ item_id: string; content_version: number }>(`
       SELECT * FROM public.save_company_knowledge_draft_with_chunks(
         $1, $2, NULL, NULL,
-        '{"topic_key":"one-step","kind":"survey_summary","title":"架空調査","summary":"主要内容","version_no":1,"effective_from":null,"expires_at":"2099-01-01T00:00:00Z","source_label":"架空資料","audience_roles":["admin"],"target_job_titles":[],"target_grades":[]}'::jsonb,
-        '[{"heading":"未確認詳細","content":"レビュー前のメモ","sourceRef":"source.1"}]'::jsonb,
+        '{"topic_key":"one-step","kind":"survey_summary","title":"架空調査","summary":"主要内容","version_no":1,"effective_from":null,"expires_at":"2099-01-01T00:00:00Z","source_label":"架空資料","audience_roles":["admin"],"target_job_titles":[],"target_grades":[],"survey_metrics":{"metrics":{"dataRowCount":0,"numericQuestions":[{"question":"設問","count":0,"mean":0,"scale":null,"scaleMin":null,"scaleMax":null,"distribution":{},"suggestedDirection":"unknown","direction":"unknown","directionConfirmed":false,"favorablePercentage":null,"unfavorablePercentage":null}],"freeTextQuestions":[]},"generalizedTopics":"","excludedChunkKeys":[]}}'::jsonb,
+        '[{"heading":"自動安全検査済み詳細","content":"平均値と評価分布","sourceRef":"source.1","autoSafetyStatus":"safe"}]'::jsonb,
         false
       )
     `, [ADMIN, COMPANY]);
     expect(saved.rows).toHaveLength(1);
     await db.query(`SELECT public.approve_company_knowledge_item($1, $2, $3, $4)`, [ADMIN, COMPANY, saved.rows[0].item_id, saved.rows[0].content_version]);
-    const row = await db.query<{ approval_status: string; effective_from: string | null; reviewed: boolean; source_ref: string }>(`
-      SELECT item.approval_status, item.effective_from, chunk.reviewed, chunk.source_ref
+    const row = await db.query<{ approval_status: string; effective_from: string | null; reviewed: boolean; auto_safety_status: string; source_ref: string }>(`
+      SELECT item.approval_status, item.effective_from, chunk.reviewed, chunk.auto_safety_status, chunk.source_ref
       FROM public.company_knowledge_items item JOIN public.company_knowledge_item_chunks chunk ON chunk.item_id=item.id
       WHERE item.id=$1
     `, [saved.rows[0].item_id]);
     expect(row.rows).toEqual(expect.arrayContaining([
       expect.objectContaining({ approval_status: 'approved', effective_from: null, reviewed: true, source_ref: '__approved_summary__' }),
-      expect.objectContaining({ approval_status: 'approved', effective_from: null, reviewed: false, source_ref: 'source.1' }),
+      expect.objectContaining({ approval_status: 'approved', effective_from: null, reviewed: false, auto_safety_status: 'safe', source_ref: 'source.1' }),
     ]));
-    const hits = await db.query(`SELECT * FROM public.search_company_knowledge_chunks($1,'admin',NULL,NULL,false,ARRAY['レビュー前'],20)`, [COMPANY]);
-    expect(hits.rows).toHaveLength(0);
+    const detailTokens = await db.query<{ search_tokens: string[] }>(`SELECT search_tokens FROM public.company_knowledge_item_chunks WHERE item_id=$1 AND source_ref='source.1'`, [saved.rows[0].item_id]);
+    const hits = await db.query<{ source_ref: string }>(`SELECT * FROM public.search_company_knowledge_chunks($1,'admin',NULL,NULL,false,$2::text[],20) WHERE item_id=$3`, [COMPANY, detailTokens.rows[0].search_tokens, saved.rows[0].item_id]);
+    expect(hits.rows.some((row) => row.source_ref === 'source.1')).toBe(true);
+    const outOfScope = await db.query(`SELECT * FROM public.search_company_knowledge_chunks($1,'member',NULL,NULL,false,$2::text[],20)`, [COMPANY, detailTokens.rows[0].search_tokens]);
+    expect(outOfScope.rows).toHaveLength(0);
   });
+
+  it('enforces targeting and aggregate-only constraints and searches policy, evaluation, and survey facts by audience', async () => {
+    await db.exec('SET ROLE service_role');
+    await expect(db.exec(`INSERT INTO public.company_knowledge_items(company_id, topic_key, kind, title, summary, version_no, effective_from, expires_at, source_label, audience_roles, target_job_titles, target_grades, created_by)
+      VALUES ('${COMPANY}','eval-no-target','evaluation_criteria','評価基準','項目を評価',1,current_date,now()+interval '1 year','架空',ARRAY['manager'],'{}','{}','${ADMIN}')`)).rejects.toThrow();
+    await expect(db.exec(`INSERT INTO public.company_knowledge_items(company_id, topic_key, kind, title, summary, version_no, effective_from, expires_at, source_label, audience_roles, target_job_titles, target_grades, created_by)
+      VALUES ('${COMPANY}','survey-no-metrics','survey_summary','未集計調査','表だけ',1,current_date,now()+interval '1 year','架空',ARRAY['admin'],'{}','{}','${ADMIN}')`)).rejects.toThrow();
+    await db.exec('RESET ROLE');
+
+    const documents = [
+      { topic_key: 'cross-policy', kind: 'official_policy', title: '経営方針', summary: '新規事業の売上目標を10%成長とする。', source_label: '方針書', audience_roles: ['admin','manager','member'], target_job_titles: [], target_grades: [] },
+      { topic_key: 'cross-evaluation', kind: 'evaluation_criteria', title: '人事評価基準', summary: '顧客課題の把握を評価項目とする。', source_label: '評価規程', audience_roles: ['manager','member'], target_job_titles: ['経営企画'], target_grades: [] },
+      { topic_key: 'cross-survey', kind: 'survey_summary', title: '社員アンケート', summary: 'Q1の平均値は4.2。', source_label: '集計表', audience_roles: ['admin','manager','member'], target_job_titles: [], target_grades: [], survey_metrics: { metrics: { dataRowCount: 25, numericQuestions: [{ question: 'Q1', count: 25, mean: 4.2, scale: '1〜5', scaleMin: 1, scaleMax: 5, distribution: { '1': 0, '2': 1, '3': 3, '4': 10, '5': 11 }, suggestedDirection: 'unknown', direction: 'unknown', directionConfirmed: false, favorablePercentage: null, unfavorablePercentage: null }], freeTextQuestions: [] }, generalizedTopics: '', excludedChunkKeys: [] } },
+    ];
+    const itemIds: string[] = [];
+    for (const [index, document] of documents.entries()) {
+      const chunks = [{ heading: document.title, content: document.summary, sourceRef: `fixture.${index + 1}`, autoSafetyStatus: 'safe' }];
+      const saved = await db.query<{ item_id: string; content_version: number }>('SELECT * FROM public.save_company_knowledge_draft_with_chunks($1,$2,NULL,NULL,$3::jsonb,$4::jsonb,false)', [ADMIN, COMPANY,
+        JSON.stringify({ version_no: 1, effective_from: null, expires_at: '2099-01-01T00:00:00Z', ...document }), JSON.stringify(chunks)]);
+      itemIds.push(saved.rows[0].item_id);
+      await db.query('SELECT public.approve_company_knowledge_item($1,$2,$3,$4)', [ADMIN, COMPANY, saved.rows[0].item_id, saved.rows[0].content_version]);
+    }
+    for (const [index, [role, job, kind]] of ([['admin', null, 'official_policy'], ['manager', '経営企画', 'evaluation_criteria'], ['manager', null, 'survey_summary']] as const).entries()) {
+      const tokenResult = await db.query<{ search_tokens: string[] }>('SELECT search_tokens FROM public.company_knowledge_item_chunks WHERE item_id=$1 AND source_ref=$2', [itemIds[index], `fixture.${index + 1}`]);
+      const result = await db.query<{ item_id: string; kind: string }>('SELECT item_id, kind FROM public.search_company_knowledge_chunks($1,$2,$3,NULL,$4,$5::text[],20)', [COMPANY, role, job, Boolean(job), tokenResult.rows[0].search_tokens]);
+      expect(result.rows.some((row) => row.item_id === itemIds[index] && row.kind === kind)).toBe(true);
+    }
+    const evalTokens = await db.query<{ search_tokens: string[] }>('SELECT search_tokens FROM public.company_knowledge_item_chunks WHERE item_id=$1 AND source_ref=\'fixture.2\'', [itemIds[1]]);
+    const mismatchedTarget = await db.query<{ item_id: string }>('SELECT item_id FROM public.search_company_knowledge_chunks($1,\'manager\',\'一般職\',NULL,true,$2::text[],20)', [COMPANY, evalTokens.rows[0].search_tokens]);
+    expect(mismatchedTarget.rows.some((row) => row.item_id === itemIds[1])).toBe(false);
+  }, 120_000);
 });

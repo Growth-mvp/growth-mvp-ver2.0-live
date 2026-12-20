@@ -6,6 +6,7 @@ import { useUserStore } from '@/store/userStore';
 import { safeGetSession } from '@/utils/supabase/client';
 import type { CompanyKnowledgeRow, CompanyKnowledgeKind } from '@/lib/companyKnowledge/schema';
 import { buildSurveyAggregateChunk, withSurveyDirection, type SurveyMetrics, type SurveyNumericQuestion, type SurveyDirection } from '@/lib/companyKnowledge/surveyAnalytics';
+import { classifyChunkSafety } from '@/lib/companyKnowledge/safety';
 
 const inputClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm';
 const dateInDays = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
@@ -48,6 +49,12 @@ function updateSurveyChunks(draft: ImportDraft): ImportDraft {
 function tryUpdateSurveyChunks(draft: ImportDraft): ImportDraft {
   try { return updateSurveyChunks(draft); }
   catch (error) { return { ...draft, surveyChunkError: error instanceof Error ? error.message : 'アンケート集計チャンクを生成できませんでした。' }; }
+}
+
+function importSafetyCounts(draft: ImportDraft) {
+  const survey = draft.kind === 'survey_summary' || draft.kind === 'organization_assessment_summary';
+  const held = draft.chunks.filter((chunk) => classifyChunkSafety({ heading: chunk.heading, content: chunk.content, survey }) === 'held').length;
+  return { held, safe: draft.chunks.length - held };
 }
 
 export default function CompanyKnowledgeAdminPage() {
@@ -289,8 +296,9 @@ export default function CompanyKnowledgeAdminPage() {
         });
         if (!approved.ok) throw new Error(approved.status === 409 ? '下書きは保存済みですが、内容が更新されているか詳細未確認です。内容を確認して再試行してください。' : '下書きは保存済みですが承認に失敗しました。入力を保持したまま再試行できます。');
       }
-      setImportResults((current) => current.map((entry) => entry.id === item.id ? { ...entry, status: approve ? '登録済み' : '下書き保存済み', draft: undefined } : entry));
-      setActiveImportId(null); setMessage(approve ? '資料を承認して登録しました。' : '資料を下書き保存しました。承認前は検索に使われません。');
+      const held = Number(body.heldChunkCount ?? 0);
+      setImportResults((current) => current.map((entry) => entry.id === item.id ? { ...entry, status: approve ? held ? `登録済み（一部保留 ${held}件）` : '登録済み' : '下書き保存済み', draft: undefined } : entry));
+      setActiveImportId(null); setMessage(approve ? held ? `資料を登録しました。安全性を判定できない詳細${held}件は保留しました。` : '資料を登録しました。要約と安全な詳細情報を検索に利用します。' : '資料を下書き保存しました。承認前は検索に使われません。');
       await loadItems();
     } catch (error) {
       const errorText = error instanceof Error ? error.message : '登録できませんでした。';
@@ -428,13 +436,14 @@ export default function CompanyKnowledgeAdminPage() {
       <button type="button" onClick={() => setShowPaste((value) => !value)} className="text-sm font-semibold text-blue-800">文章を直接貼り付ける</button>
       {showPaste && <form onSubmit={(event) => void analyzePastedText(event)} className="space-y-2"><textarea className={inputClass} rows={5} maxLength={50000} value={pasteText} onChange={(event) => setPasteText(event.target.value)} placeholder="資料本文を貼り付けます（最大50,000文字）" /><button disabled={importBusy || !pasteText.trim() || !sourceKind} className="rounded border px-3 py-2 text-sm disabled:opacity-50">AIで読み取る</button></form>}
       {importResults.length > 0 && <div className="space-y-2" aria-live="polite"><div className="flex items-center justify-between"><h3 className="font-semibold">取り込み結果</h3><button disabled={batchRegistering || saving || !importResults.some((entry) => entry.draft && !entry.error)} onClick={() => void registerSafeImports()} className="rounded border px-3 py-1 text-sm disabled:opacity-50">{batchRegistering ? '一括登録中…' : '安全に解析できた資料を一括登録'}</button></div>{importResults.map((result) => <div key={result.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 text-sm"><span>{result.filename}</span><span>{result.status}{result.error ? ` — ${result.error}` : ''}</span>{result.kindOptions && <><select aria-label={`${result.filename}の資料種別`} className="rounded border px-2 py-1" value={result.kindChoice ?? ''} onChange={(event) => setImportResults((current) => current.map((entry) => entry.id === result.id ? { ...entry, kindChoice: event.target.value as CompanyKnowledgeKind } : entry))}><option value="">種別を選択</option>{result.kindOptions.map((option) => <option key={option} value={option}>{kindLabel[option]}</option>)}</select><button disabled={!result.kindChoice || !result.file || importBusy} onClick={() => result.file && result.kindChoice && void analyzeFile(result.file, result.id, result.kindChoice)} className="rounded border px-3 py-1 disabled:opacity-50">選択した種別で解析</button></>}{result.draft && <button onClick={() => setActiveImportId(result.id)} className="rounded border px-3 py-1">確認・編集</button>}</div>)}</div>}
+      {importResults.some((entry) => entry.draft) && <section aria-label="一括登録の確認一覧" className="space-y-3 rounded-lg border bg-white p-4"><h3 className="font-semibold">登録前の一覧</h3><p className="text-xs text-gray-600">要点を確認し、利用範囲を資料ごとに変更できます。登録ボタンは管理者承認として記録します。</p>{importResults.filter((entry) => entry.draft).map((entry) => { const safety = importSafetyCounts(entry.draft!); return <article key={`batch-${entry.id}`} className="space-y-2 rounded border p-3"><div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0 flex-1"><h4 className="font-medium">{entry.draft!.title || entry.filename}</h4><p className="text-xs text-gray-600">{kindLabel[entry.draft!.kind]} · {entry.filename}</p><ul className="mt-1 list-disc pl-5 text-sm">{entry.draft!.summary.split(/[\n。]+/u).map((line) => line.trim()).filter(Boolean).slice(0, 3).map((line, index) => <li key={index}>{line.replace(/^[-・*]\s*/u, '')}</li>)}</ul></div><button type="button" aria-label={`${entry.filename}を登録対象から除外`} onClick={() => setImportResults((current) => current.filter((item) => item.id !== entry.id))} className="rounded border px-2 py-1 text-xs">除外</button></div><div className="flex flex-wrap items-center gap-2 text-xs"><label className="flex items-center gap-2">利用範囲<select aria-label={`${entry.filename}の利用範囲`} className="rounded border px-2 py-1" value={entry.draft!.audienceRoles.includes('member') ? 'all' : entry.draft!.audienceRoles.includes('manager') ? 'manager' : 'admin'} onChange={(event) => updateImportDraft(entry.id, { audienceRoles: (event.target.value === 'all' ? ['admin', 'manager', 'member'] : event.target.value === 'manager' ? ['admin', 'manager'] : ['admin']) as ImportDraft['audienceRoles'] })}><option value="admin">管理者のみ</option><option value="manager">管理職以上</option><option value="all">全社員</option></select></label><span className={`rounded px-2 py-1 ${safety.held ? 'bg-amber-50 text-amber-900' : 'bg-green-50 text-green-800'}`}>{safety.held ? `一部保留 · 安全 ${safety.safe}件 / 保留 ${safety.held}件` : `登録可能 · 安全な詳細 ${safety.safe}件`}</span><button type="button" onClick={() => setActiveImportId(entry.id)} className="rounded border px-2 py-1">詳細を確認・編集</button></div></article>; })}</section>}
       {activeImportId && importResults.find((item) => item.id === activeImportId)?.draft && (() => {
         const item = importResults.find((entry) => entry.id === activeImportId)!; const draft = item.draft!;
         const isSurveyDraft = draft.kind === 'survey_summary' || draft.kind === 'organization_assessment_summary';
         return <div role="dialog" aria-modal="true" aria-labelledby="import-review-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><section className="max-h-[90vh] w-full max-w-3xl space-y-4 overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
           <h3 id="import-review-title" className="text-xl font-semibold">AIが整理した資料を確認</h3>
           {message && <p role="alert" className="sticky top-0 z-10 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">{message}</p>}
-          <p className="text-sm text-gray-600">候補内容は資料原文から再構成されています。事実・対象・期間・出所を確認し、誤りや個人情報を修正してください。未承認の詳細が検索に使われることはありません。</p>
+          <p className="text-sm text-gray-600">登録すると、要約と自動安全検査を通過した詳細情報がAI回答に利用されます。個人情報・回答原文・少数回答・根拠不明の情報は保留します。詳細は展開して編集・除外できます。自動安全検査と管理者の登録承認を記録し、詳細を個別確認した記録とは分けて管理します。</p>
           {draft.warnings.length > 0 && <ul className="list-disc rounded bg-amber-50 p-4 pl-8 text-sm text-amber-900">{draft.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
           <div className="grid gap-3 md:grid-cols-2">
             <label className="space-y-1 text-sm">情報の種類<select className={inputClass} value={draft.kind} onChange={(e) => updateImportDraft(item.id, { kind: e.target.value as CompanyKnowledgeKind })}>{[['official_policy','会社の正式方針'],['evaluation_criteria','人事評価基準'],['survey_summary','社員アンケート'],['organization_assessment_summary','組織アセスメント'],['internal_regulation','社内規程'],['other_internal_material','その他の社内資料']].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
@@ -473,12 +482,12 @@ export default function CompanyKnowledgeAdminPage() {
           <section className="space-y-3 rounded border p-3"><h4 className="text-sm font-semibold">AIが回答に使用する詳細情報（{draft.chunks.length}件）</h4>
             {draft.chunks.length === 0 ? <p className="text-xs text-gray-600">詳細情報はありません。AI回答には要約だけが使われます。</p> : <>
               <div className="space-y-2 pr-2">{draft.chunks.map((chunk, index) => <article key={index} className="border-t pt-2 text-xs"><div className="flex items-center justify-between gap-3"><b>{chunk.heading}</b><span className="text-gray-500">{chunk.sourceRef}</span></div><textarea aria-label={`AI回答に使用する詳細情報${index + 1}の編集`} className={`${inputClass} mt-1`} value={chunk.content} onChange={(event) => updateImportDraft(item.id, { chunks: draft.chunks.map((entry, i) => i === index ? { ...entry, content: event.target.value } : entry) })} /><button type="button" className="mt-1 rounded border px-2 py-1 text-xs" onClick={() => updateImportDraft(item.id, { chunks: draft.chunks.filter((_entry, i) => i !== index) })}>この詳細情報を除外</button></article>)}</div>
-              <label className="flex items-start gap-2 border-t pt-3 text-sm"><input type="checkbox" checked={draft.detailsReviewed} onChange={(event) => updateImportDraft(item.id, { detailsReviewed: event.target.checked })} />詳細情報も確認し、AI検索で利用してよい内容です</label>
+              <label className="flex items-start gap-2 border-t pt-3 text-sm"><input type="checkbox" checked={draft.detailsReviewed} onChange={(event) => updateImportDraft(item.id, { detailsReviewed: event.target.checked })} />安全な詳細情報を個別に確認しました（確認記録を残す）</label>
             </>}
           </section>
           </details>
           <p className="text-xs text-gray-500">検出した表の行数は回答数・回答者数とは区別されます。調査数値と回答者母数は資料で確認してください。原本ファイルは永続保存しません。登録後は管理者確認済みの要約・AIが回答に使用する詳細情報のみが会社ナレッジDBに保存されます。検索期限は登録日から1年です。</p>
-          <div className="sticky bottom-0 border-t bg-white py-3"><p className="mb-2 text-xs text-gray-700">このボタンで管理者承認として記録されます。未確認の詳細情報は検索に使われません。{draft.surveyMetrics ? ` 回答数は${draft.responseCount ?? '未確認'}（表のデータ行数${draft.surveyMetrics.dataRowCount}とは別に確認）です。` : ''}</p><div className="flex flex-wrap justify-end gap-2"><button onClick={() => setActiveImportId(null)} className="rounded border px-4 py-2">キャンセル</button><button disabled={saving} onClick={() => void saveImport(item, true)} className="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50">{saving ? '登録中…' : '登録する'}</button></div></div>
+          <div className="sticky bottom-0 border-t bg-white py-3"><p className="mb-2 text-xs text-gray-700">このボタンで管理者承認として記録されます。安全性を判定できない詳細は保留します。{draft.surveyMetrics ? ` 回答数は${draft.responseCount ?? '未確認'}（表のデータ行数${draft.surveyMetrics.dataRowCount}とは別に確認）です。` : ''}</p><div className="flex flex-wrap justify-end gap-2"><button onClick={() => setActiveImportId(null)} className="rounded border px-4 py-2">キャンセル</button><button disabled={saving} onClick={() => void saveImport(item, true)} className="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50">{saving ? '登録中…' : '登録する'}</button></div></div>
         </section></div>;
       })()}
     </section>

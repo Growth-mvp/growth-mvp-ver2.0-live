@@ -5,6 +5,22 @@ BEGIN;
 ALTER TABLE public.company_knowledge_items ALTER COLUMN effective_from DROP NOT NULL;
 ALTER TABLE public.company_knowledge_items DROP CONSTRAINT company_knowledge_evaluation_target_check;
 ALTER TABLE public.company_knowledge_items DROP CONSTRAINT company_knowledge_aggregate_only_check;
+ALTER TABLE public.company_knowledge_items ADD CONSTRAINT company_knowledge_evaluation_target_check CHECK (
+  kind <> 'evaluation_criteria' OR cardinality(target_job_titles) > 0 OR cardinality(target_grades) > 0 OR audience_roles = ARRAY['admin']::text[]
+);
+ALTER TABLE public.company_knowledge_items ADD CONSTRAINT company_knowledge_aggregate_only_check CHECK (
+  kind NOT IN ('survey_summary', 'organization_assessment_summary') OR (
+    survey_metrics IS NOT NULL
+    AND jsonb_typeof(survey_metrics->'metrics') = 'object'
+    AND COALESCE(jsonb_typeof(survey_metrics->'metrics'->'numericQuestions') = 'array', false)
+    AND COALESCE(jsonb_typeof(survey_metrics->'metrics'->'freeTextQuestions') = 'array', false)
+    AND (COALESCE(jsonb_array_length(survey_metrics->'metrics'->'numericQuestions'), 0) > 0 OR COALESCE(jsonb_array_length(survey_metrics->'metrics'->'freeTextQuestions'), 0) > 0)
+  )
+);
+ALTER TABLE public.company_knowledge_item_chunks ADD COLUMN auto_safety_status text NOT NULL DEFAULT 'pending'
+  CHECK (auto_safety_status IN ('pending', 'safe', 'held'));
+COMMENT ON COLUMN public.company_knowledge_item_chunks.auto_safety_status IS
+  'Automated privacy/re-identification screening result. Separate from reviewed, which records deliberate admin review.';
 ALTER TABLE public.company_knowledge_items DROP CONSTRAINT company_knowledge_survey_count_check;
 ALTER TABLE public.company_knowledge_items ADD CONSTRAINT company_knowledge_survey_count_check CHECK (
   (population_count IS NULL OR population_count >= 0)
@@ -134,7 +150,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
       item.response_count, item.usage_scope,
       (SELECT count(*)::integer FROM tokens token WHERE token.token = ANY(chunk.search_tokens)) AS match_score
     FROM eligible item JOIN public.company_knowledge_item_chunks chunk ON chunk.item_id = item.id AND chunk.company_id = p_company_id
-    WHERE item.version_rank = 1 AND chunk.reviewed AND chunk.search_tokens && COALESCE(p_tokens, ARRAY[]::text[])
+    WHERE item.version_rank = 1 AND (chunk.reviewed OR chunk.auto_safety_status = 'safe')
+      AND chunk.search_tokens && COALESCE(p_tokens, ARRAY[]::text[])
   )
   SELECT * FROM scored ORDER BY match_score DESC, version_no DESC, effective_from DESC NULLS LAST, chunk_id
   LIMIT LEAST(GREATEST(COALESCE(p_limit, 100), 1), 100);
@@ -200,15 +217,17 @@ BEGIN
     END IF;
     DELETE FROM public.company_knowledge_item_chunks AS existing_chunk WHERE existing_chunk.item_id = saved_id AND existing_chunk.company_id = p_company_id;
   END IF;
-  INSERT INTO public.company_knowledge_item_chunks(company_id, item_id, chunk_no, heading, content, source_ref, reviewed)
-    VALUES (p_company_id, saved_id, idx, '承認済み要約', draft.summary, '__approved_summary__', true);
+  INSERT INTO public.company_knowledge_item_chunks(company_id, item_id, chunk_no, heading, content, source_ref, reviewed, auto_safety_status)
+  VALUES (p_company_id, saved_id, idx, '承認済み要約', draft.summary, '__approved_summary__', true, 'safe');
   idx := idx + 1;
   FOR entry IN SELECT value FROM jsonb_array_elements(COALESCE(p_chunks, '[]'::jsonb)) AS value LOOP
     IF char_length(entry->>'heading') NOT BETWEEN 1 AND 200 OR char_length(entry->>'content') NOT BETWEEN 1 AND 4000 OR char_length(COALESCE(entry->>'sourceRef','')) > 160 THEN
       RAISE EXCEPTION 'invalid_company_knowledge_chunks' USING ERRCODE = '22023';
     END IF;
-    INSERT INTO public.company_knowledge_item_chunks(company_id, item_id, chunk_no, heading, content, source_ref, reviewed)
-    VALUES (p_company_id, saved_id, idx, entry->>'heading', entry->>'content', COALESCE(entry->>'sourceRef',''), p_mark_chunks_reviewed);
+    INSERT INTO public.company_knowledge_item_chunks(company_id, item_id, chunk_no, heading, content, source_ref, reviewed, auto_safety_status)
+    VALUES (p_company_id, saved_id, idx, entry->>'heading', entry->>'content', COALESCE(entry->>'sourceRef',''),
+      p_mark_chunks_reviewed AND entry->>'autoSafetyStatus' = 'safe',
+      CASE WHEN entry->>'autoSafetyStatus' = 'safe' THEN 'safe' WHEN entry->>'autoSafetyStatus' = 'held' THEN 'held' ELSE 'pending' END);
     idx := idx + 1;
   END LOOP;
   RETURN QUERY SELECT saved_id, saved_version;

@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { authorizeCompanyKnowledgeAdmin, knowledgeJson } from '@/lib/companyKnowledge/adminAuth';
 import { CompanyKnowledgeDraftSchema } from '@/lib/companyKnowledge/schema';
 import { logAuditEvent } from '@/lib/server/auditLog';
+import { screenKnowledgeChunks } from '@/lib/companyKnowledge/safety';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,10 +24,10 @@ export async function GET(req: NextRequest) {
   const rows = (data ?? []) as unknown as Array<Record<string, unknown> & { id: string }>;
   const ids = rows.map((item) => item.id);
   const chunksResult = ids.length
-    ? await access.admin.from('company_knowledge_item_chunks').select('id,item_id,chunk_no,heading,content,source_ref,reviewed').eq('company_id', access.companyId).in('item_id', ids).order('chunk_no')
+    ? await access.admin.from('company_knowledge_item_chunks').select('id,item_id,chunk_no,heading,content,source_ref,reviewed,auto_safety_status').eq('company_id', access.companyId).in('item_id', ids).order('chunk_no')
     : { data: [], error: null };
   if (chunksResult.error) return knowledgeJson({ error: 'list_failed' }, 503);
-  const chunks = (chunksResult.data ?? []) as Array<{ id: string; item_id: string; chunk_no: number; heading: string; content: string; source_ref: string; reviewed: boolean }>;
+  const chunks = (chunksResult.data ?? []) as Array<{ id: string; item_id: string; chunk_no: number; heading: string; content: string; source_ref: string; reviewed: boolean; auto_safety_status: 'safe' | 'held' | 'pending' }>;
   const chunksByItem = new Map<string, typeof chunks>();
   for (const chunk of chunks) chunksByItem.set(chunk.item_id, [...(chunksByItem.get(chunk.item_id) ?? []), chunk]);
   return knowledgeJson({ items: rows.map((item) => ({ ...item, knowledge_chunks: chunksByItem.get(item.id) ?? [] })) });
@@ -41,6 +42,10 @@ export async function POST(req: NextRequest) {
   if (!parsed.success) return knowledgeJson({ error: 'invalid_payload', fields: parsed.error.issues.map((issue) => issue.path.join('.')) }, 400);
 
   const input = parsed.data;
+  const isSurvey = input.kind === 'survey_summary' || input.kind === 'organization_assessment_summary';
+  const screening = screenKnowledgeChunks(input.knowledgeChunks ?? [], isSurvey);
+  const screenedChunks = screening.safe;
+  const heldChunkCount = screening.heldCount;
   const item = {
     topic_key: input.topicKey, kind: input.kind, title: input.title, summary: input.summary,
     version_no: input.versionNo, effective_from: input.effectiveFrom ?? null, effective_until: input.effectiveUntil ?? null,
@@ -54,7 +59,7 @@ export async function POST(req: NextRequest) {
   const { data, error } = await access.admin.rpc('save_company_knowledge_draft_with_chunks', {
     p_actor_id: access.userId, p_company_id: access.companyId, p_item_id: input.itemId ?? null,
     p_expected_content_version: input.expectedContentVersion ?? null, p_item: item,
-    p_chunks: input.knowledgeChunks ?? [], p_mark_chunks_reviewed: input.knowledgeChunksReviewed,
+    p_chunks: screenedChunks, p_mark_chunks_reviewed: input.knowledgeChunksReviewed,
   });
   const saved = Array.isArray(data) ? data[0] : null;
   if (error || !saved) {
@@ -64,5 +69,6 @@ export async function POST(req: NextRequest) {
     return knowledgeJson({ error: 'save_failed' }, 503);
   }
   await logAuditEvent({ companyId: access.companyId, actorUserId: access.userId, action: input.itemId ? 'COMPANY_KNOWLEDGE_DRAFT_UPDATED' : 'COMPANY_KNOWLEDGE_DRAFT_CREATED', targetType: 'company_knowledge_item', targetId: saved.item_id });
-  return knowledgeJson({ item: { id: saved.item_id, approval_status: 'draft', content_version: saved.content_version } }, input.itemId ? 200 : 201);
+  await logAuditEvent({ companyId: access.companyId, actorUserId: access.userId, action: 'COMPANY_KNOWLEDGE_DETAILS_AUTO_SCREENED', targetType: 'company_knowledge_item', targetId: saved.item_id, metadata: { safeCount: screenedChunks.length, heldCount: heldChunkCount, administratorReviewed: input.knowledgeChunksReviewed } });
+  return knowledgeJson({ item: { id: saved.item_id, approval_status: 'draft', content_version: saved.content_version }, heldChunkCount }, input.itemId ? 200 : 201);
 }

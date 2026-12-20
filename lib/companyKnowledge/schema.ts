@@ -15,9 +15,8 @@ const shortText = (max: number) => z.string().trim().min(1).max(max);
 const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const optionalDate = dateOnly.nullable().optional();
 const targetList = z.array(shortText(100)).max(30).default([]);
-
 const sensitiveContent = /(\b\d{2,4}[- ]?\d{2,4}[- ]?\d{3,4}\b|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{2,6}(?:さん|氏|様)|給与|賃金|賞与|年収|月給|時給|社員番号|個人別査定|個人の査定|個別評価結果)/iu;
-const rawSurveyAnswer = /(?:回答|自由記述|コメント|社員の声|回答例)\s*[0-9０-９A-Za-z]*\s*[：:]\s*\S.{8,}|[「“"][^」”"]{20,}[」”"]/u;
+
 const surveyMetricsSchema = z.object({
   dataRowCount: z.number().int().min(0).max(1000000),
   freeTextQuestions: z.array(z.object({ question: shortText(200), validAnswers: z.number().int().min(0), withheld: z.boolean(), unclassifiedCount: z.number().int().min(0), themes: z.array(z.object({ theme: shortText(100), count: z.number().int().min(0), percentage: z.number().min(0).max(10000) })).max(100) })).max(40),
@@ -52,7 +51,7 @@ export const CompanyKnowledgeDraftSchema = z.object({
   expectedContentVersion: z.number().int().min(1).optional(),
   knowledgeChunksReviewed: z.boolean().default(false),
   knowledgeChunks: z.array(z.object({
-    heading: shortText(200), content: shortText(4000).refine((value) => !sensitiveContent.test(value), '個人情報・連絡先・個人評価を含む詳細情報は登録できません。'), sourceRef: z.string().trim().max(160).default(''),
+    heading: shortText(200), content: shortText(4000), sourceRef: z.string().trim().max(160).default(''),
   }).strict()).max(100).optional(),
 }).strict().superRefine((input, ctx) => {
   if ((input.itemId == null) !== (input.expectedContentVersion == null)) {
@@ -61,9 +60,6 @@ export const CompanyKnowledgeDraftSchema = z.object({
   if (input.effectiveFrom && input.effectiveUntil && input.effectiveUntil < input.effectiveFrom) {
     ctx.addIssue({ code: 'custom', path: ['effectiveUntil'], message: '適用終了日は開始日以降にしてください。' });
   }
-  if ((input.kind === 'survey_summary' || input.kind === 'organization_assessment_summary') && input.knowledgeChunks?.some((chunk) => rawSurveyAnswer.test(chunk.content))) {
-    ctx.addIssue({ code: 'custom', path: ['knowledgeChunks'], message: 'アンケート回答原文の可能性がある詳細情報は登録できません。集計済みの表現に直してください。' });
-  }
   if (input.kind === 'survey_summary' || input.kind === 'organization_assessment_summary') {
     if (input.populationCount != null && input.responseCount != null && input.responseCount > input.populationCount) {
       ctx.addIssue({ code: 'custom', path: ['responseCount'], message: '回答数は対象母数以下にしてください。' });
@@ -71,6 +67,12 @@ export const CompanyKnowledgeDraftSchema = z.object({
     if (input.surveyPeriodUntil && input.surveyPeriodFrom && input.surveyPeriodUntil < input.surveyPeriodFrom) {
       ctx.addIssue({ code: 'custom', path: ['surveyPeriodUntil'], message: '調査終了日は開始日以降にしてください。' });
     }
+    if (!input.surveyMetrics || (input.surveyMetrics.metrics.numericQuestions.length === 0 && input.surveyMetrics.metrics.freeTextQuestions.length === 0)) {
+      ctx.addIssue({ code: 'custom', path: ['surveyMetrics'], message: '検索用のプログラム集計がありません。設問集計を確認してください。' });
+    }
+  }
+  if (input.kind === 'evaluation_criteria' && input.targetJobTitles.length === 0 && input.targetGrades.length === 0 && input.audienceRoles.some((role) => role !== 'admin')) {
+    ctx.addIssue({ code: 'custom', path: ['audienceRoles'], message: '対象職種または等級が不明な評価基準は管理者のみ登録できます。' });
   }
 });
 
@@ -109,5 +111,5 @@ export type CompanyKnowledgeRow = {
   revoked_by: string | null;
   revoked_at: string | null;
   content_version?: number;
-  knowledge_chunks?: Array<{ id: string; item_id: string; chunk_no: number; heading: string; content: string; source_ref: string; reviewed: boolean }>;
+  knowledge_chunks?: Array<{ id: string; item_id: string; chunk_no: number; heading: string; content: string; source_ref: string; reviewed: boolean; auto_safety_status?: 'safe' | 'held' | 'pending' }>;
 };

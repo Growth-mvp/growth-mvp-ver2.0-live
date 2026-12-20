@@ -14,24 +14,26 @@ const payload = {
   title: '架空の勤務方針', summary: '在宅勤務は週2日まで。', versionNo: 1,
   effectiveFrom: '2026-01-01', effectiveUntil: null, expiresAt: '2027-01-01T00:00:00.000Z',
   sourceLabel: '架空資料 p.2', audienceRoles: ['admin'], targetJobTitles: ['企画職'], targetGrades: [],
-  knowledgeChunks: [{ heading: '在宅勤務の頻度', content: '在宅勤務は週2日まで。', sourceRef: 'p.2' }], knowledgeChunksReviewed: true,
+  knowledgeChunks: [{ heading: '在宅勤務の頻度', content: '在宅勤務は週2日まで。', sourceRef: 'p.2' }], knowledgeChunksReviewed: false,
 };
 function request(body: object = payload) { return new Request('http://localhost/api/admin/company-knowledge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) as any; }
 
 describe('company knowledge atomic draft persistence', () => {
   beforeEach(() => { mockRpc.mockReset().mockResolvedValue({ data: [{ item_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', content_version: 1 }], error: null }); mockAudit.mockReset(); });
 
-  it('writes the reviewed parent and chunks in one company-scoped transaction RPC', async () => {
-    const response = await POST(request());
+  it('writes approved summary plus automatically screened safe details without claiming manual review', async () => {
+    const response = await POST(request({ ...payload, knowledgeChunks: [...payload.knowledgeChunks, { heading: '個人情報', content: 'tanaka@example.test さんの部署は営業部です。', sourceRef: 'p.3' }] }));
     if (!response) throw new Error('POST returned no response');
     expect(response.status).toBe(201);
     expect(mockRpc).toHaveBeenCalledTimes(1);
     expect(mockRpc).toHaveBeenCalledWith('save_company_knowledge_draft_with_chunks', expect.objectContaining({
       p_actor_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', p_company_id: payload.companyId,
       p_item: expect.objectContaining({ audience_roles: ['admin'], target_job_titles: ['企画職'] }),
-      p_chunks: payload.knowledgeChunks, p_mark_chunks_reviewed: true,
+      p_chunks: [{ ...payload.knowledgeChunks[0], autoSafetyStatus: 'safe' }], p_mark_chunks_reviewed: false,
     }));
-    expect(mockAudit).toHaveBeenCalledTimes(1);
+    expect(mockAudit).toHaveBeenCalledTimes(2);
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'COMPANY_KNOWLEDGE_DETAILS_AUTO_SCREENED', metadata: { safeCount: 1, heldCount: 1, administratorReviewed: false } }));
+    expect(await response.json()).toMatchObject({ heldChunkCount: 1 });
   });
 
   it('persists confirmed theme counts, valid-answer denominator and reporting period into the searchable chunk RPC', async () => {
@@ -48,6 +50,7 @@ describe('company knowledge atomic draft persistence', () => {
     expect(response.status).toBe(201);
     const sentChunks = mockRpc.mock.calls[0][1].p_chunks as Array<{ content: string }>;
     expect(sentChunks).toHaveLength(2);
+    expect(sentChunks[1]).toMatchObject({ autoSafetyStatus: 'safe' });
     expect(mockRpc.mock.calls[0][1].p_item.survey_metrics).toEqual(surveyPayload.surveyMetrics);
     expect(sentChunks[1].content).toContain('36/36件');
     expect(sentChunks[1].content).toContain('分母=36件');

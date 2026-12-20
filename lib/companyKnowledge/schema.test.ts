@@ -11,7 +11,8 @@ describe('CompanyKnowledgeDraftSchema', () => {
   it('accepts optional targets and effective dates without individual appraisal or salary fields', () => {
     expect(CompanyKnowledgeDraftSchema.safeParse(base).success).toBe(true);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, summary: '田中さんの個人別査定は給与を月給30万円にする。' }).success).toBe(false);
-    expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, kind: 'evaluation_criteria', targetJobTitles: [], targetGrades: [], effectiveFrom: null }).success).toBe(true);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, kind: 'evaluation_criteria', targetJobTitles: [], targetGrades: [], effectiveFrom: null }).success).toBe(false);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, kind: 'evaluation_criteria', targetJobTitles: [], targetGrades: [], audienceRoles: ['admin'], effectiveFrom: null }).success).toBe(true);
   });
 
   it('allows unknown survey metadata but never raw response fields or inconsistent known counts', () => {
@@ -19,11 +20,13 @@ describe('CompanyKnowledgeDraftSchema', () => {
       ...base, kind: 'survey_summary', targetJobTitles: [], targetGrades: [], title: '職場意識調査',
       surveyName: '2026年職場意識調査', surveyPeriodFrom: '2026-03-01', surveyQuestions: ['連携に満足していますか'],
       targetPopulation: '全社', populationCount: 100, responseCount: 72, usageScope: '全社傾向把握',
+      surveyMetrics: { metrics: { dataRowCount: 72, numericQuestions: [{ question: '満足度', count: 72, mean: 3.6, scale: '1〜5', scaleMin: 1, scaleMax: 5, distribution: { '1': 1 }, suggestedDirection: 'unknown', direction: 'unknown', directionConfirmed: false, favorablePercentage: null, unfavorablePercentage: null }], freeTextQuestions: [] }, generalizedTopics: '', excludedChunkKeys: [] },
       aggregateConfirmed: true,
     };
     expect(CompanyKnowledgeDraftSchema.safeParse(survey).success).toBe(true);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, aggregateConfirmed: false }).success).toBe(true);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, surveyName: null, surveyPeriodFrom: null, surveyQuestions: [], targetPopulation: null, populationCount: null, responseCount: null, usageScope: null, aggregateConfirmed: false }).success).toBe(true);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, surveyMetrics: undefined }).success).toBe(false);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, respondentNames: ['架空の氏名'] }).success).toBe(false);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, populationCount: 20, responseCount: 21 }).success).toBe(false);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, summary: '個別回答: 090-1234-5678' }).success).toBe(false);
