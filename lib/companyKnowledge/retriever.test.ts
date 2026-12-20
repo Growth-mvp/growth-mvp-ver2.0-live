@@ -1,4 +1,4 @@
-import { buildCompanyKnowledgeContextBlock, eligibleCompanyKnowledge, isCompanyKnowledgeQuery, rankCompanyChunkCandidates, searchEligibleCompanyKnowledge } from './retriever';
+import { buildCompanyKnowledgeContextBlock, companyKnowledgeSearchTokens, eligibleCompanyKnowledge, isCompanyKnowledgeQuery, mergeCompanyKnowledgeHits, rankCompanyChunkCandidates, searchEligibleCompanyKnowledge } from './retriever';
 import type { CompanyKnowledgeRow } from './schema';
 
 const BASE = {
@@ -39,6 +39,7 @@ describe('company knowledge retrieval', () => {
     expect(isCompanyKnowledgeQuery('それは誰に適用される？')).toBe(false);
     expect(isCompanyKnowledgeQuery('在宅勤務は何日まで？\nそれは誰に適用される？')).toBe(true);
     expect(isCompanyKnowledgeQuery('新規顧客を増やすにはどうしたらいい？')).toBe(false);
+    expect(isCompanyKnowledgeQuery('営業の受注金額、設計の受注前検討工数、制作の実際原価、共通貢献の配点を教えてください。')).toBe(true);
   });
 
   it('filters company, approval, membership, target, version and expiry before lexical search', () => {
@@ -99,5 +100,21 @@ describe('company knowledge retrieval', () => {
     expect(context).toContain('36件/36件');
     expect(context).toContain('AIによる未確認仮説');
     expect(isCompanyKnowledgeQuery('今日の天気は？')).toBe(false);
+  });
+
+  it('preserves late evaluation terms and keeps multiple detail chunks while removing summary duplicates', () => {
+    const longQuery = `登録済み資料の事実だけを整理してください。${'確認をお願いします。'.repeat(12)}営業の受注金額、設計の受注前検討工数、制作の実際原価、共通貢献の配点`;
+    const tokens = companyKnowledgeSearchTokens(longQuery);
+    expect(tokens).toContain('配点');
+    expect(tokens).toContain('受注');
+    const makeHit = (chunkId: string, docId: string, score: number, content = ''): any => ({ chunk: { chunkId, docId, title: chunkId, content, tokensApprox: 1 }, score, reasons: [] });
+    const merged = mergeCompanyKnowledgeHits('人事評価基準の評価項目と配点', [
+      makeHit('summary-eval', 'company:evaluation_criteria:e1', 0.8, '承認済み要約:短い要約'),
+      makeHit('detail-eval-1', 'company:evaluation_criteria:e1', 0.9, '資料箇所:営業 40点'),
+      makeHit('detail-eval-2', 'company:evaluation_criteria:e1', 0.85, '資料箇所:設計 30点'),
+      makeHit('detail-eval-3', 'company:evaluation_criteria:e1', 0.8, '資料箇所:制作 30点'),
+      makeHit('policy', 'company:official_policy:p1', 0.5, '資料箇所:方針'),
+    ], 4);
+    expect(merged.map((hit) => hit.chunk.chunkId)).toEqual(['detail-eval-1', 'detail-eval-2', 'detail-eval-3', 'policy']);
   });
 });

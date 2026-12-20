@@ -16,13 +16,19 @@ const SEARCH_STOPWORDS = new Set(['は', 'が', 'の', 'を', 'に', 'で', 'と
 
 /** Candidate tokens for DB prefiltering; final relevance scoring uses the shared RAG retriever. */
 export function companyKnowledgeSearchTokens(text: string): string[] {
-  const tokens: string[] = text.toLocaleLowerCase('ja-JP').match(/[a-z0-9_]{2,}/gu) ?? [];
-  const japanese = text.toLocaleLowerCase('ja-JP').match(/[\u4e00-\u9fff\u3040-\u309f\u30a0-\u30ffー]+/gu) ?? [];
-  for (const word of japanese) {
-    for (let i = 0; i < word.length - 1; i += 1) tokens.push(word.slice(i, i + 2));
-    for (let i = 0; i < word.length - 2; i += 1) tokens.push(word.slice(i, i + 3));
-  }
-  return [...new Set(tokens.filter((token) => token.length >= 2 && !SEARCH_STOPWORDS.has(token)))].slice(0, 120);
+  const normalized = text.toLocaleLowerCase('ja-JP');
+  const importantTerms = ['人事評価基準', '評価項目', '評価基準', '配点', '営業', '設計', '制作', '共通貢献', '受注金額', '受注前検討工数', '実際原価', '経営方針', '重点施策', 'アンケート', '平均値', '肯定率', '回答数'];
+  const tokenize = (value: string) => {
+    const tokens: string[] = value.match(/[a-z0-9_]{2,}/gu) ?? [];
+    const japanese = value.match(/[\u4e00-\u9fff\u3040-\u309f\u30a0-\u30ffー]+/gu) ?? [];
+    for (const word of japanese) {
+      for (let i = 0; i < word.length - 1; i += 1) tokens.push(word.slice(i, i + 2));
+      for (let i = 0; i < word.length - 2; i += 1) tokens.push(word.slice(i, i + 3));
+    }
+    return tokens.filter((token) => token.length >= 2 && !SEARCH_STOPWORDS.has(token));
+  };
+  const priority = importantTerms.filter((term) => normalized.includes(term)).flatMap(tokenize);
+  return [...new Set([...priority, ...tokenize(normalized)])].slice(0, 120);
 }
 
 function appliesToMember(row: CompanyKnowledgeRow, scope: CompanyKnowledgeScope): boolean {
@@ -144,6 +150,42 @@ export function rankCompanyChunkCandidates(
   }).sort((a, b) => b.score - a.score || a.chunk.chunkId.localeCompare(b.chunk.chunkId)).slice(0, topK);
 }
 
+export function requestedCompanyKnowledgeKinds(query: string): CompanyKnowledgeKind[] {
+  const kinds: CompanyKnowledgeKind[] = [];
+  if (/経営方針|重点施策|会社方針|経営戦略/u.test(query)) kinds.push('official_policy');
+  if (/人事評価|評価基準|評価項目|配点|営業|設計|制作|共通貢献|受注金額|受注前|検討工数|実際原価|採算/u.test(query)) kinds.push('evaluation_criteria');
+  if (/アンケート|調査|平均値|肯定率|回答数|設問別/u.test(query)) kinds.push('survey_summary');
+  return kinds;
+}
+
+/** Prefer retrieved details over the fallback summary, retain up to three useful chunks per document, and reserve source-type slots. */
+export function mergeCompanyKnowledgeHits(query: string, input: readonly RagHit[], topK = 4): RagHit[] {
+  const unique = new Map<string, RagHit>();
+  for (const hit of input) {
+    const current = unique.get(hit.chunk.chunkId);
+    if (!current || hit.score > current.score) unique.set(hit.chunk.chunkId, hit);
+  }
+  const uniqueHits = [...unique.values()];
+  const detailDocs = new Set(uniqueHits.filter((hit) => hit.chunk.content.includes('資料箇所:')).map((hit) => hit.chunk.docId));
+  const ranked = uniqueHits
+    .filter((hit) => !(detailDocs.has(hit.chunk.docId) && hit.chunk.content.includes('承認済み要約:')))
+    .sort((a, b) => b.score - a.score || a.chunk.docId.localeCompare(b.chunk.docId));
+  const selected: RagHit[] = [];
+  const countByDoc = (docId: string) => selected.filter((hit) => hit.chunk.docId === docId).length;
+  const add = (hit: RagHit) => {
+    if (!selected.includes(hit) && countByDoc(hit.chunk.docId) < 3 && selected.length < topK) selected.push(hit);
+  };
+  for (const kind of requestedCompanyKnowledgeKinds(query)) {
+    const match = ranked.find((hit) => hit.chunk.docId.includes(`company:${kind}:`) && !selected.includes(hit));
+    if (match) add(match);
+  }
+  for (const hit of ranked) {
+    if (selected.length >= topK) break;
+    add(hit);
+  }
+  return selected;
+}
+
 const NO_MATCH_GUIDANCE =
   '会社固有の方針・評価基準・調査結果は、現在の利用者に適用される承認済み情報だけを根拠にしてください。検索結果に根拠がない場合や対象・時期が一致しない場合は、会社の正式情報として断定せず、未確認であることを伝えてください。個人の査定結果・給与情報・回答原文・回答者名簿は参照対象外です。';
 
@@ -167,5 +209,5 @@ export function buildCompanyKnowledgeContextBlock(hits: readonly RagHit[]): stri
 }
 
 export function isCompanyKnowledgeQuery(query: string): boolean {
-  return /人事|評価|等級|職種|会社方針|正式方針|社内規程|就業規則|社内ルール|アンケート|意識調査|組織アセスメント|組織診断|組織評価|働きがい|職場環境|在宅勤務|在宅ワーク|リモートワーク|有休|有給|年休|休暇|休日|残業|フレックス|勤務時間|就業|社内ルール|社内制度|規程|規則|方針|制度|当社|自社|会社|事業|業績|売上|収益|成長|伸び|拡大|期待|新規事業|宅配|新聞配達|利益/u.test(query);
+  return /人事|評価|等級|職種|配点|評価項目|会社方針|正式方針|社内規程|就業規則|社内ルール|アンケート|意識調査|組織アセスメント|組織診断|組織評価|働きがい|職場環境|在宅勤務|在宅ワーク|リモートワーク|有休|有給|年休|休暇|休日|残業|フレックス|勤務時間|就業|社内ルール|社内制度|規程|規則|方針|制度|当社|自社|会社|事業|業績|売上|収益|成長|伸び|拡大|期待|新規事業|宅配|新聞配達|利益|受注金額|受注前|検討工数|実際原価|共通貢献|採算/u.test(query);
 }
