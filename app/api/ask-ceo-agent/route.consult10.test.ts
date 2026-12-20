@@ -1,3 +1,4 @@
+jest.mock('@/lib/companyKnowledge/queryIntent', () => ({ shouldExpandCompanyKnowledgeQuery: () => false, expandCompanyKnowledgeQuery: async () => null }));
 import { NextRequest } from 'next/server';
 
 const mockChatCreate = jest.fn();

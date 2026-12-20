@@ -18,7 +18,7 @@ describe('company knowledge query intent', () => {
     const create = jest.fn().mockResolvedValue({ choices: [{ message: { content: '{"relevant":true,"searchTerms":["評価制度","部門連携"]}' } }] });
     const client = { chat: { completions: { create } } } as never;
     await expect(expandCompanyKnowledgeQuery(client, '相談の文章')).resolves.toEqual({ relevant: true, searchTerms: ['評価制度', '部門連携'] });
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-6-luna', max_completion_tokens: 256 }), { timeout: 2000 });
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-6-luna', max_completion_tokens: 512 }), { timeout: 5000 });
     const failing = { chat: { completions: { create: jest.fn().mockRejectedValue(new Error('fixture failure')) } } } as never;
     await expect(expandCompanyKnowledgeQuery(failing, '相談の文章')).resolves.toBeNull();
   });

@@ -1111,15 +1111,15 @@ export async function POST(req: Request) {
     // "policy", "evaluation" or "survey". Luna only returns bounded search terms;
     // the existing server-side company/role/approval filters remain authoritative.
     const companyKnowledgeIntent = isConsultPersona && shouldExpandCompanyKnowledgeQuery(consultationQuery)
-      ? await expandCompanyKnowledgeQuery(openai, consultationQuery)
-      : null;
+      ? expandCompanyKnowledgeQuery(openai, consultationQuery)
+      : undefined;
     const companyKnowledgeContext = await loadCompanyKnowledgeContext(admin, {
       companyId,
       userId: authUserId,
       memberRole: membership.role,
       question: lastUser,
       consultationQuery,
-      searchQuery: companyKnowledgeIntent?.relevant ? companyKnowledgeIntent.searchTerms.join(' ') : undefined,
+      intent: companyKnowledgeIntent,
       includeCompanyBasics: isConsultPersona,
     }).catch((error) => {
       const failure = error as { stage?: unknown; code?: unknown } | null;

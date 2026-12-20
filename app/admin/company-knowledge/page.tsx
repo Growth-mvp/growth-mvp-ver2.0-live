@@ -24,9 +24,9 @@ type ImportDraft = {
   chunks: Array<{ heading: string; content: string; sourceRef: string }>;
   sourceLabel: string; warnings: string[]; detectedRows: number | null;
   populationCount: number | null; responseCount: number | null; aggregateConfirmed: boolean;
-  audienceRoles: Array<'admin' | 'manager' | 'member'>; detailsReviewed: boolean;
+  audienceRoles: Array<'admin' | 'manager' | 'member'>; sharingConfirmed?: boolean; detailsReviewed: boolean;
   parseStatus: 'complete' | 'partial'; parseWarnings: string[];
-  itemId?: string; contentVersion?: number; expiresAt?: string;
+  itemId?: string; contentVersion?: number; expiresAt?: string; topicKey?: string; requestId?: string;
   revisionOfTopicKey?: string;
   surveyMetrics?: SurveyMetrics; surveyGeneralizedTopics?: string; excludedSurveyChunkKeys?: string[];
   surveyChunkError?: string;
@@ -76,7 +76,6 @@ export default function CompanyKnowledgeAdminPage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [kind, setKind] = useState<CompanyKnowledgeKind>('official_policy');
-  const [manualAudienceRoles, setManualAudienceRoles] = useState<ImportDraft['audienceRoles']>(['admin', 'manager', 'member']);
   const [sourceKind, setSourceKind] = useState<'' | 'official_policy' | 'evaluation_criteria' | 'survey_summary' | 'other_internal_material'>('');
   const [importResults, setImportResults] = useState<ImportResult[]>([]);
   const [activeImportId, setActiveImportId] = useState<string | null>(null);
@@ -257,6 +256,7 @@ export default function CompanyKnowledgeAdminPage() {
       sourceLabel: item.source_label, warnings: [], detectedRows: null,
       populationCount: item.population_count, responseCount: item.response_count, aggregateConfirmed: true,
       audienceRoles: item.audience_roles as ImportDraft['audienceRoles'],
+      sharingConfirmed: item.audience_roles.some((role) => role !== 'admin'),
       parseStatus: item.parse_status === 'complete' ? 'complete' : 'partial', parseWarnings: item.parse_warnings ?? (item.parse_status === 'unknown' ? ['旧資料は解析範囲を記録していません。完全な解析を確認するには原本を再添付してください。'] : []),
       detailsReviewed: storedChunks.length === 0 || storedChunks.every((chunk) => chunk.reviewed),
       ...(!asRevision ? { itemId: item.id, contentVersion: item.content_version ?? 1 } : {}),
@@ -287,13 +287,16 @@ export default function CompanyKnowledgeAdminPage() {
         : undefined;
       // New imports always get an independent opaque key. A revision is possible only
       // after the administrator explicitly selects an existing topic in the review UI.
-      const topicKey = existing?.topic_key ?? revision?.topic_key ?? `import.${crypto.randomUUID()}`;
+      // Identity values are fixed on the first attempt so a retry sends the same request.
+      const topicKey = draft.topicKey ?? existing?.topic_key ?? revision?.topic_key ?? `import.${crypto.randomUUID()}`;
       const versionNo = draft.itemId ? existing?.version_no ?? 1 : revision ? revision.version_no + 1 : 1;
       const expiresAt = draft.expiresAt ?? new Date(Date.now() + 365 * 86400000).toISOString();
+      const requestId = draft.requestId ?? crypto.randomUUID();
+      if (!draft.topicKey || !draft.expiresAt || !draft.requestId) updateImportDraft(item.id, { topicKey, expiresAt, requestId });
       const payload = {
           companyId, topicKey, kind: draft.kind, title: draft.title, summary: draft.summary, versionNo,
           effectiveFrom: draft.effectiveFrom || null, effectiveUntil: draft.effectiveUntil || null, expiresAt,
-          sourceLabel: draft.sourceLabel, audienceRoles: draft.audienceRoles,
+          sourceLabel: draft.sourceLabel, audienceRoles: draft.audienceRoles, sharingConfirmed: draft.sharingConfirmed === true,
           targetJobTitles: draft.targetJobTitles, targetGrades: draft.targetGrades,
           surveyName: draft.surveyName, surveyPeriodFrom: draft.surveyPeriodFrom, surveyPeriodUntil: draft.surveyPeriodUntil,
           surveyQuestions: draft.surveyQuestions, targetPopulation: draft.targetPopulation,
@@ -305,7 +308,7 @@ export default function CompanyKnowledgeAdminPage() {
           // Only a deliberate detail-list review can mark chunks searchable.
           knowledgeChunksReviewed: draft.detailsReviewed,
           knowledgeChunks: draft.chunks,
-          ...(draft.itemId ? { itemId: draft.itemId, expectedContentVersion: draft.contentVersion } : {}),
+          ...(draft.itemId ? { itemId: draft.itemId, expectedContentVersion: draft.contentVersion } : { requestId }),
       };
       const response = await fetch(draft.itemId ? `/api/admin/company-knowledge/${draft.itemId}` : '/api/admin/company-knowledge', {
         method: draft.itemId ? 'PATCH' : 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -370,7 +373,7 @@ export default function CompanyKnowledgeAdminPage() {
           versionNo: currentVersion ? currentVersion.version_no + 1 : 1, effectiveFrom: form.get('effectiveFrom'),
           effectiveUntil: form.get('effectiveUntil') || null,
           expiresAt: new Date(`${form.get('expiresAt')}T23:59:59+09:00`).toISOString(),
-          sourceLabel: form.get('sourceLabel'), audienceRoles: manualAudienceRoles,
+          sourceLabel: form.get('sourceLabel'), audienceRoles: defaultCompanyKnowledgeAudience(kind),
           targetJobTitles: splitLines(String(form.get('targetJobTitles') || '')),
           targetGrades: splitLines(String(form.get('targetGrades') || '')),
           ...(isSurvey ? {
@@ -386,7 +389,7 @@ export default function CompanyKnowledgeAdminPage() {
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || '下書きを登録できませんでした。');
       formElement.reset();
-      setKind('official_policy'); setManualAudienceRoles(defaultCompanyKnowledgeAudience('official_policy'));
+      setKind('official_policy');
       setMessage('下書きを登録しました。承認後に、適用対象の利用者への検索でのみ使われます。');
       await loadItems();
     } catch (error) {
@@ -524,7 +527,7 @@ export default function CompanyKnowledgeAdminPage() {
           {blockReason && <p role="alert" className="text-sm text-red-800">{blockReason}</p>}
           <details className="rounded border p-3"><summary className="cursor-pointer text-sm font-medium">内容・詳細・利用範囲を確認または編集（任意）</summary>
             <div className="mt-3 space-y-3"><label className="block space-y-1 text-sm">AIが整理した内容<textarea aria-label={`${entry.filename}の要約`} className={inputClass} rows={4} value={draft.summary} onChange={(event) => updateImportDraft(entry.id, { summary: event.target.value })} /></label>
-              <label className="inline-flex items-center gap-2 text-sm">AI回答に利用できる範囲<select className="rounded border px-2 py-1" value={draft.audienceRoles.includes('member') ? 'all' : draft.audienceRoles.includes('manager') ? 'manager' : 'admin'} onChange={(event) => updateImportDraft(entry.id, { audienceRoles: (event.target.value === 'all' ? ['admin', 'manager', 'member'] : event.target.value === 'manager' ? ['admin', 'manager'] : ['admin']) as ImportDraft['audienceRoles'] })}><option value="all">全社員</option><option value="manager">管理職以上</option><option value="admin">管理者のみ</option></select></label>
+              <label className="inline-flex items-center gap-2 text-sm">AI回答に利用できる範囲<select className="rounded border px-2 py-1" value={draft.audienceRoles.includes('member') ? 'all' : draft.audienceRoles.includes('manager') ? 'manager' : 'admin'} onChange={(event) => updateImportDraft(entry.id, { audienceRoles: (event.target.value === 'all' ? ['admin', 'manager', 'member'] : event.target.value === 'manager' ? ['admin', 'manager'] : ['admin']) as ImportDraft['audienceRoles'], sharingConfirmed: event.target.value !== 'admin' })}><option value="all">全社員</option><option value="manager">管理職以上</option><option value="admin">管理者のみ</option></select></label>
               {draft.surveyMetrics && <section className="space-y-2 rounded bg-slate-50 p-3 text-xs"><h4 className="font-semibold">アンケートの検出集計</h4><p>データ行数 {draft.surveyMetrics.dataRowCount}（回答人数と同じとは限りません） · 資料から確認できた回答数 {draft.responseCount ?? '未確認'}</p>{draft.surveyMetrics.numericQuestions.map((metric, index) => <p key={index}>{formatSurveyNumericQuestion(metric)}</p>)}{draft.surveyMetrics.freeTextQuestions.map((metric, index) => <p key={`free-${index}`}>{metric.question}: 有効回答{metric.validAnswers}件 · {metric.withheld ? '少数回答等のため保留' : metric.themes.map((theme) => `${theme.theme} ${theme.count}/${metric.validAnswers}件`).join('、') || '一般化テーマなし'}</p>)}</section>}
               <section className="space-y-2"><h4 className="text-sm font-semibold">AI回答に利用する詳細情報（安全検査後）</h4>{draft.chunks.length === 0 ? <p className="text-xs text-gray-600">安全に利用できる詳細情報はありません。要約だけを参照します。</p> : draft.chunks.map((chunk, index) => <article key={index} className="rounded border p-2"><p className="text-xs font-medium">{chunk.heading} · {chunk.sourceRef}</p><textarea aria-label={`詳細情報${index + 1}`} className={`${inputClass} mt-1`} value={chunk.content} onChange={(event) => updateImportDraft(entry.id, { chunks: draft.chunks.map((value, itemIndex) => itemIndex === index ? { ...value, content: event.target.value } : value) })} /><button type="button" className="mt-1 rounded border px-2 py-1 text-xs" onClick={() => updateImportDraft(entry.id, { chunks: draft.chunks.filter((_value, itemIndex) => itemIndex !== index) })}>この情報を除外</button></article>)}</section>
               {draft.warnings.length > 0 && <ul className="list-disc pl-4 text-xs text-amber-900">{draft.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}

@@ -1,3 +1,4 @@
+jest.mock('@/lib/companyKnowledge/queryIntent', () => ({ shouldExpandCompanyKnowledgeQuery: () => false, expandCompanyKnowledgeQuery: async () => null }));
 /* 評価ランナーの end-to-end。既定では偽の送信関数で実行する（API は呼ばない）。
  * 実 API は QUALITY_LIVE=1 かつ QUALITY_APPROVED=yes のときだけ動く（既定では skip）。 */
 import path from 'path';

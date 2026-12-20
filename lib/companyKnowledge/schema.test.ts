@@ -40,3 +40,31 @@ describe('CompanyKnowledgeDraftSchema', () => {
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, summary: '個別回答: 090-1234-5678' }).success).toBe(true);
   });
 });
+
+describe('company knowledge audience defaults and sharing confirmation', () => {
+  const internal = { ...base, kind: 'internal_regulation', targetJobTitles: [], targetGrades: [], effectiveFrom: null };
+
+  it('uses the per-kind default audience when none is sent', () => {
+    const { audienceRoles: _ignored, ...withoutAudience } = internal;
+    expect(CompanyKnowledgeDraftSchema.parse(withoutAudience).audienceRoles).toEqual(['admin']);
+  });
+
+  it('rejects widening a non-shared kind to employees without explicit confirmation', () => {
+    const result = CompanyKnowledgeDraftSchema.safeParse({ ...internal, audienceRoles: ['admin', 'manager', 'member'] });
+    expect(result.success).toBe(false);
+    expect(result.success ? [] : result.error.issues.map((issue) => issue.path.join('.'))).toContain('audienceRoles');
+  });
+
+  it('accepts the widened audience only when the administrator confirmed it', () => {
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...internal, audienceRoles: ['admin', 'manager', 'member'], sharingConfirmed: true }).success).toBe(true);
+  });
+
+  it('keeps company-wide kinds open to employees without an extra confirmation', () => {
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, kind: 'official_policy', targetJobTitles: [], targetGrades: [], audienceRoles: ['admin', 'manager', 'member'], effectiveFrom: null }).success).toBe(true);
+  });
+
+  it('rejects malformed save request ids', () => {
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...internal, requestId: 'not-a-uuid' }).success).toBe(false);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...internal, audienceRoles: ['admin'], requestId: '9b7f6f1e-2d7a-4c2b-9a3e-5d6f7a8b9c0d' }).success).toBe(true);
+  });
+});

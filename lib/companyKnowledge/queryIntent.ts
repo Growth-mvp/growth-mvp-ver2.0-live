@@ -3,6 +3,9 @@ import type OpenAI from 'openai';
 
 export type CompanyKnowledgeIntent = { relevant: boolean; searchTerms: string[] };
 
+/** Measured: a single intent call took 1.4–3.5 s; the search proceeds with keyword results if it does not finish in time. */
+export const COMPANY_KNOWLEDGE_INTENT_TIMEOUT_MS = 5_000;
+
 const RELEVANT_ADVICE_CUE = /頑張|報われ|評価されない|意味が分からない|やりがい|関係が悪|揉め|もめ|負担|上司|協力|連携|昇進|昇格|仕事に行/u;
 const EXPLICIT_FACT_CUE = /評価基準|評価項目|配点|経営方針|重点施策|アンケート|平均値|回答数|就業規則|社内規程|在宅勤務|人事制度/u;
 
@@ -40,7 +43,7 @@ export async function expandCompanyKnowledgeQuery(
   try {
     const result = await client.chat.completions.create({
       model: TEXT_MODEL,
-      max_completion_tokens: 256,
+      max_completion_tokens: 512,
       reasoning_effort: 'low',
       response_format: { type: 'json_object' },
       messages: [
@@ -50,7 +53,7 @@ export async function expandCompanyKnowledgeQuery(
         },
         { role: 'user', content: boundedQuery },
       ],
-    }, { timeout: 2_000 });
+    }, { timeout: COMPANY_KNOWLEDGE_INTENT_TIMEOUT_MS });
     const raw = result.choices?.[0]?.message?.content;
     return typeof raw === 'string' ? parseCompanyKnowledgeIntent(raw) : null;
   } catch {

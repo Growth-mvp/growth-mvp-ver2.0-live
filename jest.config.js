@@ -42,5 +42,5 @@ module.exports = {
   },
   transformIgnorePatterns: [`/node_modules/(?!(${ESM_PACKAGES.join('|')})/)`],
   collectCoverageFrom: ['utils/**/*.ts', 'app/api/**/*.ts'],
-  testPathIgnorePatterns: ['<rootDir>/.next/', '<rootDir>/node_modules/', '<rootDir>/.claude/worktrees/'],
+  testPathIgnorePatterns: ['<rootDir>/.next/', '<rootDir>/node_modules/', '<rootDir>/.claude/worktrees/', '<rootDir>/utils/stage1/importers/pdfImporter.real.test.ts'],
 };

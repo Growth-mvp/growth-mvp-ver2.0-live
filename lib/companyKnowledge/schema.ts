@@ -10,8 +10,9 @@ export const COMPANY_KNOWLEDGE_KINDS = [
 ] as const;
 export type CompanyKnowledgeKind = (typeof COMPANY_KNOWLEDGE_KINDS)[number];
 export const COMPANY_KNOWLEDGE_ROLES = ['admin', 'manager', 'member'] as const;
+const COMPANY_WIDE_KINDS: ReadonlyArray<CompanyKnowledgeKind> = ['official_policy', 'evaluation_criteria', 'survey_summary'];
 export function defaultCompanyKnowledgeAudience(kind: CompanyKnowledgeKind): Array<(typeof COMPANY_KNOWLEDGE_ROLES)[number]> {
-  return ['official_policy', 'evaluation_criteria', 'survey_summary'].includes(kind)
+  return COMPANY_WIDE_KINDS.includes(kind)
     ? ['admin', 'manager', 'member']
     : ['admin'];
 }
@@ -39,6 +40,8 @@ export const CompanyKnowledgeDraftSchema = z.object({
   expiresAt: z.string().datetime({ offset: true }),
   sourceLabel: shortText(250),
   audienceRoles: z.array(z.enum(COMPANY_KNOWLEDGE_ROLES)).min(1).max(3).optional(),
+  sharingConfirmed: z.boolean().default(false),
+  requestId: z.string().uuid().optional(),
   targetJobTitles: targetList,
   targetGrades: targetList,
   surveyName: z.string().trim().max(200).nullable().optional(),
@@ -65,6 +68,10 @@ export const CompanyKnowledgeDraftSchema = z.object({
   }
   if (input.effectiveFrom && input.effectiveUntil && input.effectiveUntil < input.effectiveFrom) {
     ctx.addIssue({ code: 'custom', path: ['effectiveUntil'], message: '適用終了日は開始日以降にしてください。' });
+  }
+  const audience = input.audienceRoles ?? defaultCompanyKnowledgeAudience(input.kind);
+  if (!COMPANY_WIDE_KINDS.includes(input.kind) && audience.some((role) => role !== 'admin') && !input.sharingConfirmed) {
+    ctx.addIssue({ code: 'custom', path: ['audienceRoles'], message: 'この資料種別を管理者以外に共有するには、共有範囲を明示的に確認してください。' });
   }
   if (input.kind === 'survey_summary' || input.kind === 'organization_assessment_summary') {
     if (input.populationCount != null && input.responseCount != null && input.responseCount > input.populationCount) {

@@ -19,14 +19,14 @@ const payload = {
 function request(body: object = payload) { return new Request('http://localhost/api/admin/company-knowledge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) as any; }
 
 describe('company knowledge atomic draft persistence', () => {
-  beforeEach(() => { mockRpc.mockReset().mockImplementation((name: string) => Promise.resolve(name === 'save_company_knowledge_draft_with_chunks' ? { data: [{ item_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', content_version: 1 }], error: null } : { data: true, error: null })); mockAudit.mockReset(); });
+  beforeEach(() => { mockRpc.mockReset().mockImplementation((name: string) => Promise.resolve(name === 'save_company_knowledge_draft_with_coverage' ? { data: [{ item_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', content_version: 1 }], error: null } : { data: true, error: null })); mockAudit.mockReset(); });
 
   it('writes approved summary plus automatically screened safe details without claiming manual review', async () => {
     const response = await POST(request({ ...payload, knowledgeChunks: [...payload.knowledgeChunks, { heading: '個人情報', content: 'tanaka@example.test さんの部署は営業部です。', sourceRef: 'p.3' }] }));
     if (!response) throw new Error('POST returned no response');
     expect(response.status).toBe(201);
-    expect(mockRpc).toHaveBeenCalledTimes(2);
-    expect(mockRpc).toHaveBeenCalledWith('save_company_knowledge_draft_with_chunks', expect.objectContaining({
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+    expect(mockRpc).toHaveBeenCalledWith('save_company_knowledge_draft_with_coverage', expect.objectContaining({
       p_actor_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', p_company_id: payload.companyId,
       p_item: expect.objectContaining({ audience_roles: ['admin'], target_job_titles: ['企画職'] }),
       p_chunks: [{ ...payload.knowledgeChunks[0], autoSafetyStatus: 'safe' }], p_mark_chunks_reviewed: false,
