@@ -152,4 +152,32 @@ describe('loadCompanyKnowledgeContext', () => {
       }
     }
   });
+
+  it('does not treat legacy Japanese imports sharing the fallback material topic key as revisions of each other', async () => {
+    const sharedTopicDocs = [
+      makeRow({ id: 'legacy-evaluation', topic_key: 'material', kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', summary: '成果50点、業務遂行30点、共通貢献20点。', version_no: 2, audience_roles: ['admin', 'manager', 'member'] }),
+      makeRow({ id: 'legacy-evaluation-v1', topic_key: 'material', kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', summary: '旧版の評価点。', version_no: 1, audience_roles: ['admin', 'manager', 'member'] }),
+      makeRow({ id: 'legacy-policy', topic_key: 'material', kind: 'official_policy', title: '経営方針と重点施策', summary: '受注前の施工条件確認、受注採算モニタリング、BIM連携拡大。', audience_roles: ['admin', 'manager', 'member'] }),
+      makeRow({ id: 'legacy-survey', topic_key: 'material', kind: 'survey_summary', title: '受注前の連携・採算アンケート集計', summary: '方針納得度4.12、連携実感2.68、評価反映実感2.64。', audience_roles: ['admin', 'manager', 'member'] }),
+    ];
+    let diagnostics: any;
+    const sharedTopicChunks = [
+      { item_id: 'legacy-evaluation', kind: 'evaluation_criteria', title: '人事評価基準 営業・設計・制作', source_label: '架空評価基準', version_no: 2, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'legacy-eval-current', heading: '評価項目と配点', content: '人事評価基準の成果50点、業務遂行30点、共通貢献20点。', source_ref: 'p.1', auto_safety_status: 'safe' },
+      { item_id: 'legacy-policy', kind: 'official_policy', title: '経営方針と重点施策', source_label: '架空方針書', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'legacy-policy-chunk', heading: '重点施策', content: '経営方針は受注前の施工条件確認、受注採算モニタリング、BIM連携拡大。', source_ref: 'p.1', auto_safety_status: 'safe' },
+      { item_id: 'legacy-survey', kind: 'survey_summary', title: '受注前の連携・採算アンケート集計', source_label: '架空集計', version_no: 1, effective_from: '2026-01-01', expires_at: '2027-01-01T00:00:00.000Z', target_job_titles: [], target_grades: [], chunk_id: 'legacy-survey-chunk', heading: '設問別集計', content: '社員アンケートの方針納得度4.12、連携実感2.68、評価反映実感2.64。', source_ref: '集計表', survey_name: '架空調査', survey_period_from: '2026-01-01', survey_period_until: '2026-01-31', target_population: '社員', population_count: 30, response_count: 25, usage_scope: '組織改善', auto_safety_status: 'safe' },
+    ];
+    const { admin } = fakeAdmin(sharedTopicDocs, true, sharedTopicChunks, true);
+    const query = '経営方針、人事評価基準、社員アンケートを踏まえ、受注前の連携を妨げている仕組み上の要因は何でしょうか。資料で確認できる事実と仮説を分けてください。';
+    const context = await loadCompanyKnowledgeContext(admin, { companyId, userId: 'member-a', memberRole: 'admin', question: query, consultationQuery: query, now: new Date('2026-06-01T00:00:00.000Z'), onDiagnostics: (value) => { diagnostics = value; } });
+    expect(context).toContain('成果50点、業務遂行30点、共通貢献20点');
+    expect(context).toContain('受注前の施工条件確認、受注採算モニタリング、BIM連携拡大');
+    expect(context).toContain('方針納得度4.12、連携実感2.68、評価反映実感2.64');
+    expect(diagnostics.selectedByKind).toMatchObject({ evaluation_criteria: 2, official_policy: 1, survey_summary: 1 });
+    expect(diagnostics.eligibleByKind).toMatchObject({ evaluation_criteria: 1, official_policy: 1, survey_summary: 1 });
+    expect(diagnostics.excludedByKind.evaluation_criteria.superseded_topic_version).toBe(1);
+    expect(diagnostics.rpcCandidatesByKind).toMatchObject({ evaluation_criteria: 1, official_policy: 1, survey_summary: 1 });
+    expect(diagnostics.rerankedByKind).toMatchObject({ evaluation_criteria: 1, official_policy: 1, survey_summary: 1 });
+    expect(diagnostics.finalContextByKind).toMatchObject({ evaluation_criteria: 1, official_policy: 1, survey_summary: 1 });
+    expect(JSON.stringify(diagnostics)).not.toMatch(/legacy-|成果50点|BIM|4\.12/u);
+  });
 });

@@ -10,8 +10,19 @@ export type CompanyKnowledgeScope = {
   gradeLabel: string | null;
 };
 
+export type CompanyKnowledgeExclusionReason =
+  | 'company_mismatch' | 'not_approved' | 'approval_missing' | 'revoked'
+  | 'not_yet_effective' | 'past_effective_period' | 'expired' | 'audience_role'
+  | 'target_job_unverified' | 'target_job_mismatch'
+  | 'target_grade_unverified' | 'target_grade_mismatch' | 'superseded_topic_version';
+
 const normalizeTarget = (value: string | null | undefined) => (value ?? '').normalize('NFKC').trim().toLocaleLowerCase('ja-JP');
 const todayOf = (now: Date) => now.toISOString().slice(0, 10);
+function topicVersionKey(row: CompanyKnowledgeRow): string {
+  // Older Japanese imports fell back to the shared "material" slug. Keep distinct
+  // documents separate there; title/kind-identical rows still act as revisions.
+  return row.topic_key === 'material' ? `${row.topic_key}:${row.kind}:${row.title.trim().toLocaleLowerCase('ja-JP')}` : row.topic_key;
+}
 const SEARCH_STOPWORDS = new Set(['は', 'が', 'の', 'を', 'に', 'で', 'と', 'へ', 'や', 'から', 'まで', 'より', 'です', 'ます', 'する', 'した', 'して', 'いる', 'ある', 'こと', 'もの', 'どの', 'どれ', 'いつ', 'どう', '何日', '何を', 'について', 'ください']);
 
 /** Candidate tokens for DB prefiltering; final relevance scoring uses the shared RAG retriever. */
@@ -65,12 +76,40 @@ export function eligibleCompanyKnowledge(
   // Only the newest applicable version of a topic is put into the index.
   const newestByTopic = new Map<string, CompanyKnowledgeRow>();
   for (const row of eligible) {
-    const current = newestByTopic.get(row.topic_key);
+    const topicKey = topicVersionKey(row);
+    const current = newestByTopic.get(topicKey);
     if (!current || row.version_no > current.version_no || (row.version_no === current.version_no && (row.effective_from ?? '') > (current.effective_from ?? ''))) {
-      newestByTopic.set(row.topic_key, row);
+      newestByTopic.set(topicKey, row);
     }
   }
   return [...newestByTopic.values()];
+}
+
+/** Returns only safe reason codes and item kinds; never returns content or identifiers. */
+export function companyKnowledgeExclusionReasons(
+  rows: readonly CompanyKnowledgeRow[],
+  scope: CompanyKnowledgeScope,
+  now = new Date(),
+): Array<{ kind: CompanyKnowledgeKind; reason: CompanyKnowledgeExclusionReason }> {
+  const latestIds = new Set(eligibleCompanyKnowledge(rows, scope, now).map((row) => row.id));
+  const today = todayOf(now);
+  return rows.flatMap((row) => {
+    let reason: CompanyKnowledgeExclusionReason | null = null;
+    if (row.company_id !== scope.companyId) reason = 'company_mismatch';
+    else if (row.approval_status !== 'approved') reason = 'not_approved';
+    else if (!row.approved_at) reason = 'approval_missing';
+    else if (row.revoked_at !== null) reason = 'revoked';
+    else if (row.effective_from && row.effective_from > today) reason = 'not_yet_effective';
+    else if (row.effective_until && row.effective_until < today) reason = 'past_effective_period';
+    else if (Date.parse(row.expires_at) <= now.getTime()) reason = 'expired';
+    else if (!row.audience_roles.includes(scope.memberRole)) reason = 'audience_role';
+    else if (row.target_job_titles.length && !scope.jobTitle) reason = 'target_job_unverified';
+    else if (row.target_job_titles.length && !row.target_job_titles.some((title) => normalizeTarget(title) === normalizeTarget(scope.jobTitle))) reason = 'target_job_mismatch';
+    else if (row.target_grades.length && !scope.gradeLabel) reason = 'target_grade_unverified';
+    else if (row.target_grades.length && !row.target_grades.some((grade) => normalizeTarget(grade) === normalizeTarget(scope.gradeLabel))) reason = 'target_grade_mismatch';
+    else if (!latestIds.has(row.id)) reason = 'superseded_topic_version';
+    return reason ? [{ kind: row.kind, reason }] : [];
+  });
 }
 
 function sourceDate(row: CompanyKnowledgeRow): string {

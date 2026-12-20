@@ -1482,7 +1482,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         if (latestStrategyId && requestCompanyId && attached?.companyId === requestCompanyId) {
           await requestDocumentFromChat({ ticket, files: attached.files, companyId: requestCompanyId, strategyId: latestStrategyId, signal: controller.signal, isStale });
         } else {
-          updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: '添付された資料が見当たりません。資料を添付してから、もう一度依頼してください。' }]);
+          updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: '取り込み用ファイルが選択されていません。AI経営コンサルタントの入力欄からファイルを選択してください。' }]);
         }
         return true;
       }

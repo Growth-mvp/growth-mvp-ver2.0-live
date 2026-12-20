@@ -1,8 +1,9 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { RagChunk } from '@/lib/rag/types';
-import { buildCompanyKnowledgeContextBlock, companyKnowledgeSearchTokens, isCompanyKnowledgeQuery, mergeCompanyKnowledgeHits, rankCompanyChunkCandidates, searchEligibleCompanyKnowledge } from './retriever';
+import { buildCompanyKnowledgeContextBlock, companyKnowledgeExclusionReasons, companyKnowledgeSearchTokens, isCompanyKnowledgeQuery, mergeCompanyKnowledgeHits, rankCompanyChunkCandidates, searchEligibleCompanyKnowledge } from './retriever';
 import type { CompanyKnowledgeRow } from './schema';
+import type { CompanyKnowledgeExclusionReason } from './retriever';
 
 const KNOWLEDGE_COLUMNS = [
   'id', 'company_id', 'topic_key', 'kind', 'title', 'summary', 'version_no', 'effective_from', 'effective_until',
@@ -15,6 +16,7 @@ export type CompanyKnowledgeRetrievalDiagnostics = {
   selectedItemCount: number;
   selectedByKind: Partial<Record<CompanyKnowledgeRow['kind'], number>>;
   eligibleByKind: Partial<Record<CompanyKnowledgeRow['kind'], number>>;
+  excludedByKind: Partial<Record<CompanyKnowledgeRow['kind'], Partial<Record<CompanyKnowledgeExclusionReason, number>>>>;
   rpcCandidatesByKind: Partial<Record<CompanyKnowledgeRow['kind'], number>>;
   rerankedByKind: Partial<Record<CompanyKnowledgeRow['kind'], number>>;
   finalContextByKind: Partial<Record<CompanyKnowledgeRow['kind'], number>>;
@@ -100,6 +102,12 @@ export async function loadCompanyKnowledgeContext(
   const hits = mergeCompanyKnowledgeHits(consultationQuery, [...legacy.hits, ...chunkHits], 4);
   const selectedByKind = countsByKind(knowledgeRows.map((row) => row.kind));
   const eligibleByKind = countsByKind(legacy.eligibleRows.map((row) => row.kind));
+  const excludedByKind: CompanyKnowledgeRetrievalDiagnostics['excludedByKind'] = {};
+  for (const exclusion of companyKnowledgeExclusionReasons(knowledgeRows, scope, params.now ?? new Date())) {
+    const counts = excludedByKind[exclusion.kind] ?? {};
+    counts[exclusion.reason] = (counts[exclusion.reason] ?? 0) + 1;
+    excludedByKind[exclusion.kind] = counts;
+  }
   const rpcCandidatesByKind = countsByKind(rpcRows.map((row) => row.kind));
   const rerankedByKind = countsByKind(chunkHits.map((hit) => hit.chunk.docId.split(':')[1] ?? 'other_internal_material'));
   const finalKinds = hits.map((hit) => hit.chunk.docId.split(':')[1] ?? 'other_internal_material');
@@ -120,7 +128,7 @@ export async function loadCompanyKnowledgeContext(
     evaluationExclusionReason = mismatch ?? (eligibleEvaluationItems === 0 ? 'inactive_or_not_applicable' : evaluationRpcCandidates === 0 ? 'no_rpc_candidate_or_db_limit' : evaluationReranked === 0 ? 'reranker_top_k' : 'merged_top_k');
   }
   params.onDiagnostics?.({
-    selectedItemCount: knowledgeRows.length, selectedByKind, eligibleByKind, rpcCandidatesByKind, rerankedByKind, finalContextByKind,
+    selectedItemCount: knowledgeRows.length, selectedByKind, eligibleByKind, excludedByKind, rpcCandidatesByKind, rerankedByKind, finalContextByKind,
     evaluation: { eligibleItems: eligibleEvaluationItems, rpcCandidateChunks: evaluationRpcCandidates, rerankedChunks: evaluationReranked, finalContextItems: evaluationInFinal, exclusionReason: evaluationExclusionReason },
   });
   return buildCompanyKnowledgeContextBlock(hits);
