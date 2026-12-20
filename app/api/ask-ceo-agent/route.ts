@@ -1113,8 +1113,11 @@ export async function POST(req: Request) {
       question: lastUser,
       consultationQuery,
     }).catch((error) => {
-      console.warn('[company-knowledge] retrieval skipped', error instanceof Error ? error.name : 'unknown');
-      return '';
+      const failure = error as { stage?: unknown; code?: unknown } | null;
+      const stage = typeof failure?.stage === 'string' ? failure.stage : 'retrieval';
+      const errorClass = typeof failure?.code === 'string' && /^[A-Z0-9_]{2,32}$/u.test(failure.code) ? failure.code : 'unexpected';
+      console.warn('[company-knowledge] retrieval failed', { stage, errorClass });
+      return '【会社固有情報の検索状況】会社ナレッジ検索で一時的な問題が発生したため、登録済み資料の有無や内容を判定できませんでした。資料不足とは限りません。時間をおいて再度お試しください。';
     });
     if (companyKnowledgeContext) systemBase += `\n\n${companyKnowledgeContext}`;
 

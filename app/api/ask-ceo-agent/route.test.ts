@@ -162,6 +162,18 @@ describe('POST /api/ask-ceo-agent 会社スコープ', () => {
     expect(res.status).toBe(401);
   });
 
+  it('会社ナレッジ検索例外を資料添付依頼にせず、安全な一時障害案内としてモデルへ渡す', async () => {
+    (resolveCompanyIdFromStrategyId as jest.Mock).mockResolvedValue(COMPANY_A);
+    (requireMembership as jest.Mock).mockResolvedValue({ userId: USER, companyId: COMPANY_A, role: 'admin', departmentId: null });
+    (loadCompanyKnowledgeContext as jest.Mock).mockRejectedValue(Object.assign(new Error('private db detail'), { stage: 'chunk_search', code: 'XX123' }));
+    const res = await POST(req({ ...validBody, messages: [{ role: 'user', content: '会社方針を確認してください' }] }));
+    expect(res.status).toBe(200);
+    const systemPrompt = (mockChatCreate.mock.calls[0][0] as { messages: Array<{ role: string; content: string }> }).messages[0].content;
+    expect(systemPrompt).toContain('検索で一時的な問題');
+    expect(systemPrompt).not.toContain('資料を添付してください');
+    expect(systemPrompt).not.toContain('private db detail');
+  });
+
   it('本人以外の userId は 403', async () => {
     const res = await POST(req({ ...validBody, userId: 'someone-else' }));
     expect(res.status).toBe(403);

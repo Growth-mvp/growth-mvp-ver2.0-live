@@ -81,6 +81,19 @@ describe('loadCompanyKnowledgeContext', () => {
     expect(context).not.toContain('対象限定の秘密');
   });
 
+  it('allows only admin to retrieve same-company approved target-scoped knowledge when the profile target mismatches', async () => {
+    const scoped = makeRow({ kind: 'evaluation_criteria', title: '評価基準', summary: '成果50点。', target_job_titles: ['設計職'], audience_roles: ['admin', 'manager', 'member'] });
+    const admin = await loadCompanyKnowledgeContext(fakeAdmin([scoped], false).admin, { companyId, userId: 'member-a', memberRole: 'admin', question: '人事評価基準の配点', consultationQuery: '人事評価基準の配点', now: new Date('2026-06-01T00:00:00.000Z') });
+    const manager = await loadCompanyKnowledgeContext(fakeAdmin([scoped], false).admin, { companyId, userId: 'member-a', memberRole: 'manager', question: '人事評価基準の配点', consultationQuery: '人事評価基準の配点', now: new Date('2026-06-01T00:00:00.000Z') });
+    expect(admin).toContain('成果50点');
+    expect(manager).not.toContain('成果50点');
+  });
+
+  it('does not silently convert company knowledge read failures into a no-match response', async () => {
+    const admin = { from: () => { const chain: any = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: null, error: null }), limit: async () => ({ data: null, error: { code: 'DB_FAIL' } }) }; return chain; } };
+    await expect(loadCompanyKnowledgeContext(admin as any, { companyId, userId: 'member-a', memberRole: 'admin', question: '会社方針', consultationQuery: '会社方針' })).rejects.toMatchObject({ stage: 'approved_items_read' });
+  });
+
   it('passes only a bounded lexical candidate set to the RAG context after the company filters', async () => {
     const { admin, rpcCalls } = fakeAdmin([], true, [{
       item_id: 'item-a', kind: 'internal_regulation', title: '架空の勤務規程', source_label: '架空規程 p.3', version_no: 2,
@@ -96,6 +109,18 @@ describe('loadCompanyKnowledgeContext', () => {
     expect(rpcCalls[0][1]).toMatchObject({ p_company_id: companyId, p_member_role: 'manager', p_target_verified: true, p_limit: 100 });
     expect(context).toContain('在宅勤務は週2日までです。');
     expect(context).toContain('架空規程 p.3');
+  });
+
+  it('passes the stored survey scale values to model context and suppresses unconfirmed rates', async () => {
+    const metrics = { metrics: { dataRowCount: 25, numericQuestions: [{ question: '連携実感', count: 25, mean: 2.68, scale: '1〜5', scaleMin: 1, scaleMax: 5, distribution: { '1': 3, '2': 9, '3': 8, '4': 4, '5': 1 }, suggestedDirection: 'higher_positive', direction: 'unknown', directionConfirmed: false, favorablePercentage: null, unfavorablePercentage: null }], freeTextQuestions: [] }, generalizedTopics: '', excludedChunkKeys: [] };
+    const row = makeRow({ kind: 'survey_summary', title: '架空調査', audience_roles: ['admin'], survey_metrics: metrics as any });
+    const context = await loadCompanyKnowledgeContext(fakeAdmin([row]).admin, { companyId, userId: 'member-a', memberRole: 'admin', question: 'アンケートの連携実感平均値と尺度を教えて', consultationQuery: 'アンケートの連携実感平均値と尺度を教えて', now: new Date('2026-06-01T00:00:00.000Z') });
+    expect(context).toContain('有効回答数: 25');
+    expect(context).toContain('平均値: 2.68');
+    expect(context).toContain('尺度: 1〜5（1〜5）');
+    expect(context).toContain('尺度方向: 未確認');
+    expect(context).toContain('肯定率: 未算出');
+    expect(context).not.toContain('肯定率: 80%');
   });
 
   it('searches three approved Journal sources for a natural company-growth question without explicit category terms', async () => {

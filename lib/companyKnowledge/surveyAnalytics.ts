@@ -21,6 +21,23 @@ export type SurveyMetrics = {
   numericQuestions: SurveyNumericQuestion[];
 };
 
+/** Canonical, privacy-safe rendering shared by the admin UI and AI retrieval context. */
+export function formatSurveyNumericQuestion(metric: SurveyNumericQuestion): string {
+  const direction = metric.directionConfirmed
+    ? metric.direction === 'higher_positive' ? '高得点ほど肯定側' : metric.direction === 'higher_negative' ? '高得点ほど否定側' : '不明'
+    : '未確認';
+  const ratesAllowed = metric.directionConfirmed && metric.direction !== 'unknown';
+  return [
+    `設問: ${metric.question}`,
+    `有効回答数: ${metric.count}`,
+    `平均値: ${metric.mean}`,
+    `尺度: ${metric.scale ?? '未確認'}（${metric.scaleMin ?? '未確認'}〜${metric.scaleMax ?? '未確認'}）`,
+    `尺度方向: ${direction}`,
+    `肯定率: ${ratesAllowed && metric.favorablePercentage != null ? `${metric.favorablePercentage}%` : '未算出'}`,
+    `否定率: ${ratesAllowed && metric.unfavorablePercentage != null ? `${metric.unfavorablePercentage}%` : '未算出'}`,
+  ].join('\n');
+}
+
 const MAX_CHUNK_CHARS = 4000;
 const MAX_CHUNKS = 100;
 
@@ -54,7 +71,7 @@ export function buildSurveyAggregateChunk(input: {
   units.push({ key: 'survey:overview', heading: 'アンケート集計（調査概要）', question: '調査概要', content: `分類: 社員アンケートのプログラム計算済み集計（事実）\nデータ行数: ${metrics.dataRowCount || '未確認'}（回答人数とは別）\n設問数: ${input.surveyQuestions.length}\n${cautions}` });
   metrics.numericQuestions.forEach((question, index) => units.push({
     key: `survey:numeric:${index}`, heading: `アンケート集計（数値設問${index + 1}）`, question: question.question,
-    content: `有効回答数: ${question.count}件（分母=${question.count}）\n平均値: ${question.mean}（尺度 ${question.scale ?? '不明'}）\n尺度の高得点方向: ${question.directionConfirmed ? question.direction === 'higher_positive' ? '肯定側' : question.direction === 'higher_negative' ? '否定側' : '不明' : '未確認'}\n肯定率: ${question.favorablePercentage == null ? '未算出' : `${question.favorablePercentage}% (${question.count}件)`}\n否定率: ${question.unfavorablePercentage == null ? '未算出' : `${question.unfavorablePercentage}% (${question.count}件)`}`,
+    content: formatSurveyNumericQuestion(question),
   }));
   metrics.freeTextQuestions.forEach((question, index) => {
     const themes = question.themes.map((theme) => `${theme.theme}: ${theme.count}/${question.validAnswers}件 (${theme.percentage}%、分母=${question.validAnswers}件)`).join('\n') || '該当テーマなし';
