@@ -159,7 +159,7 @@ import { isCompanionKilled, canLeadCompanyConsulting } from '@/lib/companion/com
 import { loadPersonalContextBlock } from '@/lib/personalProfile/server';
 import { loadCompanyKnowledgeContext } from '@/lib/companyKnowledge/server';
 import { expandCompanyKnowledgeQuery, shouldExpandCompanyKnowledgeQuery } from '@/lib/companyKnowledge/queryIntent';
-import { redactStrategyForMember } from '@/lib/ceoChat/memberVisibility';
+import { INFORMATION_STATE_RULE } from '@/lib/ceoChat/informationState';
 import { loadConsentedOrgKnowledgeContext } from '@/lib/orgAlignment/consentedKnowledgeServer';
 import { retrieveGrowthKnowledge } from '@/lib/rag/retriever';
 import { buildRagContextBlock, buildRagDebugFooter } from '@/lib/rag/prompt';
@@ -297,11 +297,9 @@ async function fetchStrategyContext(args: {
   strategyId: string;
   userId: string;
   question: string;
-  role: 'admin' | 'manager' | 'member' | null;
-  departmentId: string | null;
   supabaseAdmin?: SupabaseClient;
 }) {
-  const { companyId, strategyId, userId, question, role, departmentId, supabaseAdmin } = args;
+  const { companyId, strategyId, userId, question, supabaseAdmin } = args;
 
   // strategyId + companyId で直接取得（データ混在防止）
   let strategy: StrategyData | null = null;
@@ -394,15 +392,11 @@ async function fetchStrategyContext(args: {
     });
   }
 
-  // General employees see only their own department's execution; STAGE4 plan documents (which hold drafts) are not read for them.
-  const allDepartments = safeArray<any>(strategy?.departments ?? (strategy as any)?.editableCascadeResult);
-  const departments = role === 'member'
-    ? allDepartments.filter((dept) => departmentId != null && dept?.id === departmentId)
-    : allDepartments;
+  const departments = safeArray<any>(strategy?.departments ?? (strategy as any)?.editableCascadeResult);
   const execSummary = buildExecutionSummaryBlock(departments, question, undefined, departmentsAbsent);
   const executionText = execSummary.text;
-  const stage4PlanRows = role === 'member' || !supabaseAdmin ? null : await loadStage4PlanRows(supabaseAdmin, companyId, strategyId);
-  const stage4PlanText = role === 'member' ? '' : buildStage4PlanBlock({ rows: stage4PlanRows, departments, question });
+  const stage4PlanRows = supabaseAdmin ? await loadStage4PlanRows(supabaseAdmin, companyId, strategyId) : null;
+  const stage4PlanText = buildStage4PlanBlock({ rows: stage4PlanRows, departments, question });
   const progressSummaryText = buildProgressSummary(progressLogs, progressLogsFailed);
   const extraParts: ExtraParts = { execution: executionText, stage4Plan: stage4PlanText, progress: progressSummaryText };
 
@@ -411,8 +405,6 @@ async function fetchStrategyContext(args: {
     return { strategy: null, answers2: [], finalStory: [], extraParts: null, refFacts: null };
   }
 
-  // General employees never receive drafts, raw answers, finance or stage 3 working state.
-  if (role === 'member' && strategy) strategy = Object.assign(redactStrategyForMember(strategy), { departments });
   const answers2 = safeArray<any>((strategy as any)?.answers2);
   const finalStory = safeArray<any>(selectCanonicalStory(strategy as any).chapters);
   const refFacts: FetchRefFacts = {
@@ -553,8 +545,6 @@ export async function POST(req: Request) {
       strategyId,
       userId,
       question: lastUser,
-      role: membership.role,
-      departmentId: membership.departmentId ?? null,
       supabaseAdmin: admin,
     });
 
@@ -886,7 +876,9 @@ export async function POST(req: Request) {
         '\n' +
         FEATURE_CLAIM_RULE +
         '\n' +
-        INPUT_AND_IMAGE_RULE;
+        INPUT_AND_IMAGE_RULE +
+        '\n' +
+        INFORMATION_STATE_RULE;
 
       // facilitator モード時のみファシリテーション指示を追加
       if (resolvedMode === 'facilitator') {

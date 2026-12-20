@@ -38,7 +38,9 @@ export function detectAutoMode(args: {
   }
 
   const kind = classifyQuestion(text);
-  const statusQuery = STATUS_QUERY.test(text) && !UI_CUE.test(text);
+  // 「どこまで進んでいるか」は進捗を尋ねる問いで、画面の場所を尋ねる問いではない。
+  const progressAsk = /どこまで|進んで|進み/.test(text);
+  const statusQuery = (STATUS_QUERY.test(text) || progressAsk) && !UI_CUE.test(text.replace(/どこまで/g, ''));
   if (kind === 'operation' && !JUDGMENT.test(text) && !statusQuery) {
     return { mode: 'help', confidence: 0.85, reasons: [`operation:${kind}`] };
   }

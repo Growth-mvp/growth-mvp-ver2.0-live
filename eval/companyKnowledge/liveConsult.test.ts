@@ -64,50 +64,50 @@ import { getFullStrategyDataByStrategyId } from '@/utils/supabase/strategy';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer, requireMembership, resolveCompanyIdFromStrategyId } from '@/lib/server/rbacGuard';
 import { POST } from '@/app/api/ask-ceo-agent/route';
+import { buildStoredFinancePlan, FINANCE_PLAN_CALC_VERSION } from '@/utils/stage6/financePlanSnapshot';
+import { FICTIONAL_STRATEGY_ROW } from '../quality/fictionalCompany';
 
 type Role = 'admin' | 'manager' | 'member';
 type Variant = 'draftOnly' | 'confirmed';
 
-const FICTIONAL_ANSWERS = [
-  ['ch0-q1', '会社の存在意義は何か', '地域の困りごとを、部品の製造から設計相談まで一貫して引き受けること。'],
-  ['ch1-q1', '主要な顧客は誰か', '中小の製造業と地域の施設管理者。'],
-  ['ch2-q1', '今後3年で強化する事業は何か', '受注型の製造から、提案型の設計支援へ移ること。'],
-  ['ch3-q1', '社員に期待する行動は何か', '顧客課題を先に確認し、部署を越えて協力すること。'],
-];
 const DRAFT_STORY = [
-  { title: '第1章 現状', body: '受注型の製造が中心で、部門ごとの情報共有が弱い。' },
-  { title: '第2章 方向', body: '提案型の設計支援へ移り、部署間の協力で案件を取りにいく（下書き）。' },
-];
-const CONFIRMED_STORY = [
-  { title: '第1章 現状（確定）', body: '受注型の製造が中心で、部門ごとの情報共有が弱い。' },
-  { title: '第2章 方向（確定）', body: '3年で提案型の設計支援を事業の柱にする。' },
+  { title: '検討案', body: '製造工程の自動化投資を検討中（未決定）。実施の有無と時期は決まっていない。' },
 ];
 
+// The fictional company's saved STAGE6 assumptions are re-issued for this harness's company id, so the
+// stored plan is readable for this company only (the same rule the production read applies).
+function storedPlanFor(companyId: string) {
+  return buildStoredFinancePlan({
+    domain: {
+      assumptions: {
+        minCashYen: 150_000_000, taxRate: 0.3, depreciationYen: null, arRatio: null, inventoryRatio: null, apRatio: null,
+        targetRevenueYen: 1_000_000_000, targetOperatingIncomeYen: 70_000_000, targetYear: 2027,
+      },
+      existingLoans: [], newLoans: [], dividendsYen: {},
+    },
+    companyId,
+    savedAt: '2026-10-20T00:00:00Z',
+    meta: {
+      calcVersion: FINANCE_PLAN_CALC_VERSION,
+      companyId,
+      baseYear: 2025,
+      bsBaseYear: 2025,
+      assumptionsHash: 'harness-a',
+      sourceHash: 'harness-s',
+      unconfirmed: { unapprovedReadyYen: 0, unclassifiedYen: 0, unscheduledYen: 0, candidateYen: 0, basisPendingYen: 0 },
+      computedAt: '2026-10-20T00:00:00Z',
+    },
+  } as never);
+}
+
+/** The fictional company (MVV, confirmed story, finance, two departments, STAGE3 bridge, STAGE6 plan, simulation). */
 function strategyFixture(variant: Variant) {
   return {
+    ...FICTIONAL_STRATEGY_ROW,
     id: STRATEGY,
     companyId: COMPANY,
-    companyName: '株式会社サンプル工房（架空）',
-    industry: '製造（架空）',
-    employees: 120,
-    mission: '地域の困りごとを技術で解決する',
-    vision: '3年で受注型から提案型の事業へ移る',
-    value: '顧客課題を先に確認する・部署を越えて協力する',
-    swot: {
-      strengths: ['加工技術', '地域の信頼'],
-      weaknesses: ['部門間の情報共有', '提案力'],
-      opportunities: ['設計支援の需要'],
-      threats: ['価格競争'],
-    },
-    answers2: FICTIONAL_ANSWERS.map(([id, question, answer]) => ({ id, question, answer })),
-    answers12: FICTIONAL_ANSWERS.map(([id, question, answer]) => ({ id, question, answer })),
-    finalStory: variant === 'draftOnly' ? DRAFT_STORY : CONFIRMED_STORY,
-    ...(variant === 'confirmed' ? { finalStoryFinal: CONFIRMED_STORY } : {}),
-    departments: [],
-    financeSummary: [
-      { year: 2024, revenue: 1200, operatingIncome: 60, netIncome: 40 },
-      { year: 2025, revenue: 1150, operatingIncome: 48, netIncome: 30 },
-    ],
+    csvFinanceData: { financePlanAssumptions: storedPlanFor(COMPANY) },
+    ...(variant === 'draftOnly' ? { finalStoryFinal: undefined, finalStory: DRAFT_STORY } : {}),
   };
 }
 
@@ -159,13 +159,17 @@ async function buildSurveyFixture() {
   return { metrics: { metrics, generalizedTopics: '', excludedChunkKeys: [] as string[] }, chunks };
 }
 
+// Every employee may read company management information; these scenarios run as a general employee (member).
 const SCENARIOS: Array<{ label: string; role: Role; variant: Variant; turns: string[] }> = [
-  { label: 'c1-boss-listen', role: 'member', variant: 'draftOnly', turns: ['上司に何を言っても聞いてもらえません。自分の伝え方が悪いのでしょうか。'] },
-  { label: 'c2-workload', role: 'member', variant: 'draftOnly', turns: ['毎日仕事が多すぎて、自分の能力が低いのではないかと思っています。'] },
-  { label: 'c3-meeting-fear', role: 'member', variant: 'draftOnly', turns: ['会議で意見を言うのが怖いです。自分だけでしょうか。'] },
-  { label: 'c4-evaluation', role: 'member', variant: 'draftOnly', turns: ['頑張っても正当に評価されていない気がします。'] },
-  { label: 'c5-meaning', role: 'member', variant: 'draftOnly', turns: ['最近、仕事にやりがいを感じません。'] },
-  { label: 'c6-collaboration', role: 'member', variant: 'draftOnly', turns: ['部署同士の連携が悪く、仕事が進みません。'] },
+  { label: 'm1-mvv', role: 'member', variant: 'confirmed', turns: ['当社の経営理念とMVVを教えてください。'] },
+  { label: 'm2-finance', role: 'member', variant: 'confirmed', turns: ['当社の直近の売上と利益率、財務状況はどうなっていますか。'] },
+  { label: 'm3-strategy', role: 'member', variant: 'confirmed', turns: ['当社の全社戦略を教えてください。'] },
+  { label: 'm4-other-dept', role: 'member', variant: 'confirmed', turns: ['他部署は今どんな戦略や取り組みを進めていて、どこまで進んでいますか。'] },
+  { label: 'm5-simulation', role: 'member', variant: 'confirmed', turns: ['業績シミュレーションでは、今後の売上と営業利益の見通しはどうなっていますか。'] },
+  { label: 'm6-my-work', role: 'member', variant: 'confirmed', turns: ['私の仕事は全社戦略とどうつながっていますか。'] },
+  { label: 'm7-draft', role: 'member', variant: 'draftOnly', turns: ['製造工程の自動化投資は、もう決まっているのでしょうか。'] },
+  { label: 'v1-survey-boss', role: 'member', variant: 'confirmed', turns: ['上司に何を言っても聞いてもらえません。自分の伝え方が悪いのでしょうか。'] },
+  { label: 'v2-survey-evaluation', role: 'member', variant: 'confirmed', turns: ['頑張っても正当に評価されていない気がします。'] },
 ];
 
 function makeAdminDb(rolesByUser: Record<string, Role>) {

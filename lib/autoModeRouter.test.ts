@@ -105,3 +105,15 @@ describe('明確な入力・追加の依頼は実行の経路（advisor）へ、
     expect(mode(text)).toBe('help');
   });
 });
+
+describe('他部署の進捗を尋ねる問いは advisor へ（画面の場所を尋ねる問いではない）', () => {
+  it.each([
+    '他部署は今どんな戦略や取り組みを進めていて、どこまで進んでいますか。',
+    '他部署の取り組みはどこまで進んでいますか',
+  ])('%s', (text) => {
+    expect(detectAutoMode({ lastUserText: text }).mode).toBe('advisor');
+  });
+  it('画面の場所を尋ねる問いは、従来どおり help にする', () => {
+    expect(detectAutoMode({ lastUserText: 'この画面のどこを押せば保存できますか' }).mode).toBe('help');
+  });
+});

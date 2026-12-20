@@ -103,16 +103,13 @@ export function buildAgentSystemPrompt(
 
   parts.push(`${role}\n`);
 
-  // General employees get no revenue, values or SWOT: none of these is published to employees (see memberVisibility).
-  const memberView = (s as { visibility?: unknown } | null | undefined)?.visibility === 'member';
-  parts.push([
-    '【会社の前提】',
-    [`業種:${s.industry ?? ''}`, ...(memberView ? [] : [`売上:${s.revenue ?? ''}`]), `従業員:${s.employees ?? ''}`].join(' / '),
-    ...(memberView ? [] : [
-      `MVV: M=${oneLine(s.mission)} / V=${oneLine(s.vision)} / Va=${oneLine(s.value)}`,
-      `SWOT: S=${oneLine(s.strength)} / W=${oneLine(s.weakness)} / O=${oneLine(s.opportunity)} / T=${oneLine(s.threat)}`,
-    ]),
-  ].join('\n'));
+  // 経営情報は同一会社の全社員に共有する。下の情報の状態（登録値・実績・検討中など）で区別して示す。
+  parts.push(
+    `【会社の前提】
+業種:${s.industry ?? ''} / 売上:${s.revenue ?? ''}（STAGE1の登録値・実績） / 従業員:${s.employees ?? ''}
+MVV（経営理念・ビジョン・価値観。STAGE2の登録値）: M=${oneLine(s.mission)} / V=${oneLine(s.vision)} / Va=${oneLine(s.value)}
+SWOT（STAGE2の分析。検討中の内容を含む）: S=${oneLine(s.strength)} / W=${oneLine(s.weakness)} / O=${oneLine(s.opportunity)} / T=${oneLine(s.threat)}`
+  );
 
   // STAGE1 財務データを埋め込む
   const financeSummaryBlock = buildFinanceSummaryBlock((s as any)?.financeSummary);
@@ -120,13 +117,9 @@ export function buildAgentSystemPrompt(
     parts.push(financeSummaryBlock);
   }
 
-  // The value-analysis block says "データなし" when its input is absent; for members that would misstate the company's data.
-  const visibility = (s as { visibility?: unknown } | null | undefined)?.visibility;
-  if (visibility !== 'member') {
-    parts.push(
-      buildValueAnalysisBlock((s as any)?.valueAnalysis, (s as any)?.stage1Benchmarks)
-    );
-  }
+  parts.push(
+    buildValueAnalysisBlock((s as any)?.valueAnalysis, (s as any)?.stage1Benchmarks)
+  );
 
   if (finalStory?.length) {
     const confirmed = selectCanonicalStory(s as Record<string, unknown>).status === 'confirmed';

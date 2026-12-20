@@ -207,6 +207,7 @@ The main table for strategic data is `growth_strategies` (JSONB storage):
 - **Headers**: All API calls require `Authorization: Bearer <token>`
 - **RBAC levels**: ADMIN > MEMBER > VIEWER (defined in roles table)
 - **Guards**: `getAuthUserIdFromBearer()` verifies JWT, `requireMembership()` checks company access
+- **情報共有の大原則**: 会社の経営情報（MVV、財務、戦略、部門計画、実行計画、進捗、シミュレーション）は同じ会社の全社員に開示する。制限するのは編集・登録・変更・削除・確定・承認（権限に従う）と、個人情報・機密（他社情報、他人の相談履歴、個人査定・給与、アンケート回答原文、非公開メモ）だけ。一般社員による経営情報の閲覧を誤って制限しない。詳細は `docs/spec/03-auth-rbac.md` §0。
 
 ## Security Best Practices
 
