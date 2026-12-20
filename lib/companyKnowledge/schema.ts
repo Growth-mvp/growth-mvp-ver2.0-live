@@ -31,7 +31,7 @@ export const CompanyKnowledgeDraftSchema = z.object({
   title: shortText(200),
   summary: shortText(4000).refine((value) => !sensitiveContent.test(value), '個人の査定・給与情報や個人連絡先は登録できません。'),
   versionNo: z.number().int().min(1).max(9999),
-  effectiveFrom: dateOnly,
+  effectiveFrom: optionalDate,
   effectiveUntil: optionalDate,
   expiresAt: z.string().datetime({ offset: true }),
   sourceLabel: shortText(250),
@@ -58,35 +58,18 @@ export const CompanyKnowledgeDraftSchema = z.object({
   if ((input.itemId == null) !== (input.expectedContentVersion == null)) {
     ctx.addIssue({ code: 'custom', path: ['expectedContentVersion'], message: '下書き編集には対象IDと内容版番号が必要です。' });
   }
-  if (input.effectiveUntil && input.effectiveUntil < input.effectiveFrom) {
+  if (input.effectiveFrom && input.effectiveUntil && input.effectiveUntil < input.effectiveFrom) {
     ctx.addIssue({ code: 'custom', path: ['effectiveUntil'], message: '適用終了日は開始日以降にしてください。' });
-  }
-  if (input.kind === 'evaluation_criteria' && input.targetJobTitles.length === 0 && input.targetGrades.length === 0) {
-    ctx.addIssue({ code: 'custom', path: ['targetJobTitles'], message: '人事評価基準には対象職種または等級が必要です。' });
   }
   if ((input.kind === 'survey_summary' || input.kind === 'organization_assessment_summary') && input.knowledgeChunks?.some((chunk) => rawSurveyAnswer.test(chunk.content))) {
     ctx.addIssue({ code: 'custom', path: ['knowledgeChunks'], message: 'アンケート回答原文の可能性がある詳細情報は登録できません。集計済みの表現に直してください。' });
   }
   if (input.kind === 'survey_summary' || input.kind === 'organization_assessment_summary') {
-    const required: Array<keyof typeof input> = [
-      'surveyName', 'surveyPeriodFrom', 'surveyQuestions', 'targetPopulation', 'populationCount', 'responseCount', 'usageScope', 'aggregateConfirmed',
-    ];
-    for (const key of required) {
-      if (input[key] === null || input[key] === undefined || input[key] === '') {
-        ctx.addIssue({ code: 'custom', path: [key], message: '調査の概要・対象・母数・利用範囲を入力してください。' });
-      }
-    }
-    if (input.aggregateConfirmed !== true) {
-      ctx.addIssue({ code: 'custom', path: ['aggregateConfirmed'], message: '回答原文・回答者名簿・個人識別情報を含まないことを確認してください。' });
-    }
     if (input.populationCount != null && input.responseCount != null && input.responseCount > input.populationCount) {
       ctx.addIssue({ code: 'custom', path: ['responseCount'], message: '回答数は対象母数以下にしてください。' });
     }
     if (input.surveyPeriodUntil && input.surveyPeriodFrom && input.surveyPeriodUntil < input.surveyPeriodFrom) {
       ctx.addIssue({ code: 'custom', path: ['surveyPeriodUntil'], message: '調査終了日は開始日以降にしてください。' });
-    }
-    if (input.surveyQuestions && input.surveyQuestions.length === 0) {
-      ctx.addIssue({ code: 'custom', path: ['surveyQuestions'], message: '設問を1件以上確認してください。' });
     }
   }
 });
@@ -101,7 +84,7 @@ export type CompanyKnowledgeRow = {
   title: string;
   summary: string;
   version_no: number;
-  effective_from: string;
+  effective_from: string | null;
   effective_until: string | null;
   expires_at: string;
   source_label: string;

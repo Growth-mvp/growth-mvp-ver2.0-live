@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
   const input = parsed.data;
   const item = {
     topic_key: input.topicKey, kind: input.kind, title: input.title, summary: input.summary,
-    version_no: input.versionNo, effective_from: input.effectiveFrom, effective_until: input.effectiveUntil ?? null,
+    version_no: input.versionNo, effective_from: input.effectiveFrom ?? null, effective_until: input.effectiveUntil ?? null,
     expires_at: input.expiresAt, source_label: input.sourceLabel, audience_roles: input.audienceRoles,
     target_job_titles: input.targetJobTitles, target_grades: input.targetGrades,
     survey_name: input.surveyName ?? null, survey_period_from: input.surveyPeriodFrom ?? null,

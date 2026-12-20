@@ -31,7 +31,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     if (error?.code === 'PT409' || error?.code === '40001') return knowledgeJson({ error: 'content_version_conflict' }, 409);
     if (error?.code === '42501') return knowledgeJson({ error: 'admin_required' }, 403);
     if (error) return knowledgeJson({ error: 'approve_failed' }, 503);
-    await logAuditEvent({ companyId: access.companyId, actorUserId: access.userId, action: 'COMPANY_KNOWLEDGE_APPROVED', targetType: 'company_knowledge_item', targetId: id });
+    await logAuditEvent({ companyId: access.companyId, actorUserId: access.userId, action: 'COMPANY_KNOWLEDGE_REGISTERED', targetType: 'company_knowledge_item', targetId: id });
     return knowledgeJson({ ok: true, approvalStatus: 'approved' });
   }
 
@@ -54,7 +54,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const input = parsed.data;
     const item = {
       topic_key: input.topicKey, kind: input.kind, title: input.title, summary: input.summary,
-      version_no: input.versionNo, effective_from: input.effectiveFrom, effective_until: input.effectiveUntil ?? null,
+      version_no: input.versionNo, effective_from: input.effectiveFrom ?? null, effective_until: input.effectiveUntil ?? null,
       expires_at: input.expiresAt, source_label: input.sourceLabel, audience_roles: input.audienceRoles,
       target_job_titles: input.targetJobTitles, target_grades: input.targetGrades, survey_name: input.surveyName ?? null,
       survey_period_from: input.surveyPeriodFrom ?? null, survey_period_until: input.surveyPeriodUntil ?? null,

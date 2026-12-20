@@ -8,13 +8,13 @@ const base = {
 };
 
 describe('CompanyKnowledgeDraftSchema', () => {
-  it('accepts a targeted evaluation standard without individual appraisal or salary fields', () => {
+  it('accepts optional targets and effective dates without individual appraisal or salary fields', () => {
     expect(CompanyKnowledgeDraftSchema.safeParse(base).success).toBe(true);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, summary: '田中さんの個人別査定は給与を月給30万円にする。' }).success).toBe(false);
-    expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, kind: 'evaluation_criteria', targetJobTitles: [], targetGrades: [] }).success).toBe(false);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, kind: 'evaluation_criteria', targetJobTitles: [], targetGrades: [], effectiveFrom: null }).success).toBe(true);
   });
 
-  it('requires reviewed aggregate confirmation and survey metadata, never raw response fields', () => {
+  it('allows unknown survey metadata but never raw response fields or inconsistent known counts', () => {
     const survey = {
       ...base, kind: 'survey_summary', targetJobTitles: [], targetGrades: [], title: '職場意識調査',
       surveyName: '2026年職場意識調査', surveyPeriodFrom: '2026-03-01', surveyQuestions: ['連携に満足していますか'],
@@ -22,7 +22,8 @@ describe('CompanyKnowledgeDraftSchema', () => {
       aggregateConfirmed: true,
     };
     expect(CompanyKnowledgeDraftSchema.safeParse(survey).success).toBe(true);
-    expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, aggregateConfirmed: false }).success).toBe(false);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, aggregateConfirmed: false }).success).toBe(true);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, surveyName: null, surveyPeriodFrom: null, surveyQuestions: [], targetPopulation: null, populationCount: null, responseCount: null, usageScope: null, aggregateConfirmed: false }).success).toBe(true);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, respondentNames: ['架空の氏名'] }).success).toBe(false);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, populationCount: 20, responseCount: 21 }).success).toBe(false);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, summary: '個別回答: 090-1234-5678' }).success).toBe(false);

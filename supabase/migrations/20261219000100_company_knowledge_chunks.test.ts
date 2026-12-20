@@ -5,6 +5,7 @@ type PGliteType = import('@electric-sql/pglite').PGlite;
 const BASE_MIGRATION = fs.readFileSync(path.join(__dirname, '20261218000100_company_knowledge.sql'), 'utf8');
 const CHUNKS_MIGRATION = fs.readFileSync(path.join(__dirname, '20261219000100_company_knowledge_chunks.sql'), 'utf8');
 const SURVEY_METRICS_MIGRATION = fs.readFileSync(path.join(__dirname, '20261220000100_company_knowledge_survey_metrics.sql'), 'utf8');
+const ONE_STEP_APPROVAL_MIGRATION = fs.readFileSync(path.join(__dirname, '20261221000100_company_knowledge_one_step_approval.sql'), 'utf8');
 const describeDb = process.env.DB_MIGRATION_TEST === '1' ? describe : describe.skip;
 const COMPANY = '11111111-1111-4111-8111-111111111111';
 const ADMIN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -35,6 +36,7 @@ describeDb('company knowledge chunks migration', () => {
     await db.exec(BASE_MIGRATION);
     await db.exec(CHUNKS_MIGRATION);
     await db.exec(SURVEY_METRICS_MIGRATION);
+    await db.exec(ONE_STEP_APPROVAL_MIGRATION);
   }, 120_000);
   afterAll(async () => { await db.close(); });
 
@@ -71,8 +73,8 @@ describeDb('company knowledge chunks migration', () => {
     const saved = await db.query<{ id: string; survey_metrics: typeof metrics; content_version: number }>(`SELECT id, survey_metrics, content_version FROM public.company_knowledge_items WHERE topic_key='journal-survey'`);
     expect(saved.rows[0]).toMatchObject({ survey_metrics: metrics, content_version: 1 });
     const stored = await db.query<{ source_ref: string; content: string; reviewed: boolean }>(`SELECT source_ref, content, reviewed FROM public.company_knowledge_item_chunks WHERE item_id=(SELECT id FROM public.company_knowledge_items WHERE topic_key='journal-survey') ORDER BY chunk_no`);
-    expect(stored.rows).toHaveLength(3);
-    expect(stored.rows.map((row) => row.source_ref)).toEqual(['survey:overview', 'survey:free:0', 'survey:numeric:0']);
+    expect(stored.rows).toHaveLength(4);
+    expect(stored.rows.map((row) => row.source_ref)).toEqual(['__approved_summary__', 'survey:overview', 'survey:free:0', 'survey:numeric:0']);
     expect(stored.rows.every((row) => row.reviewed)).toBe(true);
     expect(stored.rows.some((row) => row.content.includes('54/180件'))).toBe(true);
 
@@ -85,7 +87,7 @@ describeDb('company knowledge chunks migration', () => {
     const updated = await db.query<{ item_id: string; content_version: number }>(`SELECT * FROM public.save_company_knowledge_draft_with_chunks($1, $2, $3, 1, $4::jsonb, $5::jsonb, true)`, [ADMIN, COMPANY, saved.rows[0].id, JSON.stringify(revisedItem), JSON.stringify(revisedChunks)]);
     expect(updated.rows[0].content_version).toBe(2);
     const afterEdit = await db.query<{ survey_name: string; response_count: number; survey_metrics: typeof metrics; chunk_count: number }>(`SELECT item.survey_name, item.response_count, item.survey_metrics, count(chunk.id)::int AS chunk_count FROM public.company_knowledge_items item LEFT JOIN public.company_knowledge_item_chunks chunk ON chunk.item_id=item.id WHERE item.id=$1 GROUP BY item.id`, [saved.rows[0].id]);
-    expect(afterEdit.rows[0]).toMatchObject({ survey_name: '架空調査（再編集）', response_count: 190, survey_metrics: metrics, chunk_count: 3 });
+    expect(afterEdit.rows[0]).toMatchObject({ survey_name: '架空調査（再編集）', response_count: 190, survey_metrics: metrics, chunk_count: 4 });
     await db.query(`SELECT public.approve_company_knowledge_item($1, $2, $3, 2)`, [ADMIN, COMPANY, saved.rows[0].id]);
     const queryTokens = await db.query<{ search_tokens: string[] }>(`SELECT search_tokens FROM public.company_knowledge_item_chunks WHERE item_id=$1 AND source_ref='survey:free:0'`, [saved.rows[0].id]);
     const search = await db.query<{ item_id: string; content: string; survey_name: string }>(`SELECT item_id, content, survey_name FROM public.search_company_knowledge_chunks($1, 'admin', NULL, NULL, false, $2::text[], 100)`, [COMPANY, queryTokens.rows[0].search_tokens.slice(0, 10)]);
@@ -93,4 +95,27 @@ describeDb('company knowledge chunks migration', () => {
     expect(search.rows.some((row) => row.item_id === saved.rows[0].id && row.content.includes('テーマ54件'))).toBe(true);
     expect(search.rows.every((row) => row.survey_name === '架空調査（再編集）')).toBe(true);
   }, 120_000);
+  it('approves the parent without auto-reviewing details and accepts unknown optional survey metadata', async () => {
+    const saved = await db.query<{ item_id: string; content_version: number }>(`
+      SELECT * FROM public.save_company_knowledge_draft_with_chunks(
+        $1, $2, NULL, NULL,
+        '{"topic_key":"one-step","kind":"survey_summary","title":"架空調査","summary":"主要内容","version_no":1,"effective_from":null,"expires_at":"2099-01-01T00:00:00Z","source_label":"架空資料","audience_roles":["admin"],"target_job_titles":[],"target_grades":[]}'::jsonb,
+        '[{"heading":"未確認詳細","content":"レビュー前のメモ","sourceRef":"source.1"}]'::jsonb,
+        false
+      )
+    `, [ADMIN, COMPANY]);
+    expect(saved.rows).toHaveLength(1);
+    await db.query(`SELECT public.approve_company_knowledge_item($1, $2, $3, $4)`, [ADMIN, COMPANY, saved.rows[0].item_id, saved.rows[0].content_version]);
+    const row = await db.query<{ approval_status: string; effective_from: string | null; reviewed: boolean; source_ref: string }>(`
+      SELECT item.approval_status, item.effective_from, chunk.reviewed, chunk.source_ref
+      FROM public.company_knowledge_items item JOIN public.company_knowledge_item_chunks chunk ON chunk.item_id=item.id
+      WHERE item.id=$1
+    `, [saved.rows[0].item_id]);
+    expect(row.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ approval_status: 'approved', effective_from: null, reviewed: true, source_ref: '__approved_summary__' }),
+      expect.objectContaining({ approval_status: 'approved', effective_from: null, reviewed: false, source_ref: 'source.1' }),
+    ]));
+    const hits = await db.query(`SELECT * FROM public.search_company_knowledge_chunks($1,'admin',NULL,NULL,false,ARRAY['レビュー前'],20)`, [COMPANY]);
+    expect(hits.rows).toHaveLength(0);
+  });
 });
