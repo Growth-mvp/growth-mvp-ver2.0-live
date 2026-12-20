@@ -115,7 +115,7 @@ describe('組織変革ルームの生成API：緊急性と事実・仮説の区�
     expect(prompt).toContain('すぐに確認・連絡');
     expect(prompt).toContain('当面の安全確保・事実確認を先に');
     expect(prompt).toContain('urgency');
-    expect(mockCreate.mock.calls[0][0].model).toBe('gpt-5.6-luna');
+    expect(mockCreate.mock.calls[0][0].model).toBe('gpt-6-luna');
   });
 
   it('AIの出力が空でも、フォールバックの4項目と緊急性の目安を返し、仮説は確認前と明示する', async () => {

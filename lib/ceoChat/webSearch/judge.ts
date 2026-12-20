@@ -33,6 +33,7 @@ export async function judgeSearchNeed(
   try {
     const completion = await client.chat.completions.create({
       model: AI_MODELS.lightweight,
+      reasoning_effort: 'low',
       max_completion_tokens: MODEL_CONFIGURATIONS.ceoChatSearchJudge.maxCompletionTokens,
       response_format: { type: 'json_object' },
       messages: [

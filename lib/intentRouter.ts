@@ -1,3 +1,4 @@
+import { TEXT_MODEL, INTENT_MAX_TOKENS } from '@/lib/modelConfig';
 // /lib/intentRouter.ts
 export type Stage = 'strategy' | 'manual' | 'generic' | 'hybrid';
 export type IntentResult = { stage: Stage; confidence: number; reasons: string[] };
@@ -39,8 +40,9 @@ export async function classifyLLM(openai: any, q: string): Promise<IntentResult>
 - generic: 一般知識や雑談
 JSONで {"stage":"...", "confidence":0-1, "reasons":[".."]} を返すこと。`;
   const r = await openai.chat.completions.create({
-    model: 'gpt-4o-mini',
-    temperature: 0,
+    model: TEXT_MODEL,
+    reasoning_effort: 'none',
+    max_completion_tokens: INTENT_MAX_TOKENS,
     response_format: { type: 'json_object' },
     messages: [
       { role: 'system', content: sys },

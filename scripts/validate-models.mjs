@@ -22,14 +22,9 @@ try {
   }
 
   // 3. ai_models の検証
-  if (modelSpec.ai_models.reasoning !== 'gpt-5.6-luna') {
+  if (modelSpec.ai_models.text !== 'gpt-6-luna') {
     errors.push(
-      `❌ ai_models.reasoning must be 'gpt-5.6-luna', got: '${modelSpec.ai_models.reasoning}'`
-    );
-  }
-  if (modelSpec.ai_models.lightweight !== 'gpt-6-luna') {
-    errors.push(
-      `❌ ai_models.lightweight must be 'gpt-6-luna', got: '${modelSpec.ai_models.lightweight}'`
+      `❌ ai_models.text must be 'gpt-6-luna', got: '${modelSpec.ai_models.text}'`
     );
   }
 
@@ -45,7 +40,7 @@ try {
     'orgAlignmentGenerate',
   ];
 
-  for (const processKey of requiredProcesses) {
+  for (const processKey of new Set([...requiredProcesses, ...Object.keys(modelSpec.process_configs)])) {
     if (!modelSpec.process_configs.hasOwnProperty(processKey)) {
       errors.push(`❌ process_configs missing: ${processKey}`);
       continue;
@@ -56,6 +51,9 @@ try {
       errors.push(`❌ ${processKey} has incomplete config`);
     }
 
+    if (!['low', 'medium', 'high'].includes(config.effort)) {
+      errors.push(`Invalid reasoning effort: ${processKey}`);
+    }
     // modelRole の値チェック
     if (!['reasoning', 'lightweight'].includes(config.modelRole)) {
       errors.push(`❌ ${processKey} has invalid modelRole: ${config.modelRole}`);
@@ -102,9 +100,8 @@ try {
   }
 
   console.log('✅ Model Configuration Validation Passed');
-  console.log(`  ✓ ai_models.reasoning = ${modelSpec.ai_models.reasoning}`);
-  console.log(`  ✓ ai_models.lightweight = ${modelSpec.ai_models.lightweight}`);
-  console.log(`  ✓ 8 required processes configured with valid schemas`);
+  console.log(`  ✓ ai_models.text = ${modelSpec.ai_models.text}`);
+  console.log(`  ✓ ${Object.keys(modelSpec.process_configs).length} processes configured with valid schemas`);
   console.log('');
   process.exit(0);
 } catch (error) {

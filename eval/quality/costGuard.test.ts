@@ -99,3 +99,12 @@ describe('呼び出しの上限（送信前に確認し、超えたら送らな�
     expect(guard.records.map((r) => r.tag)).toEqual(['A-q1', 'B-q1']);
   });
 });
+
+it('同じLunaモデルで意図判定と回答の上限を別々に管理する', () => {
+  const guard = new EvalCallGuard({ budgetUsd: 1, maxTotalCalls: 2, maxIntentCalls: 1, maxAnswerCalls: 1 });
+  guard.beforeCall('gpt-6-luna', 100, 1000, 'none');
+  guard.afterCall('gpt-6-luna', { prompt_tokens: 100, completion_tokens: 10 }, null, 1, 'none');
+  expect(() => guard.beforeCall('gpt-6-luna', 100, 1000, 'none')).toThrow(EvalBudgetExceeded);
+  expect(() => guard.beforeCall('gpt-6-luna', 100, 6000, 'low')).not.toThrow();
+  expect(guard.spentUsd).toBeCloseTo(0.000015, 9);
+});

@@ -2,6 +2,7 @@
 // STAGE4: 実行計画たたき台生成 API
 // STAGE3から引き継がれたプロジェクト情報をもとに、実行計画のたたき台をAI生成
 
+import { TEXT_MODEL } from '@/lib/modelConfig';
 import 'server-only';
 import type { ExecutionCompanyContext } from '@/lib/stage4/companyContext';
 import { REASONING_OUTPUT_FIELDS, REASONING_RULES, companyContextSection, sanitizeDraftReasoning } from '@/lib/stage4/draftPromptSections';
@@ -327,12 +328,13 @@ ${REASONING_OUTPUT_FIELDS}  "kpis": [
 
 厳密には JSON のみを出力してください。説明やコメントは不要です。`;
 
-  console.log('[STAGE4] OpenAI API call start', { model: 'gpt-6-luna', promptLength: prompt.length });
+  console.log('[STAGE4] OpenAI API call start', { model: TEXT_MODEL, promptLength: prompt.length });
 
   let response;
   try {
     response = await openai.chat.completions.create({
-      model: 'gpt-6-luna',
+      model: TEXT_MODEL,
+      reasoning_effort: 'medium',
       messages: [
         {
           role: 'user',

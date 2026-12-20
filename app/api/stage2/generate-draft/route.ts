@@ -15,7 +15,7 @@ export const maxDuration = 60;
 
 import { NextRequest, NextResponse } from 'next/server';
 import { openai } from '@/lib/openai';
-import { getOpenAIModelParamsForProcess } from '@/lib/modelConfig';
+import { TEXT_MODEL, getOpenAIModelParamsForProcess } from '@/lib/modelConfig';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer, requireMembership, assertMinRole } from '@/lib/server/rbacGuard';
 import { logAuditEvent, extractAuditMetadata } from '@/lib/server/auditLog';
@@ -1181,7 +1181,7 @@ export async function POST(req: NextRequest) {
     method,
     contentLength,
     openaiKeyExists: !!process.env.OPENAI_API_KEY,
-    openaiModel: process.env.OPENAI_MODEL || process.env.NEXT_PUBLIC_OPENAI_MODEL || 'NOT SET',
+    openaiModel: TEXT_MODEL,
   });
 
   try {

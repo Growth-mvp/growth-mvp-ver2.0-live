@@ -8,7 +8,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { openai } from '@/lib/openai';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGuard';
-import { AI_MODELS, getResponsesParamsForProcess } from '@/lib/modelConfig';
+import { getOpenAIModelParamsForProcess, getResponsesParamsForProcess } from '@/lib/modelConfig';
 import {
   OT_ANALYSIS_INSTRUCTIONS,
   OT_ANALYSIS_SCHEMA,
@@ -415,10 +415,7 @@ async function runFallback(
     openai.chat.completions
       .create(
         {
-          model: AI_MODELS.legacy,
-          temperature: 0.3,
-          max_tokens: 1500,
-          response_format: { type: 'json_object' },
+          ...getOpenAIModelParamsForProcess('stage2OtFallback'),
           messages: [
             { role: 'system', content: OT_ANALYSIS_INSTRUCTIONS },
             { role: 'user', content: buildAnalysisInput(ctx, web) },
@@ -832,7 +829,7 @@ export async function POST(req: NextRequest) {
       llmCalls: usage.llmCalls,
     };
 
-    const analysisModel = usedFallback ? AI_MODELS.legacy : getResponsesParamsForProcess('stage2Ot').model;
+    const analysisModel = usedFallback ? getOpenAIModelParamsForProcess('stage2OtFallback').model : getResponsesParamsForProcess('stage2Ot').model;
     const searchModel = getResponsesParamsForProcess('stage2OtSearch').model;
     const analysisMode = web.status === 'completed' ? 'with_web' : 'internal_only';
     const elapsedMs = Date.now() - startedAt;

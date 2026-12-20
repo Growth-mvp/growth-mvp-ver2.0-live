@@ -1,4 +1,5 @@
 // /app/api/generate-hint/route.ts
+import { TEXT_MODEL } from '@/lib/modelConfig';
 import 'server-only';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -63,7 +64,8 @@ export async function POST(req: NextRequest) {
   `.trim();
 
   const res = await openai.chat.completions.create({
-    model: 'gpt-6-luna',
+    model: TEXT_MODEL,
+    reasoning_effort: 'low',
     response_format: { type: 'json_object' },
     messages: [
       { role: 'system', content: 'GROWTH 思考支援AI' },

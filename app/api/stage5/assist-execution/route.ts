@@ -285,7 +285,7 @@ export async function POST(req: Request) {
     }
     const completion = await openai.chat.completions.create({
       model,
-      temperature: 0.3,
+      reasoning_effort: 'low',
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: systemPrompt },

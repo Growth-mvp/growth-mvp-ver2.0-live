@@ -1,4 +1,5 @@
 // /app/api/generate-advice/route.ts
+import { TEXT_MODEL } from '@/lib/modelConfig';
 import 'server-only';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -66,7 +67,8 @@ Objective: ${objective}
     try {
       const completion = await openai.chat.completions.create(
         {
-          model: 'gpt-6-luna',
+          model: TEXT_MODEL,
+          reasoning_effort: 'low',
           max_completion_tokens: 500,
           messages: [{ role: 'user', content: prompt }],
         },

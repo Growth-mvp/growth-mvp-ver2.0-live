@@ -39,7 +39,7 @@ describe('検索リクエストの内容', () => {
     expect(createMock).toHaveBeenCalledTimes(1);
     const [params, options] = createMock.mock.calls[0];
     expect(params).toMatchObject({
-      model: 'gpt-5.6-luna',
+      model: 'gpt-6-luna',
       max_output_tokens: 2500,
       reasoning: { effort: 'low' },
       tools: [{ type: 'web_search' }],

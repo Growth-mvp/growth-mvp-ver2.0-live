@@ -1,3 +1,4 @@
+import { TEXT_MODEL } from '@/lib/modelConfig';
 import 'server-only';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -136,7 +137,8 @@ async function callOpenAIWithRetry(
   for (let i = 0; i < tries; i++) {
     try {
       const ai = await openai.chat.completions.create({
-        model: 'gpt-6-luna',
+        model: TEXT_MODEL,
+        reasoning_effort: 'low',
         response_format: { type: 'json_object' },
         max_completion_tokens: 900,
         messages,

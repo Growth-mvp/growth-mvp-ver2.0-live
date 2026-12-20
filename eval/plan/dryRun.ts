@@ -51,9 +51,7 @@ export type DryRunReport = {
   pricingNote: string;
 };
 
-const PRICE_NOTE =
-  'eval/quality/costGuard.ts の単価表（gpt-5.6-luna：入力 $0.2 / 出力 $1.2 per 1M tokens）を使用。' +
-  '本番ルートが使う gpt-6-luna は単価表に無いため、比較は両方式とも gpt-5.6-luna で行う前提。';
+const PRICE_NOTE = 'GPT-6 Luna の100万トークンあたりの入力単価は $0.10、出力単価は $0.50。';
 
 export function buildDryRun(args: { cases: CaseInput[]; now: LegacyNow; outDir: string }): DryRunReport {
   const model = EVAL_MODEL;

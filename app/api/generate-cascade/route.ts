@@ -1,5 +1,6 @@
 // /app/api/generate-cascade/route.ts
 // fix10: KPI固定上書きを廃止。確定戦略とPJ目的に基づく不足指標の再生成。
+import { TEXT_MODEL } from '@/lib/modelConfig';
 import 'server-only';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -1198,9 +1199,7 @@ ${typeSpecificContent}
 `.trim();
 
   try {
-    // ★ v3検証済みLuna設定に統一
-    const isLuna = true;
-    const model = isLuna ? 'gpt-5.6-luna' : 'gpt-6-luna';
+    const model = CASCADE_MODEL;
 
     const createParams: any = {
       model,
@@ -1214,14 +1213,8 @@ ${typeSpecificContent}
       ],
     };
 
-    // Luna と標準モデルでのパラメータの違いに対応
-    if (isLuna) {
-      createParams.max_completion_tokens = 2000;
-      createParams.reasoning_effort = 'low';
-    } else {
-      createParams.temperature = 0.3;
-      createParams.max_tokens = 500;
-    }
+    createParams.max_completion_tokens = 2000;
+    createParams.reasoning_effort = 'low';
 
     const completion = await openai.chat.completions.create(createParams);
 
@@ -3107,7 +3100,7 @@ function applyCascadeReview(dept: any, review: any, partners: string[]): any {
 }
 
 
-const CASCADE_MODEL = 'gpt-5.6-luna';
+const CASCADE_MODEL = TEXT_MODEL;
 
 /** Generate a shared plan, then each slot independently; repair only invalid slots once. */
 async function generateCascadeBySlot(params: any, diagnosticAttempts?: any[]): Promise<any> {
@@ -3124,7 +3117,7 @@ async function generateCascadeBySlot(params: any, diagnosticAttempts?: any[]): P
       const budget = completionAttempt === 0 ? limit : Math.min(limit * 2, 16000);
       const startedAt = Date.now();
       const completion = await openai.chat.completions.create({
-        model: CASCADE_MODEL, reasoning_effort: 'low', max_completion_tokens: budget,
+        model: CASCADE_MODEL, reasoning_effort: 'high', max_completion_tokens: budget,
         response_format: { type: 'json_object' },
         messages: [{ role: 'system', content: phaseSystem }, { role: 'user', content: JSON.stringify(payload) }],
       });

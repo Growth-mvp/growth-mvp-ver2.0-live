@@ -192,6 +192,7 @@ async function callOpenAIWithRetry(
     try {
       const ai = await openai.chat.completions.create({
         model: AI_MODELS.lightweight,
+        reasoning_effort: 'low',
         response_format: { type: 'json_object' },
         max_completion_tokens: opts.maxCompletionTokens,
         messages,

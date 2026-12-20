@@ -14,7 +14,7 @@ describe('検索リクエストの送信内容（SDK の直列化の確認）', 
     const client = new OpenAI({ apiKey: 'test-key', fetch: fakeFetch as any, maxRetries: 0 });
 
     await client.responses.create({
-      model: 'gpt-5.6-luna',
+      model: 'gpt-6-luna',
       reasoning: { effort: 'low' },
       max_output_tokens: 2500,
       instructions: 'test',

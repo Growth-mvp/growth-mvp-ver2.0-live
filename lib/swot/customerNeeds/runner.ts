@@ -46,7 +46,7 @@ const ROLE_INSTRUCTIONS =
 export async function inferSegmentRoles(args: {
   segments: readonly SegmentInfo[];
   businessContent: string;
-  params: { model: string; max_output_tokens: number; reasoning?: { effort: 'low' } };
+  params: { model: string; max_output_tokens: number; reasoning?: { effort: 'low' | 'medium' | 'high' } };
   invoke: InvokeJson;
 }): Promise<SegmentRoles[]> {
   const targets = args.segments.slice(0, MAX_NEED_SEGMENTS);

@@ -219,7 +219,7 @@ describe('POST /api/generate-ot', () => {
     expect(mockChatCreate).not.toHaveBeenCalled();
 
     const args = mockResponsesCreate.mock.calls[0][0];
-    expect(args.model).toBe('gpt-5.6-luna');
+    expect(args.model).toBe('gpt-6-luna');
     expect(args.reasoning).toEqual({ effort: 'low' });
     expect(args.store).toBe(false);
     expect(args.tools).toBeUndefined();
@@ -230,7 +230,7 @@ describe('POST /api/generate-ot', () => {
     expect(body.result).toContain('■ Opportunity（機会）');
     expect(body.sources).toEqual([]);
     expect(body.meta).toMatchObject({
-      model: 'gpt-5.6-luna',
+      model: 'gpt-6-luna',
       usedFallback: false,
       webSearch: { enabled: false, status: 'disabled', searchCalls: 0 },
       llmCalls: 1,
@@ -351,9 +351,9 @@ describe('POST /api/generate-ot', () => {
 
     expect(res.status).toBe(200);
     expect(mockChatCreate).toHaveBeenCalledTimes(1);
-    expect(mockChatCreate.mock.calls[0][0].model).toBe('gpt-4o');
+    expect(mockChatCreate.mock.calls[0][0].model).toBe('gpt-6-luna');
     expect(body.opportunity).toEqual(['機会A']);
-    expect(body.meta).toMatchObject({ model: 'gpt-4o', usedFallback: true });
+    expect(body.meta).toMatchObject({ model: 'gpt-6-luna', usedFallback: true });
     expect(body.meta.fallbackCode).toBe('bad_request');
   });
 
@@ -415,7 +415,7 @@ describe('POST /api/generate-ot 検索の状態と失敗理由', () => {
     const body = await (await POST(req(baseBody))).json();
 
     expect(body.meta).toMatchObject({
-      model: 'gpt-5.6-luna',
+      model: 'gpt-6-luna',
       usedFallback: false,
       fallbackCode: null,
       analysisMode: 'internal_only',
@@ -450,7 +450,7 @@ describe('POST /api/generate-ot 検索の状態と失敗理由', () => {
       enabled: true,
       status: 'completed',
       searchCalls: 1,
-      model: 'gpt-5.6-luna',
+      model: 'gpt-6-luna',
       errorCode: null,
     });
     expect(typeof body.meta.webSearch.elapsedMs).toBe('number');

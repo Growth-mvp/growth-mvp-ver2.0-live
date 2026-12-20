@@ -72,6 +72,7 @@ export async function POST(req: Request) {
 
     const completion = await openai.chat.completions.create({
       model: AI_MODELS.lightweight,
+      reasoning_effort: 'low',
       max_completion_tokens: MODEL_CONFIGURATIONS.stage5ConsultDraft.maxCompletionTokens,
       response_format: { type: 'json_object' },
       messages: [

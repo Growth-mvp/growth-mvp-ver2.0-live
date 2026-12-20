@@ -257,7 +257,7 @@ export async function POST(
     try {
       const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
-      // ★ gpt-5.6-luna は temperature パラメータをサポートしない
+      // ★ Luna は temperature パラメータをサポートしない
       // modelParams から指定されたパラメータをそのまま使用
       response = await createPlanCompletion(
         openai,

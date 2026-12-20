@@ -1,4 +1,5 @@
 // lib/openaiClient.ts
+import { TEXT_MODEL } from '@/lib/modelConfig';
 import { OpenAI } from 'openai';
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
@@ -42,9 +43,9 @@ ${strategy}
 `;
 
   const completion = await openai.chat.completions.create({
-    model: 'gpt-4o',
+    model: TEXT_MODEL,
     messages: [{ role: 'user', content: prompt }],
-    temperature: 0.7,
+    reasoning_effort: 'low',
   });
 
   const text = completion.choices[0].message.content || '{}';
