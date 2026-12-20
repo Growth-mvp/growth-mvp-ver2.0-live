@@ -10,11 +10,24 @@ ALTER TABLE public.company_knowledge_items ADD CONSTRAINT company_knowledge_eval
 );
 ALTER TABLE public.company_knowledge_items ADD CONSTRAINT company_knowledge_aggregate_only_check CHECK (
   kind NOT IN ('survey_summary', 'organization_assessment_summary') OR (
-    survey_metrics IS NOT NULL
-    AND jsonb_typeof(survey_metrics->'metrics') = 'object'
-    AND COALESCE(jsonb_typeof(survey_metrics->'metrics'->'numericQuestions') = 'array', false)
-    AND COALESCE(jsonb_typeof(survey_metrics->'metrics'->'freeTextQuestions') = 'array', false)
-    AND (COALESCE(jsonb_array_length(survey_metrics->'metrics'->'numericQuestions'), 0) > 0 OR COALESCE(jsonb_array_length(survey_metrics->'metrics'->'freeTextQuestions'), 0) > 0)
+    (
+      survey_metrics IS NULL
+      AND survey_name IS NOT NULL AND char_length(survey_name) BETWEEN 1 AND 200
+      AND survey_period_from IS NOT NULL
+      AND survey_questions IS NOT NULL AND jsonb_typeof(survey_questions) = 'array'
+      AND target_population IS NOT NULL AND char_length(target_population) BETWEEN 1 AND 300
+      AND population_count IS NOT NULL AND population_count >= 0
+      AND response_count IS NOT NULL AND response_count >= 0 AND response_count <= population_count
+      AND usage_scope IS NOT NULL AND char_length(usage_scope) BETWEEN 1 AND 500
+    )
+    OR (
+      survey_metrics IS NOT NULL
+      AND jsonb_typeof(survey_metrics->'metrics') = 'object'
+      AND COALESCE(jsonb_typeof(survey_metrics->'metrics'->'numericQuestions') = 'array', false)
+      AND COALESCE(jsonb_typeof(survey_metrics->'metrics'->'freeTextQuestions') = 'array', false)
+      AND (CASE WHEN jsonb_typeof(survey_metrics->'metrics'->'numericQuestions') = 'array' THEN jsonb_array_length(survey_metrics->'metrics'->'numericQuestions') ELSE 0 END > 0
+        OR CASE WHEN jsonb_typeof(survey_metrics->'metrics'->'freeTextQuestions') = 'array' THEN jsonb_array_length(survey_metrics->'metrics'->'freeTextQuestions') ELSE 0 END > 0)
+    )
   )
 );
 ALTER TABLE public.company_knowledge_item_chunks ADD COLUMN auto_safety_status text NOT NULL DEFAULT 'pending'
@@ -150,7 +163,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
       item.response_count, item.usage_scope,
       (SELECT count(*)::integer FROM tokens token WHERE token.token = ANY(chunk.search_tokens)) AS match_score
     FROM eligible item JOIN public.company_knowledge_item_chunks chunk ON chunk.item_id = item.id AND chunk.company_id = p_company_id
-    WHERE item.version_rank = 1 AND (chunk.reviewed OR chunk.auto_safety_status = 'safe')
+    WHERE item.version_rank = 1
+      AND chunk.auto_safety_status <> 'held'
+      AND (chunk.reviewed OR chunk.auto_safety_status = 'safe')
       AND chunk.search_tokens && COALESCE(p_tokens, ARRAY[]::text[])
   )
   SELECT * FROM scored ORDER BY match_score DESC, version_no DESC, effective_from DESC NULLS LAST, chunk_id

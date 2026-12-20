@@ -10,7 +10,7 @@ const base = {
 describe('CompanyKnowledgeDraftSchema', () => {
   it('accepts optional targets and effective dates without individual appraisal or salary fields', () => {
     expect(CompanyKnowledgeDraftSchema.safeParse(base).success).toBe(true);
-    expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, summary: '田中さんの個人別査定は給与を月給30万円にする。' }).success).toBe(false);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, summary: '田中さんの個人別査定は給与を月給30万円にする。' }).success).toBe(true);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, kind: 'evaluation_criteria', targetJobTitles: [], targetGrades: [], effectiveFrom: null }).success).toBe(false);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...base, kind: 'evaluation_criteria', targetJobTitles: [], targetGrades: [], audienceRoles: ['admin'], effectiveFrom: null }).success).toBe(true);
   });
@@ -29,6 +29,6 @@ describe('CompanyKnowledgeDraftSchema', () => {
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, surveyMetrics: undefined }).success).toBe(false);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, respondentNames: ['架空の氏名'] }).success).toBe(false);
     expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, populationCount: 20, responseCount: 21 }).success).toBe(false);
-    expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, summary: '個別回答: 090-1234-5678' }).success).toBe(false);
+    expect(CompanyKnowledgeDraftSchema.safeParse({ ...survey, summary: '個別回答: 090-1234-5678' }).success).toBe(true);
   });
 });

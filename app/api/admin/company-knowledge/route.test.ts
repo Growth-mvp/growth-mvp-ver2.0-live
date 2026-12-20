@@ -36,6 +36,23 @@ describe('company knowledge atomic draft persistence', () => {
     expect(await response.json()).toMatchObject({ heldChunkCount: 1 });
   });
 
+  it('screens summary text too, so copying a held detail into the summary cannot persist it', async () => {
+    const response = await POST(request({
+      ...payload,
+      summary: '重点施策を継続する。\n山田太郎さんの個別査定結果はA評価です。',
+      knowledgeChunks: [
+        { heading: '重点施策', content: '売上目標を前年比10%成長とする。', sourceRef: 'p.2' },
+        { heading: '個別情報', content: '山田太郎さんの個別査定結果はA評価です。', sourceRef: 'p.3' },
+      ],
+    }));
+    if (!response) throw new Error('POST returned no response');
+    expect(response.status).toBe(201);
+    expect(mockRpc.mock.calls[0][1].p_item.summary).toBe('重点施策を継続する。');
+    expect(mockRpc.mock.calls[0][1].p_chunks).toEqual([{ heading: '重点施策', content: '売上目標を前年比10%成長とする。', sourceRef: 'p.2', autoSafetyStatus: 'safe' }]);
+    expect(JSON.stringify(mockRpc.mock.calls[0][1])).not.toContain('山田太郎');
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'COMPANY_KNOWLEDGE_DETAILS_AUTO_SCREENED', metadata: { safeCount: 1, heldCount: 2, administratorReviewed: false } }));
+  });
+
   it('persists confirmed theme counts, valid-answer denominator and reporting period into the searchable chunk RPC', async () => {
     const aggregate = buildSurveyAggregateChunk({ surveyName: '株式会社ジャーナル 社員アンケート', periodFrom: '2026-01-01', periodUntil: '2026-01-31',
       surveyQuestions: ['宅配事業への挑戦は評価されるか'], targetPopulation: '全社員', populationCount: 60, responseCount: 36, usageScope: '経営改善',

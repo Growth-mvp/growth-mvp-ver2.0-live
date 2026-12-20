@@ -127,7 +127,7 @@ await input.setInputFiles([
   { name: '社員アンケート.csv', mimeType: 'text/csv', buffer: Buffer.from('設問,平均値\nQ1,4.12') },
 ]);
 await page.getByRole('heading', { name: '登録前の一覧' }).waitFor({ timeout: 30_000 });
-await page.getByText('登録可能 · 安全な詳細', { exact: false }).first().waitFor({ timeout: 20_000 });
+await page.getByText('登録可能', { exact: true }).first().waitFor({ timeout: 20_000 });
 await capture('02-batch-analysis-list');
 
 await page.getByRole('button', { name: '詳細を確認・編集', exact: true }).first().click();
@@ -149,7 +149,7 @@ await page.getByRole('button', { name: '詳細を確認・編集', exact: true }
 await page.getByRole('dialog').waitFor();
 failNextApproval = true;
 await page.getByRole('button', { name: '登録する' }).click();
-await page.getByRole('alert').waitFor({ timeout: 20_000 });
+await page.getByText('下書きは保存済みですが、内容が更新されているか詳細未確認です。内容を確認して再試行してください。', { exact: true }).first().waitFor({ timeout: 20_000 });
 await capture('06-registration-error');
 
 await browser.close();

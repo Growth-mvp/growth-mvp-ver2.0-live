@@ -1,4 +1,4 @@
-import { classifyChunkSafety, screenKnowledgeChunks } from './safety';
+import { classifyChunkSafety, screenKnowledgeChunks, screenKnowledgeDraft } from './safety';
 
 describe('automatic company knowledge detail screening', () => {
   it('keeps normal Japanese business criteria, KPIs, and established aggregate facts', () => {
@@ -21,5 +21,29 @@ describe('automatic company knowledge detail screening', () => {
     ], false);
     expect(result).toMatchObject({ heldCount: 2, safe: [{ heading: 'KPI', content: '売上目標を10%成長とする。', sourceRef: 'p.2', autoSafetyStatus: 'safe' }] });
     expect(JSON.stringify(result)).not.toContain('admin@example.test');
+  });
+
+  it('filters a held detail copied into a summary and screens free input in survey aggregates', () => {
+    const held = '回答者: 山田太郎さんの自由記述コメントが20文字以上の原文です';
+    const metrics = { generalizedTopics: '部門連携の改善\n山田太郎さんの個別意見', excludedChunkKeys: [], metrics: {
+      dataRowCount: 25,
+      numericQuestions: [{ question: 'Q1', count: 25, mean: 4.1, scale: '1-5', scaleMin: 1, scaleMax: 5, distribution: {}, suggestedDirection: 'unknown', direction: 'unknown', directionConfirmed: false, favorablePercentage: null, unfavorablePercentage: null }],
+      freeTextQuestions: [{ question: 'Q4', validAnswers: 25, withheld: false, unclassifiedCount: 1, themes: [{ theme: '部門連携の改善', count: 10, percentage: 40 }, { theme: '山田太郎さんの発言', count: 1, percentage: 4 }] }],
+    } };
+    const screened = screenKnowledgeDraft({ title: '社員アンケート', sourceLabel: '架空調査.csv', summary: `集計結果\n${held}`, surveyName: '社員アンケート', surveyQuestions: ['Q1', held], targetPopulation: '全社員', usageScope: '組織改善', knowledgeChunks: [{ heading: '自由記述', content: held, sourceRef: 'survey:free:0' }], surveyMetrics: metrics }, true);
+    expect(screened.summary).toBe('集計結果');
+    expect(screened.chunks.safe).toHaveLength(0);
+    expect(screened.surveyMetrics?.generalizedTopics).toBe('部門連携の改善');
+    expect(screened.surveyMetrics?.metrics.freeTextQuestions[0].themes).toEqual([{ theme: '部門連携の改善', count: 10, percentage: 40 }]);
+    expect(screened.surveyQuestions).toEqual(['Q1']);
+    expect(JSON.stringify(screened)).not.toContain('山田太郎');
+    expect(screened.heldCount).toBeGreaterThanOrEqual(4);
+  });
+
+  it('re-screens administrator edits before returning details to storage', () => {
+    const edited = screenKnowledgeDraft({ summary: '方針は継続します。\n社員番号: 12345678', knowledgeChunks: [{ heading: '目標', content: 'KPIを10%改善する', sourceRef: 'p.2' }] }, false);
+    expect(edited.summary).toBe('方針は継続します。');
+    expect(edited.chunks.safe).toHaveLength(1);
+    expect(edited.heldCount).toBe(1);
   });
 });

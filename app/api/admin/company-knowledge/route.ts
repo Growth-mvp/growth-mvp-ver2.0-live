@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { authorizeCompanyKnowledgeAdmin, knowledgeJson } from '@/lib/companyKnowledge/adminAuth';
 import { CompanyKnowledgeDraftSchema } from '@/lib/companyKnowledge/schema';
 import { logAuditEvent } from '@/lib/server/auditLog';
-import { screenKnowledgeChunks } from '@/lib/companyKnowledge/safety';
+import { screenKnowledgeDraft } from '@/lib/companyKnowledge/safety';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,18 +43,20 @@ export async function POST(req: NextRequest) {
 
   const input = parsed.data;
   const isSurvey = input.kind === 'survey_summary' || input.kind === 'organization_assessment_summary';
-  const screening = screenKnowledgeChunks(input.knowledgeChunks ?? [], isSurvey);
-  const screenedChunks = screening.safe;
+  const screening = screenKnowledgeDraft(input, isSurvey);
+  if (!screening.title || !screening.sourceLabel || !screening.summary) return knowledgeJson({ error: 'required_text_held_by_safety_screen' }, 400);
+  if (isSurvey && (!screening.surveyMetrics || (!screening.surveyMetrics.metrics.numericQuestions.length && !screening.surveyMetrics.metrics.freeTextQuestions.length))) return knowledgeJson({ error: 'survey_aggregate_held_by_safety_screen' }, 400);
+  const screenedChunks = screening.chunks.safe;
   const heldChunkCount = screening.heldCount;
   const item = {
-    topic_key: input.topicKey, kind: input.kind, title: input.title, summary: input.summary,
+    topic_key: input.topicKey, kind: input.kind, title: screening.title, summary: screening.summary,
     version_no: input.versionNo, effective_from: input.effectiveFrom ?? null, effective_until: input.effectiveUntil ?? null,
-    expires_at: input.expiresAt, source_label: input.sourceLabel, audience_roles: input.audienceRoles,
+    expires_at: input.expiresAt, source_label: screening.sourceLabel, audience_roles: input.audienceRoles,
     target_job_titles: input.targetJobTitles, target_grades: input.targetGrades,
-    survey_name: input.surveyName ?? null, survey_period_from: input.surveyPeriodFrom ?? null,
-    survey_period_until: input.surveyPeriodUntil ?? null, survey_questions: input.surveyQuestions ?? null,
-    target_population: input.targetPopulation ?? null, population_count: input.populationCount ?? null,
-    response_count: input.responseCount ?? null, usage_scope: input.usageScope ?? null, survey_metrics: input.surveyMetrics ?? null,
+    survey_name: screening.surveyName ?? null, survey_period_from: input.surveyPeriodFrom ?? null,
+    survey_period_until: input.surveyPeriodUntil ?? null, survey_questions: screening.surveyQuestions ?? null,
+    target_population: screening.targetPopulation ?? null, population_count: input.populationCount ?? null,
+    response_count: input.responseCount ?? null, usage_scope: screening.usageScope ?? null, survey_metrics: screening.surveyMetrics ?? null,
   };
   const { data, error } = await access.admin.rpc('save_company_knowledge_draft_with_chunks', {
     p_actor_id: access.userId, p_company_id: access.companyId, p_item_id: input.itemId ?? null,

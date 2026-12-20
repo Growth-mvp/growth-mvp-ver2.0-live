@@ -15,7 +15,6 @@ const shortText = (max: number) => z.string().trim().min(1).max(max);
 const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const optionalDate = dateOnly.nullable().optional();
 const targetList = z.array(shortText(100)).max(30).default([]);
-const sensitiveContent = /(\b\d{2,4}[- ]?\d{2,4}[- ]?\d{3,4}\b|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{2,6}(?:さん|氏|様)|給与|賃金|賞与|年収|月給|時給|社員番号|個人別査定|個人の査定|個別評価結果)/iu;
 
 const surveyMetricsSchema = z.object({
   dataRowCount: z.number().int().min(0).max(1000000),
@@ -28,7 +27,7 @@ export const CompanyKnowledgeDraftSchema = z.object({
   topicKey: shortText(80).regex(/^[a-z0-9][a-z0-9._-]*$/i),
   kind: z.enum(COMPANY_KNOWLEDGE_KINDS),
   title: shortText(200),
-  summary: shortText(4000).refine((value) => !sensitiveContent.test(value), '個人の査定・給与情報や個人連絡先は登録できません。'),
+  summary: shortText(4000),
   versionNo: z.number().int().min(1).max(9999),
   effectiveFrom: optionalDate,
   effectiveUntil: optionalDate,

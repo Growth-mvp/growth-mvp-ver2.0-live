@@ -6,12 +6,15 @@ const BASE_MIGRATION = fs.readFileSync(path.join(__dirname, '20261218000100_comp
 const CHUNKS_MIGRATION = fs.readFileSync(path.join(__dirname, '20261219000100_company_knowledge_chunks.sql'), 'utf8');
 const SURVEY_METRICS_MIGRATION = fs.readFileSync(path.join(__dirname, '20261220000100_company_knowledge_survey_metrics.sql'), 'utf8');
 const ONE_STEP_APPROVAL_MIGRATION = fs.readFileSync(path.join(__dirname, '20261221000100_company_knowledge_one_step_approval.sql'), 'utf8');
+const MIGRATION_PRECHECK = fs.readFileSync(path.join(__dirname, '../manual/20261221_company_knowledge_precheck.sql'), 'utf8');
+const MIGRATION_POSTCHECK = fs.readFileSync(path.join(__dirname, '../manual/20261221_company_knowledge_postcheck.sql'), 'utf8');
 const describeDb = process.env.DB_MIGRATION_TEST === '1' ? describe : describe.skip;
 const COMPANY = '11111111-1111-4111-8111-111111111111';
 const ADMIN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
 describeDb('company knowledge chunks migration', () => {
   let db: PGliteType;
+  let legacyPrecheck: Array<{ check_name: string; affected_rows: number }> = [];
   beforeAll(async () => {
     const { PGlite } = await import('@electric-sql/pglite');
     db = new PGlite();
@@ -36,9 +39,39 @@ describeDb('company knowledge chunks migration', () => {
     await db.exec(BASE_MIGRATION);
     await db.exec(CHUNKS_MIGRATION);
     await db.exec(SURVEY_METRICS_MIGRATION);
+    await db.exec(`
+      INSERT INTO public.company_knowledge_items(company_id,topic_key,kind,title,summary,version_no,effective_from,expires_at,source_label,audience_roles,target_job_titles,target_grades,created_by,approval_status,approved_by,approved_at)
+      VALUES ('${COMPANY}','legacy-evaluation-approved','evaluation_criteria','旧評価基準','旧データ',1,current_date,now()+interval '1 year','旧資料',ARRAY['manager'],'{経営企画}','{}','${ADMIN}','approved','${ADMIN}',now());
+      INSERT INTO public.company_knowledge_items(company_id,topic_key,kind,title,summary,version_no,effective_from,expires_at,source_label,audience_roles,target_job_titles,target_grades,created_by)
+      VALUES ('${COMPANY}','legacy-evaluation-draft','evaluation_criteria','旧評価下書き','旧データ',1,current_date,now()+interval '1 year','旧資料',ARRAY['admin'],'{営業職}','{}','${ADMIN}');
+      INSERT INTO public.company_knowledge_items(company_id,topic_key,kind,title,summary,version_no,effective_from,expires_at,source_label,audience_roles,target_job_titles,target_grades,created_by,approval_status,approved_by,approved_at,survey_name,survey_period_from,survey_questions,target_population,population_count,response_count,usage_scope,survey_metrics)
+      VALUES ('${COMPANY}','legacy-survey-null-metrics','survey_summary','旧調査','旧集計',1,current_date,now()+interval '1 year','旧資料',ARRAY['admin'],'{}','{}','${ADMIN}','approved','${ADMIN}',now(),'旧調査','2026-01-01','["Q1"]','社員',20,15,'組織分析',NULL);
+      INSERT INTO public.company_knowledge_item_chunks(company_id,item_id,chunk_no,heading,content,source_ref,reviewed)
+      VALUES ('${COMPANY}',(SELECT id FROM public.company_knowledge_items WHERE topic_key='legacy-evaluation-approved'),0,'評価項目','旧チャンク','legacy.pdf:p2',true);
+    `);
+    legacyPrecheck = (await db.query<{ check_name: string; affected_rows: number }>(MIGRATION_PRECHECK)).rows;
     await db.exec(ONE_STEP_APPROVAL_MIGRATION);
   }, 120_000);
   afterAll(async () => { await db.close(); });
+
+  it('applies over legacy approved, draft, null-metrics survey, and reviewed chunk rows without modifying them', async () => {
+    expect(legacyPrecheck.find((check) => check.check_name === 'survey_metrics_null_legacy_aggregate_complete')?.affected_rows).toBe(1);
+    expect(legacyPrecheck.find((check) => check.check_name === 'survey_metrics_null_and_legacy_aggregate_incomplete')?.affected_rows).toBe(0);
+    const rows = await db.query<{ topic_key: string; approval_status: string; survey_metrics: unknown; target_job_titles: string[]; audience_roles: string[] }>(`
+      SELECT topic_key, approval_status, survey_metrics, target_job_titles, audience_roles FROM public.company_knowledge_items WHERE topic_key LIKE 'legacy-%' ORDER BY topic_key
+    `);
+    expect(rows.rows).toHaveLength(3);
+    expect(rows.rows.find((row) => row.topic_key === 'legacy-evaluation-approved')).toMatchObject({ approval_status: 'approved', target_job_titles: ['経営企画'], audience_roles: ['manager'] });
+    expect(rows.rows.find((row) => row.topic_key === 'legacy-evaluation-draft')).toMatchObject({ approval_status: 'draft', target_job_titles: ['営業職'], audience_roles: ['admin'] });
+    expect(rows.rows.find((row) => row.topic_key === 'legacy-survey-null-metrics')).toMatchObject({ approval_status: 'approved', survey_metrics: null });
+    const legacyChunk = await db.query<{ reviewed: boolean; auto_safety_status: string }>(`SELECT reviewed, auto_safety_status FROM public.company_knowledge_item_chunks WHERE source_ref='legacy.pdf:p2'`);
+    expect(legacyChunk.rows).toEqual([{ reviewed: true, auto_safety_status: 'pending' }]);
+    const postcheck = await db.query<{ check_name: string; value: number }>(MIGRATION_POSTCHECK);
+    expect(postcheck.rows.find((check) => check.check_name === 'survey_constraint_violations')?.value).toBe(0);
+    expect(postcheck.rows.find((check) => check.check_name === 'evaluation_scope_violations')?.value).toBe(0);
+    expect(postcheck.rows.find((check) => check.check_name === 'required_constraints_present')?.value).toBe(2);
+    expect(postcheck.rows.find((check) => check.check_name === 'search_function_rejects_held')?.value).toBe(1);
+  });
 
   it('adds reviewed searchable chunks, token generation and versioned atomic-save RPCs without RLS reads', async () => {
     const columns = await db.query<{ column_name: string }>(`SELECT column_name FROM information_schema.columns WHERE table_name = 'company_knowledge_item_chunks'`);
@@ -54,7 +87,7 @@ describeDb('company knowledge chunks migration', () => {
       INSERT INTO public.company_knowledge_item_chunks(company_id, item_id, chunk_no, heading, content, reviewed)
       SELECT '${COMPANY}', id, 0, '宅配事業', '新聞配達事業への依存を減らし宅配事業を収益の柱に育てる', true FROM public.company_knowledge_items WHERE topic_key='journal-growth';
       RESET ROLE;`);
-    const tokens = await db.query<{ search_tokens: string[] }>(`SELECT search_tokens FROM public.company_knowledge_item_chunks`);
+    const tokens = await db.query<{ search_tokens: string[] }>(`SELECT search_tokens FROM public.company_knowledge_item_chunks WHERE source_ref=''`);
     expect(tokens.rows[0].search_tokens.some((token) => token.includes('宅配'))).toBe(true);
     expect(tokens.rows[0].search_tokens.some((token) => token.includes('事業'))).toBe(true);
     const functions = await db.query<{ proname: string }>(`SELECT proname FROM pg_proc WHERE proname IN ('save_company_knowledge_draft_with_chunks','approve_company_knowledge_item','search_company_knowledge_chunks')`);
@@ -120,6 +153,12 @@ describeDb('company knowledge chunks migration', () => {
     expect(hits.rows.some((row) => row.source_ref === 'source.1')).toBe(true);
     const outOfScope = await db.query(`SELECT * FROM public.search_company_knowledge_chunks($1,'member',NULL,NULL,false,$2::text[],20)`, [COMPANY, detailTokens.rows[0].search_tokens]);
     expect(outOfScope.rows).toHaveLength(0);
+    await db.query(`UPDATE public.company_knowledge_item_chunks SET reviewed=true, auto_safety_status='held' WHERE item_id=$1 AND source_ref='source.1'`, [saved.rows[0].item_id]);
+    const heldEvenWhenReviewed = await db.query<{ source_ref: string }>(`SELECT * FROM public.search_company_knowledge_chunks($1,'admin',NULL,NULL,false,$2::text[],20) WHERE item_id=$3`, [COMPANY, detailTokens.rows[0].search_tokens, saved.rows[0].item_id]);
+    expect(heldEvenWhenReviewed.rows.some((row) => row.source_ref === 'source.1')).toBe(false);
+    await db.query(`UPDATE public.company_knowledge_item_chunks SET auto_safety_status='safe' WHERE item_id=$1 AND source_ref='source.1'`, [saved.rows[0].item_id]);
+    const reScreenedSafe = await db.query<{ source_ref: string }>(`SELECT * FROM public.search_company_knowledge_chunks($1,'admin',NULL,NULL,false,$2::text[],20) WHERE item_id=$3`, [COMPANY, detailTokens.rows[0].search_tokens, saved.rows[0].item_id]);
+    expect(reScreenedSafe.rows.some((row) => row.source_ref === 'source.1')).toBe(true);
   });
 
   it('enforces targeting and aggregate-only constraints and searches policy, evaluation, and survey facts by audience', async () => {
