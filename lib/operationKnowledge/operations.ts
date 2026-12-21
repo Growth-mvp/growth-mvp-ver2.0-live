@@ -550,7 +550,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.generate-draft',
     screenIds: ['stage2'],
     label: '経営課題を踏まえて戦略案を作成する',
-    source: { file: 'app/stage2/page.tsx', line: 4484 },
+    source: { file: 'app/stage2/page.tsx', line: 4489 },
     purpose: '経営課題、編集内容、MVV、SWOT、財務・事業情報から、ストーリーの下書き（4章）を生成する。',
     steps: [
       '「経営課題」タブで分析案を確認・編集する',
@@ -595,7 +595,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.edit-final-document',
     screenIds: ['stage2'],
     label: '本文を編集する',
-    source: { file: 'app/stage2/page.tsx', line: 4595 },
+    source: { file: 'app/stage2/page.tsx', line: 4600 },
     purpose: '最終ストーリーの章本文を直接編集し、保存する。',
     steps: ['「最終確定」タブを開く', '「本文を編集する」を押す', '章本文を編集し「保存」を押す'],
     conditions: '管理者のみ。読み取り専用のときは表示されない。確定後も本文は編集できる（直したあと再確定が必要かは画面の表示で確認する）',
@@ -606,7 +606,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.generate-final',
     screenIds: ['stage2'],
     label: '経営戦略を生成',
-    source: { file: 'app/stage2/page.tsx', line: 4533 },
+    source: { file: 'app/stage2/page.tsx', line: 4538 },
     purpose: '4章の最終ストーリーを生成し、結論を作る。',
     steps: ['「戦略議論」タブでたたき台を生成する', '必要に応じて論点に回答する', '「経営戦略を生成」を押す'],
     conditions:
@@ -618,7 +618,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.commit-final-strategy',
     screenIds: ['stage2'],
     label: '全社戦略を確定し、STAGE3へ引き渡す',
-    source: { file: 'app/stage2/page.tsx', line: 4787 },
+    source: { file: 'app/stage2/page.tsx', line: 4792 },
     purpose: '最終ストーリーを確定し、STAGE3への引き渡しデータを作る。',
     steps: [
       '「最終確定」タブで内容を確認する',

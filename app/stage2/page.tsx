@@ -3150,7 +3150,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
         generatedAt: new Date().toISOString(),
         sources: Array.isArray(data.sources) ? data.sources : undefined,
         insights: data.insights && Array.isArray(data.insights.opportunity) ? data.insights : undefined,
-        diagnostics: data.meta?.diagnostics ?? undefined,
+        diagnostics: { ...data.meta?.diagnostics, issueWebStatus: data.meta?.webSearch?.status, issueSearchCalls: data.meta?.webSearch?.searchCalls },
         evidence: data.meta?.evidence ?? undefined,
         customerNeedMode: data.customerNeedMode === 'v2' ? 'v2' : undefined,
         analysisScopeFingerprint: requestExternalFingerprint,
@@ -3188,8 +3188,8 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
     const before = start.swotSuggestions?.generatedAt;
     setIssueAnalysisError(null);
     setAnalyzingIssues(true);
-    const externalWasCurrent = isExternalAnalysisCurrent({ companyId: start.companyId, companyName: start.companyName, industry: start.industry, location: start.location, customerSegment: start.customerSegment, businessContent: start.businessContent, businessSegments: start.businessSegments, businessPortfolio: start.businessPortfolio }, start.swotSuggestions?.analysisScopeFingerprint);
-    const otGenerated = externalWasCurrent ? true : await handleGenerateOT();
+    // Explicit analysis always refreshes external evidence, even for unchanged company data.
+    const otGenerated = await handleGenerateOT();
     if (!scopeIsCurrent()) { issueAnalysisInFlight.current = false; setAnalyzingIssues(false); return; }
     const st = useStrategyStore.getState();
     if (inputSignature(st) !== startingInputSignature) {
@@ -3199,7 +3199,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       setAnalyzingIssues(false);
       return;
     }
-    if (!otGenerated || !st.swotSuggestions?.generatedAt || (!externalWasCurrent && st.swotSuggestions.generatedAt === before)) {
+    if (!otGenerated || !st.swotSuggestions?.generatedAt || st.swotSuggestions.generatedAt === before) {
       setIssueAnalysisError('外部環境分析を完了できませんでした。表示されたエラーを確認してください。');
       setActiveTab('issues');
       issueAnalysisInFlight.current = false;
@@ -4469,8 +4469,13 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                     {issueAnalysisError && <p role="alert" className="mt-3 text-sm text-red-700">{issueAnalysisError}</p>}
                   </div>
                   <details className="rounded-2xl border border-black/10 bg-white/70 p-6 shadow-sm">
-                    <summary className="cursor-pointer text-base font-semibold">SWOT分析・外部環境分析を見る</summary>
-                    <div className="mt-4"><SWOTSection />
+                    <summary className="cursor-pointer text-base font-semibold">SWOT分析を見る</summary>
+                    <div className="mt-4"><SWOTSection /></div>
+                  </details>
+                  <details className="rounded-2xl border border-black/10 bg-white/70 p-6 shadow-sm">
+                    <summary className="cursor-pointer text-base font-semibold">外部環境分析を見る</summary>
+                    <div className="mt-4">
+                    <p className="mb-2 text-xs text-zinc-600">{externalSearchNote(swotSuggestions?.diagnostics)}</p>
                     <SwotOpportunityPanel suggestions={swotSuggestions} locked={readOnly || disabled} extending={extendingOT} extendMessage={extendMessage} extendError={extendError} onExtend={handleExtendOT} onAdd={addSwotCandidate} onRemove={handleRemoveCandidate} onEdit={editSwotCandidate} />
                     </div>
                   </details>
@@ -4909,4 +4914,12 @@ function IssueTargetGap({ rows, confirmed, targets }: {
     </table>
     {!yen && <p className="text-xs text-zinc-600">実績の金額単位が未確認のため、金額の比較は省略しています。</p>}
   </div>;
+}
+
+function externalSearchNote(diagnostics: unknown) {
+  const d = diagnostics as { issueWebStatus?: string; issueSearchCalls?: number } | undefined;
+  if (!d?.issueWebStatus) return null;
+  if (d.issueWebStatus === 'disabled') return 'Web検索は設定で無効です。';
+  if (d.issueWebStatus === 'completed' && Number(d.issueSearchCalls) > 0) return 'Web検索を実施しました。各情報の出典と確認状況は詳細で確認できます。';
+  return '今回の分析にはWeb検索の結果を利用できませんでした。';
 }

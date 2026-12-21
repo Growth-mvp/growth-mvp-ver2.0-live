@@ -42,10 +42,21 @@ it('権限確認後に構造化された企業固有の課題案を返す', asyn
   expect(prompt).toContain('業界動向');
 });
 
-it('再分析ではAIに安定IDの再利用を求め、既存IDを保持する', async () => {
-  mockCompletion.mockResolvedValueOnce({ choices: [{ message: { content: JSON.stringify({ issues: [{ title: '更新後の課題名', content: '内容', importance: '理由', impact: '影響', evidence: '根拠', crossSwot: 'SO', unknowns: '', priority: 1, priorId: 'stable-issue-1' }] }) } }] });
+it('前回案をモデルに渡さず、生成後に同名の課題IDを再利用する', async () => {
+  mockCompletion.mockResolvedValueOnce({ choices: [{ message: { content: JSON.stringify({ issues: [{ title: '以前の課題名', content: '内容', importance: '理由', impact: '影響', evidence: '根拠', crossSwot: 'SO', unknowns: '', priority: 1, priorId: 'stable-issue-1' }] }) } }] });
   const response = await POST(request({ ...payload, priorIssues: [{ id: 'stable-issue-1', title: '以前の課題名' }] }));
   expect(response.status).toBe(200);
   expect((await response.json()).issues[0].id).toBe('stable-issue-1');
-  expect(mockCompletion.mock.calls[0][0].messages[0].content).toContain('priorId');
+  expect(mockCompletion.mock.calls[0][0].messages[1].content).not.toContain('以前の課題名');
+});
+
+
+it('増収だけで増益を賄う仮定を円換算し、単位未確認時には省略する', async () => {
+  const data = { ...payload, finance: [{ year: 2025, revenue: 160000000, operatingIncome: 1500000 }],
+    targets: [{ label: '売上高', base: 175, unit: '百万円', dueYear: 2030 }, { label: '営業利益', base: 8, unit: '百万円', dueYear: 2030 }] };
+  await POST(request({ ...data, confirmedYenYears: [2025] }));
+  await POST(request(data));
+  expect(JSON.parse(mockCompletion.mock.calls[0][0].messages[1].content).gapScenario)
+    .toMatchObject({ revenueDeltaYen: 15000000, profitDeltaYen: 6500000, incrementalOperatingMarginPct: 43.3 });
+  expect(JSON.parse(mockCompletion.mock.calls[1][0].messages[1].content).gapScenario).toBeUndefined();
 });
