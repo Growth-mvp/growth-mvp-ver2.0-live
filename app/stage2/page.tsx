@@ -3440,21 +3440,13 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
 
           // ★ (4) fetch 直後ログ
           console.log('[Stage2] AFTER fetch', { status: 200, ok: true });
-        } catch (e: any) {
-          // ★ authFetchJson からの エラー（401など）
-          console.error('[Stage2] ★GENERATE FAILED★', {
-            message: e?.message || String(e),
-            details_bodyText: e?.details?.bodyText,
-            details_stage: e?.details?.stage,
-            errorName: e?.name,
-            fullError: e,
-          });
+        } catch (error) {
           done = true;
           if (timer) {
             clearTimeout(timer);
             timer = null;
           }
-          throw e;
+          throw error;
         }
 
         // ★ PING モード レスポンス確認
@@ -3586,11 +3578,13 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
             } else {
               errorMsg = '通信が中断されました（abort）。ネットワーク/拡張機能/画面遷移などを確認してください。';
             }
-          } else if (e?.message) {
-            errorMsg = e.message;
+          } else if (e instanceof AuthFetchError) {
+            const failure = describeDraftHttpError(e);
+            errorMsg = failure.message;
+            console.warn('[Stage2] Draft generation failed', failure.diagnostic);
+          } else {
+            console.warn('[Stage2] Draft generation failed', { name: e?.name });
           }
-
-          console.error('[Stage2] Generate error:', e);
           setGenerateError(errorMsg);
         }
       } finally {
@@ -3632,7 +3626,10 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
   const createFullStrategy = async () => {
     if (generating || generatingOT || extendingOT || issueAnalysisInFlight.current) return;
     setGenerateError(null);
-    const analyzed = await handleAnalyzeIssues();
+    const currentSuggestions = useStrategyStore.getState().swotSuggestions;
+    const reusableAnalysis = externalAnalysisCurrent &&
+      currentSuggestions?.issueAnalysis?.inputFingerprint === currentIssueFingerprint;
+    const analyzed = reusableAnalysis ? currentSuggestions : await handleAnalyzeIssues();
     if (analyzed) await handleGenerate(undefined, analyzed);
   };
 
@@ -4926,4 +4923,25 @@ function externalSearchNote(diagnostics: unknown) {
   if (d.issueWebStatus === 'disabled') return 'Web検索は設定で無効です。';
   if (d.issueWebStatus === 'completed' && Number(d.issueSearchCalls) > 0) return 'Web検索を実施しました。各情報の出典と確認状況は詳細で確認できます。';
   return '今回の分析にはWeb検索の結果を利用できませんでした。';
+}
+
+function describeDraftHttpError(error: AuthFetchError) {
+  let body: { stage?: unknown; details?: { errorStatus?: unknown } } | undefined;
+  try {
+    body = JSON.parse(error.bodyText ?? '');
+  } catch {
+    // A proxy can return a non-JSON error response.
+  }
+  const stage = typeof body?.stage === 'string' && /^[a-z0-9-]{1,48}$/.test(body.stage) ? body.stage : undefined;
+  const providerStatus = typeof body?.details?.errorStatus === 'number' ? body.details.errorStatus : undefined;
+  const messages: Record<string, string> = {
+    'openai-failed': 'AIサービスの呼び出しに失敗しました。',
+    'openai-timeout': 'AIサービスの応答が時間内に届きませんでした。',
+    'invalid-output': 'AIの回答に、必要な章または戦略候補が揃いませんでした。',
+    'json-parse-failed': 'AIの回答を読み取れませんでした。',
+  };
+  const message = (stage ? messages[stage] : undefined) ??
+    (error.status === 502 ? '戦略生成サービスから正常な応答が届きませんでした。' : 'たたき台の生成に失敗しました。');
+  const reference = [stage, error.status ? `HTTP ${error.status}` : undefined, providerStatus ? `AI HTTP ${providerStatus}` : undefined].filter(Boolean).join(' / ');
+  return { message: reference ? `${message}（${reference}）` : message, diagnostic: { stage, httpStatus: error.status, providerStatus } };
 }
