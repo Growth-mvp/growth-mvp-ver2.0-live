@@ -60,3 +60,22 @@ it('増収だけで増益を賄う仮定を円換算し、単位未確認時に�
     .toMatchObject({ revenueDeltaYen: 15000000, profitDeltaYen: 6500000, incrementalOperatingMarginPct: 43.3 });
   expect(JSON.parse(mockCompletion.mock.calls[1][0].messages[1].content).gapScenario).toBeUndefined();
 });
+
+it('出力上限に達して本文が返らなかった場合は、時間予算内で一度だけ再試行する', async () => {
+  mockCompletion.mockResolvedValueOnce({ choices: [{ finish_reason: 'length', message: { content: null } }] });
+  const response = await POST(request(payload));
+  expect(response.status).toBe(200);
+  expect(mockCompletion).toHaveBeenCalledTimes(2);
+  expect(mockCompletion.mock.calls[1][0]).toMatchObject({ reasoning_effort: 'low' });
+  expect(mockCompletion.mock.calls[1][1]).toMatchObject({ maxRetries: 0 });
+});
+
+it('拒否された応答は再試行せず、診断コードのみを返す', async () => {
+  mockCompletion.mockResolvedValueOnce({ choices: [{ message: { content: null, refusal: 'private refusal text' } }] });
+  const response = await POST(request(payload));
+  expect(response.status).toBe(502);
+  expect(mockCompletion).toHaveBeenCalledTimes(1);
+  const body = await response.json();
+  expect(body.stage).toBe('refused');
+  expect(JSON.stringify(body)).not.toContain('private refusal text');
+});
