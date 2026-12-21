@@ -587,4 +587,35 @@ describe('3ケースの静的検証（モック出力）', () => {
     expect(mockChatCreate).toHaveBeenCalledTimes(2);
     expect(messageOf(1, 'user')).toContain('根拠キーワードが同一');
   });
+
+  it('業績目標、外部根拠、クロスSWOT、編集済み課題、12問回答を生成プロンプトへ渡す', async () => {
+    mockChatCreate.mockResolvedValueOnce(draftResponse());
+    const enriched = {
+      ...PAYLOAD,
+      companyTargets: [{ id: 't-1', label: '営業利益率目標', unit: '%', base: 8, dueYear: 2030, rationale: '収益性を上げる' }],
+      answers12: [{ id: 'q-1', question: '優先市場は', answer: 'EV制御設計に集中する' }],
+      swotSuggestions: {
+        opportunity: ['EV制御需要'], threat: [],
+        insights: { opportunity: [{ sourceIndex: 1, statement: '設備投資が増える' }] },
+        evidence: { findings: [{ sourceIndex: 1, theme: '顧客需要', statement: 'EV制御需要の拡大を確認' }] },
+        sources: [{ index: 1, title: '業界調査2025', url: 'https://example.test/report', contentVerified: true }],
+        issueAnalysis: { issues: Array.from({ length: 5 }, (_, index) => ({ id: `issue-${index + 1}`, title: index === 0 ? 'AI課題' : `最新AI課題${index + 1}`, content: index === 0 ? 'AI内容' : `最新内容${index + 1}`, importance: 'AI理由', impact: '収益影響', evidence: '調査根拠', crossSwot: 'SO示唆', unknowns: '市場規模未確認', priority: index + 1 })) },
+        issueEditBases: { 'issue-old': { id: 'issue-old', title: '前回の編集課題', content: '前回AI本文', importance: '重要理由', impact: '業績影響', evidence: '根拠', crossSwot: 'WT示唆', unknowns: '仮説', priority: 2 } },
+        issueEdits: { 'issue-1': { title: '経営者が修正した課題名', content: '経営者が修正した内容' }, 'issue-old': { content: '経営者が保持した内容' } },
+      },
+    };
+    const response = await POST(request(enriched));
+    expect(response.status).toBe(200);
+    const user = messageOf(0, 'user');
+    expect(user).toContain('営業利益率目標');
+    expect(user).toContain('EV制御設計に集中する');
+    expect(user).toContain('経営者が修正した課題名');
+    expect(user).toContain('SO示唆');
+    expect(user).toContain('EV制御需要の拡大を確認');
+    expect(user).toContain('業界調査2025');
+    expect(user).toContain('最新AI課題5');
+    expect(user).toContain('経営者が保持した内容');
+    expect(user).toContain('最新AI分析（ユーザー編集フィールドを反映）');
+    expect(user).toContain('前回分析から保持した経営者編集（最新AI案とは別）');
+  });
 });

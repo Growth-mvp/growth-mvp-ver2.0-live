@@ -1,4 +1,5 @@
 // /utils/supabase/normalize.ts
+import { separateIssueIds } from '@/lib/stage2/issueAnalysis';
 import { getStage2QuestionById } from '@/lib/stage2/questions12';
 import { parseCandidatePool, parseCandidateSelection } from '@/lib/swot/candidatePool';
 import type { SwotEvidence, SwotEvidenceSource, SwotEvidenceFinding } from '@/types/strategy';
@@ -1027,6 +1028,18 @@ export function normalizeStrategyData(input: StrategyData | unknown | null): Str
   const swotSuggestionsSrc = src.swotSuggestions ?? src.swot_suggestions;
   const swotSuggestions = swotSuggestionsSrc && typeof swotSuggestionsSrc === 'object' && !Array.isArray(swotSuggestionsSrc)
     ? {
+        issueAnalysis: (() => {
+          const src = swotSuggestionsSrc as any;
+          const analysis = src.issueAnalysis;
+          if (!analysis || typeof analysis !== 'object') return undefined;
+          if (!Array.isArray(analysis.issues)) return analysis;
+          const rows = analysis.issues.map((row: any, index: number) => ({ ...row, id: row?.id ?? `issue-${index + 1}` }));
+          return { ...analysis, issues: separateIssueIds(rows, src.issueEditBases ?? {}, src.issueEdits ?? {}) };
+        })(),
+        issueEdits: (swotSuggestionsSrc as any).issueEdits && typeof (swotSuggestionsSrc as any).issueEdits === 'object' ? (swotSuggestionsSrc as any).issueEdits : undefined,
+        issueEditBases: (swotSuggestionsSrc as any).issueEditBases && typeof (swotSuggestionsSrc as any).issueEditBases === 'object' ? (swotSuggestionsSrc as any).issueEditBases : undefined,
+        analysisScopeFingerprint: typeof (swotSuggestionsSrc as any).analysisScopeFingerprint === 'string' ? (swotSuggestionsSrc as any).analysisScopeFingerprint : undefined,
+        editedIssueAnalysis: Array.isArray((swotSuggestionsSrc as any).editedIssueAnalysis) ? (swotSuggestionsSrc as any).editedIssueAnalysis : undefined,
         opportunity: Array.isArray((swotSuggestionsSrc as any).opportunity) ? (swotSuggestionsSrc as any).opportunity : undefined,
         threat: Array.isArray((swotSuggestionsSrc as any).threat) ? (swotSuggestionsSrc as any).threat : undefined,
         generatedAt: typeof (swotSuggestionsSrc as any).generatedAt === 'string' ? (swotSuggestionsSrc as any).generatedAt : undefined,

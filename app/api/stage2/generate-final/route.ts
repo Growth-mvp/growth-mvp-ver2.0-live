@@ -19,6 +19,7 @@ import {
 import { logAuditEvent, extractAuditMetadata } from '@/lib/server/auditLog';
 import { getStage2QuestionById } from '@/lib/stage2/questions12';
 import { swotBullets } from '@/lib/stage2/swotPrompt';
+import { issueEditMatchesLatest } from '@/lib/stage2/issueAnalysis';
 import { logInputGuard, checkSuspiciousKeywords } from '@/lib/inputGuardLogger';
 import { isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 
@@ -772,19 +773,17 @@ function formatSelectedWinPattern(candidates: unknown, selectedId: unknown): str
   const arr = asArray<Record<string, unknown>>(candidates);
   const selected = asText(selectedId, 120);
   if (!arr.length) return '—';
-  const hit =
-    arr.find((x) => [x.id, x.key, x.patternId, x.value].some((v) => asText(v, 120) === selected)) ??
-    arr.find((x) => x.selected === true || x.isSelected === true) ??
-    arr[0];
-  const name = pickFirstText(hit.title, hit.name, hit.label, hit.patternName) || '選択候補';
-  const desc = pickFirstText(hit.description, hit.summary, hit.reason, hit.body).slice(0, 700);
-  const kpi = asArray(hit.valueDriverKPIs ?? hit.kpis ?? hit.metrics)
-    .map((x) => (typeof x === 'string' ? x : pickFirstText((x as any)?.name, (x as any)?.title, (x as any)?.label)))
-    .filter(Boolean)
-    .join('、');
-  return [`${name}`, desc ? `狙い=${desc}` : '', kpi ? `価値指標=${kpi}` : '']
-    .filter(Boolean)
-    .join('\n');
+  const explicit = arr.find((x) => [x.id, x.key, x.patternId, x.value].some((v) => selected && asText(v, 120) === selected))
+    ?? arr.find((x) => x.selected === true || x.isSelected === true);
+  const material = explicit ? [explicit] : arr.slice(0, 5);
+  return material.map((hit, index) => {
+    const name = pickFirstText(hit.title, hit.name, hit.label, hit.patternName) || `候補${index + 1}`;
+    const desc = pickFirstText(hit.description, hit.summary, hit.reason, hit.body).slice(0, 700);
+    const kpi = asArray(hit.valueDriverKPIs ?? hit.kpis ?? hit.metrics)
+      .map((x) => (typeof x === 'string' ? x : pickFirstText((x as any)?.name, (x as any)?.title, (x as any)?.label)))
+      .filter(Boolean).join('、');
+    return [`${explicit ? '選択済み' : `議論候補${index + 1}`}：${name}`, desc ? `狙い=${desc}` : '', kpi ? `価値指標=${kpi}` : ''].filter(Boolean).join('\n');
+  }).join('\n\n');
 }
 
 function formatUnknownForPrompt(value: unknown, maxChars = 2200): string {
@@ -1665,6 +1664,7 @@ export async function POST(req: NextRequest) {
     const storyDraft = body.storyDraft;
     const winPatternsCandidate = body.winPatternsCandidate;
     const selectedWinPatternId = body.selectedWinPatternId;
+    const swotSuggestions = asRecord(body.swotSuggestions);
     const issueBlocks = body.issueBlocks;
     const metricsSummary = body.metricsSummary;
     const segments = body.segments;
@@ -1724,7 +1724,7 @@ export async function POST(req: NextRequest) {
 - 業績目標（売上・営業利益）の数値は【業績目標】に書かれた値をそのまま使う。換算・推定・丸めで別の数値を作らず、業績目標にない売上・営業利益の数値は本文に書かない。
 - 第2章は、勝ち筋・重点事業・重点市場・資源配分・やめること・事業別・部門別の展開への接続に限定する。
 - 最終ストーリーの芯は、個別事業の方針整理ではなく、既存事業に分散する強みをどの成長市場・顧客価値へ統合するかである。
-- 事業ポートフォリオが複数ある場合、各事業を単独で並べるだけで終わらせず、事業間の組み合わせによって生まれる統合価値を必ず書く。
+- 利用者の議論と回答を踏まえ、既存事業の注力・維持・縮小・撤退、新規領域の扱い、人材・資金・設備の配分を事業ポートフォリオ方針に具体化する。判断保留の領域は検証条件を示す。複数事業の組み合わせによる価値があれば明示する。
 - 「改善力がない」「実行力がない」と断定しない。入力上、実行管理・改善力がある企業では、課題を「成長市場への事業化・統合価値化・資源配分の不足」として表現する。
 - 入力にない業種・市場・技術・製品名を追加しない。固有語は12問回答、経営意思ダイジェスト、事業ポートフォリオ、SWOT、業績目標に含まれるものだけを使う。
 - 特定市場への依存、特定技術への転換など、入力にない前提を作らない。
@@ -1841,6 +1841,33 @@ JSONのみ。スキーマ：
 
     const companyTargetsText = formatCompanyTargets(companyTargets);
     const selectedWinPatternText = formatSelectedWinPattern(winPatternsCandidate, selectedWinPatternId);
+    const issueAnalysis = asRecord(swotSuggestions.issueAnalysis);
+    const latestIssueRows = asArray<Record<string, unknown>>(issueAnalysis.issues).slice(0, 5).map((issue) => {
+      const edits = asRecord(asRecord(swotSuggestions.issueEdits)[String(issue.id ?? '')]);
+      const baseValue = asRecord(swotSuggestions.issueEditBases)[String(issue.id ?? '')];
+      const base = baseValue ? asRecord(baseValue) : undefined;
+      const field = (key: string, max: number) => asText(issueEditMatchesLatest(base as any, issue as any) ? edits[key] ?? issue[key] : issue[key], max);
+      return { id: asText(issue.id, 100), origin: '最新AI分析（ユーザー編集フィールドを反映）', title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(issue.priority) || 5 };
+    });
+    const latestIssueIds = new Set(latestIssueRows.map((issue) => issue.id));
+    const retainedEditedRows = Object.entries(asRecord(swotSuggestions.issueEditBases)).filter(([id, baseValue]) => {
+      const base = asRecord(baseValue);
+      const edits = asRecord(asRecord(swotSuggestions.issueEdits)[id]);
+      const latest = asArray<Record<string, unknown>>(issueAnalysis.issues).find((issue) => String(issue.id ?? '') === id);
+      return (!latestIssueIds.has(id) || !issueEditMatchesLatest(base as any, latest as any)) && Object.entries(edits).some(([key, value]) => value !== base[key]);
+    }).slice(0, 5).map(([id, baseValue]) => {
+      const base = asRecord(baseValue);
+      const edits = asRecord(asRecord(swotSuggestions.issueEdits)[id]);
+      const field = (key: string, max: number) => asText(edits[key] ?? base[key], max);
+      return { id: asText(id, 100), origin: '前回分析から保持した経営者編集（最新AI案とは別）', title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(base.priority) || 5 };
+    });
+    const issueRows = [...latestIssueRows, ...retainedEditedRows];
+    const managementIssuesText = issueRows.length ? JSON.stringify(issueRows) : '—';
+    const evidence = asRecord(swotSuggestions.evidence);
+    const findings = asArray<Record<string, unknown>>(evidence.findings).slice(0, 10).map((f) => ({ sourceIndex: Number(f.sourceIndex), theme: asText(f.theme, 100), statement: asText(f.statement, 450) }));
+    const referenced = new Set(findings.map((f) => f.sourceIndex).filter(Number.isFinite));
+    const sourceRows = asArray<Record<string, unknown>>(swotSuggestions.sources).filter((s) => referenced.has(Number(s.index))).slice(0, 8).map((s) => ({ index: Number(s.index), title: asText(s.title, 160), url: asText(s.url, 500), verified: s.contentVerified === true }));
+    const externalEvidenceText = JSON.stringify({ findings, sources: sourceRows });
     const storyDraftText = compactStrategicDraftForPrompt(storyDraft);
     const issueBlocksText = stripPeopleRelatedNoise(formatGenericList('STAGE1論点', issueBlocks));
     const metricsSummaryText = stripPeopleRelatedNoise(formatUnknownForPrompt(metricsSummary, 2200));
@@ -1887,8 +1914,12 @@ JSONのみ。スキーマ：
 【SWOT】S=${swotBullets(strength, 3000).text || '—'}／W=${swotBullets(weakness, 3000).text || '—'}／O=${swotBullets(opportunity, 3000).text || '—'}／T=${swotBullets(threat, 3000).text || '—'}
 【事業・セグメント】${segmentsText}
 【勝ちパターン】${patternsLine}
-【選択された勝ち筋候補】
+【勝ち筋候補（明示選択がある場合のみ選択済みとして扱う）】
 ${selectedWinPatternText}
+【重要課題・成長機会（編集内容優先）】
+${managementIssuesText}
+【外部環境分析の根拠・出典（未採用O/Tは仮説）】
+${externalEvidenceText}
 【事業ポートフォリオ】${portfolioSummary}
 【事業統合・成長シフト仮説】
 ${portfolioIntegrationGuide}

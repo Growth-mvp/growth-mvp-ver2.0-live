@@ -67,7 +67,8 @@ jest.mock('@/components/AbstractCoachAvatar', () => ({
 }));
 
 // esbuild 変換は jest.mock を巻き上げないため、モック登録の後で読み込む
-const { default: CEOChatPanel } = require('./CEOChatPanel') as typeof import('./CEOChatPanel');
+const { default: CEOChatPanel, stage2ContextOf } = require('./CEOChatPanel') as typeof import('./CEOChatPanel');
+import { externalAnalysisFingerprintOf, issueAnalysisFingerprintOf } from '@/lib/stage2/issueAnalysis';
 const { useUserStore } = require('@/store/userStore') as typeof import('@/store/userStore');
 const { useStrategyStore } = require('@/store/strategyStore') as typeof import('@/store/strategyStore');
 import { describeAskFailure } from '@/lib/ceoChat/askPolicy';
@@ -391,6 +392,38 @@ describe('企業切替と送信ゲート', () => {
     expect(screen.queryByText('質問')).toBeNull();
     expect(screen.queryByText('保持される回答')).toBeNull();
     expect(useCeoChatStore.getState().messages).toEqual(CEO_CHAT_GREETING);
+  });
+});
+
+describe('STAGE2経営課題の相談文脈', () => {
+  it('編集済み課題を表示内容と一致させ、事業範囲が変わった分析と出典に古い印を付ける', () => {
+    const issueBlocks = [{ id: 'i1', title: 'STAGE1の論点', summary: '主力顧客の更新鈍化' }];
+    const externalScope = { companyId: COMPANY_A, companyName: '架空製造', industry: '精密機器', location: '関東', customerSegment: '産業機器メーカー', businessContent: '制御装置設計', businessSegments: [{ name: '制御' }], businessPortfolio: [] };
+    const externalFingerprint = externalAnalysisFingerprintOf(externalScope);
+    const swotSuggestions = {
+      generatedAt: '2026-01-01T00:00:00.000Z', opportunity: ['市場機会'], threat: [], sources: [{ title: '最新市場調査', url: 'https://example.test' }], evidence: { findings: [] },
+      insights: { opportunity: [], threat: [] }, candidatePool: { candidates: [] }, selection: { entries: {} }, analysisScopeFingerprint: externalFingerprint,
+      issueAnalysis: { issues: [{ id: 'stable-1', title: 'AI案', content: 'AI本文', importance: '高い', impact: '収益向上', evidence: '調査根拠', crossSwot: 'SO', unknowns: '需要規模は仮説', priority: 1 }], inputFingerprint: '' },
+      issueEdits: { 'stable-1': { title: '経営者の課題名', content: '経営者が修正した本文' } },
+    };
+    const base: any = {
+      companyId: COMPANY_A, strategyId: STRATEGY_A, companyName: '架空製造', industry: '精密機器', location: '関東', customerSegment: '産業機器メーカー', businessContent: '制御装置設計', businessSegments: [{ name: '制御' }], businessPortfolio: [],
+      stage1Issues: issueBlocks, valueAnalysis: undefined, companyTargets: [], financePL: [], ceoIntent: '地域の供給を支える', thought: '', mission: '安全な設備', vision: '', value: '', strength: '保守力', weakness: '', opportunity: '', threat: '', swotSuggestions,
+    };
+    const otAnalysis = { generatedAt: swotSuggestions.generatedAt, opportunity: swotSuggestions.opportunity, threat: swotSuggestions.threat, insights: swotSuggestions.insights, sources: swotSuggestions.sources, evidence: swotSuggestions.evidence, candidatePool: swotSuggestions.candidatePool, selection: swotSuggestions.selection, analysisScopeFingerprint: externalFingerprint };
+    swotSuggestions.issueAnalysis.inputFingerprint = issueAnalysisFingerprintOf({ strategyDataId: STRATEGY_A, companyId: COMPANY_A, externalScopeFingerprint: externalFingerprint, ceoIntent: base.ceoIntent, mvv: { thought: '', mission: '安全な設備', vision: '', value: '' }, targets: [], finance: [], issueBlocks, business: { industry: '精密機器', businessContent: '制御装置設計', businessSegments: base.businessSegments }, portfolio: [], swot: { strength: '保守力', weakness: '', opportunity: '', threat: '' }, otAnalysis });
+
+    const current = stage2ContextOf(base, null);
+    expect(current.managementIssues[0]).toMatchObject({ title: '経営者の課題名', content: '経営者が修正した本文' });
+    expect(current.issueAnalysisStale).toBe(false);
+    expect(current.externalAnalysisStale).toBe(false);
+    expect(current.issueAnalysisSources).toHaveLength(1);
+
+    const changed = stage2ContextOf({ ...base, industry: '医療機器' }, null);
+    expect(changed.managementIssues[0].title).toBe('経営者の課題名');
+    expect(changed.issueAnalysisStale).toBe(true);
+    expect(changed.externalAnalysisStale).toBe(true);
+    expect(changed.issueAnalysisSources).toEqual([]);
   });
 });
 

@@ -2,9 +2,7 @@ import React, { useState } from 'react';
 import { candidatePoolOf, type PoolCandidate } from '@/lib/swot/candidatePool';
 import { DISCOVERY_VIEWPOINTS, VIEWPOINT_LABEL_JA } from '@/lib/swot/opportunityGroups';
 import {
-  OPPORTUNITY_CAP,
   detailRowsOf,
-  discoveryPathLabel,
   evidenceViewOf,
   extendPlanOf,
   groupByViewpoint,
@@ -71,10 +69,14 @@ export function SwotOpportunityPanel(props: SwotOpportunityPanelProps) {
     const evidence = evidenceViewOf(c);
     const isOpen = expanded.has(c.id);
     const isEditing = editingId === c.id;
-    const btn = 'bg-accent-soft text-accent-ink hover:bg-accent-soft/70';
     return (
       <li key={c.id} className="rounded-lg bg-white/60 xl:dark:bg-white/5 p-3">
         <div className="flex items-start gap-3">
+          <input type="checkbox" aria-label={c.text} checked={Boolean(selected)} disabled={locked} onChange={(e) => {
+            if (locked) return;
+            if (e.currentTarget.checked) onAdd(c.id);
+            else onRemove(c.id);
+          }} className="mt-1 size-4 shrink-0 accent-blue-600" />
           <div className="flex-1 min-w-0">
             {isEditing ? (
               <textarea
@@ -88,9 +90,7 @@ export function SwotOpportunityPanel(props: SwotOpportunityPanelProps) {
               <p className="text-sm text-gray-800 xl:dark:text-gray-200">{c.text}</p>
             )}
             <div className="mt-1 flex flex-wrap gap-2 text-[11px]">
-              <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-600">{discoveryPathLabel(c)}</span>
-              <span className={`rounded px-1.5 py-0.5 ${EVIDENCE_STYLE[evidence.kind]}`}>{evidence.label}</span>
-              {selected && <span className="rounded bg-accent-soft px-1.5 py-0.5 text-accent-ink">SWOTに追加済み</span>}
+              <span className={`rounded px-1.5 py-0.5 ${EVIDENCE_STYLE[evidence.kind]}`}>{evidence.kind === 'hypothesis' ? '仮説' : evidence.kind === 'reference' ? '参考情報・未検証' : evidence.label}</span>
               {c.origin === 'extension' && <span className="rounded bg-bluegray-mist px-1.5 py-0.5 text-bluegray-deep">追加探索</span>}
             </div>
           </div>
@@ -124,24 +124,9 @@ export function SwotOpportunityPanel(props: SwotOpportunityPanelProps) {
                   >
                     編集
                   </button>
-                  <button
-                    disabled={locked}
-                    onClick={() => onRemove(c.id)}
-                    className="px-3 py-1 rounded-lg border border-danger/40 text-danger text-xs disabled:opacity-50"
-                  >
-                    外す
-                  </button>
                 </>
               )
-            ) : (
-              <button
-                disabled={locked}
-                onClick={() => onAdd(c.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap disabled:opacity-50 ${btn}`}
-              >
-                追加
-              </button>
-            )}
+            ) : null}
             <button onClick={() => toggle(c.id)} className="px-3 py-1 rounded-lg text-xs text-blue-700 underline">
               {isOpen ? '閉じる' : '詳細'}
             </button>
@@ -165,16 +150,12 @@ export function SwotOpportunityPanel(props: SwotOpportunityPanelProps) {
     const headingClass = 'text-bluegray-deep xl:dark:text-bluegray-light';
     return (
       <div className="space-y-4">
-        {DISCOVERY_VIEWPOINTS.map((v) => (
+        {DISCOVERY_VIEWPOINTS.filter(v => byViewpoint[v].length > 0).map((v) => (
           <section key={v}>
             <h5 className={`mb-2 text-sm font-medium ${headingClass}`}>
               {VIEWPOINT_LABEL_JA[v]}（{byViewpoint[v].length}件）
             </h5>
-            {byViewpoint[v].length === 0 ? (
-              <p className="text-xs text-gray-500">この分類の候補はまだありません。</p>
-            ) : (
-              <ul className="space-y-2">{byViewpoint[v].map((c) => renderRow(c))}</ul>
-            )}
+            <ul className="space-y-2">{byViewpoint[v].map((c) => renderRow(c))}</ul>
           </section>
         ))}
         {byViewpoint.unclassified.length > 0 && (
@@ -193,10 +174,8 @@ export function SwotOpportunityPanel(props: SwotOpportunityPanelProps) {
   return (
     <div className="rounded-2xl border border-zinc-200 xl:dark:border-bluegray-deep/60 bg-white xl:dark:bg-white/5 p-6">
       <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
-        <h4 className="text-base font-semibold text-bluegray-deep xl:dark:text-bluegray-light">提案された機会と脅威</h4>
-        <span className="text-xs text-gray-600">
-          機会 {opportunities.length} / {OPPORTUNITY_CAP}件
-        </span>
+        <h4 className="text-base font-semibold text-bluegray-deep xl:dark:text-bluegray-light">機会</h4>
+
       </div>
 
       {opportunities.length > 0 && <div className="mb-6">{renderViewpointSections(grouped)}</div>}
@@ -217,7 +196,7 @@ export function SwotOpportunityPanel(props: SwotOpportunityPanelProps) {
 
       {threats.length > 0 && (
         <div>
-          <h5 className="mb-3 text-sm font-medium text-bluegray-deep xl:dark:text-bluegray-light">提案された脅威</h5>
+          <h5 className="mb-3 text-sm font-medium text-bluegray-deep xl:dark:text-bluegray-light">脅威</h5>
           {renderViewpointSections(groupedThreats)}
         </div>
       )}

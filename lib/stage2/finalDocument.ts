@@ -198,6 +198,14 @@ export function markDraftChanged(
   return { ...(edits ?? {}), draftChangedAt: changedAt };
 }
 
+/** 確定版がある会社で、確定していない新しいたたき台・草稿が残っているか */
+export function hasUnconfirmedRegeneratedDraft(
+  finalStoryFinal: StoryChapter[] | null | undefined,
+  edits: Stage2FinalDocumentEdits | undefined | null,
+): boolean {
+  return (finalStoryFinal?.length ?? 0) > 0 && !!edits?.draftChangedAt;
+}
+
 /** 保存する編集内容に確定記録が無い場合、保存済みの確定記録を引き継ぐ（編集中の値で確定記録を消さない） */
 export function withStoredConfirmedRecord(
   edits: Stage2FinalDocumentEdits | undefined,

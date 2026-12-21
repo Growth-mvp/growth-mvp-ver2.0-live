@@ -57,6 +57,8 @@ import { applyStage2Op } from '@/lib/stage2/stage2Apply';
 import { applyUndoRecord } from '@/lib/aiOperations/undoDispatch';
 import { useStage2CommandStore } from '@/lib/stage2/stage2Command';
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
+import { effectiveIssueRows, externalAnalysisFingerprintOf, issueAnalysisFingerprintOf, isExternalAnalysisCurrent } from '@/lib/stage2/issueAnalysis';
+import { getStage1DataWithFallback } from '@/utils/stageSnapshot';
 import { useAiHighlightStore } from '@/store/aiHighlightStore';
 import { OPERATION_ROLE_DENIED, proposalRequiredRole, roleMeetsRequirement } from '@/lib/aiOperations/guard';
 import { useStage3CommandStore } from '@/lib/aiOperations/stage3Command';
@@ -357,7 +359,51 @@ const PROPOSAL_DISCARD_MESSAGE: Record<'expired' | 'scope' | 'changed', string> 
 };
 
 /** 画面（STAGE2）の文脈。相談の操作候補の検証と、STAGE2の依頼の読み取りに使う */
-function stage2ContextOf(st: ReturnType<typeof useStrategyStore.getState>, focusQuestionId: string | null) {
+export function stage2ContextOf(st: ReturnType<typeof useStrategyStore.getState>, focusQuestionId: string | null) {
+  const issueAnalysis = st.swotSuggestions?.issueAnalysis;
+  const issueEdits = st.swotSuggestions?.issueEdits ?? {};
+  const issueBlocks = getStage1DataWithFallback({ stage1Issues: st.stage1Issues, valueAnalysis: st.valueAnalysis }, st.companyId).issueBlocks;
+  const externalScope = {
+    companyId: st.companyId,
+    companyName: st.companyName,
+    industry: st.industry,
+    location: st.location,
+    customerSegment: st.customerSegment,
+    businessContent: st.businessContent,
+    businessSegments: st.businessSegments,
+    businessPortfolio: st.businessPortfolio,
+  };
+  const externalAnalysisCurrent = isExternalAnalysisCurrent(externalScope, st.swotSuggestions?.analysisScopeFingerprint);
+  const issueFingerprint = issueAnalysisFingerprintOf({
+    strategyDataId: st.strategyId,
+    companyId: st.companyId,
+    externalScopeFingerprint: externalAnalysisFingerprintOf(externalScope),
+    ceoIntent: st.ceoIntent ?? '',
+    mvv: { thought: st.thought ?? '', mission: st.mission ?? '', vision: st.vision ?? '', value: st.value ?? '' },
+    targets: st.companyTargets ?? [],
+    finance: st.financePL ?? [],
+    issueBlocks,
+    business: { industry: st.industry ?? '', businessContent: st.businessContent ?? '', businessSegments: st.businessSegments ?? [] },
+    portfolio: st.businessPortfolio,
+    swot: { strength: st.strength ?? '', weakness: st.weakness ?? '', opportunity: st.opportunity ?? '', threat: st.threat ?? '' },
+    otAnalysis: {
+      generatedAt: st.swotSuggestions?.generatedAt,
+      opportunity: st.swotSuggestions?.opportunity,
+      threat: st.swotSuggestions?.threat,
+      insights: st.swotSuggestions?.insights,
+      sources: st.swotSuggestions?.sources,
+      evidence: st.swotSuggestions?.evidence,
+      candidatePool: st.swotSuggestions?.candidatePool,
+      selection: st.swotSuggestions?.selection,
+      analysisScopeFingerprint: st.swotSuggestions?.analysisScopeFingerprint,
+    },
+  });
+  const issueAnalysisStale = Boolean(issueAnalysis && (issueAnalysis.inputFingerprint !== issueFingerprint || !externalAnalysisCurrent));
+  const latestIssues = effectiveIssueRows(
+    (issueAnalysis?.issues ?? []).map((issue: any, index: number) => ({ ...issue, id: issue.id ?? `issue-${index + 1}` })),
+    issueEdits,
+    st.swotSuggestions?.issueEditBases ?? {}
+  );
   return {
     targets: (st.companyTargets ?? []) as Array<{ id: string; label: string; unit: string; base: number; dueYear?: number }>,
     swot: {
@@ -366,6 +412,15 @@ function stage2ContextOf(st: ReturnType<typeof useStrategyStore.getState>, focus
       opportunity: (st.opportunity ?? '').slice(0, 8000),
       threat: (st.threat ?? '').slice(0, 8000),
     },
+    managementIssues: latestIssues.slice(0, 10).map((issue: any) => ({
+      id: issue.id, priority: issue.priority, title: String(issue.title ?? '').slice(0, 300), content: String(issue.content ?? '').slice(0, 1500),
+      importance: String(issue.importance ?? '').slice(0, 800), evidence: String(issue.evidence ?? '').slice(0, 1000),
+      impact: String(issue.impact ?? '').slice(0, 800), crossSwot: String(issue.crossSwot ?? '').slice(0, 800), unknowns: String(issue.unknowns ?? '').slice(0, 500),
+    })),
+    issueAnalysisStale,
+    externalAnalysisStale: !externalAnalysisCurrent,
+    issueAnalysisStatus: !issueAnalysis ? '未分析' : issueAnalysisStale ? '古い分析結果。最新入力として扱わないこと' : '現在の入力に基づく分析結果',
+    issueAnalysisSources: externalAnalysisCurrent ? (st.swotSuggestions?.sources ?? []).slice(0, 8).map((source: any) => ({ title: source.title, url: source.url })) : [],
     answers: Object.fromEntries((st.answers12 ?? []).map((a) => [a.id, (a.answer ?? '').slice(0, 8000)])),
     focusQuestionId,
     questionIds: STAGE2_QUESTIONS_12.map((q) => q.id),

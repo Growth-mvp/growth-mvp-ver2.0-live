@@ -21,6 +21,7 @@ import { getAuthUserIdFromBearer, requireMembership, assertMinRole } from '@/lib
 import { logAuditEvent, extractAuditMetadata } from '@/lib/server/auditLog';
 import { logInputGuard, checkSuspiciousKeywords } from '@/lib/inputGuardLogger';
 import { swotBullets, swotItems } from '@/lib/stage2/swotPrompt';
+import { issueEditMatchesLatest } from '@/lib/stage2/issueAnalysis';
 import { z } from 'zod';
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 import {
@@ -97,6 +98,13 @@ const BusinessPortfolioSchema = z.any().optional();
 
 const SWOTSuggestionsSchema = z
   .object({
+    issueAnalysis: z.any().optional(),
+    issueEdits: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+    issueEditBases: z.record(z.string(), z.any()).optional(),
+    editedIssueAnalysis: z.array(z.any()).optional(),
+    sources: z.array(z.any()).optional(),
+    evidence: z.any().optional(),
+    insights: z.any().optional(),
     opportunity: z.array(z.string()).optional(),
     threat: z.array(z.string()).optional(),
     generatedAt: z.string().optional(),
@@ -131,6 +139,7 @@ const InputSchema = z.object({
   mvv: MVVSchema.optional().default({}),
   swot: SWOTSchema.optional().default({}),
   swotSuggestions: SWOTSuggestionsSchema, // AI提案のO/T候補（参考）
+  answers12: z.array(z.any()).max(12).optional().default([]),
   companyTargets: z.array(CompanyTargetSchema).optional().default([]), // ★ North Star（会社の数値目標）
   industry: z.string().optional(),
   segments: z.array(z.string()).optional(),
@@ -853,6 +862,7 @@ function buildUserPrompt(
     mvv: mvvOrig,
     swot,
     swotSuggestions,
+    answers12,
     industry,
     segments,
     businessPortfolio,
@@ -924,6 +934,35 @@ function buildUserPrompt(
 - 提案機会: ${suggestionList(swotSuggestions.opportunity)}
 - 提案脅威: ${suggestionList(swotSuggestions.threat)}`
       : '';
+  const latestIssueRows = Array.isArray(swotSuggestions?.issueAnalysis?.issues) ? swotSuggestions.issueAnalysis.issues.slice(0, 5).map((issue: any) => {
+    const edited = swotSuggestions.issueEdits?.[issue.id] ?? {};
+    const base = swotSuggestions.issueEditBases?.[issue.id];
+    const value = (key: string, max: number) => sanitize(issueEditMatchesLatest(base, issue) ? (edited as any)[key] ?? issue[key] : issue[key], max);
+    return { id: sanitize(issue.id, 120), origin: '最新AI分析（ユーザー編集フィールドを反映）', title: value('title', 160), content: value('content', 900), importance: value('importance', 500), impact: value('impact', 500), evidence: value('evidence', 500), crossSwot: value('crossSwot', 500), unknowns: value('unknowns', 350), priority: issue.priority };
+  }) : [];
+  const latestIssueIds = new Set(latestIssueRows.map((issue: any) => issue.id));
+  const retainedEditedRows = Object.entries(swotSuggestions?.issueEditBases ?? {}).filter(([id, base]: [string, any]) => {
+    const edits = swotSuggestions?.issueEdits?.[id] ?? {};
+    const latest = (swotSuggestions?.issueAnalysis?.issues ?? []).find((issue: any) => String(issue.id ?? '') === id);
+    return (!latestIssueIds.has(id) || !issueEditMatchesLatest(base, latest)) && Object.entries(edits).some(([field, value]) => value !== base?.[field]);
+  }).slice(0, 5).map(([id, base]: [string, any]) => {
+    const edited = swotSuggestions?.issueEdits?.[id] ?? {};
+    const value = (key: string, max: number) => sanitize((edited as any)[key] ?? base?.[key], max);
+    return { id: sanitize(id, 120), origin: '前回分析から保持した経営者編集（最新AI案とは別）', title: value('title', 160), content: value('content', 900), importance: value('importance', 500), impact: value('impact', 500), evidence: value('evidence', 500), crossSwot: value('crossSwot', 500), unknowns: value('unknowns', 350), priority: base?.priority };
+  });
+  const issueAnalysisRows = [...latestIssueRows, ...retainedEditedRows];
+  const issueAnalysisBlock = issueAnalysisRows.length
+    ? `\n【重要な経営課題（ユーザー編集を反映）】\n${JSON.stringify(issueAnalysisRows)}\n候補や仮説を経営者の決定として断定しない。`
+    : '';
+  const referencedIndexes = new Set<number>([
+    ...((swotSuggestions?.insights?.opportunity ?? []).map((x: any) => x.sourceIndex).filter(Number.isInteger)),
+    ...((swotSuggestions?.insights?.threat ?? []).map((x: any) => x.sourceIndex).filter(Number.isInteger)),
+    ...((swotSuggestions?.evidence?.findings ?? []).map((x: any) => x.sourceIndex).filter(Number.isInteger)),
+  ]);
+  const sourceRows = (swotSuggestions?.sources ?? []).filter((source: any) => referencedIndexes.has(source.index)).slice(0, 8).map((source: any) => ({ index: source.index, title: sanitize(source.title, 160), url: sanitize(source.url, 500), verified: source.contentVerified === true }));
+  const findingRows = (swotSuggestions?.evidence?.findings ?? []).filter((finding: any) => referencedIndexes.has(finding.sourceIndex)).slice(0, 12).map((finding: any) => ({ sourceIndex: finding.sourceIndex, theme: sanitize(finding.theme, 100), statement: sanitize(finding.statement, 500) }));
+  const evidenceBlock = sourceRows.length || findingRows.length ? `\n【外部分析根拠（出典付き・事実と未確認を区別）】\n${JSON.stringify({ findings: findingRows, sources: sourceRows })}` : '';
+  const answeredTopics = (answers12 ?? []).filter((answer: any) => typeof answer?.answer === 'string' && answer.answer.trim()).map((answer: any) => `${String(answer.question ?? answer.title ?? answer.id ?? '問い').slice(0, 200)}: ${answer.answer.slice(0, 1200)}`).join('\n').slice(0, 8000);
 
   // ★North Star Metricsブロック
   const northStarBlock =
@@ -1038,13 +1077,16 @@ ${mvv.thought ? `- 経営者の思い: ${sanitize(mvv.thought, 500)}` : ''}
 - 強み: ${sanitize(swotCompact.strength, SWOT_FIELD_MAX_CHARS) || '（未入力）'}
 - 弱み: ${sanitize(swotCompact.weakness, SWOT_FIELD_MAX_CHARS) || '（未入力）'}
 - 機会: ${sanitize(swotCompact.opportunity, SWOT_FIELD_MAX_CHARS) || '（未入力）'}
-- 脅威: ${sanitize(swotCompact.threat, SWOT_FIELD_MAX_CHARS) || '（未入力）'}${swotSuggestionsBlock}
+- 脅威: ${sanitize(swotCompact.threat, SWOT_FIELD_MAX_CHARS) || '（未入力）'}${swotSuggestionsBlock}${evidenceBlock}${issueAnalysisBlock}
 
 ${northStarBlock}
 
+【12の議論テーマへの回答（入力済みのみ、未回答は任意）】
+${answeredTopics || '未回答'}
+
 ${industry ? `【業種】${industry}` : ''}
 
-上記の情報を踏まえ、4章ストーリーと勝ち筋候補（2〜3案）を生成してください。
+上記の情報を踏まえ、4章ストーリーと勝ち筋候補（2〜3案）を生成してください。第1章はSWOTと業績から全社が判断すべき論点を整理する。第2章と勝ち筋候補では、既存事業の注力・維持・縮小・撤退、新規事業の探索、人材・資金・設備の配分方針を、根拠がある範囲で比較する。勝ち筋候補は全社として選べる方向性にし、施策やプロジェクトだけを候補にしない。確定SWOTで選んだ機会・脅威を優先し、未選択候補の重大な見落としは参考論点として示す。
 上記キーワードは長文引用せず、必要な箇所に短く織り込んでください。
 第1章は必ず「論点サマリ：」を含め、根拠指標を可能な範囲で引用してください。
 第2章は必ず固定書式（1)〜3)）の"文字列"で返し、先頭行は「戦略結論：」、各ブロックには「根拠キーワード」行を必ず含めてください。
@@ -1133,6 +1175,11 @@ async function createChatCompletion(
       { ...params, messages },
       { signal: controller.signal, timeout: timeoutMs, maxRetries: 0 }
     );
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new DOMException('Draft AI call exceeded its time budget', 'TimeoutError');
+    }
+    throw error;
   } finally {
     clearTimeout(timer);
   }
@@ -1148,7 +1195,7 @@ function describeError(e: unknown) {
 }
 
 function draftFailureResponse(e: unknown, totalDurationMs: number) {
-  const isTimeout = isTimeoutError(e);
+  const isTimeout = describeError(e).name === 'TimeoutError' || isTimeoutError(e);
   return NextResponse.json(
     {
       ok: false,
@@ -1346,7 +1393,11 @@ export async function POST(req: NextRequest) {
       suspiciousKeywordFlags: suspiciousKeywords,
     });
 
-    const draftParams = getOpenAIModelParamsForProcess('stage2Draft', { temperature: 0.25 });
+    // The first draft runs within a 48-second AI request budget; deeper analysis has its own call.
+    const draftParams = {
+      ...getOpenAIModelParamsForProcess('stage2Draft'),
+      reasoning_effort: 'medium' as const,
+    };
     if (process.env.NODE_ENV === 'development' || process.env.DEBUG_AI_MODELS === '1') {
       console.log(`[AI] stage2-draft → ${draftParams.model}`);
     }
@@ -1385,7 +1436,7 @@ export async function POST(req: NextRequest) {
         errorMessage: first.message,
       });
 
-      const retryMs = isTransientError(e) ? retryTimeoutMs(remainingMs()) : null;
+      const retryMs = first.name !== 'TimeoutError' && isTransientError(e) ? retryTimeoutMs(remainingMs()) : null;
       if (retryMs === null) {
         return draftFailureResponse(e, Date.now() - t0);
       }

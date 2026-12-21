@@ -288,6 +288,11 @@ export type StrategyState = {
   opportunity?: string;
   threat?: string;
   swotSuggestions?: {
+    issueAnalysis?: any;
+    issueEdits?: Record<string, Record<string, unknown>>;
+    issueEditBases?: Record<string, any>;
+    analysisScopeFingerprint?: string;
+    editedIssueAnalysis?: any;
     customerNeedMode?: 'v2';
     opportunity?: string[];
     threat?: string[];
@@ -526,6 +531,7 @@ export type StrategyState = {
 
   /* ▼ STAGE2 setter */
   setStoryDraft: (draft: StoryChapter[]) => void;
+  applyGeneratedStoryDraft: (draft: StoryChapter[]) => void;
   setWinPatternsCandidate: (candidates: WinPatternCandidate[]) => void;
   setAnswers12: (answers: Stage2Answer[]) => void;
   updateAnswer12: (id: string, patch: Partial<Stage2Answer>) => void;
@@ -641,6 +647,11 @@ export type StrategyState = {
   setSWOT: (patch: Partial<Pick<StrategyState, 'strength' | 'weakness' | 'opportunity' | 'threat'>>) => void;
   setCeoIntent: (text: string) => void;
   setSwotSuggestions: (suggestions?: {
+        issueAnalysis?: any;
+        issueEdits?: Record<string, Record<string, unknown>>;
+        issueEditBases?: Record<string, any>;
+        analysisScopeFingerprint?: string;
+        editedIssueAnalysis?: any;
         customerNeedMode?: 'v2';
         opportunity?: string[];
         threat?: string[];
@@ -2518,6 +2529,22 @@ export const useStrategyStore = create<StrategyState>()(
         }, 0);
       },
 
+      // たたき台の再生成。確定版（finalStoryFinal）とSTAGE3への引き渡しは変更せず、確定前の案であることだけ印を付ける
+      applyGeneratedStoryDraft: (draft) => {
+        set((s) => ({
+          ...s,
+          storyDraft: draft,
+          stage2FinalDocumentEdits: (s.finalStoryFinal?.length ?? 0) > 0
+            ? { ...(s.stage2FinalDocumentEdits ?? {}), draftChangedAt: new Date().toISOString() }
+            : s.stage2FinalDocumentEdits,
+          dirty: true,
+          version: (s.version ?? 0) + 1,
+        }));
+        setTimeout(() => {
+          get().saveStage2Snapshot();
+        }, 0);
+      },
+
       setWinPatternsCandidate: (candidates) => {
         set((s) => ({ ...s, winPatternsCandidate: candidates, dirty: true, version: (s.version ?? 0) + 1 }));
         setTimeout(() => {
@@ -3445,6 +3472,11 @@ export const useStrategyStore = create<StrategyState>()(
       },
 
       setSwotSuggestions: (suggestions?: {
+        issueAnalysis?: any;
+        issueEdits?: Record<string, Record<string, unknown>>;
+        issueEditBases?: Record<string, any>;
+        analysisScopeFingerprint?: string;
+        editedIssueAnalysis?: any;
         customerNeedMode?: 'v2';
         opportunity?: string[];
         threat?: string[];

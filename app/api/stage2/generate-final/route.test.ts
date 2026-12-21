@@ -167,6 +167,21 @@ describe('POST /api/stage2/generate-final: 人材配分・事業区分・STAGE2�
     expect(JSON.stringify(messages)).toContain('人材が不足しており');
   });
 
+  it('最終戦略でも最新AI原本5件と、旧課題の経営者編集を分けて反映する', async () => {
+    await POST(req({
+      swotSuggestions: {
+        issueAnalysis: { issues: Array.from({ length: 5 }, (_, index) => ({ id: `latest-${index + 1}`, title: `最新AI課題${index + 1}`, content: 'AI案', priority: index + 1 })) },
+        issueEdits: { 'latest-1': { title: '編集後タイトル' }, old: { content: '保持した旧課題' } },
+        issueEditBases: { old: { id: 'old', title: '旧課題', content: '旧原本', priority: 2 } },
+      },
+    }));
+    const messages = JSON.stringify((openai.chat.completions.create as jest.Mock).mock.calls[0][0].messages);
+    expect(messages).toContain('最新AI課題5');
+    expect(messages).toContain('編集後タイトル');
+    expect(messages).toContain('保持した旧課題');
+    expect(messages).toContain('前回分析から保持した経営者編集（最新AI案とは別）');
+  });
+
   it('出力の人材配分の文は残し、研修・育成の計画文だけを除く', async () => {
     const content = JSON.stringify({
       sections: [
