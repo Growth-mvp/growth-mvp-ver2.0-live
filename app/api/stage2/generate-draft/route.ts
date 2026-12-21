@@ -1175,6 +1175,11 @@ async function createChatCompletion(
       { ...params, messages },
       { signal: controller.signal, timeout: timeoutMs, maxRetries: 0 }
     );
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new DOMException('Draft AI call exceeded its time budget', 'TimeoutError');
+    }
+    throw error;
   } finally {
     clearTimeout(timer);
   }
@@ -1190,7 +1195,7 @@ function describeError(e: unknown) {
 }
 
 function draftFailureResponse(e: unknown, totalDurationMs: number) {
-  const isTimeout = isTimeoutError(e);
+  const isTimeout = describeError(e).name === 'TimeoutError' || isTimeoutError(e);
   return NextResponse.json(
     {
       ok: false,
@@ -1388,7 +1393,11 @@ export async function POST(req: NextRequest) {
       suspiciousKeywordFlags: suspiciousKeywords,
     });
 
-    const draftParams = getOpenAIModelParamsForProcess('stage2Draft', { temperature: 0.25 });
+    // The first draft runs within a 48-second AI request budget; deeper analysis has its own call.
+    const draftParams = {
+      ...getOpenAIModelParamsForProcess('stage2Draft'),
+      reasoning_effort: 'medium' as const,
+    };
     if (process.env.NODE_ENV === 'development' || process.env.DEBUG_AI_MODELS === '1') {
       console.log(`[AI] stage2-draft → ${draftParams.model}`);
     }
@@ -1427,7 +1436,7 @@ export async function POST(req: NextRequest) {
         errorMessage: first.message,
       });
 
-      const retryMs = isTransientError(e) ? retryTimeoutMs(remainingMs()) : null;
+      const retryMs = first.name !== 'TimeoutError' && isTransientError(e) ? retryTimeoutMs(remainingMs()) : null;
       if (retryMs === null) {
         return draftFailureResponse(e, Date.now() - t0);
       }
