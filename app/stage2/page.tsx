@@ -74,6 +74,7 @@ import {
   resolveConclusion,
   resolveStrategicAssumptions,
   toConfirmedEdits,
+  hasUnconfirmedRegeneratedDraft,
 } from '@/lib/stage2/finalDocument';
 import { runDocumentChecks, type DocumentCheckIssue } from '@/lib/stage2/documentChecks';
 import { buildMidtermCandidates } from '@/lib/stage2/midtermCandidates';
@@ -2195,6 +2196,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
   // ★ 修正：安定参照を使用してZustandメモ化バイパス防止
   const storyDraft = useStrategyStore((s: StrategyState) => s.storyDraft ?? EMPTY_STORY_DRAFT);
   const setStoryDraft = useStrategyStore((s: StrategyState) => s.setStoryDraft);
+  const applyGeneratedStoryDraft = useStrategyStore((s: StrategyState) => s.applyGeneratedStoryDraft);
 
   const winPatternsCandidate = useStrategyStore((s: StrategyState) => (s as any).winPatternsCandidate ?? EMPTY_WIN_PATTERNS);
   const setWinPatternsCandidate = useStrategyStore((s: StrategyState) => (s as any).setWinPatternsCandidate as any);
@@ -2371,7 +2373,10 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
     aiGeneratedConclusion: stage2FinalGeneratedConclusion,
   });
   const hasUnconfirmedChanges =
-    unconfirmedChanges.chapters || unconfirmedChanges.document || unconfirmedChanges.midtermStrategy;
+    unconfirmedChanges.chapters ||
+    unconfirmedChanges.document ||
+    unconfirmedChanges.midtermStrategy ||
+    hasUnconfirmedRegeneratedDraft(finalStoryFinalRaw, stage2FinalDocumentEdits);
   const stage3Bridge = useStrategyStore((s: any) => s.stage3_strategy_bridge);
   const midtermCandidates = useMemo(
     () => buildMidtermCandidates(stage3Bridge, midtermView),
@@ -3479,7 +3484,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
         }
 
         /* ★ TASK 16: store setter を呼び出し（local state ではなく store に保存） */
-        setStoryDraft(newStoryDraft);
+        applyGeneratedStoryDraft(newStoryDraft);
         setWinPatternsCandidate(newWinPatterns);
 
         if (process.env.NODE_ENV === 'development') {

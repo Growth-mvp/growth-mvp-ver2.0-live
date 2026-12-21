@@ -531,6 +531,7 @@ export type StrategyState = {
 
   /* ▼ STAGE2 setter */
   setStoryDraft: (draft: StoryChapter[]) => void;
+  applyGeneratedStoryDraft: (draft: StoryChapter[]) => void;
   setWinPatternsCandidate: (candidates: WinPatternCandidate[]) => void;
   setAnswers12: (answers: Stage2Answer[]) => void;
   updateAnswer12: (id: string, patch: Partial<Stage2Answer>) => void;
@@ -2523,6 +2524,22 @@ export const useStrategyStore = create<StrategyState>()(
       /* ▼ STAGE2 setter */
       setStoryDraft: (draft) => {
         set((s) => ({ ...s, storyDraft: draft, dirty: true, version: (s.version ?? 0) + 1 }));
+        setTimeout(() => {
+          get().saveStage2Snapshot();
+        }, 0);
+      },
+
+      // たたき台の再生成。確定版（finalStoryFinal）とSTAGE3への引き渡しは変更せず、確定前の案であることだけ印を付ける
+      applyGeneratedStoryDraft: (draft) => {
+        set((s) => ({
+          ...s,
+          storyDraft: draft,
+          stage2FinalDocumentEdits: (s.finalStoryFinal?.length ?? 0) > 0
+            ? { ...(s.stage2FinalDocumentEdits ?? {}), draftChangedAt: new Date().toISOString() }
+            : s.stage2FinalDocumentEdits,
+          dirty: true,
+          version: (s.version ?? 0) + 1,
+        }));
         setTimeout(() => {
           get().saveStage2Snapshot();
         }, 0);

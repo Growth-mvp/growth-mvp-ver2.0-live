@@ -72,7 +72,7 @@ describe('SWOT画面のパネル（モック応答による表示確認）', () 
     expect(html).toContain(`${VIEWPOINT_LABEL_JA.customer_need}（1件）`);
     expect(html).toContain(`${VIEWPOINT_LABEL_JA.industry_competition}（3件）`);
     expect(html).toContain('分類未設定の候補（2件）');
-    expect(html).toContain('機会 8 / 30件');
+    expect(html).not.toMatch(/機会 \d+ \/ 30件/);
   });
 
   it('A〜Dの内部分類は主見出しに出さない', () => {
@@ -110,14 +110,14 @@ describe('SWOT画面のパネル（モック応答による表示確認）', () 
         onEdit: () => undefined,
       })
     );
-    expect(html).toContain('提案された脅威');
+    expect(html).toContain('>脅威</h5>');
     expect(html).toContain(`${VIEWPOINT_LABEL_JA.industry_competition}（1件）`);
     expect(html).toContain('競合が参入する可能性がある。');
   });
 
   it('候補の件数が 30 件に達したら「さらに探索」を無効にし、上限を示す', () => {
     const html = render({ opps: many(30, 'existing_market', 'A', 'customer_need') });
-    expect(html).toContain('機会 30 / 30件');
+    expect(html).not.toMatch(/機会 \d+ \/ 30件/);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>さらに探索<\/button>/);
     expect(html).toContain('候補は上限（30件）に達しています');
   });
@@ -134,9 +134,19 @@ describe('SWOT画面のパネル（モック応答による表示確認）', () 
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>さらに探索/);
   });
 
-  it('閲覧のみの場合は、追加・編集・外す・さらに探索をすべて無効にする', () => {
-    const html = render({ opps: many(2, 'existing_market', 'A', 'world_change'), locked: true });
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>追加<\/button>/);
+  it('閲覧のみの場合は、選択・編集・さらに探索をすべて無効にする', () => {
+    const selectedText = '選択済みの機会が広がる可能性がある。';
+    const html = render({
+      opps: [
+        { text: selectedText, group: 'existing_market', viewpoint: 'world_change' },
+        { text: '未選択の機会が広がる可能性がある。', group: 'existing_market', viewpoint: 'world_change' },
+      ],
+      selected: [selectedText],
+      locked: true,
+    });
+    expect(html).toMatch(new RegExp(`<input[^>]*aria-label="${selectedText}"[^>]*disabled=""`));
+    expect(html).toMatch(/<input[^>]*aria-label="未選択の機会[^"]*"[^>]*disabled=""/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>編集<\/button>/);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>さらに探索/);
     expect(html).toContain('閲覧のみのため追加できません');
   });
@@ -158,11 +168,12 @@ describe('SWOT画面のパネル（モック応答による表示確認）', () 
       sources: [{ index: 1, url: 'https://e.example/a', title: '既存の調査' }],
     });
     expect(html).toContain('追加探索');
-    expect(html).toContain('参考出典あり（この候補の裏付けは未確認）');
+    expect(html).toContain('参考情報・未検証');
     expect(html).not.toContain('出典で確認済み');
+    expect(html).not.toContain('確認済み');
   });
 
-  it('SWOTに追加済みの候補は「編集」「外す」を、未追加の候補は「追加」を表示する', () => {
+  it('SWOTに追加済みの候補は選択済みで「編集」を表示し、未追加の候補は未選択のままにする', () => {
     const texts = ['追加済みの機会が広がる可能性がある。', '未追加の機会が広がる可能性がある。'];
     const html = render({
       opps: [
@@ -171,10 +182,10 @@ describe('SWOT画面のパネル（モック応答による表示確認）', () 
       ],
       selected: [texts[0]],
     });
-    expect(html).toContain('SWOTに追加済み');
-    expect(html).toContain('>編集<');
-    expect(html).toContain('>外す<');
-    expect(html).toContain('>追加<');
+    expect(html).toMatch(new RegExp(`<input[^>]*aria-label="${texts[0]}"[^>]*checked=""`));
+    expect(html).not.toMatch(/<input[^>]*aria-label="未追加の[^"]*"[^>]*checked=""/);
+    expect(html.match(/>編集</g)?.length).toBe(1);
+    expect(html).not.toContain('>外す<');
     expect(candidateIdOf('opportunity', texts[0])).toMatch(/^opp_/);
   });
 

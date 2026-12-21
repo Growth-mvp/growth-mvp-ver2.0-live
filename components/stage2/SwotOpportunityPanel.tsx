@@ -72,7 +72,11 @@ export function SwotOpportunityPanel(props: SwotOpportunityPanelProps) {
     return (
       <li key={c.id} className="rounded-lg bg-white/60 xl:dark:bg-white/5 p-3">
         <div className="flex items-start gap-3">
-          <input type="checkbox" aria-label={c.text} checked={Boolean(selected)} disabled={locked} onChange={(e) => e.currentTarget.checked ? onAdd(c.id) : onRemove(c.id)} className="mt-1 size-4 shrink-0 accent-blue-600" />
+          <input type="checkbox" aria-label={c.text} checked={Boolean(selected)} disabled={locked} onChange={(e) => {
+            if (locked) return;
+            if (e.currentTarget.checked) onAdd(c.id);
+            else onRemove(c.id);
+          }} className="mt-1 size-4 shrink-0 accent-blue-600" />
           <div className="flex-1 min-w-0">
             {isEditing ? (
               <textarea
@@ -87,6 +91,7 @@ export function SwotOpportunityPanel(props: SwotOpportunityPanelProps) {
             )}
             <div className="mt-1 flex flex-wrap gap-2 text-[11px]">
               <span className={`rounded px-1.5 py-0.5 ${EVIDENCE_STYLE[evidence.kind]}`}>{evidence.kind === 'hypothesis' ? '仮説' : evidence.kind === 'reference' ? '参考情報・未検証' : evidence.label}</span>
+              {c.origin === 'extension' && <span className="rounded bg-bluegray-mist px-1.5 py-0.5 text-bluegray-deep">追加探索</span>}
             </div>
           </div>
           <div className="flex shrink-0 flex-col gap-1">

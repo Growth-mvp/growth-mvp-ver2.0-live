@@ -109,4 +109,31 @@ describe('STAGE2 最終ストーリーの役割分担', () => {
 
     expect(get().finalStoryFinal).toEqual(chapters('既存の確定版'));
   });
+
+  it('ケース7: 確定版がある会社でたたき台を作り直しても、確定版とSTAGE3への引き渡しは変わらず、未確定の印だけ付く', () => {
+    get().commitFinalStory(chapters('確定'));
+    useStrategyStore.setState({
+      stage3_strategy_bridge: { summary: 'STAGE3へ渡した内容' },
+      stage2FinalDocumentEdits: {
+        confirmed: { conclusion: '確定した結論', assumptions: { external: [], internal: [], implications: [] }, confirmedAt: '2026-12-01T00:00:00.000Z' },
+      },
+    } as any);
+
+    get().applyGeneratedStoryDraft(chapters('新しいたたき台'));
+
+    expect(get().storyDraft).toEqual(chapters('新しいたたき台'));
+    expect(get().finalStoryFinal).toEqual(chapters('確定'));
+    expect(get().stage3_strategy_bridge).toEqual({ summary: 'STAGE3へ渡した内容' });
+    expect(get().stage2FinalDocumentEdits.confirmed.conclusion).toBe('確定した結論');
+    expect(get().stage2FinalDocumentEdits.draftChangedAt).toEqual(expect.any(String));
+  });
+
+  it('ケース8: 確定版が無い会社では、たたき台を作り直しても未確定の印を付けない', () => {
+    useStrategyStore.setState({ finalStoryFinal: [], stage2FinalDocumentEdits: undefined } as any);
+
+    get().applyGeneratedStoryDraft(chapters('最初のたたき台'));
+
+    expect(get().storyDraft).toEqual(chapters('最初のたたき台'));
+    expect(get().stage2FinalDocumentEdits).toBeUndefined();
+  });
 });
