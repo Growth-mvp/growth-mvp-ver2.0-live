@@ -2271,7 +2271,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
   const [saveWarning, setSaveWarning] = useState<string | null>(null);
 
   // Final
-  const [selectedWinPatternId, setSelectedWinPatternId] = useState<string | null>(null); // UIでは選択させない（内部参照用）
+  const [selectedWinPatternId] = useState<string | null>(null);
   const [editingStory, setEditingStory] = useState<StoryChapter[]>([]);
   const [generatingFinal, setGeneratingFinal] = useState(false);
   const [generateFinalError, setGenerateFinalError] = useState<string | null>(null);
@@ -2761,7 +2761,6 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
         const wp = st.winPatternsCandidate ?? [];
         setWinPatternsCandidate(Array.isArray(wp) ? wp : []);
         // UIでは選択不要だが、API整合のため内部では先頭を自動参照
-        if (Array.isArray(wp) && wp[0]?.id) setSelectedWinPatternId(wp[0].id);
         if (process.env.NODE_ENV === 'development') {
           console.log('[Stage2] snapshot.winPatternsCandidate set (from DB):', Array.isArray(wp) ? wp.length : 0);
         }
@@ -3305,6 +3304,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
           mvv: { thought, mission, vision, value },
           swot: { strength, weakness, opportunity, threat },
           swotSuggestions: withoutCandidateState(swotSuggestions),
+          answers12,
           industry,
           segments: segmentNames,
           businessSegments,
@@ -3393,7 +3393,6 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
         /* ★ TASK 16: store setter を呼び出し（local state ではなく store に保存） */
         setStoryDraft(newStoryDraft);
         setWinPatternsCandidate(newWinPatterns);
-        setSelectedWinPatternId(newWinPatterns?.[0]?.id ?? null);
 
         if (process.env.NODE_ENV === 'development') {
           console.log('[Stage2] Generated data set to store:', {
@@ -3603,7 +3602,8 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
         swot: { strength, weakness, opportunity, threat },
         storyDraft,
         winPatternsCandidate,
-        selectedWinPatternId: selectedWinPatternId ?? winPatternsCandidate?.[0]?.id ?? null,
+        selectedWinPatternId,
+        swotSuggestions: withoutCandidateState(swotSuggestions),
         answers12: latestAnswers12,
         companyTargets,
         industry,
@@ -4176,6 +4176,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
     otAnalysis: { generatedAt: swotSuggestions?.generatedAt, opportunity: swotSuggestions?.opportunity, threat: swotSuggestions?.threat, insights: swotSuggestions?.insights },
   });
   const issueAnalysisStale = Boolean(swotSuggestions?.issueAnalysis && swotSuggestions.issueAnalysis.inputFingerprint !== currentIssueFingerprint);
+  const displayedIssues = swotSuggestions?.editedIssueAnalysis ?? swotSuggestions?.issueAnalysis?.issues ?? [];
 
   // Guard
   if (!loading && issueBlocks.length === 0) {
@@ -4337,12 +4338,13 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                   <div className="rounded-2xl border border-black/10 bg-white/70 p-6 shadow-sm">
                     <h2 className="mb-2 text-xl font-semibold">重要な経営課題・成長機会</h2>
                     <p className="mb-4 text-sm text-gray-600">AIの分析案です。下の文章は直接編集でき、編集内容は戦略生成に引き継がれます。</p>
-                    {(swotSuggestions?.editedIssueAnalysis ?? swotSuggestions?.issueAnalysis?.issues ?? []).length ? (swotSuggestions.editedIssueAnalysis ?? swotSuggestions.issueAnalysis.issues).map((issue: any, index: number) => (
+                    {displayedIssues.length ? displayedIssues.map((issue: any, index: number) => (
                       <article key={`${issue.title}-${index}`} className="mb-4 rounded-xl border border-black/10 bg-white p-4">
                         <label className="mb-2 block text-sm font-semibold">優先度 {issue.priority} · 課題名
-                          <input className="mt-1 w-full rounded-lg border border-zinc-300 p-2" value={issue.title} disabled={readOnly || disabled} onChange={(e) => { const rows = [...(swotSuggestions.editedIssueAnalysis ?? swotSuggestions.issueAnalysis.issues)]; rows[index] = { ...rows[index], title: e.target.value }; useStrategyStore.getState().setSwotSuggestions({ ...swotSuggestions, editedIssueAnalysis: rows }); }} />
+                          <input className="mt-1 w-full rounded-lg border border-zinc-300 p-2" value={issue.title} disabled={readOnly || disabled} onChange={(e) => { const rows = [...displayedIssues]; rows[index] = { ...rows[index], title: e.target.value }; useStrategyStore.getState().setSwotSuggestions({ ...swotSuggestions, editedIssueAnalysis: rows }); }} />
                         </label>
-                        <textarea aria-label={`${issue.title}の内容`} className="min-h-24 w-full rounded-lg border border-zinc-300 p-3 text-sm" value={`${issue.content}\n\n重要な理由：${issue.importance}\n業績・企業価値への影響：${issue.impact}\n根拠：${issue.evidence}\nクロスSWOTの示唆：${issue.crossSwot}\n未確認事項・仮説：${issue.unknowns}`} disabled={readOnly || disabled} onChange={(e) => { const rows = [...(swotSuggestions.editedIssueAnalysis ?? swotSuggestions.issueAnalysis.issues)]; rows[index] = { ...rows[index], content: e.target.value }; useStrategyStore.getState().setSwotSuggestions({ ...swotSuggestions, editedIssueAnalysis: rows }); }} />
+                        <textarea aria-label={`${issue.title}の内容`} className="min-h-24 w-full rounded-lg border border-zinc-300 p-3 text-sm" value={issue.content} disabled={readOnly || disabled} onChange={(e) => { const rows = [...displayedIssues]; rows[index] = { ...rows[index], content: e.target.value }; useStrategyStore.getState().setSwotSuggestions({ ...swotSuggestions, editedIssueAnalysis: rows }); }} />
+                        <dl className="mt-3 grid gap-2 text-sm text-zinc-700"><div><dt className="font-semibold">重要な理由</dt><dd>{issue.importance}</dd></div><div><dt className="font-semibold">業績・企業価値への影響</dt><dd>{issue.impact}</dd></div><div><dt className="font-semibold">分析根拠</dt><dd>{issue.evidence}</dd></div><div><dt className="font-semibold">クロスSWOTの示唆</dt><dd>{issue.crossSwot}</dd></div><div><dt className="font-semibold">未確認事項・仮説</dt><dd>{issue.unknowns}</dd></div></dl>
                       </article>
                     )) : <p className="rounded-lg bg-zinc-50 p-4 text-sm text-zinc-600">まだ分析結果がありません。入力タブから分析を実行してください。</p>}
                     {swotSuggestions?.issueAnalysis && <p className="text-xs text-gray-500">分析日時 {new Date(swotSuggestions.issueAnalysis.generatedAt).toLocaleString('ja-JP')} · AI提案を経営者の決定として扱っていません。</p>}
@@ -4359,6 +4361,8 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                     <SwotOpportunityPanel suggestions={swotSuggestions} locked={readOnly || disabled} extending={extendingOT} extendMessage={extendMessage} extendError={extendError} onExtend={handleExtendOT} onAdd={addSwotCandidate} onRemove={handleRemoveCandidate} onEdit={editSwotCandidate} />
                     </div>
                   </details>
+                  <div className="flex justify-center"><button type="button" onClick={(e) => { e.preventDefault(); void handleGenerate(e); }} disabled={disabled || generating} className="rounded-xl bg-accent-action px-8 py-4 font-semibold text-white shadow-lg disabled:cursor-not-allowed disabled:opacity-50">{generating ? '生成中...' : hasDraft ? '戦略のたたき台を再生成する' : '戦略のたたき台を生成する'}</button></div>
+                  {generateError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{generateError}</p>}
                   <p className="rounded-xl bg-accent-soft p-4 text-sm text-accent-ink">次の「戦略議論」で課題を踏まえた戦略案を生成できます。</p>
                 </section>
               </ReadOnlyBlock>
@@ -4369,34 +4373,6 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
               <ReadOnlyBlock readOnly={readOnly}>
               <div data-ai-target="stage2.draft" className="space-y-6">
                 <DraftStoryPanel storyDraft={storyDraft} issueBlocks={issueBlocks} />
-
-                <div className="flex justify-center">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      console.log('[Stage2] GENERATE BUTTON CLICK (draft tab)', {
-                        at: new Date().toISOString(),
-                        disabled: (e.currentTarget as HTMLButtonElement)?.disabled,
-                        generating: generating,
-                        shiftKey: e.shiftKey,
-                      });
-                      e.preventDefault();
-                      e.stopPropagation();
-                      void handleGenerate(e);
-                    }}
-                    disabled={disabled || generating}
-                    className="px-8 py-4 rounded-xl bg-accent-action text-base font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed hover:bg-accent-hover transition-colors shadow-lg"
-                    title="Shift+クリックで API 疎通テスト（PING モード）"
-                  >
-                    {generating ? '生成中...' : hasDraft ? 'たたき台を再生成' : 'たたき台を生成'}
-                  </button>
-                </div>
-
-                {generateError && (
-                  <div className="bg-red-50 xl:dark:bg-red-900/20 border border-red-200 xl:dark:border-red-800 rounded-lg p-3 text-sm text-red-700 xl:dark:text-red-400">
-                    {generateError}
-                  </div>
-                )}
 
                 {saveWarning && (
                   <div className="bg-amber-50 xl:dark:bg-amber-900/20 border border-amber-200 xl:dark:border-amber-800 rounded-lg p-3 text-sm text-amber-700 xl:dark:text-amber-400">

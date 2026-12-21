@@ -772,19 +772,17 @@ function formatSelectedWinPattern(candidates: unknown, selectedId: unknown): str
   const arr = asArray<Record<string, unknown>>(candidates);
   const selected = asText(selectedId, 120);
   if (!arr.length) return '—';
-  const hit =
-    arr.find((x) => [x.id, x.key, x.patternId, x.value].some((v) => asText(v, 120) === selected)) ??
-    arr.find((x) => x.selected === true || x.isSelected === true) ??
-    arr[0];
-  const name = pickFirstText(hit.title, hit.name, hit.label, hit.patternName) || '選択候補';
-  const desc = pickFirstText(hit.description, hit.summary, hit.reason, hit.body).slice(0, 700);
-  const kpi = asArray(hit.valueDriverKPIs ?? hit.kpis ?? hit.metrics)
-    .map((x) => (typeof x === 'string' ? x : pickFirstText((x as any)?.name, (x as any)?.title, (x as any)?.label)))
-    .filter(Boolean)
-    .join('、');
-  return [`${name}`, desc ? `狙い=${desc}` : '', kpi ? `価値指標=${kpi}` : '']
-    .filter(Boolean)
-    .join('\n');
+  const explicit = arr.find((x) => [x.id, x.key, x.patternId, x.value].some((v) => selected && asText(v, 120) === selected))
+    ?? arr.find((x) => x.selected === true || x.isSelected === true);
+  const material = explicit ? [explicit] : arr.slice(0, 5);
+  return material.map((hit, index) => {
+    const name = pickFirstText(hit.title, hit.name, hit.label, hit.patternName) || `候補${index + 1}`;
+    const desc = pickFirstText(hit.description, hit.summary, hit.reason, hit.body).slice(0, 700);
+    const kpi = asArray(hit.valueDriverKPIs ?? hit.kpis ?? hit.metrics)
+      .map((x) => (typeof x === 'string' ? x : pickFirstText((x as any)?.name, (x as any)?.title, (x as any)?.label)))
+      .filter(Boolean).join('、');
+    return [`${explicit ? '選択済み' : `議論候補${index + 1}`}：${name}`, desc ? `狙い=${desc}` : '', kpi ? `価値指標=${kpi}` : ''].filter(Boolean).join('\n');
+  }).join('\n\n');
 }
 
 function formatUnknownForPrompt(value: unknown, maxChars = 2200): string {
@@ -1665,6 +1663,7 @@ export async function POST(req: NextRequest) {
     const storyDraft = body.storyDraft;
     const winPatternsCandidate = body.winPatternsCandidate;
     const selectedWinPatternId = body.selectedWinPatternId;
+    const swotSuggestions = asRecord(body.swotSuggestions);
     const issueBlocks = body.issueBlocks;
     const metricsSummary = body.metricsSummary;
     const segments = body.segments;
@@ -1841,6 +1840,12 @@ JSONのみ。スキーマ：
 
     const companyTargetsText = formatCompanyTargets(companyTargets);
     const selectedWinPatternText = formatSelectedWinPattern(winPatternsCandidate, selectedWinPatternId);
+    const issueAnalysis = asRecord(swotSuggestions.issueAnalysis);
+    const issueRows = Array.isArray(swotSuggestions.editedIssueAnalysis)
+      ? swotSuggestions.editedIssueAnalysis
+      : asArray(issueAnalysis.issues);
+    const managementIssuesText = issueRows.length ? JSON.stringify(issueRows).slice(0, 10000) : '—';
+    const externalEvidenceText = JSON.stringify({ insights: swotSuggestions.insights, sources: swotSuggestions.sources, evidence: swotSuggestions.evidence }).slice(0, 7000);
     const storyDraftText = compactStrategicDraftForPrompt(storyDraft);
     const issueBlocksText = stripPeopleRelatedNoise(formatGenericList('STAGE1論点', issueBlocks));
     const metricsSummaryText = stripPeopleRelatedNoise(formatUnknownForPrompt(metricsSummary, 2200));
@@ -1887,8 +1892,12 @@ JSONのみ。スキーマ：
 【SWOT】S=${swotBullets(strength, 3000).text || '—'}／W=${swotBullets(weakness, 3000).text || '—'}／O=${swotBullets(opportunity, 3000).text || '—'}／T=${swotBullets(threat, 3000).text || '—'}
 【事業・セグメント】${segmentsText}
 【勝ちパターン】${patternsLine}
-【選択された勝ち筋候補】
+【勝ち筋候補（明示選択がある場合のみ選択済みとして扱う）】
 ${selectedWinPatternText}
+【重要課題・成長機会（編集内容優先）】
+${managementIssuesText}
+【外部環境分析の根拠・出典（未採用O/Tは仮説）】
+${externalEvidenceText}
 【事業ポートフォリオ】${portfolioSummary}
 【事業統合・成長シフト仮説】
 ${portfolioIntegrationGuide}

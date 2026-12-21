@@ -366,6 +366,12 @@ function stage2ContextOf(st: ReturnType<typeof useStrategyStore.getState>, focus
       opportunity: (st.opportunity ?? '').slice(0, 8000),
       threat: (st.threat ?? '').slice(0, 8000),
     },
+    managementIssues: (st.swotSuggestions?.editedIssueAnalysis ?? st.swotSuggestions?.issueAnalysis?.issues ?? []).slice(0, 5).map((issue: any) => ({
+      title: String(issue.title ?? '').slice(0, 300), content: String(issue.content ?? '').slice(0, 1500),
+      importance: String(issue.importance ?? '').slice(0, 800), evidence: String(issue.evidence ?? '').slice(0, 1000),
+      crossSwot: String(issue.crossSwot ?? '').slice(0, 800), unknowns: String(issue.unknowns ?? '').slice(0, 500),
+    })),
+    issueAnalysisSources: (st.swotSuggestions?.sources ?? []).slice(0, 8).map((source: any) => ({ title: source.title, url: source.url })),
     answers: Object.fromEntries((st.answers12 ?? []).map((a) => [a.id, (a.answer ?? '').slice(0, 8000)])),
     focusQuestionId,
     questionIds: STAGE2_QUESTIONS_12.map((q) => q.id),

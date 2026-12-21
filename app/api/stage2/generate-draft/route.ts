@@ -133,6 +133,7 @@ const InputSchema = z.object({
   mvv: MVVSchema.optional().default({}),
   swot: SWOTSchema.optional().default({}),
   swotSuggestions: SWOTSuggestionsSchema, // AI提案のO/T候補（参考）
+  answers12: z.array(z.any()).max(12).optional().default([]),
   companyTargets: z.array(CompanyTargetSchema).optional().default([]), // ★ North Star（会社の数値目標）
   industry: z.string().optional(),
   segments: z.array(z.string()).optional(),
@@ -855,6 +856,7 @@ function buildUserPrompt(
     mvv: mvvOrig,
     swot,
     swotSuggestions,
+    answers12,
     industry,
     segments,
     businessPortfolio,
@@ -929,6 +931,7 @@ function buildUserPrompt(
   const issueAnalysisBlock = swotSuggestions?.issueAnalysis
     ? `\n【重要な経営課題（編集内容を優先）】\n${JSON.stringify(swotSuggestions.editedIssueAnalysis ?? swotSuggestions.issueAnalysis.issues).slice(0, 10000)}\n候補や仮説を経営者の決定として断定しない。`
     : '';
+  const answeredTopics = (answers12 ?? []).filter((answer: any) => typeof answer?.answer === 'string' && answer.answer.trim()).map((answer: any) => `${String(answer.question ?? answer.title ?? answer.id ?? '問い').slice(0, 200)}: ${answer.answer.slice(0, 1200)}`).join('\n').slice(0, 8000);
 
   // ★North Star Metricsブロック
   const northStarBlock =
@@ -1046,6 +1049,9 @@ ${mvv.thought ? `- 経営者の思い: ${sanitize(mvv.thought, 500)}` : ''}
 - 脅威: ${sanitize(swotCompact.threat, SWOT_FIELD_MAX_CHARS) || '（未入力）'}${swotSuggestionsBlock}${issueAnalysisBlock}
 
 ${northStarBlock}
+
+【12の議論テーマへの回答（入力済みのみ、未回答は任意）】
+${answeredTopics || '未回答'}
 
 ${industry ? `【業種】${industry}` : ''}
 

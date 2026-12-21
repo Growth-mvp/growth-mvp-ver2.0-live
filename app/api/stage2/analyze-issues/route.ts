@@ -36,6 +36,7 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) return NextResponse.json({ error: 'Invalid input', details: parsed.error.flatten() }, { status: 400 });
     const input = parsed.data;
     const membership = await requireMembership(admin, userId, input.companyId);
+    if (!membership) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
     await assertMinRole(membership, 'manager');
     const params = getOpenAIModelParamsForProcess('stage2Draft', { temperature: 0.15 });
     const completion = await openai.chat.completions.create({
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
         } } },
       } } },
       messages: [
-        { role: 'system', content: `あなたは経営課題を整理する戦略アナリストです。提供された社内情報、STAGE1情報、業績目標、外部分析候補と出典だけを使い、クロスSWOTから企業価値向上と目標達成に重要な課題・成長機会を最大5件抽出してください。根拠の薄い件数合わせは禁止です。未採用のO/T候補は仮説と明記し、採用済みSWOTや事実と混同しないでください。PEST（政策・制度、経済、社会・人口、技術）、5フォース（既存競合、新規参入、代替品、買い手、供給者）、顧客の未充足ニーズ・購買行動・購買基準の変化を入力に含まれる範囲で統合してください。priorityは1が最優先です。` },
+        { role: 'system', content: `あなたは経営課題を整理する戦略アナリストです。提供された社内情報、STAGE1情報、業績目標、外部分析候補と出典だけを使い、クロスSWOTから企業価値向上と目標達成に重要な課題・成長機会を最大5件抽出してください。根拠の薄い件数合わせは禁止です。未採用のO/T候補は仮説と明記し、採用済みSWOTや事実と混同しないでください。PEST（政策・制度、経済、社会・人口、技術）、5フォース（既存競合、新規参入、代替品、買い手、供給者）、顧客の未充足ニーズ・購買行動・購買基準の変化を入力に含まれる範囲で統合してください。クロスSWOTではSO（強み×機会）、ST（強み×脅威）、WO（弱み×機会）、WT（弱み×脅威）の4方向を検討し、関係の薄い組合せは出力しないでください。優先順位は財務の改善余地、事業との関連、目標への寄与、根拠の確かさで判断し、課題名や根拠に企業名・具体的な事業や数値を可能な範囲で結びつけて一般論を避けます。priorityは1が最優先です。` },
         { role: 'user', content: JSON.stringify(input) },
       ],
     });

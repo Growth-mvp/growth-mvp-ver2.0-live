@@ -30,7 +30,7 @@ describe('入力された対象の表示先（タブ・折りたたみ欄・事�
     ['stage2.ceoIntent', { tab: 'input', section: 'ceo' }],
     ['stage2.mvv', { tab: 'input', section: 'mvv' }],
     ['stage2.target.abc-1', { tab: 'input', section: 'targets' }],
-    ['stage2.swot.threat', { tab: 'input', section: 'swot' }],
+    ['stage2.swot.threat', { tab: 'issues', section: 'issues' }],
     ['stage2.draft', { tab: 'draft', section: 'draft' }],
     ['stage2.final', { tab: 'final', section: 'final' }],
     ['stage2.commit', { tab: 'final', section: 'commit' }],
