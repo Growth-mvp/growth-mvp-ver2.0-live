@@ -199,7 +199,7 @@ function StepperTabs({ activeTab, onChange, canOpenDraft, hasDraft, hasFinal, ha
     warning?: boolean;
   }[] = [
     { id: 'input', label: '入力', enabled: true, completed: false },
-    { id: 'issues', label: '経営課題', enabled: true, completed: hasIssues },
+    { id: 'issues', label: '市場分析', enabled: true, completed: hasIssues },
     { id: 'draft', label: '戦略議論', enabled: canOpenDraft, completed: hasDraft },
     { id: 'final', label: '最終確定', enabled: hasFinal, completed: hasFinal },
   ];
@@ -2445,7 +2445,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
     }
     if (cmd.kind === 'draft') {
       stage2RunRef.current = { id: cmd.id, kind: cmd.kind };
-      void handleGenerate().then(() => setStage2Settled(cmd.id));
+      void createFullStrategy().then(() => setStage2Settled(cmd.id));
       return;
     }
     if (cmd.kind === 'final') {
@@ -3185,22 +3185,12 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       externalScopeFingerprint: externalAnalysisFingerprintOf({ companyId: state.companyId, companyName: state.companyName, industry: state.industry, location: state.location, customerSegment: state.customerSegment, businessContent: state.businessContent, businessSegments: state.businessSegments, businessPortfolio: state.businessPortfolio }),
     });
     const startingInputSignature = inputSignature(start);
-    const before = start.swotSuggestions?.generatedAt;
+    setActiveTab('issues');
     setIssueAnalysisError(null);
     setAnalyzingIssues(true);
-    // Explicit analysis always refreshes external evidence, even for unchanged company data.
-    const otGenerated = await handleGenerateOT();
-    if (!scopeIsCurrent()) { issueAnalysisInFlight.current = false; setAnalyzingIssues(false); return; }
-    const st = useStrategyStore.getState();
-    if (inputSignature(st) !== startingInputSignature) {
-      setIssueAnalysisError('入力が分析中に変更されたため、最新の入力で再分析してください。');
-      setActiveTab('issues');
-      issueAnalysisInFlight.current = false;
-      setAnalyzingIssues(false);
-      return;
-    }
-    if (!otGenerated || !st.swotSuggestions?.generatedAt || st.swotSuggestions.generatedAt === before) {
-      setIssueAnalysisError('外部環境分析を完了できませんでした。表示されたエラーを確認してください。');
+    const st = start;
+    if (!st.swotSuggestions?.generatedAt || st.swotSuggestions.analysisScopeFingerprint !== currentExternalFingerprint) {
+      setIssueAnalysisError('市場分析を実行してから、戦略案を作成してください。');
       setActiveTab('issues');
       issueAnalysisInFlight.current = false;
       setAnalyzingIssues(false);
@@ -3233,13 +3223,13 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       const edits = latest.swotSuggestions?.issueEdits ?? {};
       const resultIssues = Array.isArray(result.issues) ? result.issues : [];
       latest.setSwotSuggestions({ ...latest.swotSuggestions, issueAnalysis: { issues: separateIssueIds(resultIssues, latest.swotSuggestions?.issueEditBases, edits), generatedAt: result.generatedAt, inputFingerprint: fingerprint }, issueEdits: edits, issueEditBases: latest.swotSuggestions?.issueEditBases ?? {} });
-      setActiveTab('issues');
+      return useStrategyStore.getState().swotSuggestions;
     } catch (error) {
       console.error('[Stage2] Issue analysis failed', error);
       setIssueAnalysisError('経営課題の分析に失敗しました。入力や権限を確認して再度お試しください。');
       setActiveTab('issues');
     } finally { if (runId === issueAnalysisRunRef.current) { issueAnalysisInFlight.current = false; setAnalyzingIssues(false); } }
-  }, [handleGenerateOT, issueBlocks, industry, businessContent, businessSegments, currentExternalFingerprint]);
+  }, [issueBlocks, industry, businessContent, businessSegments, currentExternalFingerprint]);
 
   // さらに探索（追加探索）。既存の候補は残し、重複と上限を見て新しい候補だけを加える
   const handleExtendOT = useCallback(async () => {
@@ -3306,7 +3296,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
 
   // Draft generation
   const handleGenerate = useCallback(
-    async (e?: React.MouseEvent<HTMLButtonElement>) => {
+    async (e?: React.MouseEvent<HTMLButtonElement>, analyzedSuggestions?: Awaited<ReturnType<typeof handleAnalyzeIssues>>) => {
       // ★ (1) 関数到達ログ
       const isPing = !!e?.shiftKey;
       console.log('[Stage2] handleGenerate ENTER', { at: new Date().toISOString(), pingMode: isPing, shiftKey: !!e?.shiftKey });
@@ -3409,7 +3399,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
           ceoIntent,
           mvv: { thought, mission, vision, value },
           swot: { strength, weakness, opportunity, threat },
-          swotSuggestions: swotSuggestionsForStrategy,
+          swotSuggestions: analyzedSuggestions ? withoutCandidateState(analyzedSuggestions) : swotSuggestionsForStrategy,
           answers12,
           industry,
           segments: segmentNames,
@@ -3638,6 +3628,20 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       userId,
     ]
   );
+
+  const createFullStrategy = async () => {
+    if (generating || generatingOT || extendingOT || issueAnalysisInFlight.current) return;
+    setGenerateError(null);
+    const analyzed = await handleAnalyzeIssues();
+    if (analyzed) await handleGenerate(undefined, analyzed);
+  };
+
+  const analyzeMarket = async () => {
+    setIssueAnalysisError(null);
+    setGenerateError(null);
+    setActiveTab('issues');
+    await handleGenerateOT();
+  };
 
   // Final generation（※こちらも timeout が絡むなら同じ問題が出るので対策を入れる）
   const finalGenRunRef = useRef(0);
@@ -4383,7 +4387,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                 canOpenDraft={canOpenDraft}
                 hasDraft={hasDraft}
                 hasFinal={hasFinal}
-                hasIssues={Boolean(displayedIssues.length && !issueAnalysisStale && !issueAnalysisError)}
+                hasIssues={externalAnalysisCurrent}
               />
 
               {activeTab !== 'issues' && <p className="mt-3 rounded-lg bg-accent-soft px-3 py-2 text-sm font-medium text-accent-ink">{nextActionLine}</p>}
@@ -4415,11 +4419,11 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                 <div className="flex justify-center">
                   <button
                     type="button"
-                    onClick={() => void handleAnalyzeIssues()}
+                    onClick={() => void analyzeMarket()}
                     disabled={disabled || generatingOT || extendingOT || analyzingIssues}
                     className="px-8 py-4 rounded-xl bg-accent-action text-base font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed hover:bg-accent-hover transition-colors shadow-lg"
                   >
-                    {generatingOT || analyzingIssues ? '分析中...' : swotSuggestions?.issueAnalysis ? '再分析する' : '経営課題を分析する'}
+                    {generatingOT ? '分析中…' : '市場を分析する'}
                   </button>
                 </div>
 
@@ -4439,8 +4443,40 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
             {activeTab === 'issues' && (
               <ReadOnlyBlock readOnly={readOnly}>
                 <section data-ai-target="stage2.issues" className="space-y-5">
+                  <h2 className="text-xl font-semibold">市場分析</h2>
+                  {generatingOT && <p role="status">市場・競争環境・顧客ニーズを分析しています…</p>}
+                  {generateOTError && <p role="alert" className="text-sm text-red-700">{generateOTError}</p>}
+                  {externalAnalysisCurrent ? (
+                    <>
+                      <p className="text-sm text-zinc-700">全社戦略を考えるうえで重要な機会・脅威を選んでください。</p>
+                      <SwotOpportunityPanel suggestions={swotSuggestions} locked={readOnly || disabled || analyzingIssues || generating || generatingOT} extending={extendingOT} extendMessage={extendMessage} extendError={extendError} onExtend={handleExtendOT} onAdd={addSwotCandidate} onRemove={handleRemoveCandidate} onEdit={editSwotCandidate} />
+                      <details className="rounded-2xl border border-black/10 bg-white/70 p-4">
+                        <summary className="cursor-pointer font-semibold">SWOT分析の全体を見る・編集する</summary>
+                        <p className="my-2 text-xs text-zinc-600">{externalSearchNote(swotSuggestions?.diagnostics)}</p>
+                        <SWOTSection />
+                      </details>
+                      <div className="flex justify-center">
+                        <button type="button" onClick={() => void createFullStrategy()} disabled={disabled || generating || generatingOT || analyzingIssues || extendingOT} className="rounded-xl bg-accent-action px-8 py-4 font-semibold text-white disabled:opacity-50">
+                          {analyzingIssues || generating ? '全社戦略を作成中…' : hasDraft ? '全社戦略のたたき台を作り直す' : '全社戦略のたたき台を作成する'}
+                        </button>
+                      </div>
+                    </>
+                  ) : !generatingOT && (
+                    <button type="button" onClick={() => void analyzeMarket()} disabled={disabled || extendingOT} className="rounded-xl bg-accent-action px-8 py-4 font-semibold text-white disabled:opacity-50">市場を分析する</button>
+                  )}
+                  {issueAnalysisError && <p role="alert" className="text-sm text-red-700">{issueAnalysisError}</p>}
+                  {generateError && <p role="alert" className="text-sm text-red-700">{generateError}</p>}
+                </section>
+              </ReadOnlyBlock>
+            )}
+            {/* DRAFTタグ：STAGE1論点（最大5件を第1章に内包）＋4章ストーリー＋深掘り議論（統合） */}
+            <AiHighlightListener />
+            {activeTab === 'draft' && (
+              <ReadOnlyBlock readOnly={readOnly}>
+              <div data-ai-target="stage2.draft" className="space-y-6">
+                {displayedIssues.length > 0 && (
                   <div className="rounded-2xl border border-black/10 bg-white/70 p-6 shadow-sm">
-                    <h2 className="text-xl font-semibold">重要な経営課題・成長機会</h2>
+                    <h2 className="text-xl font-semibold">全社戦略で検討する経営課題</h2>
                     <IssueTargetGap rows={financePL} confirmed={confirmedPLYears} targets={financialTargets} />
                     {displayedIssues.length ? displayedIssues.map((issue: any, index: number) => {
                       const original = rawIssueRows.find((row: any) => row.id === issue.id);
@@ -4463,43 +4499,11 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                           </dl>
                         </details>
                       </article>
-                    ); }) : !issueAnalysisError && <p className="mt-3 text-sm">{swotSuggestions?.issueAnalysis ? '課題を絞り込めませんでした。入力内容を補って再分析してください。' : '入力タブから経営課題を分析してください。'}</p>}
+                    ); }) : null}
                     {swotSuggestions?.issueAnalysis && <p className="text-xs text-gray-500">AIの分析案 · {new Date(swotSuggestions.issueAnalysis.generatedAt).toLocaleString('ja-JP')}</p>}
-                    {issueAnalysisStale && <p role="status" className="mt-2 text-sm text-amber-700">入力が変わりました。再分析して最新の情報を反映してください。</p>}
-                    {issueAnalysisError && <p role="alert" className="mt-3 text-sm text-red-700">{issueAnalysisError}</p>}
+                    {issueAnalysisStale && <p role="status" className="mt-2 text-sm text-amber-700">市場分析タブから戦略案を作り直すと、最新の入力を反映できます。</p>}
                   </div>
-                  <details className="rounded-2xl border border-black/10 bg-white/70 p-6 shadow-sm">
-                    <summary className="cursor-pointer text-base font-semibold">SWOT分析を見る</summary>
-                    <div className="mt-4"><SWOTSection /></div>
-                  </details>
-                  <details className="rounded-2xl border border-black/10 bg-white/70 p-6 shadow-sm">
-                    <summary className="cursor-pointer text-base font-semibold">外部環境分析を見る</summary>
-                    <div className="mt-4">
-                    <p className="mb-2 text-xs text-zinc-600">{externalSearchNote(swotSuggestions?.diagnostics)}</p>
-                    <SwotOpportunityPanel suggestions={swotSuggestions} locked={readOnly || disabled} extending={extendingOT} extendMessage={extendMessage} extendError={extendError} onExtend={handleExtendOT} onAdd={addSwotCandidate} onRemove={handleRemoveCandidate} onEdit={editSwotCandidate} />
-                    </div>
-                  </details>
-                  <div className="flex justify-center">
-                    {issueAnalysisError || issueAnalysisStale || !displayedIssues.length ? (
-                      <button type="button" disabled={disabled || generatingOT || extendingOT || analyzingIssues} onClick={() => void handleAnalyzeIssues()} className="rounded-xl bg-accent-action px-8 py-4 font-semibold text-white disabled:opacity-50">
-                        {generatingOT || analyzingIssues ? '分析中…' : swotSuggestions?.issueAnalysis || issueAnalysisError ? '経営課題を再分析する' : '経営課題を分析する'}
-                      </button>
-                    ) : (
-                      <button type="button" onClick={(e) => { e.preventDefault(); void handleGenerate(e); }} disabled={disabled || generating || generatingOT || analyzingIssues || extendingOT} className="rounded-xl bg-accent-action px-8 py-4 font-semibold text-white disabled:opacity-50">
-                        {generating ? '生成中…' : hasDraft ? '経営課題を踏まえて戦略案を再生成する' : '経営課題を踏まえて戦略案を作成する'}
-                      </button>
-                    )}
-                  </div>
-                  {generateError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{generateError}</p>}
-
-                </section>
-              </ReadOnlyBlock>
-            )}
-            {/* DRAFTタグ：STAGE1論点（最大5件を第1章に内包）＋4章ストーリー＋深掘り議論（統合） */}
-            <AiHighlightListener />
-            {activeTab === 'draft' && (
-              <ReadOnlyBlock readOnly={readOnly}>
-              <div data-ai-target="stage2.draft" className="space-y-6">
+                )}
                 <DraftStoryPanel storyDraft={storyDraft} issueBlocks={issueBlocks} />
 
                 {saveWarning && (

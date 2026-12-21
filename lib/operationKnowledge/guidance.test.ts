@@ -74,7 +74,7 @@ describe('操作質問への案内（登録簿に基づく）', () => {
       query: 'SWOT分析のたたき台を生成するには？',
       role: 'admin',
     });
-    expect(r.text).toContain('「経営課題を踏まえて戦略案を作成する」（stage2.generate-draft）');
+    expect(r.text).toContain('「全社戦略のたたき台を作成する」（stage2.generate-draft）');
     expect(r.text).toContain('手順: 1.');
     expect(r.text).toContain('/stage2');
     expect(r.operationCount).toBeGreaterThan(0);
