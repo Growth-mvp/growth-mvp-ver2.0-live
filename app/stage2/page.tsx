@@ -2298,8 +2298,8 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
   const issueEdits = swotSuggestions?.issueEdits ?? {};
   const issueEditBases = swotSuggestions?.issueEditBases ?? {};
   const rawIssueRows = (swotSuggestions?.issueAnalysis?.issues ?? []).map((issue: any, index: number) => ({ ...issue, id: issue.id ?? `issue-${index + 1}` }));
-  const displayedIssues = effectiveIssueRows(rawIssueRows, issueEdits, issueEditBases);
-  const hasIssueEditDiffs = (swotSuggestions?.issueAnalysis?.issues ?? []).some((issue: any, index: number) => hasIssueEditDiff({ ...issue, id: issue.id ?? `issue-${index + 1}` }, issueEdits[issue.id ?? `issue-${index + 1}`]));
+  const displayedIssues = effectiveIssueRows(rawIssueRows, issueEdits, issueEditBases).sort((a, b) => Number(a.priority ?? 99) - Number(b.priority ?? 99));
+  const confirmedPLYears = useStrategyStore((s: StrategyState) => s.financeUnitConfirmed?.pl);
   const swotSuggestionsForStrategy = (() => {
     if (!swotSuggestions) return undefined;
     let current: any = swotSuggestions;
@@ -3221,7 +3221,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       };
       const { priorIssues: _priorIssueContext, ...fingerprintedInput } = analysisInput;
       const fingerprint = issueAnalysisFingerprintOf(fingerprintedInput);
-      const result = await aiFetchJson<any>({ kind: 'stage2.draft', label: 'SWOTを統合して重要な経営課題を整理しています…' }, '/api/stage2/analyze-issues', { method: 'POST', json: analysisInput, cache: 'no-store' });
+      const result = await aiFetchJson<any>({ kind: 'stage2.draft', label: 'SWOTを統合して重要な経営課題を整理しています…' }, '/api/stage2/analyze-issues', { method: 'POST', json: { ...analysisInput, confirmedYenYears: st.financeUnitConfirmed?.pl ?? [] }, cache: 'no-store' });
       if (!scopeIsCurrent()) return;
       const latest = useStrategyStore.getState();
       const latestOtSnapshot = { generatedAt: latest.swotSuggestions?.generatedAt, opportunity: latest.swotSuggestions?.opportunity, threat: latest.swotSuggestions?.threat, insights: latest.swotSuggestions?.insights, sources: latest.swotSuggestions?.sources, evidence: latest.swotSuggestions?.evidence, candidatePool: latest.swotSuggestions?.candidatePool, selection: latest.swotSuggestions?.selection, analysisScopeFingerprint: latest.swotSuggestions?.analysisScopeFingerprint };
@@ -4383,9 +4383,10 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                 canOpenDraft={canOpenDraft}
                 hasDraft={hasDraft}
                 hasFinal={hasFinal}
-                hasIssues={Boolean(swotSuggestions?.issueAnalysis)}
+                hasIssues={Boolean(displayedIssues.length && !issueAnalysisStale && !issueAnalysisError)}
               />
-              <p className="mt-3 rounded-lg bg-accent-soft px-3 py-2 text-sm font-medium text-accent-ink">{nextActionLine}</p>
+
+              {activeTab !== 'issues' && <p className="mt-3 rounded-lg bg-accent-soft px-3 py-2 text-sm font-medium text-accent-ink">{nextActionLine}</p>}
             </div>
           </div>
 
@@ -4439,31 +4440,53 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
               <ReadOnlyBlock readOnly={readOnly}>
                 <section data-ai-target="stage2.issues" className="space-y-5">
                   <div className="rounded-2xl border border-black/10 bg-white/70 p-6 shadow-sm">
-                    <h2 className="mb-2 text-xl font-semibold">重要な経営課題・成長機会</h2>
-                    {displayedIssues.length ? displayedIssues.map((issue: any, index: number) => (
-                      <article key={issue.id ?? `issue-${index}`} className="mb-4 rounded-xl border border-black/10 bg-white p-4">
-                        <label className="mb-2 block text-sm font-semibold">優先度 {issue.priority} · 課題名
-                          <input className="mt-1 w-full rounded-lg border border-zinc-300 p-2" value={issue.title} disabled={readOnly || disabled} onChange={(e) => updateIssueEdit(issue, 'title', e.target.value)} />
-                        </label>
-                        <textarea aria-label={`${issue.title}の内容`} className="min-h-20 w-full rounded-lg border border-zinc-300 p-3 text-sm" value={issue.content} disabled={readOnly || disabled} onChange={(e) => updateIssueEdit(issue, 'content', e.target.value)} />
-                        <p className="mt-3 text-sm text-zinc-700">{issue.importance} {issue.impact}</p>
+                    <h2 className="text-xl font-semibold">重要な経営課題・成長機会</h2>
+                    <IssueTargetGap rows={financePL} confirmed={confirmedPLYears} targets={financialTargets} />
+                    {displayedIssues.length ? displayedIssues.map((issue: any, index: number) => {
+                      const original = rawIssueRows.find((row: any) => row.id === issue.id);
+                      return (
+                      <article key={issue.id} className="mt-4 border-t border-zinc-200 pt-4">
+                        <div className="flex items-start gap-2">
+                          <span className="pt-1 font-semibold text-accent-ink">{'①②③④⑤'[index] ?? String(index + 1)}</span>
+                          <AutoResizeTextarea aria-label={`課題名 ${index + 1}`} minRows={1} maxRows={100} rows={1} className="w-full resize-none rounded-md border border-transparent bg-transparent p-1 font-semibold hover:border-zinc-300 focus:border-blue-500" value={issue.title} disabled={readOnly || disabled} onChange={(e) => updateIssueEdit(issue, 'title', e.target.value)} />
+                        </div>
+                        <AutoResizeTextarea aria-label={`${issue.title}の内容`} minRows={2} maxRows={200} rows={2} className="mt-1 w-full resize-none rounded-md border border-transparent bg-transparent p-1 text-sm leading-6 hover:border-zinc-300 focus:border-blue-500" value={issue.content} disabled={readOnly || disabled} onChange={(e) => updateIssueEdit(issue, 'content', e.target.value)} />
+                        <details className="mt-2 text-sm leading-6">
+                          <summary className="cursor-pointer text-accent-ink">この課題の背景と根拠</summary>
+                          <dl className="mt-2 space-y-3 rounded-lg bg-zinc-50 p-4">
+                            {[
+                              ['重要な理由', issue.importance], ['業績への影響', issue.impact],
+                              ['根拠', issue.evidence], ['クロスSWOTの示唆', issue.crossSwot],
+                              ['確認したい仮説', issue.unknowns],
+                            ].map(([label, value]) => value ? <div key={label}><dt className="font-semibold">{label}</dt><dd>{value}</dd></div> : null)}
+                            {original && hasIssueEditDiff(original, issueEdits[issue.id]) && <div><dt className="font-semibold">編集前のAI案</dt><dd>{original.title}<br />{original.content}</dd></div>}
+                          </dl>
+                        </details>
                       </article>
-                    )) : <p className="rounded-lg bg-zinc-50 p-4 text-sm text-zinc-600">まだ分析結果がありません。入力タブから分析を実行してください。</p>}
+                    ); }) : !issueAnalysisError && <p className="mt-3 text-sm">{swotSuggestions?.issueAnalysis ? '課題を絞り込めませんでした。入力内容を補って再分析してください。' : '入力タブから経営課題を分析してください。'}</p>}
                     {swotSuggestions?.issueAnalysis && <p className="text-xs text-gray-500">AIの分析案 · {new Date(swotSuggestions.issueAnalysis.generatedAt).toLocaleString('ja-JP')}</p>}
-                    {issueAnalysisStale && <p role="status" className="mt-2 text-sm text-amber-700">入力内容が分析後に変更されています。再分析すると最新の情報を反映できます。</p>}
+                    {issueAnalysisStale && <p role="status" className="mt-2 text-sm text-amber-700">入力が変わりました。再分析して最新の情報を反映してください。</p>}
                     {issueAnalysisError && <p role="alert" className="mt-3 text-sm text-red-700">{issueAnalysisError}</p>}
                   </div>
                   <details className="rounded-2xl border border-black/10 bg-white/70 p-6 shadow-sm">
-                    <summary className="cursor-pointer text-base font-semibold">分析根拠を見る</summary>
+                    <summary className="cursor-pointer text-base font-semibold">SWOT分析・外部環境分析を見る</summary>
                     <div className="mt-4"><SWOTSection />
-                    <section className="mb-4 space-y-3"><h3 className="text-sm font-semibold">最新のAI分析原本</h3>{rawIssueRows.map((issue: any) => <article key={issue.id} className="rounded-lg bg-white p-3 text-sm"><h4 className="font-semibold">{issue.title}</h4><p>{issue.content}</p><p>重要な理由 {issue.importance}</p><p>業績・企業価値への影響 {issue.impact}</p><p>根拠 {issue.evidence}</p><p>クロスSWOT {issue.crossSwot}</p><p>未確認・仮説 {issue.unknowns}</p></article>)}</section>
-                    {hasIssueEditDiffs && <section className="mb-4 rounded-lg border p-3"><h3 className="text-sm font-semibold">最新のAI分析案との相違</h3>{rawIssueRows.filter((issue: any) => hasIssueEditDiff(issue, issueEdits[issue.id])).map((issue: any) => <p key={issue.id} className="mt-2 text-sm">{issue.title} · AI案: {issue.content}</p>)}</section>}
                     <SwotOpportunityPanel suggestions={swotSuggestions} locked={readOnly || disabled} extending={extendingOT} extendMessage={extendMessage} extendError={extendError} onExtend={handleExtendOT} onAdd={addSwotCandidate} onRemove={handleRemoveCandidate} onEdit={editSwotCandidate} />
                     </div>
                   </details>
-                  <div className="flex justify-center"><button type="button" onClick={(e) => { e.preventDefault(); void handleGenerate(e); }} disabled={disabled || generating} className="rounded-xl bg-accent-action px-8 py-4 font-semibold text-white shadow-lg disabled:cursor-not-allowed disabled:opacity-50">{generating ? '生成中...' : hasDraft ? '戦略のたたき台を再生成する' : '戦略のたたき台を生成する'}</button></div>
+                  <div className="flex justify-center">
+                    {issueAnalysisError || issueAnalysisStale || !displayedIssues.length ? (
+                      <button type="button" disabled={disabled || generatingOT || extendingOT || analyzingIssues} onClick={() => void handleAnalyzeIssues()} className="rounded-xl bg-accent-action px-8 py-4 font-semibold text-white disabled:opacity-50">
+                        {generatingOT || analyzingIssues ? '分析中…' : swotSuggestions?.issueAnalysis || issueAnalysisError ? '経営課題を再分析する' : '経営課題を分析する'}
+                      </button>
+                    ) : (
+                      <button type="button" onClick={(e) => { e.preventDefault(); void handleGenerate(e); }} disabled={disabled || generating || generatingOT || analyzingIssues || extendingOT} className="rounded-xl bg-accent-action px-8 py-4 font-semibold text-white disabled:opacity-50">
+                        {generating ? '生成中…' : hasDraft ? '経営課題を踏まえて戦略案を再生成する' : '経営課題を踏まえて戦略案を作成する'}
+                      </button>
+                    )}
+                  </div>
                   {generateError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{generateError}</p>}
-                  <p className="rounded-xl bg-accent-soft p-4 text-sm text-accent-ink">次の「戦略議論」で課題を踏まえた戦略案を生成できます。</p>
+
                 </section>
               </ReadOnlyBlock>
             )}
@@ -4840,4 +4863,50 @@ export default function Stage2Page() {
       <Stage2PageContent readOnly={!canEdit} disabled={!canEdit} />
     </StrategyGuard>
   );
+}
+
+function IssueTargetGap({ rows, confirmed, targets }: {
+  rows: readonly { year: number; revenue?: number; operatingIncome?: number }[];
+  confirmed?: readonly number[];
+  targets: ReturnType<typeof pickFinancialTargets>;
+}) {
+  const latest = rows.filter(r => Number.isFinite(r?.year) && (Number.isFinite(r.revenue) || Number.isFinite(r.operatingIncome)))
+    .sort((a, b) => b.year - a.year)[0];
+  const { revenue, operatingProfit } = targets;
+  if (!latest || (!revenue && !operatingProfit)) return null;
+  const yen = confirmed?.includes(latest.year);
+  const scale: Record<string, number> = { 円: 1, 千円: 1000, 万円: 10000, 百万円: 1000000, 億円: 100000000 };
+  const fmt = (n: number) => n.toLocaleString('ja-JP', { maximumFractionDigits: 3 });
+  const line = (label: string, actual: number | undefined, goal: typeof revenue) => {
+    if (!goal) return null;
+    const unit = goal.unit.trim();
+    const factor = scale[unit];
+    const current = yen && Number.isFinite(factor) && actual != null && Number.isFinite(actual) ? actual / factor : undefined;
+    const delta = current == null ? undefined : goal.base - current;
+    return <tr key={label} className="border-t border-zinc-200">
+      <th scope="row" className="py-2 text-left font-medium">{label}</th>
+      <td>{current == null ? '—' : fmt(current) + unit}</td>
+      <td>{goal.dueYear ? goal.dueYear + '年度 ' : ''}{fmt(goal.base)}{unit}</td>
+      <td>{delta == null ? '—' : (delta > 0 ? '+' : '') + fmt(delta) + unit}</td>
+    </tr>;
+  };
+  const margin = (sales?: number, profit?: number) => sales != null && sales > 0 && profit != null && Number.isFinite(profit) ? profit / sales * 100 : undefined;
+  const actualRate = margin(latest.revenue, latest.operatingIncome);
+  const goalRate = revenue && operatingProfit && revenue.dueYear && revenue.dueYear === operatingProfit.dueYear
+    ? margin(revenue.base * scale[revenue.unit.trim()], operatingProfit.base * scale[operatingProfit.unit.trim()]) : undefined;
+  return <div className="my-4 overflow-x-auto rounded-lg bg-zinc-50 p-3">
+    <table className="w-full text-right text-sm">
+      <thead><tr><th className="pb-2 text-left">業績目標との差</th><th>{latest.year}年度実績</th><th>目標</th><th>目標 − 実績</th></tr></thead>
+      <tbody>
+        {line('売上高', latest.revenue, revenue)}
+        {line('営業利益', latest.operatingIncome, operatingProfit)}
+        {actualRate != null && goalRate != null && <tr className="border-t border-zinc-200">
+          <th scope="row" className="py-2 text-left font-medium">営業利益率</th>
+          <td>{actualRate.toFixed(2)}%</td><td>{goalRate.toFixed(2)}%</td>
+          <td>{(goalRate - actualRate).toFixed(2)}pt</td>
+        </tr>}
+      </tbody>
+    </table>
+    {!yen && <p className="text-xs text-zinc-600">実績の金額単位が未確認のため、金額の比較は省略しています。</p>}
+  </div>;
 }

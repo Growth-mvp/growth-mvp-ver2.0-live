@@ -88,7 +88,7 @@ export function SwotOpportunityPanel(props: SwotOpportunityPanelProps) {
               <p className="text-sm text-gray-800 xl:dark:text-gray-200">{c.text}</p>
             )}
             <div className="mt-1 flex flex-wrap gap-2 text-[11px]">
-              <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-600">{discoveryPathLabel(c)}</span>
+              {(c.discoveryPath === 'customer_need' || c.discoveryPath === 'market') && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-600">{discoveryPathLabel(c)}</span>}
               <span className={`rounded px-1.5 py-0.5 ${EVIDENCE_STYLE[evidence.kind]}`}>{evidence.label}</span>
               {selected && <span className="rounded bg-accent-soft px-1.5 py-0.5 text-accent-ink">SWOTに追加済み</span>}
               {c.origin === 'extension' && <span className="rounded bg-bluegray-mist px-1.5 py-0.5 text-bluegray-deep">追加探索</span>}
@@ -193,7 +193,7 @@ export function SwotOpportunityPanel(props: SwotOpportunityPanelProps) {
   return (
     <div className="rounded-2xl border border-zinc-200 xl:dark:border-bluegray-deep/60 bg-white xl:dark:bg-white/5 p-6">
       <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
-        <h4 className="text-base font-semibold text-bluegray-deep xl:dark:text-bluegray-light">提案された機会と脅威</h4>
+        <h4 className="text-base font-semibold text-bluegray-deep xl:dark:text-bluegray-light">外部環境から見た機会と脅威</h4>
         <span className="text-xs text-gray-600">
           機会 {opportunities.length} / {OPPORTUNITY_CAP}件
         </span>
