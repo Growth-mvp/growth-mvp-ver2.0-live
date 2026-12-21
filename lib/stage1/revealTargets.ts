@@ -38,6 +38,7 @@ export function revealOf(target: string): Reveal | null {
   if (target === 'stage2.ceoIntent') return { tab: 'input', section: 'ceo' };
   if (target === 'stage2.mvv') return { tab: 'input', section: 'mvv' };
   if (target === 'stage2.targets' || target.startsWith('stage2.target.')) return { tab: 'input', section: 'targets' };
+  if (target.startsWith('stage2.swot.opportunity') || target.startsWith('stage2.swot.threat') || target.startsWith('stage2.issues')) return { tab: 'issues', section: 'issues' };
   if (target.startsWith('stage2.swot.')) return { tab: 'input', section: 'swot' };
   if (target.startsWith('stage2.question.')) {
     return { tab: 'draft', section: 'questions', questionId: target.slice('stage2.question.'.length) };

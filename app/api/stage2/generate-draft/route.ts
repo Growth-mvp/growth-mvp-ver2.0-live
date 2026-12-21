@@ -97,6 +97,8 @@ const BusinessPortfolioSchema = z.any().optional();
 
 const SWOTSuggestionsSchema = z
   .object({
+    issueAnalysis: z.any().optional(),
+    editedIssueAnalysis: z.array(z.any()).optional(),
     opportunity: z.array(z.string()).optional(),
     threat: z.array(z.string()).optional(),
     generatedAt: z.string().optional(),
@@ -924,6 +926,9 @@ function buildUserPrompt(
 - 提案機会: ${suggestionList(swotSuggestions.opportunity)}
 - 提案脅威: ${suggestionList(swotSuggestions.threat)}`
       : '';
+  const issueAnalysisBlock = swotSuggestions?.issueAnalysis
+    ? `\n【重要な経営課題（編集内容を優先）】\n${JSON.stringify(swotSuggestions.editedIssueAnalysis ?? swotSuggestions.issueAnalysis.issues).slice(0, 10000)}\n候補や仮説を経営者の決定として断定しない。`
+    : '';
 
   // ★North Star Metricsブロック
   const northStarBlock =
@@ -1038,7 +1043,7 @@ ${mvv.thought ? `- 経営者の思い: ${sanitize(mvv.thought, 500)}` : ''}
 - 強み: ${sanitize(swotCompact.strength, SWOT_FIELD_MAX_CHARS) || '（未入力）'}
 - 弱み: ${sanitize(swotCompact.weakness, SWOT_FIELD_MAX_CHARS) || '（未入力）'}
 - 機会: ${sanitize(swotCompact.opportunity, SWOT_FIELD_MAX_CHARS) || '（未入力）'}
-- 脅威: ${sanitize(swotCompact.threat, SWOT_FIELD_MAX_CHARS) || '（未入力）'}${swotSuggestionsBlock}
+- 脅威: ${sanitize(swotCompact.threat, SWOT_FIELD_MAX_CHARS) || '（未入力）'}${swotSuggestionsBlock}${issueAnalysisBlock}
 
 ${northStarBlock}
 

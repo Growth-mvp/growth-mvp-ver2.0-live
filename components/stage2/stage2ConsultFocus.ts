@@ -26,10 +26,11 @@ const labelOf = (s: string | undefined, fallback: string) => clip(s?.trim() || f
  * 表示中のタブ（owner: stage2-tab）
  * 同じ画面でもタブごとに役割が違うため、タブの役割を文脈に入れる
  * =================================================== */
-export type Stage2TabId = 'input' | 'draft' | 'final';
+export type Stage2TabId = 'input' | 'issues' | 'draft' | 'final';
 
 const TAB_SECTION: Record<Stage2TabId, string> = {
   input: '入力タブ（経営者の思い・MVV・業績目標・SWOTを入力する）',
+  issues: '経営課題タブ（外部環境分析と自社情報から導いた課題案を確認・編集する）',
   draft: '戦略議論タブ（たたき台を見ながら、12の問いを掘り下げる）',
   final: '最終確定タブ（経営戦略書を確かめ、確定する）',
 };

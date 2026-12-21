@@ -288,6 +288,8 @@ export type StrategyState = {
   opportunity?: string;
   threat?: string;
   swotSuggestions?: {
+    issueAnalysis?: any;
+    editedIssueAnalysis?: any;
     customerNeedMode?: 'v2';
     opportunity?: string[];
     threat?: string[];
@@ -641,6 +643,8 @@ export type StrategyState = {
   setSWOT: (patch: Partial<Pick<StrategyState, 'strength' | 'weakness' | 'opportunity' | 'threat'>>) => void;
   setCeoIntent: (text: string) => void;
   setSwotSuggestions: (suggestions?: {
+        issueAnalysis?: any;
+        editedIssueAnalysis?: any;
         customerNeedMode?: 'v2';
         opportunity?: string[];
         threat?: string[];
@@ -3445,6 +3449,8 @@ export const useStrategyStore = create<StrategyState>()(
       },
 
       setSwotSuggestions: (suggestions?: {
+        issueAnalysis?: any;
+        editedIssueAnalysis?: any;
         customerNeedMode?: 'v2';
         opportunity?: string[];
         threat?: string[];
