@@ -75,3 +75,21 @@ export function effectiveIssueRows(
 export function applyIssueEdits(issue: IssueAnalysisRow, edits: IssueEdits[string] | undefined): IssueAnalysisRow {
   return { ...issue, ...(edits ?? {}) };
 }
+
+/** Keep retained edits addressable when the model reuses an ID for a different issue. */
+export function separateIssueIds(rows: IssueAnalysisRow[], bases: IssueEditBases = {}, edits: IssueEdits = {}): IssueAnalysisRow[] {
+  const reserved = new Set(rows.map(row => row.id));
+  const seen = new Set<string>();
+  return rows.map(row => {
+    const original = row.id;
+    let id = original;
+    let suffix = 0;
+    while (seen.has(id) || !issueEditMatchesLatest(bases[id], row)) {
+      id = original + '-split-' + (++suffix);
+      // Reuse a previous split only if its original title still matches.
+      while (reserved.has(id) || (edits[id] && !bases[id])) id = original + '-split-' + (++suffix);
+    }
+    seen.add(id);
+    return id === original ? row : { ...row, id };
+  });
+}

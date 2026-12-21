@@ -8,7 +8,7 @@ import { safeGetSession } from '@/utils/supabase/client';
 import { formatMillion, safeNumber, toMillionYen, inferScaleToMillion, safeRatio, formatPct } from '@/utils/unit';
 import { COMPANY_TARGET_UNIT_PRESETS as NS_UNIT_PRESETS, editableUnitOf, isPresetUnit } from '@/lib/stage2/companyTargetUnit';
 import { useStrategyStore, type StrategyState } from '@/store/strategyStore';
-import { applyIssueEdits, effectiveIssueRows, externalAnalysisFingerprintOf, hasIssueEditDiff, isExternalAnalysisCurrent, isIssueAnalysisScopeCurrent, issueAnalysisFingerprintOf } from '@/lib/stage2/issueAnalysis';
+import { separateIssueIds, applyIssueEdits, effectiveIssueRows, externalAnalysisFingerprintOf, hasIssueEditDiff, isExternalAnalysisCurrent, isIssueAnalysisScopeCurrent, issueAnalysisFingerprintOf } from '@/lib/stage2/issueAnalysis';
 import { useConsultFocus } from '@/hooks/useConsultFocus';
 import type { ConsultFocus } from '@/lib/consult/consultFocus';
 import {
@@ -3232,7 +3232,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       }
       const edits = latest.swotSuggestions?.issueEdits ?? {};
       const resultIssues = Array.isArray(result.issues) ? result.issues : [];
-      latest.setSwotSuggestions({ ...latest.swotSuggestions, issueAnalysis: { issues: resultIssues, generatedAt: result.generatedAt, inputFingerprint: fingerprint }, issueEdits: edits, issueEditBases: latest.swotSuggestions?.issueEditBases ?? {} });
+      latest.setSwotSuggestions({ ...latest.swotSuggestions, issueAnalysis: { issues: separateIssueIds(resultIssues, latest.swotSuggestions?.issueEditBases, edits), generatedAt: result.generatedAt, inputFingerprint: fingerprint }, issueEdits: edits, issueEditBases: latest.swotSuggestions?.issueEditBases ?? {} });
       setActiveTab('issues');
     } catch (error) {
       console.error('[Stage2] Issue analysis failed', error);
