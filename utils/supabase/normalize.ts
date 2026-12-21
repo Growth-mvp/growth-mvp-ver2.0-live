@@ -1028,6 +1028,7 @@ export function normalizeStrategyData(input: StrategyData | unknown | null): Str
   const swotSuggestions = swotSuggestionsSrc && typeof swotSuggestionsSrc === 'object' && !Array.isArray(swotSuggestionsSrc)
     ? {
         issueAnalysis: (swotSuggestionsSrc as any).issueAnalysis && typeof (swotSuggestionsSrc as any).issueAnalysis === 'object' ? (swotSuggestionsSrc as any).issueAnalysis : undefined,
+        issueEdits: (swotSuggestionsSrc as any).issueEdits && typeof (swotSuggestionsSrc as any).issueEdits === 'object' ? (swotSuggestionsSrc as any).issueEdits : undefined,
         editedIssueAnalysis: Array.isArray((swotSuggestionsSrc as any).editedIssueAnalysis) ? (swotSuggestionsSrc as any).editedIssueAnalysis : undefined,
         opportunity: Array.isArray((swotSuggestionsSrc as any).opportunity) ? (swotSuggestionsSrc as any).opportunity : undefined,
         threat: Array.isArray((swotSuggestionsSrc as any).threat) ? (swotSuggestionsSrc as any).threat : undefined,

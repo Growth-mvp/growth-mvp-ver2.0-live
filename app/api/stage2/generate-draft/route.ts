@@ -98,7 +98,11 @@ const BusinessPortfolioSchema = z.any().optional();
 const SWOTSuggestionsSchema = z
   .object({
     issueAnalysis: z.any().optional(),
+    issueEdits: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
     editedIssueAnalysis: z.array(z.any()).optional(),
+    sources: z.array(z.any()).optional(),
+    evidence: z.any().optional(),
+    insights: z.any().optional(),
     opportunity: z.array(z.string()).optional(),
     threat: z.array(z.string()).optional(),
     generatedAt: z.string().optional(),
@@ -928,9 +932,22 @@ function buildUserPrompt(
 - 提案機会: ${suggestionList(swotSuggestions.opportunity)}
 - 提案脅威: ${suggestionList(swotSuggestions.threat)}`
       : '';
-  const issueAnalysisBlock = swotSuggestions?.issueAnalysis
-    ? `\n【重要な経営課題（編集内容を優先）】\n${JSON.stringify(swotSuggestions.editedIssueAnalysis ?? swotSuggestions.issueAnalysis.issues).slice(0, 10000)}\n候補や仮説を経営者の決定として断定しない。`
+  const issueAnalysisRows = Array.isArray(swotSuggestions?.issueAnalysis?.issues) ? swotSuggestions.issueAnalysis.issues.slice(0, 5).map((issue: any) => {
+    const edited = swotSuggestions.issueEdits?.[issue.id] ?? {};
+    const value = (key: string, max: number) => sanitize((edited as any)[key] ?? issue[key], max);
+    return { title: value('title', 160), content: value('content', 900), importance: value('importance', 500), impact: value('impact', 500), evidence: value('evidence', 500), crossSwot: value('crossSwot', 500), unknowns: value('unknowns', 350), priority: issue.priority };
+  }) : [];
+  const issueAnalysisBlock = issueAnalysisRows.length
+    ? `\n【重要な経営課題（ユーザー編集を反映）】\n${JSON.stringify(issueAnalysisRows)}\n候補や仮説を経営者の決定として断定しない。`
     : '';
+  const referencedIndexes = new Set<number>([
+    ...((swotSuggestions?.insights?.opportunity ?? []).map((x: any) => x.sourceIndex).filter(Number.isInteger)),
+    ...((swotSuggestions?.insights?.threat ?? []).map((x: any) => x.sourceIndex).filter(Number.isInteger)),
+    ...((swotSuggestions?.evidence?.findings ?? []).map((x: any) => x.sourceIndex).filter(Number.isInteger)),
+  ]);
+  const sourceRows = (swotSuggestions?.sources ?? []).filter((source: any) => referencedIndexes.has(source.index)).slice(0, 8).map((source: any) => ({ index: source.index, title: sanitize(source.title, 160), url: sanitize(source.url, 500), verified: source.contentVerified === true }));
+  const findingRows = (swotSuggestions?.evidence?.findings ?? []).filter((finding: any) => referencedIndexes.has(finding.sourceIndex)).slice(0, 12).map((finding: any) => ({ sourceIndex: finding.sourceIndex, theme: sanitize(finding.theme, 100), statement: sanitize(finding.statement, 500) }));
+  const evidenceBlock = sourceRows.length || findingRows.length ? `\n【外部分析根拠（出典付き・事実と未確認を区別）】\n${JSON.stringify({ findings: findingRows, sources: sourceRows })}` : '';
   const answeredTopics = (answers12 ?? []).filter((answer: any) => typeof answer?.answer === 'string' && answer.answer.trim()).map((answer: any) => `${String(answer.question ?? answer.title ?? answer.id ?? '問い').slice(0, 200)}: ${answer.answer.slice(0, 1200)}`).join('\n').slice(0, 8000);
 
   // ★North Star Metricsブロック
@@ -1046,7 +1063,7 @@ ${mvv.thought ? `- 経営者の思い: ${sanitize(mvv.thought, 500)}` : ''}
 - 強み: ${sanitize(swotCompact.strength, SWOT_FIELD_MAX_CHARS) || '（未入力）'}
 - 弱み: ${sanitize(swotCompact.weakness, SWOT_FIELD_MAX_CHARS) || '（未入力）'}
 - 機会: ${sanitize(swotCompact.opportunity, SWOT_FIELD_MAX_CHARS) || '（未入力）'}
-- 脅威: ${sanitize(swotCompact.threat, SWOT_FIELD_MAX_CHARS) || '（未入力）'}${swotSuggestionsBlock}${issueAnalysisBlock}
+- 脅威: ${sanitize(swotCompact.threat, SWOT_FIELD_MAX_CHARS) || '（未入力）'}${swotSuggestionsBlock}${evidenceBlock}${issueAnalysisBlock}
 
 ${northStarBlock}
 

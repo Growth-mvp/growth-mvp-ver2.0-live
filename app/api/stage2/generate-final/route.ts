@@ -1841,11 +1841,17 @@ JSONのみ。スキーマ：
     const companyTargetsText = formatCompanyTargets(companyTargets);
     const selectedWinPatternText = formatSelectedWinPattern(winPatternsCandidate, selectedWinPatternId);
     const issueAnalysis = asRecord(swotSuggestions.issueAnalysis);
-    const issueRows = Array.isArray(swotSuggestions.editedIssueAnalysis)
-      ? swotSuggestions.editedIssueAnalysis
-      : asArray(issueAnalysis.issues);
-    const managementIssuesText = issueRows.length ? JSON.stringify(issueRows).slice(0, 10000) : '—';
-    const externalEvidenceText = JSON.stringify({ insights: swotSuggestions.insights, sources: swotSuggestions.sources, evidence: swotSuggestions.evidence }).slice(0, 7000);
+    const issueRows = asArray<Record<string, unknown>>(issueAnalysis.issues).slice(0, 5).map((issue) => {
+      const edits = asRecord(asRecord(swotSuggestions.issueEdits)[String(issue.id ?? '')]);
+      const field = (key: string, max: number) => asText(edits[key] ?? issue[key], max);
+      return { id: asText(issue.id, 100), title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(issue.priority) || 5 };
+    });
+    const managementIssuesText = issueRows.length ? JSON.stringify(issueRows) : '—';
+    const evidence = asRecord(swotSuggestions.evidence);
+    const findings = asArray<Record<string, unknown>>(evidence.findings).slice(0, 10).map((f) => ({ sourceIndex: Number(f.sourceIndex), theme: asText(f.theme, 100), statement: asText(f.statement, 450) }));
+    const referenced = new Set(findings.map((f) => f.sourceIndex).filter(Number.isFinite));
+    const sourceRows = asArray<Record<string, unknown>>(swotSuggestions.sources).filter((s) => referenced.has(Number(s.index))).slice(0, 8).map((s) => ({ index: Number(s.index), title: asText(s.title, 160), url: asText(s.url, 500), verified: s.contentVerified === true }));
+    const externalEvidenceText = JSON.stringify({ findings, sources: sourceRows });
     const storyDraftText = compactStrategicDraftForPrompt(storyDraft);
     const issueBlocksText = stripPeopleRelatedNoise(formatGenericList('STAGE1論点', issueBlocks));
     const metricsSummaryText = stripPeopleRelatedNoise(formatUnknownForPrompt(metricsSummary, 2200));
