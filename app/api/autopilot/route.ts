@@ -1,0 +1,93 @@
+import 'server-only';
+import { NextRequest, NextResponse } from 'next/server';
+import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGuard';
+import { extractAuditMetadata, logAuditEvent } from '@/lib/server/auditLog';
+import { departmentsMatch, projectId, requestSchema } from '@/lib/autopilot/schema';
+import { currentMonthInJapan, makeSnapshot } from '@/lib/autopilot/snapshot';
+import { generateDepartments, generateExecution, generateStrategy, InvalidDraftError } from '@/lib/autopilot/generate';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+const STRATEGY_FIELDS = [
+  'id', 'company_id', 'revision', 'company_name', 'industry', 'business_content', 'customer_segment',
+  'mission', 'vision', 'value', 'ceo_intent', 'business_segments', 'stage1_issues',
+  'company_targets', 'departments', 'finance_pl', 'finance_summary', 'csv_finance_data', 'pbr_manual',
+].join(',');
+
+function respond(body: unknown, status = 200) {
+  return NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
+}
+
+export async function POST(request: NextRequest) {
+  if (process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED !== 'true') {
+    return respond({ error: 'AutoPilotは現在利用できません。' }, 404);
+  }
+
+  try {
+    const admin = getSupabaseAdmin();
+    const userId = await getAuthUserIdFromBearer(admin, request);
+    if (!userId) return respond({ error: '再ログインしてください。' }, 401);
+
+    const raw = await request.text();
+    if (raw.length > 96_000) return respond({ error: '入力データが大きすぎます。' }, 413);
+    let body: unknown;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return respond({ error: '入力を読み取れませんでした。' }, 400);
+    }
+    const parsed = requestSchema.safeParse(body);
+    if (!parsed.success) return respond({ error: 'AutoPilotの入力を確認できませんでした。' }, 400);
+    const input = parsed.data;
+    const { companyId, strategyId, step } = input;
+    const membership = await requireMembership(admin, userId, companyId);
+    if (membership?.role !== 'admin' && membership?.role !== 'manager') {
+      return respond({ error: 'この会社のAutoPilotを実行できる権限がありません。' }, 403);
+    }
+
+    const { data: row, error } = await admin.from('strategy_data').select(STRATEGY_FIELDS)
+      .eq('id', strategyId).eq('company_id', companyId).maybeSingle();
+    if (error) return respond({ error: '登録済みの戦略データを読み込めませんでした。' }, 500);
+    if (!row) return respond({ error: '対象の会社に保存済みの戦略データがありません。' }, 404);
+    const result = makeSnapshot(row as unknown as Record<string, unknown>, currentMonthInJapan());
+    if (!result.ok) {
+      const message = result.reason === 'department_limit'
+        ? '現在のAutoPilotは8部門まで対応しています。'
+        : '会社名を含む会社情報を保存してから実行してください。';
+      return respond({ error: message }, 422);
+    }
+    const { snapshot } = result;
+    if (step === 'stage1') {
+      await logAuditEvent({
+        actorUserId: userId, companyId, action: 'AUTOPILOT_DRAFT_STARTED',
+        targetType: 'strategy_data', targetId: strategyId, ...extractAuditMetadata(request),
+      });
+      return respond({ snapshot });
+    }
+
+    if (input.revision !== snapshot.revision || input.asOfMonth !== snapshot.asOfMonth) {
+      return respond({ error: '参照元の登録情報または基準月が変わりました。新しく作成してください。', code: 'SOURCE_CHANGED' }, 409);
+    }
+    if (step === 'stage2') return respond({ strategy: await generateStrategy(snapshot, request.signal) });
+    if (step === 'stage3') return respond({ departments: await generateDepartments(snapshot, input.strategy, request.signal) });
+
+    if (!departmentsMatch(input.departments, snapshot, input.strategy)) {
+      return respond({ error: '部門戦略の下書きと登録情報が一致しません。' }, 422);
+    }
+    const department = input.departments.departments.find(({ departmentId }) => departmentId === input.departmentId);
+    if (!department) return respond({ error: '施策の下書きが見つかりません。' }, 422);
+    const plan = await generateExecution(snapshot, input.strategy, department, request.signal);
+    return respond({ projectId: projectId(department.departmentId), plan });
+  } catch (error) {
+    const kind = error instanceof Error ? error.name : 'UnknownError';
+    console.error('[autopilot] Draft step failed', { kind });
+    return respond({
+      error: error instanceof InvalidDraftError
+        ? 'AIの生成結果の整合性を確認できませんでした。作成済みの段階から再開できます。'
+        : 'たたき台の作成を続けられませんでした。時間をおいて再開してください。',
+    }, 502);
+  }
+}

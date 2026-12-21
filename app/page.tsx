@@ -1,5 +1,6 @@
 'use client';
 
+import AutoPilot from '@/components/home/AutoPilot';
 import { useEffect } from 'react';
 import PyramidNavigator from '@/components/home/PyramidNavigator';
 import ExecutionPanel from '@/components/home/ExecutionPanel';
@@ -55,6 +56,10 @@ export default function Home() {
           </div>
         </div>
       </section>
+
+      <div className="container mx-auto px-6 pt-4 empty:hidden">
+        <AutoPilot />
+      </div>
 
       {/* ===== Overview Panels ===== */}
       <section className="home-overview container mx-auto px-6 pt-0 pb-8 sm:pt-0 lg:pt-0 lg:pb-10">

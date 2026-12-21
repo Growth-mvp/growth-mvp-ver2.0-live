@@ -15,6 +15,12 @@ export interface KnowledgeSection {
  */
 const KNOWLEDGE_SECTIONS: KnowledgeSection[] = [
   {
+    id: 'AUTOPILOT_DRAFT',
+    title: 'AutoPilotで経営計画のたたき台を作成',
+    keywords: ['AutoPilot', 'オートパイロット', '一括作成'],
+    content: 'AutoPilotが有効な環境では、管理者と管理職がトップページからSTAGE1〜4のたたき台を一括作成できます。保存済みの会社情報を使い、結果は同じタブで確認します。正式な戦略・施策には反映しません。途中で中断した場合は、同じタブで完了済みの段階から再開できます。',
+  },
+  {
     id: 'GENERAL_OVERVIEW',
     title: 'GROWTH SHIFT - AI経営コンサルティングサービス',
     keywords: ['GROWTH SHIFT', '目的', '何', 'プラットフォーム', 'ステージ', 'stage', '手順', 'どんな', 'とは', 'できること', '機能', '全体像', '流れ', '一気通貫', '戦略', '実行', '成長'],

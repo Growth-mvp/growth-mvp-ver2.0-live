@@ -1,0 +1,115 @@
+import 'server-only';
+import { createHash } from 'node:crypto';
+import { normalizeStrategyData } from '@/utils/supabase/normalize';
+import { computeStage1ValueAnalysis, readOperatingIncome } from '@/utils/valueAnalysis';
+import { MAX_DEPARTMENTS, snapshotSchema } from './schema';
+
+export function currentMonthInJapan(now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit',
+  }).format(now);
+}
+
+function textOf(value: unknown, max = 2400): string {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+function finite(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function toMillions(value: unknown): number | null {
+  const yen = finite(value);
+  return yen === null ? null : yen / 1_000_000;
+}
+
+export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
+  const normalized = normalizeStrategyData({
+    ...row,
+    companyName: row.company_name,
+    businessContent: row.business_content,
+    customerSegment: row.customer_segment,
+    ceoIntent: row.ceo_intent,
+    stage1Issues: row.stage1_issues,
+    financePL: row.finance_pl,
+    csvFinanceData: row.csv_finance_data,
+    pbrManual: row.pbr_manual,
+  });
+
+  const { company } = computeStage1ValueAnalysis(normalized);
+  const actuals = [...(normalized.financePL?.length ? normalized.financePL : normalized.financeSummary ?? [])]
+    .sort((a, b) => b.year - a.year)
+    .flatMap((entry) => {
+      const revenueMJPY = toMillions(entry.revenue);
+      const operatingIncomeMJPY = toMillions(readOperatingIncome(entry));
+      const year = Number(entry.year);
+      return Number.isInteger(year) && (revenueMJPY !== null || operatingIncomeMJPY !== null)
+        ? [{ year, revenueMJPY, operatingIncomeMJPY }]
+        : [];
+    })
+    .slice(0, 10);
+  const departments = (normalized.departments ?? []).flatMap((dept, index) => {
+    const name = textOf(dept.name, 180);
+    return name ? [{
+      id: `department-${index + 1}`,
+      name,
+      basis: 'registered' as const,
+      mission: textOf(dept.mission),
+      existingProjects: (dept.projects ?? [])
+        .filter((project) => !project.lifecycle)
+        .map((project) => textOf(project.title, 180)).filter(Boolean).slice(0, 20),
+    }] : [];
+  });
+
+  if (departments.length > MAX_DEPARTMENTS) {
+    return { ok: false as const, reason: 'department_limit' as const };
+  }
+
+  const segments = (normalized.businessSegments ?? []).map((segment) => textOf(segment.name, 180)).filter(Boolean);
+  const rawTargets = Array.isArray(row.company_targets) ? row.company_targets : [];
+  const targets = rawTargets.flatMap((entry: unknown) => {
+    if (!entry || typeof entry !== 'object') return [];
+    const { label, base, unit, dueYear } = entry as Record<string, unknown>;
+    const value = finite(base);
+    if (value === null || !textOf(label) || !textOf(unit)) return [];
+    return [{ label: textOf(label, 180), value, unit: textOf(unit, 180), year: Number.isInteger(dueYear) ? Number(dueYear) : null }];
+  }).slice(0, 20);
+
+  const missing = [
+    !actuals.length && '損益の登録実績がありません。',
+    actuals.length > 0 && actuals[0].revenueMJPY === null && '直近年度の売上高が未登録です。',
+    actuals.length > 0 && actuals[0].operatingIncomeMJPY === null && '直近年度の営業利益が未登録です。',
+    !departments.length && '部門情報が未登録です。全社を仮の担当範囲とします。',
+    !targets.length && '数値目標が未登録です。',
+    !textOf(normalized.businessContent) && !segments.length && '事業内容が未登録です。',
+  ].filter((item): item is string => typeof item === 'string');
+
+  const registeredIssues = (normalized.stage1Issues ?? []).map((issue) => textOf(issue.title, 180)).filter(Boolean).slice(0, 20);
+  const snapshot = snapshotSchema.safeParse({
+    companyName: textOf(normalized.companyName, 180),
+    revision: createHash('sha256').update(JSON.stringify(row)).digest('hex'),
+    asOfMonth,
+    industry: textOf(normalized.industry),
+    business: textOf(normalized.businessContent),
+    customerSegment: textOf(normalized.customerSegment),
+    segments: segments.slice(0, 24),
+    principles: {
+      mission: textOf(normalized.mission), vision: textOf(normalized.vision),
+      values: textOf(normalized.value), ceoIntent: textOf(normalized.ceoIntent),
+    },
+    targets,
+    departments: departments.length ? departments : [{
+      id: 'company-wide', name: '全社', basis: 'proposed', mission: '', existingProjects: [],
+    }],
+    actuals,
+    indicators: {
+      operatingMarginPct: finite(company.operatingMarginPctLatest ?? company.operatingMarginRate),
+      revenueCagrPct: finite(company.revenueCagrPct ?? company.revenueGrowthRate),
+      roicPct: finite(company.roic),
+    },
+    registeredIssues,
+    missing,
+  });
+  if (!snapshot.success) return { ok: false as const, reason: 'missing_company' as const };
+  return { ok: true as const, snapshot: snapshot.data };
+}

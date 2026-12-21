@@ -1,0 +1,161 @@
+import { z } from 'zod';
+import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
+
+const shortText = z.string().trim().min(1).max(180);
+const explanation = z.string().trim().min(1).max(900);
+const optionalContext = z.string().max(2400);
+const numberOrUnknown = z.number().finite().nullable();
+const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+
+export const MAX_DEPARTMENTS = 8;
+export const DEPARTMENT_QUESTIONS = [
+  '全社戦略の中で、この部門はどのような役割を担うか',
+  '既存の事業や仕事で、どのような貢献を強めるか',
+  '将来に向けて、どのような新しい取り組みに挑むか',
+  '何に人員や時間を配分し、どのような負担を引き受けるか',
+  'どの部門と、何を、いつすり合わせるか',
+  '優先度を下げる活動や、見直しを判断する条件は何か',
+] as const;
+
+export const snapshotSchema = z.object({
+  companyName: shortText,
+  revision: z.string().regex(/^[a-f0-9]{64}$/),
+  asOfMonth: month,
+  industry: optionalContext,
+  business: optionalContext,
+  customerSegment: optionalContext,
+  segments: z.array(shortText).max(24),
+  principles: z.object({ mission: optionalContext, vision: optionalContext, values: optionalContext, ceoIntent: optionalContext }),
+  targets: z.array(z.object({ label: shortText, value: z.number().finite(), unit: shortText, year: z.number().int().nullable() })).max(20),
+  departments: z.array(z.object({
+    id: shortText, name: shortText,
+    basis: z.enum(['registered', 'proposed']),
+    mission: optionalContext,
+    existingProjects: z.array(shortText).max(20),
+  })).min(1).max(MAX_DEPARTMENTS),
+  actuals: z.array(z.object({
+    year: z.number().int(),
+    revenueMJPY: numberOrUnknown,
+    operatingIncomeMJPY: numberOrUnknown,
+  })).max(10),
+  indicators: z.object({
+    operatingMarginPct: numberOrUnknown,
+    revenueCagrPct: numberOrUnknown,
+    roicPct: numberOrUnknown,
+  }),
+  registeredIssues: z.array(shortText).max(20),
+  missing: z.array(shortText).max(12),
+});
+
+export const stage2Schema = z.object({
+  strategy: explanation,
+  priorities: z.array(z.object({ title: shortText, reason: explanation, evidence: explanation, uncertainty: explanation })).min(1).max(4),
+  swot: z.object({ strengths: explanation, weaknesses: explanation, opportunities: explanation, threats: explanation }),
+  answers: z.array(z.object({ id: shortText, answer: explanation })).length(STAGE2_QUESTIONS_12.length),
+}).superRefine(({ answers }, ctx) => {
+  STAGE2_QUESTIONS_12.forEach((question, index) => {
+    if (answers[index]?.id !== question.id) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['answers', index, 'id'], message: 'Unexpected question ID or order' });
+    }
+  });
+});
+
+export const stage3Schema = z.object({
+  departments: z.array(z.object({
+    departmentId: shortText,
+    role: explanation,
+    answers: z.array(explanation).length(DEPARTMENT_QUESTIONS.length),
+    project: z.object({
+      title: shortText,
+      priorityIndex: z.number().int().min(0).max(3),
+      rationale: explanation,
+      kpi: shortText,
+    }),
+  })).min(1).max(MAX_DEPARTMENTS),
+  coordination: z.array(z.object({
+    departmentIds: z.array(shortText).min(2).max(MAX_DEPARTMENTS),
+    decision: explanation,
+  })).max(8),
+});
+
+const financeEstimate = z.object({
+  amountMJPY: numberOrUnknown,
+  basis: explanation,
+  period: z.string().trim().max(180),
+}).refine(({ amountMJPY, period }) => amountMJPY === null || period !== '', {
+  message: 'A financial estimate requires an applicable period',
+});
+
+export const stage4Schema = z.object({
+  objective: explanation,
+  kpi: z.object({ label: shortText, target: numberOrUnknown, unit: shortText, due: month, basis: explanation }),
+  actions: z.array(z.object({ title: shortText, due: month })).min(2).max(5),
+  finance: z.object({
+    revenueIncrease: financeEstimate,
+    costSavings: financeEstimate,
+    capex: financeEstimate,
+    opex: financeEstimate,
+  }),
+  confirmationItems: z.array(explanation).min(1).max(6),
+});
+
+export type Snapshot = z.infer<typeof snapshotSchema>;
+export type StrategyDraft = z.infer<typeof stage2Schema>;
+export type DepartmentDraft = z.infer<typeof stage3Schema>;
+export type ExecutionDraft = z.infer<typeof stage4Schema>;
+
+export function departmentsMatch(
+  draft: DepartmentDraft,
+  snapshot: Snapshot,
+  strategy: StrategyDraft,
+): boolean {
+  const ids = new Set(snapshot.departments.map(({ id }) => id));
+  const planned = new Set(draft.departments.map(({ departmentId }) => departmentId));
+  return draft.departments.length === ids.size && planned.size === ids.size &&
+    draft.departments.every(({ departmentId, project }) => ids.has(departmentId) && project.priorityIndex < strategy.priorities.length) &&
+    draft.coordination.every(({ departmentIds }) => new Set(departmentIds).size === departmentIds.length &&
+      departmentIds.every((id) => ids.has(id)));
+}
+
+export function executionMatches(draft: ExecutionDraft, kpi: string, asOfMonth: string): boolean {
+  return draft.kpi.label === kpi && draft.kpi.due >= asOfMonth &&
+    draft.actions.every(({ due }) => due >= asOfMonth && due <= draft.kpi.due) &&
+    Object.values(draft.finance).every(({ amountMJPY }) => amountMJPY === null || amountMJPY >= 0);
+}
+
+const scope = z.object({ companyId: z.string().uuid(), strategyId: z.string().uuid() });
+const continuation = scope.extend({ revision: snapshotSchema.shape.revision, asOfMonth: month });
+
+export const requestSchema = z.discriminatedUnion('step', [
+  scope.extend({ step: z.literal('stage1') }),
+  continuation.extend({ step: z.literal('stage2') }),
+  continuation.extend({ step: z.literal('stage3'), strategy: stage2Schema }),
+  continuation.extend({
+    step: z.literal('stage4'),
+    strategy: stage2Schema,
+    departments: stage3Schema,
+    departmentId: shortText,
+  }),
+]);
+
+export const checkpointSchema = z.object({
+  snapshot: snapshotSchema,
+  strategy: stage2Schema.optional(),
+  departments: stage3Schema.optional(),
+  plans: z.array(z.object({ projectId: shortText, plan: stage4Schema })).max(MAX_DEPARTMENTS),
+}).superRefine((checkpoint, ctx) => {
+  const { snapshot, strategy, departments, plans } = checkpoint;
+  const projects = new Map(departments?.departments.map(({ departmentId, project }) => [projectId(departmentId), project]));
+  if ((departments && (!strategy || !departmentsMatch(departments, snapshot, strategy))) ||
+      new Set(plans.map((plan) => plan.projectId)).size !== plans.length ||
+      plans.some(({ projectId: id, plan }) => !executionMatches(plan, projects.get(id)?.kpi ?? '', snapshot.asOfMonth))) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Inconsistent checkpoint' });
+  }
+});
+
+export type Checkpoint = z.infer<typeof checkpointSchema>;
+
+/** One proposed project per department in this release. Its ID is local to a draft. */
+export function projectId(departmentId: string): string {
+  return `ap:${departmentId}:1`;
+}
