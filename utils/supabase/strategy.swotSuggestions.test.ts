@@ -23,6 +23,26 @@ const suggestions = {
 };
 
 describe('swotSuggestions の保存・復元（既存形式との互換）', () => {
+  it('経営課題の編集原本・未解決編集課題・外部分析スコープを保存して復元する', () => {
+    const expanded = {
+      ...suggestions,
+      analysisScopeFingerprint: 'external-scope-hash',
+      issueAnalysis: { issues: [{ id: 'stable-1', title: 'AI案' }], inputFingerprint: 'issue-hash' },
+      issueEdits: { 'stable-1': { title: '経営者が編集' }, 'old-1': { content: '旧課題を保持' } },
+      issueEditBases: { 'stable-1': { id: 'stable-1', title: 'AI案' }, 'old-1': { id: 'old-1', title: '旧AI課題', content: '旧AI本文' } },
+      midtermStrategy: { horizon: '3y' },
+    };
+    const row = buildDbRowFromState({ swotSuggestions: expanded } as any);
+    const restored = buildStateFromDbRow({ swot_suggestions: row.swot_suggestions }) as any;
+    expect(restored.swotSuggestions).toMatchObject({
+      analysisScopeFingerprint: 'external-scope-hash',
+      issueAnalysis: expanded.issueAnalysis,
+      issueEdits: expanded.issueEdits,
+      issueEditBases: expanded.issueEditBases,
+    });
+    expect(row.swot_suggestions.midtermStrategy).toEqual({ horizon: '3y' });
+  });
+
   it('保存時に sources / insights を落とさず swot_suggestions に入れる', () => {
     const row = buildDbRowFromState({ swotSuggestions: suggestions } as any);
     expect(row.swot_suggestions).toEqual(suggestions);

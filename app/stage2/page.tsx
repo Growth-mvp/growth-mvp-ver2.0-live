@@ -8,7 +8,7 @@ import { safeGetSession } from '@/utils/supabase/client';
 import { formatMillion, safeNumber, toMillionYen, inferScaleToMillion, safeRatio, formatPct } from '@/utils/unit';
 import { COMPANY_TARGET_UNIT_PRESETS as NS_UNIT_PRESETS, editableUnitOf, isPresetUnit } from '@/lib/stage2/companyTargetUnit';
 import { useStrategyStore, type StrategyState } from '@/store/strategyStore';
-import { applyIssueEdits, hasIssueEditDiff, isIssueAnalysisScopeCurrent, mergeReanalyzedIssues } from '@/lib/stage2/issueAnalysis';
+import { applyIssueEdits, effectiveIssueRows, externalAnalysisFingerprintOf, hasIssueEditDiff, isExternalAnalysisCurrent, isIssueAnalysisScopeCurrent, issueAnalysisFingerprintOf } from '@/lib/stage2/issueAnalysis';
 import { useConsultFocus } from '@/hooks/useConsultFocus';
 import type { ConsultFocus } from '@/lib/consult/consultFocus';
 import {
@@ -2272,19 +2272,51 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [generateOTError, setGenerateOTError] = useState<string | null>(null);
   const [saveWarning, setSaveWarning] = useState<string | null>(null);
-  const currentIssueFingerprint = JSON.stringify({
+  const externalScope = {
+    companyId: useStrategyStore.getState().companyId,
+    companyName,
+    industry,
+    location: headquartersLocation,
+    customerSegment,
+    businessContent,
+    businessSegments,
+    businessPortfolio,
+  };
+  const currentExternalFingerprint = externalAnalysisFingerprintOf(externalScope);
+  const externalAnalysisCurrent = isExternalAnalysisCurrent(externalScope, swotSuggestions?.analysisScopeFingerprint);
+  const currentIssueFingerprint = issueAnalysisFingerprintOf({
     strategyDataId: useStrategyStore.getState().strategyId, companyId: useStrategyStore.getState().companyId,
+    externalScopeFingerprint: currentExternalFingerprint,
     ceoIntent: useStrategyStore.getState().ceoIntent ?? '',
     mvv: { thought: useStrategyStore.getState().thought ?? '', mission: useStrategyStore.getState().mission ?? '', vision: useStrategyStore.getState().vision ?? '', value: useStrategyStore.getState().value ?? '' },
     targets: companyTargets, finance: financePL, issueBlocks,
     business: { industry, businessContent, businessSegments }, portfolio: useStrategyStore.getState().businessPortfolio,
     swot: { strength: useStrategyStore.getState().strength ?? '', weakness: useStrategyStore.getState().weakness ?? '', opportunity: useStrategyStore.getState().opportunity ?? '', threat: useStrategyStore.getState().threat ?? '' },
-    otAnalysis: { generatedAt: swotSuggestions?.generatedAt, opportunity: swotSuggestions?.opportunity, threat: swotSuggestions?.threat, insights: swotSuggestions?.insights, sources: swotSuggestions?.sources, evidence: swotSuggestions?.evidence, candidatePool: swotSuggestions?.candidatePool, selection: swotSuggestions?.selection },
+    otAnalysis: { generatedAt: swotSuggestions?.generatedAt, opportunity: swotSuggestions?.opportunity, threat: swotSuggestions?.threat, insights: swotSuggestions?.insights, sources: swotSuggestions?.sources, evidence: swotSuggestions?.evidence, candidatePool: swotSuggestions?.candidatePool, selection: swotSuggestions?.selection, analysisScopeFingerprint: swotSuggestions?.analysisScopeFingerprint },
   });
   const issueAnalysisStale = Boolean(swotSuggestions?.issueAnalysis && swotSuggestions.issueAnalysis.inputFingerprint !== currentIssueFingerprint);
   const issueEdits = swotSuggestions?.issueEdits ?? {};
-  const displayedIssues = (swotSuggestions?.issueAnalysis?.issues ?? []).map((issue: any, index: number) => applyIssueEdits({ ...issue, id: issue.id ?? `issue-${index + 1}` }, issueEdits[issue.id ?? `issue-${index + 1}`]));
+  const issueEditBases = swotSuggestions?.issueEditBases ?? {};
+  const rawIssueRows = (swotSuggestions?.issueAnalysis?.issues ?? []).map((issue: any, index: number) => ({ ...issue, id: issue.id ?? `issue-${index + 1}` }));
+  const displayedIssues = effectiveIssueRows(rawIssueRows, issueEdits, issueEditBases);
   const hasIssueEditDiffs = (swotSuggestions?.issueAnalysis?.issues ?? []).some((issue: any, index: number) => hasIssueEditDiff({ ...issue, id: issue.id ?? `issue-${index + 1}` }, issueEdits[issue.id ?? `issue-${index + 1}`]));
+  const swotSuggestionsForStrategy = (() => {
+    if (!swotSuggestions) return undefined;
+    let current: any = swotSuggestions;
+    if (!externalAnalysisCurrent) {
+      current = { ...current, opportunity: undefined, threat: undefined, insights: undefined, sources: undefined, evidence: undefined, generatedAt: undefined, candidatePool: undefined, selection: undefined, analysisScopeFingerprint: undefined };
+    }
+    if (issueAnalysisStale) current = { ...current, issueAnalysis: undefined, issueEdits: undefined };
+    return withoutCandidateState(current);
+  })();
+  const updateIssueEdit = (issue: any, field: 'title' | 'content', value: string) => {
+    const base = issueEditBases[issue.id] ?? rawIssueRows.find((row: any) => row.id === issue.id) ?? issue;
+    useStrategyStore.getState().setSwotSuggestions({
+      ...swotSuggestions,
+      issueEdits: { ...issueEdits, [issue.id]: { ...issueEdits[issue.id], [field]: value } },
+      issueEditBases: { ...issueEditBases, [issue.id]: base },
+    });
+  };
 
   // Final
   const [selectedWinPatternId] = useState<string | null>(null);
@@ -3080,6 +3112,16 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       strategyId: useStrategyStore.getState().strategyId,
       userId: useUserStore.getState().user?.id,
     };
+    const requestExternalFingerprint = externalAnalysisFingerprintOf({
+      companyId: requestScope.companyId,
+      companyName,
+      industry,
+      location: headquartersLocation,
+      customerSegment,
+      businessContent,
+      businessSegments,
+      businessPortfolio,
+    });
 
     try {
       const data = await aiFetchJson<any>({ kind: 'stage2.ot', label: '機会・脅威の候補を考えています…' }, '/api/generate-ot', {
@@ -3111,6 +3153,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
         diagnostics: data.meta?.diagnostics ?? undefined,
         evidence: data.meta?.evidence ?? undefined,
         customerNeedMode: data.customerNeedMode === 'v2' ? 'v2' : undefined,
+        analysisScopeFingerprint: requestExternalFingerprint,
       });
       return true;
     } catch (e: any) {
@@ -3121,7 +3164,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       otRequestInFlight.current = false;
       setGeneratingOT(false);
     }
-  }, [generatingOT, extendingOT, buildOtRequestBody]);
+  }, [generatingOT, extendingOT, buildOtRequestBody, companyName, industry, headquartersLocation, customerSegment, businessContent, businessSegments, businessPortfolio]);
 
   const handleAnalyzeIssues = useCallback(async () => {
     if (issueAnalysisInFlight.current) return;
@@ -3139,12 +3182,14 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       targets: state.companyTargets ?? [], finance: state.financePL ?? [], issueBlocks,
       business: { industry, businessContent, businessSegments }, portfolio: state.businessPortfolio,
       swot: { strength: state.strength ?? '', weakness: state.weakness ?? '', opportunity: state.opportunity ?? '', threat: state.threat ?? '' },
+      externalScopeFingerprint: externalAnalysisFingerprintOf({ companyId: state.companyId, companyName: state.companyName, industry: state.industry, location: state.location, customerSegment: state.customerSegment, businessContent: state.businessContent, businessSegments: state.businessSegments, businessPortfolio: state.businessPortfolio }),
     });
     const startingInputSignature = inputSignature(start);
     const before = start.swotSuggestions?.generatedAt;
     setIssueAnalysisError(null);
     setAnalyzingIssues(true);
-    const otGenerated = await handleGenerateOT();
+    const externalWasCurrent = isExternalAnalysisCurrent({ companyId: start.companyId, companyName: start.companyName, industry: start.industry, location: start.location, customerSegment: start.customerSegment, businessContent: start.businessContent, businessSegments: start.businessSegments, businessPortfolio: start.businessPortfolio }, start.swotSuggestions?.analysisScopeFingerprint);
+    const otGenerated = externalWasCurrent ? true : await handleGenerateOT();
     if (!scopeIsCurrent()) { issueAnalysisInFlight.current = false; setAnalyzingIssues(false); return; }
     const st = useStrategyStore.getState();
     if (inputSignature(st) !== startingInputSignature) {
@@ -3154,7 +3199,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       setAnalyzingIssues(false);
       return;
     }
-    if (!otGenerated || !st.swotSuggestions?.generatedAt || st.swotSuggestions.generatedAt === before) {
+    if (!otGenerated || !st.swotSuggestions?.generatedAt || (!externalWasCurrent && st.swotSuggestions.generatedAt === before)) {
       setIssueAnalysisError('外部環境分析を完了できませんでした。表示されたエラーを確認してください。');
       setActiveTab('issues');
       issueAnalysisInFlight.current = false;
@@ -3165,37 +3210,36 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       const analysisInput = {
         strategyDataId: st.strategyId,
         companyId: st.companyId,
+        externalScopeFingerprint: st.swotSuggestions?.analysisScopeFingerprint,
         ceoIntent: st.ceoIntent ?? '',
         mvv: { thought: st.thought ?? '', mission: st.mission ?? '', vision: st.vision ?? '', value: st.value ?? '' },
         targets: st.companyTargets ?? [], finance: st.financePL ?? [], issueBlocks,
         business: { industry, businessContent, businessSegments }, portfolio: st.businessPortfolio,
         swot: { strength: st.strength ?? '', weakness: st.weakness ?? '', opportunity: st.opportunity ?? '', threat: st.threat ?? '' },
-        otAnalysis: { generatedAt: st.swotSuggestions?.generatedAt, opportunity: st.swotSuggestions?.opportunity, threat: st.swotSuggestions?.threat, insights: st.swotSuggestions?.insights, sources: st.swotSuggestions?.sources, evidence: st.swotSuggestions?.evidence, candidatePool: st.swotSuggestions?.candidatePool, selection: st.swotSuggestions?.selection },
+        otAnalysis: { generatedAt: st.swotSuggestions?.generatedAt, opportunity: st.swotSuggestions?.opportunity, threat: st.swotSuggestions?.threat, insights: st.swotSuggestions?.insights, sources: st.swotSuggestions?.sources, evidence: st.swotSuggestions?.evidence, candidatePool: st.swotSuggestions?.candidatePool, selection: st.swotSuggestions?.selection, analysisScopeFingerprint: st.swotSuggestions?.analysisScopeFingerprint },
         priorIssues: (st.swotSuggestions?.issueAnalysis?.issues ?? []).map((issue: any) => ({ id: issue.id, title: issue.title })),
       };
       const { priorIssues: _priorIssueContext, ...fingerprintedInput } = analysisInput;
-      const fingerprint = JSON.stringify(fingerprintedInput);
+      const fingerprint = issueAnalysisFingerprintOf(fingerprintedInput);
       const result = await aiFetchJson<any>({ kind: 'stage2.draft', label: 'SWOTを統合して重要な経営課題を整理しています…' }, '/api/stage2/analyze-issues', { method: 'POST', json: analysisInput, cache: 'no-store' });
       if (!scopeIsCurrent()) return;
       const latest = useStrategyStore.getState();
-      const latestOtSnapshot = { generatedAt: latest.swotSuggestions?.generatedAt, opportunity: latest.swotSuggestions?.opportunity, threat: latest.swotSuggestions?.threat, insights: latest.swotSuggestions?.insights, sources: latest.swotSuggestions?.sources, evidence: latest.swotSuggestions?.evidence, candidatePool: latest.swotSuggestions?.candidatePool, selection: latest.swotSuggestions?.selection };
+      const latestOtSnapshot = { generatedAt: latest.swotSuggestions?.generatedAt, opportunity: latest.swotSuggestions?.opportunity, threat: latest.swotSuggestions?.threat, insights: latest.swotSuggestions?.insights, sources: latest.swotSuggestions?.sources, evidence: latest.swotSuggestions?.evidence, candidatePool: latest.swotSuggestions?.candidatePool, selection: latest.swotSuggestions?.selection, analysisScopeFingerprint: latest.swotSuggestions?.analysisScopeFingerprint };
       if (inputSignature(latest) !== startingInputSignature || JSON.stringify(latestOtSnapshot) !== JSON.stringify(analysisInput.otAnalysis)) {
         setIssueAnalysisError('入力や外部分析が処理中に変更されたため、最新の内容で再分析してください。');
         setActiveTab('issues');
         return;
       }
-      const oldIssues = latest.swotSuggestions?.issueAnalysis?.issues ?? [];
       const edits = latest.swotSuggestions?.issueEdits ?? {};
       const resultIssues = Array.isArray(result.issues) ? result.issues : [];
-      const mergedIssues = mergeReanalyzedIssues(oldIssues, resultIssues, edits);
-      latest.setSwotSuggestions({ ...latest.swotSuggestions, issueAnalysis: { issues: mergedIssues, generatedAt: result.generatedAt, inputFingerprint: fingerprint }, issueEdits: edits });
+      latest.setSwotSuggestions({ ...latest.swotSuggestions, issueAnalysis: { issues: resultIssues, generatedAt: result.generatedAt, inputFingerprint: fingerprint }, issueEdits: edits, issueEditBases: latest.swotSuggestions?.issueEditBases ?? {} });
       setActiveTab('issues');
     } catch (error) {
       console.error('[Stage2] Issue analysis failed', error);
       setIssueAnalysisError('経営課題の分析に失敗しました。入力や権限を確認して再度お試しください。');
       setActiveTab('issues');
     } finally { if (runId === issueAnalysisRunRef.current) { issueAnalysisInFlight.current = false; setAnalyzingIssues(false); } }
-  }, [handleGenerateOT, issueBlocks, industry, businessContent, businessSegments]);
+  }, [handleGenerateOT, issueBlocks, industry, businessContent, businessSegments, currentExternalFingerprint]);
 
   // さらに探索（追加探索）。既存の候補は残し、重複と上限を見て新しい候補だけを加える
   const handleExtendOT = useCallback(async () => {
@@ -3365,7 +3409,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
           ceoIntent,
           mvv: { thought, mission, vision, value },
           swot: { strength, weakness, opportunity, threat },
-          swotSuggestions: withoutCandidateState(swotSuggestions?.issueAnalysis?.inputFingerprint === currentIssueFingerprint ? swotSuggestions : { ...swotSuggestions, issueAnalysis: undefined, issueEdits: undefined }),
+          swotSuggestions: swotSuggestionsForStrategy,
           answers12,
           industry,
           segments: segmentNames,
@@ -3584,6 +3628,9 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       swotSuggestions,
       companyTargets,
       currentIssueFingerprint,
+      swotSuggestionsForStrategy,
+      externalAnalysisCurrent,
+      issueAnalysisStale,
       industry,
       businessSegments,
       businessPortfolio,
@@ -3668,7 +3715,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
         storyDraft,
         winPatternsCandidate,
         selectedWinPatternId,
-        swotSuggestions: withoutCandidateState(swotSuggestions?.issueAnalysis?.inputFingerprint === currentIssueFingerprint ? swotSuggestions : { ...swotSuggestions, issueAnalysis: undefined, issueEdits: undefined }),
+        swotSuggestions: swotSuggestionsForStrategy,
         answers12: latestAnswers12,
         companyTargets,
         industry,
@@ -3915,6 +3962,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
     selectedWinPatternId,
     swotSuggestions,
     currentIssueFingerprint,
+    swotSuggestionsForStrategy,
     companyTargets,
     industry,
     businessSegments,
@@ -4395,9 +4443,9 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                     {displayedIssues.length ? displayedIssues.map((issue: any, index: number) => (
                       <article key={issue.id ?? `issue-${index}`} className="mb-4 rounded-xl border border-black/10 bg-white p-4">
                         <label className="mb-2 block text-sm font-semibold">優先度 {issue.priority} · 課題名
-                          <input className="mt-1 w-full rounded-lg border border-zinc-300 p-2" value={issue.title} disabled={readOnly || disabled} onChange={(e) => useStrategyStore.getState().setSwotSuggestions({ ...swotSuggestions, issueEdits: { ...issueEdits, [issue.id]: { ...issueEdits[issue.id], title: e.target.value } } })} />
+                          <input className="mt-1 w-full rounded-lg border border-zinc-300 p-2" value={issue.title} disabled={readOnly || disabled} onChange={(e) => updateIssueEdit(issue, 'title', e.target.value)} />
                         </label>
-                        <textarea aria-label={`${issue.title}の内容`} className="min-h-20 w-full rounded-lg border border-zinc-300 p-3 text-sm" value={issue.content} disabled={readOnly || disabled} onChange={(e) => useStrategyStore.getState().setSwotSuggestions({ ...swotSuggestions, issueEdits: { ...issueEdits, [issue.id]: { ...issueEdits[issue.id], content: e.target.value } } })} />
+                        <textarea aria-label={`${issue.title}の内容`} className="min-h-20 w-full rounded-lg border border-zinc-300 p-3 text-sm" value={issue.content} disabled={readOnly || disabled} onChange={(e) => updateIssueEdit(issue, 'content', e.target.value)} />
                         <p className="mt-3 text-sm text-zinc-700">{issue.importance} {issue.impact}</p>
                       </article>
                     )) : <p className="rounded-lg bg-zinc-50 p-4 text-sm text-zinc-600">まだ分析結果がありません。入力タブから分析を実行してください。</p>}
@@ -4408,8 +4456,8 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                   <details className="rounded-2xl border border-black/10 bg-white/70 p-6 shadow-sm">
                     <summary className="cursor-pointer text-base font-semibold">分析根拠を見る</summary>
                     <div className="mt-4"><SWOTSection />
-                    <div className="mb-4 space-y-3">{displayedIssues.map((issue: any, index: number) => <section key={issue.id ?? `evidence-${index}`} className="rounded-lg bg-white p-3 text-sm"><h3 className="font-semibold">{issue.title}</h3><p>根拠 {issue.evidence}</p><p>クロスSWOT {issue.crossSwot}</p><p>未確認・仮説 {issue.unknowns}</p></section>)}</div>
-                    {hasIssueEditDiffs && <section className="mb-4 rounded-lg border p-3"><h3 className="text-sm font-semibold">最新のAI分析案との相違</h3>{(swotSuggestions?.issueAnalysis?.issues ?? []).filter((issue: any) => Object.entries(issueEdits[issue.id] ?? {}).some(([field, value]) => value !== issue[field])).map((issue: any, index: number) => <p key={issue.id ?? `diff-${index}`} className="mt-2 text-sm">{issue.title} · AI案: {issue.content}</p>)}</section>}
+                    <section className="mb-4 space-y-3"><h3 className="text-sm font-semibold">最新のAI分析原本</h3>{rawIssueRows.map((issue: any) => <article key={issue.id} className="rounded-lg bg-white p-3 text-sm"><h4 className="font-semibold">{issue.title}</h4><p>{issue.content}</p><p>重要な理由 {issue.importance}</p><p>業績・企業価値への影響 {issue.impact}</p><p>根拠 {issue.evidence}</p><p>クロスSWOT {issue.crossSwot}</p><p>未確認・仮説 {issue.unknowns}</p></article>)}</section>
+                    {hasIssueEditDiffs && <section className="mb-4 rounded-lg border p-3"><h3 className="text-sm font-semibold">最新のAI分析案との相違</h3>{rawIssueRows.filter((issue: any) => hasIssueEditDiff(issue, issueEdits[issue.id])).map((issue: any) => <p key={issue.id} className="mt-2 text-sm">{issue.title} · AI案: {issue.content}</p>)}</section>}
                     <SwotOpportunityPanel suggestions={swotSuggestions} locked={readOnly || disabled} extending={extendingOT} extendMessage={extendMessage} extendError={extendError} onExtend={handleExtendOT} onAdd={addSwotCandidate} onRemove={handleRemoveCandidate} onEdit={editSwotCandidate} />
                     </div>
                   </details>

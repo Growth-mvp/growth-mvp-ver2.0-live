@@ -13,6 +13,7 @@ import { getAuthUserIdFromBearer, requireMembership, assertMinRole } from '@/lib
 const Text = z.string().max(12000).optional().default('');
 const Input = z.object({
   strategyDataId: z.string().max(100).optional().default(''), companyId: z.string().uuid(),
+  externalScopeFingerprint: z.string().max(500).optional(),
   ceoIntent: Text, mvv: z.record(z.string(), z.unknown()).optional().default({}),
   targets: z.array(z.unknown()).max(100).optional().default([]),
   finance: z.array(z.unknown()).max(100).optional().default([]),

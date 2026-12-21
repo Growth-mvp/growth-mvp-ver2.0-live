@@ -21,6 +21,7 @@ import { getAuthUserIdFromBearer, requireMembership, assertMinRole } from '@/lib
 import { logAuditEvent, extractAuditMetadata } from '@/lib/server/auditLog';
 import { logInputGuard, checkSuspiciousKeywords } from '@/lib/inputGuardLogger';
 import { swotBullets, swotItems } from '@/lib/stage2/swotPrompt';
+import { issueEditMatchesLatest } from '@/lib/stage2/issueAnalysis';
 import { z } from 'zod';
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 import {
@@ -99,6 +100,7 @@ const SWOTSuggestionsSchema = z
   .object({
     issueAnalysis: z.any().optional(),
     issueEdits: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+    issueEditBases: z.record(z.string(), z.any()).optional(),
     editedIssueAnalysis: z.array(z.any()).optional(),
     sources: z.array(z.any()).optional(),
     evidence: z.any().optional(),
@@ -932,11 +934,23 @@ function buildUserPrompt(
 - 提案機会: ${suggestionList(swotSuggestions.opportunity)}
 - 提案脅威: ${suggestionList(swotSuggestions.threat)}`
       : '';
-  const issueAnalysisRows = Array.isArray(swotSuggestions?.issueAnalysis?.issues) ? swotSuggestions.issueAnalysis.issues.slice(0, 5).map((issue: any) => {
+  const latestIssueRows = Array.isArray(swotSuggestions?.issueAnalysis?.issues) ? swotSuggestions.issueAnalysis.issues.slice(0, 5).map((issue: any) => {
     const edited = swotSuggestions.issueEdits?.[issue.id] ?? {};
-    const value = (key: string, max: number) => sanitize((edited as any)[key] ?? issue[key], max);
-    return { title: value('title', 160), content: value('content', 900), importance: value('importance', 500), impact: value('impact', 500), evidence: value('evidence', 500), crossSwot: value('crossSwot', 500), unknowns: value('unknowns', 350), priority: issue.priority };
+    const base = swotSuggestions.issueEditBases?.[issue.id];
+    const value = (key: string, max: number) => sanitize(issueEditMatchesLatest(base, issue) ? (edited as any)[key] ?? issue[key] : issue[key], max);
+    return { id: sanitize(issue.id, 120), origin: '最新AI分析（ユーザー編集フィールドを反映）', title: value('title', 160), content: value('content', 900), importance: value('importance', 500), impact: value('impact', 500), evidence: value('evidence', 500), crossSwot: value('crossSwot', 500), unknowns: value('unknowns', 350), priority: issue.priority };
   }) : [];
+  const latestIssueIds = new Set(latestIssueRows.map((issue: any) => issue.id));
+  const retainedEditedRows = Object.entries(swotSuggestions?.issueEditBases ?? {}).filter(([id, base]: [string, any]) => {
+    const edits = swotSuggestions?.issueEdits?.[id] ?? {};
+    const latest = (swotSuggestions?.issueAnalysis?.issues ?? []).find((issue: any) => String(issue.id ?? '') === id);
+    return (!latestIssueIds.has(id) || !issueEditMatchesLatest(base, latest)) && Object.entries(edits).some(([field, value]) => value !== base?.[field]);
+  }).slice(0, 5).map(([id, base]: [string, any]) => {
+    const edited = swotSuggestions?.issueEdits?.[id] ?? {};
+    const value = (key: string, max: number) => sanitize((edited as any)[key] ?? base?.[key], max);
+    return { id: sanitize(id, 120), origin: '前回分析から保持した経営者編集（最新AI案とは別）', title: value('title', 160), content: value('content', 900), importance: value('importance', 500), impact: value('impact', 500), evidence: value('evidence', 500), crossSwot: value('crossSwot', 500), unknowns: value('unknowns', 350), priority: base?.priority };
+  });
+  const issueAnalysisRows = [...latestIssueRows, ...retainedEditedRows];
   const issueAnalysisBlock = issueAnalysisRows.length
     ? `\n【重要な経営課題（ユーザー編集を反映）】\n${JSON.stringify(issueAnalysisRows)}\n候補や仮説を経営者の決定として断定しない。`
     : '';

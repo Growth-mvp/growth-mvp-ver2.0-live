@@ -1,5 +1,38 @@
 export type IssueAnalysisRow = Record<string, unknown> & { id: string };
 export type IssueEdits = Record<string, Record<string, unknown>>;
+export type IssueEditBases = Record<string, IssueAnalysisRow>;
+
+export type ExternalAnalysisScope = {
+  companyId: string | null;
+  companyName?: string;
+  industry?: string;
+  location?: string;
+  customerSegment?: string;
+  businessContent?: string;
+  businessSegments?: unknown;
+  businessPortfolio?: unknown;
+};
+
+export function externalAnalysisFingerprintOf(scope: ExternalAnalysisScope): string {
+  return JSON.stringify({
+    companyId: scope.companyId,
+    companyName: scope.companyName ?? '',
+    industry: scope.industry ?? '',
+    location: scope.location ?? '',
+    customerSegment: scope.customerSegment ?? '',
+    businessContent: scope.businessContent ?? '',
+    businessSegments: scope.businessSegments ?? [],
+    businessPortfolio: scope.businessPortfolio ?? null,
+  });
+}
+
+export function issueAnalysisFingerprintOf(input: Record<string, unknown>): string {
+  return JSON.stringify(input);
+}
+
+export function isExternalAnalysisCurrent(scope: ExternalAnalysisScope, storedFingerprint: string | undefined): boolean {
+  return Boolean(storedFingerprint) && storedFingerprint === externalAnalysisFingerprintOf(scope);
+}
 
 export function isIssueAnalysisScopeCurrent(
   expected: { companyId: string | null; strategyId: string | null; userId: string | undefined; runId: number },
@@ -12,18 +45,31 @@ export function hasIssueEditDiff(issue: IssueAnalysisRow, edits: IssueEdits[stri
   return Object.entries(edits ?? {}).some(([field, value]) => value !== issue[field]);
 }
 
+export function issueEditMatchesLatest(base: IssueAnalysisRow | undefined, latest: IssueAnalysisRow): boolean {
+  if (!base) return true;
+  return String(base.title ?? '').normalize('NFKC').trim().toLocaleLowerCase() === String(latest.title ?? '').normalize('NFKC').trim().toLocaleLowerCase();
+}
+
 /** Latest AI rows replace untouched rows; edited rows keep their stable identity and field overrides. */
-export function mergeReanalyzedIssues(
-  previous: IssueAnalysisRow[],
-  next: IssueAnalysisRow[],
+export function effectiveIssueRows(
+  latestAiRows: IssueAnalysisRow[],
   edits: IssueEdits,
-  limit = 5
+  editBases: IssueEditBases = {}
 ): IssueAnalysisRow[] {
-  const protectedRows = previous.filter((issue) => hasIssueEditDiff(issue, edits[issue.id]));
-  const protectedIds = new Set(protectedRows.map((issue) => issue.id));
-  const refreshedProtected = protectedRows.map((oldIssue) => next.find((issue) => issue.id === oldIssue.id) ?? oldIssue);
-  const freshRows = next.filter((issue) => !protectedIds.has(issue.id));
-  return [...refreshedProtected, ...freshRows.slice(0, Math.max(0, limit - refreshedProtected.length))].slice(0, limit);
+  const latestIds = new Set(latestAiRows.map((issue) => issue.id));
+  const matchingIds = new Set<string>();
+  const latest = latestAiRows.map((issue) => {
+    const base = editBases[issue.id];
+    // The API may only reuse an ID for an equivalent issue. Require its original title
+    // to remain identical before attaching edits; otherwise keep both versions separate.
+    const canApply = issueEditMatchesLatest(base, issue);
+    if (canApply) matchingIds.add(issue.id);
+    return canApply ? applyIssueEdits(issue, edits[issue.id]) : issue;
+  });
+  const retainedEdited = Object.values(editBases)
+    .filter((issue) => (!latestIds.has(issue.id) || !matchingIds.has(issue.id)) && hasIssueEditDiff(issue, edits[issue.id]))
+    .map((issue) => applyIssueEdits(issue, edits[issue.id]));
+  return [...latest, ...retainedEdited];
 }
 
 export function applyIssueEdits(issue: IssueAnalysisRow, edits: IssueEdits[string] | undefined): IssueAnalysisRow {

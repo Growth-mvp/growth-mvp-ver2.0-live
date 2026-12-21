@@ -290,6 +290,8 @@ export type StrategyState = {
   swotSuggestions?: {
     issueAnalysis?: any;
     issueEdits?: Record<string, Record<string, unknown>>;
+    issueEditBases?: Record<string, any>;
+    analysisScopeFingerprint?: string;
     editedIssueAnalysis?: any;
     customerNeedMode?: 'v2';
     opportunity?: string[];
@@ -646,6 +648,8 @@ export type StrategyState = {
   setSwotSuggestions: (suggestions?: {
         issueAnalysis?: any;
         issueEdits?: Record<string, Record<string, unknown>>;
+        issueEditBases?: Record<string, any>;
+        analysisScopeFingerprint?: string;
         editedIssueAnalysis?: any;
         customerNeedMode?: 'v2';
         opportunity?: string[];
@@ -3453,6 +3457,8 @@ export const useStrategyStore = create<StrategyState>()(
       setSwotSuggestions: (suggestions?: {
         issueAnalysis?: any;
         issueEdits?: Record<string, Record<string, unknown>>;
+        issueEditBases?: Record<string, any>;
+        analysisScopeFingerprint?: string;
         editedIssueAnalysis?: any;
         customerNeedMode?: 'v2';
         opportunity?: string[];

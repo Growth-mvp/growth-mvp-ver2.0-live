@@ -19,6 +19,7 @@ import {
 import { logAuditEvent, extractAuditMetadata } from '@/lib/server/auditLog';
 import { getStage2QuestionById } from '@/lib/stage2/questions12';
 import { swotBullets } from '@/lib/stage2/swotPrompt';
+import { issueEditMatchesLatest } from '@/lib/stage2/issueAnalysis';
 import { logInputGuard, checkSuspiciousKeywords } from '@/lib/inputGuardLogger';
 import { isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 
@@ -1841,11 +1842,26 @@ JSONのみ。スキーマ：
     const companyTargetsText = formatCompanyTargets(companyTargets);
     const selectedWinPatternText = formatSelectedWinPattern(winPatternsCandidate, selectedWinPatternId);
     const issueAnalysis = asRecord(swotSuggestions.issueAnalysis);
-    const issueRows = asArray<Record<string, unknown>>(issueAnalysis.issues).slice(0, 5).map((issue) => {
+    const latestIssueRows = asArray<Record<string, unknown>>(issueAnalysis.issues).slice(0, 5).map((issue) => {
       const edits = asRecord(asRecord(swotSuggestions.issueEdits)[String(issue.id ?? '')]);
-      const field = (key: string, max: number) => asText(edits[key] ?? issue[key], max);
-      return { id: asText(issue.id, 100), title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(issue.priority) || 5 };
+      const baseValue = asRecord(swotSuggestions.issueEditBases)[String(issue.id ?? '')];
+      const base = baseValue ? asRecord(baseValue) : undefined;
+      const field = (key: string, max: number) => asText(issueEditMatchesLatest(base as any, issue as any) ? edits[key] ?? issue[key] : issue[key], max);
+      return { id: asText(issue.id, 100), origin: '最新AI分析（ユーザー編集フィールドを反映）', title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(issue.priority) || 5 };
     });
+    const latestIssueIds = new Set(latestIssueRows.map((issue) => issue.id));
+    const retainedEditedRows = Object.entries(asRecord(swotSuggestions.issueEditBases)).filter(([id, baseValue]) => {
+      const base = asRecord(baseValue);
+      const edits = asRecord(asRecord(swotSuggestions.issueEdits)[id]);
+      const latest = asArray<Record<string, unknown>>(issueAnalysis.issues).find((issue) => String(issue.id ?? '') === id);
+      return (!latestIssueIds.has(id) || !issueEditMatchesLatest(base as any, latest as any)) && Object.entries(edits).some(([key, value]) => value !== base[key]);
+    }).slice(0, 5).map(([id, baseValue]) => {
+      const base = asRecord(baseValue);
+      const edits = asRecord(asRecord(swotSuggestions.issueEdits)[id]);
+      const field = (key: string, max: number) => asText(edits[key] ?? base[key], max);
+      return { id: asText(id, 100), origin: '前回分析から保持した経営者編集（最新AI案とは別）', title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(base.priority) || 5 };
+    });
+    const issueRows = [...latestIssueRows, ...retainedEditedRows];
     const managementIssuesText = issueRows.length ? JSON.stringify(issueRows) : '—';
     const evidence = asRecord(swotSuggestions.evidence);
     const findings = asArray<Record<string, unknown>>(evidence.findings).slice(0, 10).map((f) => ({ sourceIndex: Number(f.sourceIndex), theme: asText(f.theme, 100), statement: asText(f.statement, 450) }));
