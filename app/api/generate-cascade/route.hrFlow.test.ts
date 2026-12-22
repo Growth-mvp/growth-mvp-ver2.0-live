@@ -99,6 +99,12 @@ function respond(params: any): any {
       missionDescription: '全社戦略を実行できる人材と仕組みを整える',
       currentPosition: '全社の支援機能として位置づく',
       strategicRole: '事業部門の実行力を高める',
+      keyIssues: ['提案準備に時間がかかる'],
+      alignmentRiskPoints: ['研修件数と提案への貢献の優先順位がずれる'],
+      interDeptCollab: [
+        { partnerDepartment: '営業部', collaboration: '研修後の提案準備を振り返る' },
+        { partnerDepartment: '未登録部門', collaboration: '未登録の相手との案' },
+      ],
       themes: payload.requiredSlots.map((spec: any) => ({
         ...spec, title: `人材施策${spec.slot}`, buyer: '事業部門の責任者', problem: '準備に時間がかかる',
         intervention: '支援の仕組みを整える', customerChange: '準備時間が減る', revenueMechanism: '全社の業績に寄与する',
@@ -129,7 +135,7 @@ function slotCalls(): any[] {
     .filter((p: any) => p && String(p.task ?? '').includes('担当スロット1件だけ生成する'));
 }
 
-function requestFor(): NextRequest {
+function requestFor(overrides: Record<string, unknown> = {}): NextRequest {
   return new NextRequest('http://localhost/api/generate-cascade', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer test' },
@@ -139,11 +145,32 @@ function requestFor(): NextRequest {
       departments: [{ name: initialDeptName, answers: [] }],
       businessSegments: [{ id: 'seg-a', name: '営業部', pl: [] }],
       csvFinanceData: {},
+      ...overrides,
     }),
   });
 }
 
 describe('人事部（間接部門）の生成を、ルートの経路で通す（AI呼び出しはモック）', () => {
+  it('AutoPilotは部門の戦略と保存用の施策1件を検証して返す', async () => {
+    const previous = process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED;
+    process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED = 'true';
+    try {
+      const response = await POST(requestFor({ autoPilotDraft: true }));
+      expect(response.status).toBe(200);
+      const { departments: [department] } = await response.json();
+      expect(mockCreate).toHaveBeenCalledTimes(2);
+      expect(department.keyIssues).toEqual(['提案準備に時間がかかる']);
+      expect(department.alignmentRiskPoints).toHaveLength(1);
+      expect(department.interDeptCollab).toEqual(['営業部：研修後の提案準備を振り返る']);
+      expect(department.projects).toHaveLength(1);
+      expect(department.projects[0].generatedSlot).toBe(1);
+      expect(department.projects[0].okrs[0].keyResults).toHaveLength(3);
+    } finally {
+      if (previous === undefined) delete process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED;
+      else process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED = previous;
+    }
+  });
+
   it('5スロットの成果分類が検証を通り、人事部の生成結果が返る（各スロットは1回だけ生成）', async () => {
     const res = await POST(requestFor());
     const body = await res.json();

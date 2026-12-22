@@ -68,7 +68,25 @@ const bridgeSchema = z.object({
   generatedAt: z.string(),
 });
 
-export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot) {
+const savedTargetsSchema = z.object({ targets: z.array(z.object({
+  label: z.string(), base: z.number(), unit: z.string(), dueYear: z.number().optional(),
+})) });
+
+function savedTargetsMatch(state: StrategyState) {
+  const fingerprint = state.swotSuggestions?.issueAnalysis?.inputFingerprint;
+  if (!fingerprint) return false;
+  try {
+    const saved = savedTargetsSchema.safeParse(JSON.parse(fingerprint));
+    if (!saved.success) return false;
+    const targets = (items: z.infer<typeof savedTargetsSchema>['targets']) =>
+      items.map(({ label, base, unit, dueYear }) => JSON.stringify([label, base, unit, dueYear])).sort();
+    return JSON.stringify(targets(saved.data.targets)) === JSON.stringify(targets(state.companyTargets ?? []));
+  } catch {
+    return false;
+  }
+}
+
+export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot, inputsChanged = false) {
   const { current, save, request, detail } = run;
   const first = current();
   if (!snapshot.targets.length) throw new Error('業績目標を保存してから全社戦略案を作成してください。');
@@ -100,6 +118,32 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot)
       throw new Error('生成中に入力内容が変更されました。最新の内容を保存してから再開してください。');
     }
     return response;
+  }
+
+  async function saveHandoff(midterm: z.infer<typeof midtermDraftSchema>) {
+    detail?.('部門戦略への引き渡しを準備中');
+    const latest = current();
+    const bridge = bridgeSchema.parse(await ask('/api/stage3/generate-strategy-bridge', {
+      companyId: latest.companyId,
+      finalStoryFinal: latest.finalStoryDraft,
+      stage2FinalDocumentEdits: { midtermStrategy: midterm },
+    }));
+    const handoff = {
+      id: crypto.randomUUID(), basis, at: new Date().toISOString(),
+      bridge: bridge as NonNullable<StrategyState['stage3_strategy_bridge']>,
+    };
+    record({ draftBasis: basis, finalBasis: basis, midtermBasis: basis, handoff });
+    await save('stage2:autopilot-handoff');
+    return handoff;
+  }
+
+  // 旧版は保存済みの本文と中計から引き渡しだけを復元する。
+  const savedMidterm = midtermDraftSchema.safeParse(first.midtermStrategy);
+  if (!inputsChanged && !first.stage2FinalDocumentEdits?.autoPilot && !needInputs &&
+      first.answers12?.some(({ answer }) => answer?.startsWith('【仮回答】')) &&
+      isValidFinalStoryDraft(first.storyDraft) && isValidFinalStoryDraft(first.finalStoryDraft) &&
+      savedMidterm.success && savedTargetsMatch(first)) {
+    return saveHandoff(savedMidterm.data);
   }
 
   if (needInputs) {
@@ -225,18 +269,5 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot)
     midterm = midtermDraftSchema.safeParse(current().midtermStrategy);
   }
   if (!midterm.success) throw new Error('中計設計を保存できませんでした。');
-  detail?.('部門戦略への引き渡しを準備中');
-  const latest = current();
-  const bridge = bridgeSchema.parse(await ask('/api/stage3/generate-strategy-bridge', {
-    companyId,
-    finalStoryFinal: latest.finalStoryDraft,
-    stage2FinalDocumentEdits: { midtermStrategy: midterm.data },
-  }));
-  const handoff = {
-    id: crypto.randomUUID(), basis, at: new Date().toISOString(),
-    bridge: bridge as NonNullable<StrategyState['stage3_strategy_bridge']>,
-  };
-  record({ handoff });
-  await save('stage2:autopilot-handoff');
-  return handoff;
+  return saveHandoff(midterm.data);
 }

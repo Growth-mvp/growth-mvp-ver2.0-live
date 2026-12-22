@@ -1,5 +1,9 @@
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
 import { emptyWorkspaceState, verifyWorkspaceState } from '@/lib/cascade/stage3StrategyBook';
+import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
+import { buildSavePayload } from '@/store/strategyStore';
+import { buildDbRowFromState, buildStateFromDbRow } from '@/utils/supabase/strategy';
+import { normalizeStrategyData } from '@/utils/supabase/normalize';
 import { applyStage2InputProposal, runStage2WorkingDraft, type WorkingRun } from './stage2WorkingDraft';
 import { runStage3WorkingDraft } from './stage3WorkingDraft';
 import type { Snapshot } from './schema';
@@ -82,6 +86,13 @@ test('STAGE2は中計が欠けた時に自動生成し、保存した最終案�
   expect(handoff.bridge.keyThemes).toEqual(['採算改善']);
   await expect(runStage2WorkingDraft(run, snapshot)).resolves.toEqual(handoff);
   expect(request).toHaveBeenCalledTimes(7);
+
+  const row = buildDbRowFromState(buildSavePayload(run.current()));
+  expect(row.stage2_final_document_edits.autoPilot.handoff).toEqual(handoff);
+  const fresh = setup();
+  Object.assign(fresh.state, normalizeStrategyData(buildStateFromDbRow(JSON.parse(JSON.stringify(row)))));
+  await expect(runStage2WorkingDraft(fresh.run, snapshot)).resolves.toEqual(handoff);
+  expect(fresh.request).not.toHaveBeenCalled();
 });
 
 test('中計設計の生成が一度止まっても、保存済みのSTAGE2の案から再開する', async () => {
@@ -121,6 +132,22 @@ test('通常の最終生成から引き渡しに必要な中計4項目が揃っ�
   expect(save).toHaveBeenLastCalledWith('stage2:autopilot-handoff');
 });
 
+test('旧版で保存済みのSTAGE2は、同じ目標なら戦略本文を生成し直さず引き渡しから復元する', async () => {
+  const { state, run, request, save } = setup();
+  applyStage2InputProposal(run.current(), proposal);
+  const targets = [{ id: 'sales', label: '売上高', base: 720000, unit: '百万円', dueYear: 2029 }];
+  Object.assign(state, {
+    companyTargets: targets, storyDraft: chapters, finalStoryDraft: chapters, midtermStrategy: nativeMidterm,
+    swotSuggestions: { issueAnalysis: { inputFingerprint: JSON.stringify({ targets }) } },
+  });
+  request.mockResolvedValueOnce(bridge);
+
+  await expect(runStage2WorkingDraft(run, snapshot)).resolves.toMatchObject({ bridge });
+  expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/stage3/generate-strategy-bridge']);
+  expect(save).toHaveBeenCalledWith('stage2:autopilot-handoff');
+  expect(state.applyGeneratedDraft).not.toHaveBeenCalled();
+});
+
 test('STAGE3では施策を未採用候補として通常の事業・部門戦略書へ保存する', async () => {
   const { state, run, request } = setup();
   const dept = { id: 'dept-1', name: '既存事業', mission: '', projects: [], finalized: false };
@@ -134,7 +161,7 @@ test('STAGE3では施策を未採用候補として通常の事業・部門戦�
   let version = 0;
   request.mockImplementation(async (path, options) => {
     if (path === '/api/generate-cascade') {
-      expect(options?.body).toMatchObject({ finalStory: chapters, finalStoryFinal: undefined, stage3_strategy_bridge: bridge });
+      expect(options?.body).toMatchObject({ autoPilotDraft: true, finalStory: chapters, finalStoryFinal: undefined, stage3_strategy_bridge: bridge });
       return { departments: [{ name: dept.name, missionDraft: '採算を見直す', projects: [{ title: '原価の見直し', okrs: [{ id: 'old', objective: '原価を把握', keyResults: ['採算を把握する'] }] }] }] };
     }
     if (options?.method === 'PUT') {
@@ -155,4 +182,56 @@ test('STAGE3では施策を未採用候補として通常の事業・部門戦�
   expect(workspace.projectSelections[0].decision).toBe('pending');
   expect(draft?.newProjects[0].project.okrs).toEqual([{ objective: '原価を把握', keyResults: ['採算を把握する'] }]);
   expect(dept.projects).toEqual([]);
+});
+
+test('次の部門が停止しても、リロード後に保存済み部門を再生成せず、同じ草案に残りを保存する', async () => {
+  const departments = ['第一事業', '第二事業'].map((name, index) => ({
+    id: `dept-${index}`, name, mission: '', projects: [], finalized: false,
+  }));
+  const stage2 = {
+    finalStoryDraft: chapters,
+    stage2FinalDocumentEdits: { autoPilot: { handoff: { id: 'eaa27890-1956-4cd1-9d12-a6f44a9830a9', bridge } } },
+    departments,
+  };
+  let workspace = emptyWorkspaceState();
+  let version = 0;
+  const generated: string[] = [];
+  let stopSecond = true;
+  const handleRequest: WorkingRun['request'] = async (path, options) => {
+    if (path === '/api/generate-cascade') {
+      const { departments: [department] } = options?.body as { departments: typeof departments };
+      generated.push(department.name);
+      if (stopSecond && department.name === '第二事業') throw new Error('テーマ設計で停止');
+      return { departments: [{ name: department.name, missionDraft: '部門の役割', projects: [{ title: `${department.name}の採算改善` }] }] };
+    }
+    if (options?.method === 'PUT') {
+      const body = options.body as { state: typeof workspace; expectedVersion: number };
+      expect(body.expectedVersion).toBe(version);
+      const verified = verifyWorkspaceState(body.state, departments);
+      if (!verified.ok) throw new Error(verified.error);
+      workspace = verified.state;
+      version += 1;
+    }
+    return JSON.parse(JSON.stringify({ state: workspace, version, revision: 3 }));
+  };
+  const first = setup();
+  Object.assign(first.state, stage2);
+  first.request.mockImplementation(handleRequest);
+  await expect(runStage3WorkingDraft(first.run)).rejects.toThrow('テーマ設計で停止');
+  const saved = workspace.drafts[0];
+  expect(saved.generatedDepartmentKeys).toEqual([departmentKeyOf(departments[0])]);
+  expect(saved.newProjects).toHaveLength(1);
+
+  stopSecond = false;
+  const fresh = setup();
+  Object.assign(fresh.state, stage2);
+  fresh.request.mockImplementation(handleRequest);
+  const result = await runStage3WorkingDraft(fresh.run);
+  expect(generated).toEqual(['第一事業', '第二事業', '第二事業']);
+  expect(result?.draftId).toBe(saved.draftId);
+  expect(result?.newProjects).toHaveLength(2);
+  expect(workspace.drafts).toHaveLength(1);
+  expect(version).toBe(2);
+  await expect(runStage3WorkingDraft(fresh.run)).resolves.toEqual(result);
+  expect(generated).toHaveLength(3);
 });

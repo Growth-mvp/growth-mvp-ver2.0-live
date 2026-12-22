@@ -21,7 +21,7 @@ const unadoptedDraftOf = (state: WorkspaceState) => {
   return { ...draft, newProjects: draft.newProjects.filter(({ candidateId }) => pending.has(candidateId)) };
 };
 
-export async function runStage3WorkingDraft({ current, save, request }: WorkingRun) {
+export async function runStage3WorkingDraft({ current, save, request, detail }: WorkingRun) {
   const initial = current();
   if (!initial.departments?.length) {
     const segments = initial.businessSegments?.filter((segment) => segment.name.trim()) ?? [];
@@ -44,17 +44,32 @@ export async function runStage3WorkingDraft({ current, save, request }: WorkingR
 
   const query = new URLSearchParams({ companyId, strategyId });
   const workspacePath = '/api/stage3/strategy-book';
-  const before = workspaceResponse.parse(await request(`${workspacePath}?${query}`));
+  const readWorkspace = async () => workspaceResponse.parse(await request(`${workspacePath}?${query}`));
+  let before = await readWorkspace();
   if (revision !== before.revision) throw new Error('別の操作で戦略が更新されました。再読み込みしてからAutoPilotを再開してください。');
-  const previous = latestDraft(before.state);
-  if (previous && (!handoff || previous.autoPilotHandoffId === handoff.id)) return unadoptedDraftOf(before.state);
-
   const official = (saved.departments ?? []) as unknown as Record<string, unknown>[];
-  const roles: Record<string, ReturnType<typeof buildDeptProposals>> = {};
-  const candidates: Record<string, Record<string, unknown>[]> = {};
+  const officialKeys = official.map(departmentKeyOf);
+
+  function ensureStrategyUnchanged() {
+    const now = current();
+    if (now.dirty || now.version !== saved.version || now.revision !== revision) {
+      throw new Error('生成中に戦略が編集されました。最新の内容を保存してから再開してください。');
+    }
+  }
 
   for (const department of saved.departments ?? []) {
+    const previous = latestDraft(before.state);
+    // 手動で保存した作業版には従来の再利用経路を残す。
+    if (previous && !handoff && previous.source !== 'autopilot') return unadoptedDraftOf(before.state);
+    const activeDraft = previous?.source === 'autopilot' && previous.autoPilotHandoffId === handoff?.id ? previous : null;
+    const completed = new Set(activeDraft?.generatedDepartmentKeys?.filter((key) => officialKeys.includes(key)));
+    const dept = department as unknown as Record<string, unknown>;
+    const key = departmentKeyOf(dept);
+    if (completed.has(key)) continue;
+    ensureStrategyUnchanged();
+    detail?.(`${department.name}の部門戦略案を作成中（保存済み ${completed.size}/${official.length}部門）`);
     const response = cascadeResponse.parse(await request('/api/generate-cascade', { method: 'POST', body: {
+      autoPilotDraft: true,
       thought: saved.thought, vision: saved.vision, mission: saved.mission, value: saved.value, industry: saved.industry,
       revenue: saved.revenue, employees: saved.employees, strength: saved.strength, weakness: saved.weakness,
       opportunity: saved.opportunity, threat: saved.threat, story, finalStory: story,
@@ -65,55 +80,68 @@ export async function runStage3WorkingDraft({ current, save, request }: WorkingR
       financeSummary: saved.financeSummary, businessPortfolio: saved.businessPortfolio, businessSegments: saved.businessSegments,
       midtermStrategy: saved.midtermStrategy, stage2FinalDocumentEdits: handoff ? { midtermStrategy: saved.midtermStrategy } : saved.stage2FinalDocumentEdits,
     } }));
-    const draft = response.departments.find((candidate) => candidate.name === department.name);
-    if (!draft?.projects.length) throw new Error(`${department.name}の部門戦略案を作成できませんでした。`);
-    const key = departmentKeyOf(department as unknown as Record<string, unknown>);
-    const { id: _id, ...project } = pickAdoptableProject(draft.projects[0]);
-    candidates[key] = [{ ...project, okrs: stripOkrIdentity(project.okrs) }];
+    const generated = response.departments.find((candidate) => candidate.name === department.name);
+    if (!generated?.projects.length) throw new Error(`${department.name}の部門戦略案を作成できませんでした。`);
+    const { id: _id, ...project } = pickAdoptableProject(generated.projects[0]);
+    const candidates = { [key]: [{ ...project, okrs: stripOkrIdentity(project.okrs) }] };
     const textItems = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
-    const intraDeptCollab = textItems(draft.intraDeptCollab ?? draft.needsCollab);
-    const interDeptCollab = textItems(draft.interDeptCollab);
-    roles[key] = buildDeptProposals(department as unknown as Record<string, unknown>, {
-      ...draft, mission: draft.missionDraft, intraDeptCollab, interDeptCollab,
+    const intraDeptCollab = textItems(generated.intraDeptCollab ?? generated.needsCollab);
+    const interDeptCollab = textItems(generated.interDeptCollab);
+    const proposals = buildDeptProposals(dept, {
+      ...generated, mission: generated.missionDraft, intraDeptCollab, interDeptCollab,
       needsCollab: [...intraDeptCollab, ...interDeptCollab],
     });
-  }
 
-  const now = current();
-  if (now.dirty || now.version !== saved.version || now.revision !== revision) {
-    throw new Error('生成中に戦略が編集されました。最新の内容を保存してから再開してください。');
+    ensureStrategyUnchanged();
+    const priorProjects = previous?.newProjects ?? [];
+    const next = newProjectCandidatesFrom([dept], candidates, priorProjects);
+    const newProjects = [
+      ...(activeDraft?.newProjects.filter((entry) => entry.departmentKey !== key) ?? []),
+      ...keepRegeneratedCandidates({
+        previous: activeDraft ? priorProjects.filter((entry) => entry.departmentKey === key) : priorProjects,
+        next,
+        regenKeys: new Set(activeDraft ? [key] : officialKeys),
+        decidedIds: new Set(before.state.projectSelections.filter(({ decision }) => decision !== 'pending').map(({ candidateId }) => candidateId)),
+      }),
+    ];
+    const candidateMap: Record<string, Record<string, unknown>[]> = {};
+    for (const entry of newProjects) (candidateMap[entry.departmentKey] ??= []).push(entry.project);
+    const draft = {
+      draftId: activeDraft?.draftId ?? `draft-${crypto.randomUUID()}`,
+      kind: activeDraft?.kind ?? (previous ? 'regenerated' as const : 'initial' as const),
+      source: 'autopilot' as const,
+      autoPilotHandoffId: handoff?.id,
+      version: activeDraft?.version ?? (previous?.version ?? 0) + 1,
+      createdAt: activeDraft?.createdAt ?? new Date().toISOString(),
+      departments: draftDepartmentsFrom(official, candidateMap),
+      newProjects,
+      generatedDepartmentKeys: [...completed, key],
+    };
+    const updated: WorkspaceState = {
+      ...before.state,
+      drafts: [...before.state.drafts.filter((entry) => entry.draftId !== draft.draftId), draft].slice(-MAX_DRAFTS),
+      status: 'draft',
+      analysis: null,
+      candidateDecisions: {},
+      adjustmentProposals: [],
+      dialogue: [],
+      verification: null,
+      selections: [
+        ...before.state.selections.filter((selection) => selection.departmentKey !== key),
+        ...selectionsFrom([dept], { [key]: proposals }, before.state.selections.filter((selection) => selection.departmentKey === key)),
+      ],
+      projectSelections: projectSelectionsFrom(official, draft.newProjects, before.state.projectSelections),
+    };
+    await request(workspacePath, { method: 'PUT', body: {
+      companyId, strategyId, expectedVersion: before.version, expectedStrategyRevision: revision,
+      state: WorkspaceStateSchema.parse(updated),
+    } });
+    before = await readWorkspace();
+    const persistedDraft = latestDraft(before.state);
+    if (before.revision !== revision || persistedDraft?.draftId !== draft.draftId ||
+        !persistedDraft.generatedDepartmentKeys?.includes(key)) {
+      throw new Error('部門戦略案の保存を確認できませんでした。最新の内容で再開してください。');
+    }
   }
-  const draft = {
-    draftId: `draft-${crypto.randomUUID()}`,
-    kind: previous ? 'regenerated' as const : 'initial' as const,
-    source: 'autopilot' as const,
-    autoPilotHandoffId: handoff?.id,
-    version: (previous?.version ?? 0) + 1,
-    createdAt: new Date().toISOString(),
-    departments: draftDepartmentsFrom(official, candidates),
-    newProjects: keepRegeneratedCandidates({
-      previous: previous?.newProjects ?? [],
-      next: newProjectCandidatesFrom(official, candidates, previous?.newProjects),
-      regenKeys: new Set(Object.keys(candidates)),
-      decidedIds: new Set(before.state.projectSelections.filter(({ decision }) => decision !== 'pending').map(({ candidateId }) => candidateId)),
-    }),
-    generatedDepartmentKeys: Object.keys(candidates),
-  };
-  const updated: WorkspaceState = {
-    ...before.state,
-    drafts: [...before.state.drafts, draft].slice(-MAX_DRAFTS),
-    status: 'draft',
-    analysis: null,
-    verification: null,
-    selections: selectionsFrom(official, roles, before.state.selections),
-    projectSelections: projectSelectionsFrom(official, draft.newProjects, before.state.projectSelections),
-  };
-  await request(workspacePath, { method: 'PUT', body: {
-    companyId, strategyId, expectedVersion: before.version, expectedStrategyRevision: revision,
-    state: WorkspaceStateSchema.parse(updated),
-  } });
-  const persisted = workspaceResponse.parse(await request(`${workspacePath}?${query}`));
-  const persistedDraft = latestDraft(persisted.state);
-  if (persistedDraft?.draftId !== draft.draftId) throw new Error('部門戦略案の保存を確認できませんでした。');
-  return unadoptedDraftOf(persisted.state);
+  return unadoptedDraftOf(before.state);
 }

@@ -133,7 +133,7 @@ test('取得した財務を保存してから論点を登録し、登録結果�
   const state = useStrategyStore.getState();
   await waitFor(() => expect(runStage2WorkingDraft).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
     registeredIssues: [issue], stage1Blockers: [],
-  })));
+  }), true));
   expect(state.setStage1Issues).toHaveBeenCalledTimes(1);
   expect(state.setStage1Issues).toHaveBeenCalledWith([issue]);
   expect(state.saveStrategyData).toHaveBeenNthCalledWith(2, { reason: 'stage1:autopilot-public-input', conflictRetry: false });

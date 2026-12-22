@@ -1183,6 +1183,7 @@ export function normalizeStrategyData(input: StrategyData | unknown | null): Str
     ...(finalStoryDraft !== undefined ? { finalStoryDraft } : {}),
     ...(finalStoryEdited !== undefined ? { finalStoryEdited } : {}),
     ...(finalStoryFinal !== undefined ? { finalStoryFinal } : {}),
+    stage2FinalDocumentEdits: isPlainObject(src.stage2FinalDocumentEdits) ? src.stage2FinalDocumentEdits : undefined,
     ...(swotSuggestions !== undefined ? { swotSuggestions } : {}),  // ★ 修正：swotSuggestions を出力に含める
     ...(midtermStrategy !== undefined ? { midtermStrategy } : {}),  // ★ STAGE2 中計設計（パック格納から展開）
     ...(stage3StrategyBridge !== undefined ? { stage3_strategy_bridge: stage3StrategyBridge } : {}),  // ★ STAGE3 戦略展開ブリッジ

@@ -1,12 +1,14 @@
 import { mapWithConcurrency } from '@/lib/server/aiCallMetrics';
 
 export type CascadeLaneType = 'existing' | 'new' | 'intraCollab' | 'interCollab';
+export type CascadeSlot = { lane: CascadeLaneType; slot: number };
 
 export function businessNameKey(name: unknown): string {
   return String(name ?? '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 }
 
-export function cascadeSlots(partners: string[]): Array<{ lane: CascadeLaneType; slot: number }> {
+export function cascadeSlots(partners: string[], primaryOnly = false): CascadeSlot[] {
+  if (primaryOnly) return [{ lane: 'existing', slot: 1 }];
   return [
     { lane: 'existing' as const, slot: 1 }, { lane: 'existing' as const, slot: 2 },
     { lane: 'new' as const, slot: 3 }, { lane: 'intraCollab' as const, slot: 4 },
@@ -85,7 +87,7 @@ export function validateCascadeReview(
   partners: string[],
   evidence: string,
   deptName = '',
-  options: { indirect?: boolean } = {},
+  options: { indirect?: boolean; slots?: CascadeSlot[] } = {},
 ): string[] {
   const issues: string[] = [];
   const hasText = (v: any): boolean => typeof v === 'string' && v.trim().length > 0;
@@ -93,7 +95,7 @@ export function validateCascadeReview(
   for (const field of ['missionDraft', 'missionDescription', 'currentPosition', 'strategicRole']) {
     if (!hasText(review?.[field])) issues.push(`missing_${field}`);
   }
-  const slots = cascadeSlots(partners);
+  const slots = options.slots ?? cascadeSlots(partners);
   const projects = Array.isArray(review?.projects) ? review.projects : [];
   if (projects.length !== slots.length) issues.push('project_count');
   const titles = new Set<string>();

@@ -126,6 +126,13 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       if (!response.ok) {
         if (response.status === 429) throw new Error('呼び出し上限に達しました。時間をおいて再開してください。');
         if (response.status === 409) throw new Error('処理中に保存内容が更新されました。再読み込みしてから再開してください。');
+        if (result?.code === 'cascade_quality_review_failed' && typeof result.deptName === 'string') {
+          const reasons = Array.isArray(result.issues) ? result.issues.filter((item: unknown): item is string =>
+            typeof item === 'string' && /^(?:(?:theme_design|slot_\d+): )?[a-z0-9_]+(?::[a-z_]+)?(?:,[a-z0-9_]+)*$/u.test(item)).slice(0, 5) : [];
+          const phase = reasons.some((item: string) => item.startsWith('theme_design:')) ? 'テーマ設計' : '施策・KPIの検証';
+          const codes = reasons.length ? `（${reasons.join('、')}）` : '';
+          throw new Error(`${result.deptName}の${phase}で停止しました${codes}。保存済みの部門案から再開できます。`);
+        }
         throw new Error(typeof result?.error === 'string' ? result.error : 'たたき台を作成できませんでした。');
       }
       return result;
@@ -162,9 +169,11 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       if (state.dirty) throw new Error('「全体保存」で編集中の内容を保存してから再開してください。');
       let checked = initial;
       let evidence = initial.publicData;
+      let inputsChanged = needsCompanyName || goalsChanged;
       const applied = applyStage1Inputs(state, initial);
       if (applied === 'source_changed') throw new Error('会社情報が変わりました。再読み込みしてから再開してください。');
       if (applied === 'applied') {
+        inputsChanged = true;
         await save('stage1:autopilot-public-input');
         checked = await loadStage1(true);
       }
@@ -187,6 +196,7 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
           const outcome = applyStage1Inputs(after, attached);
           if (outcome === 'source_changed') throw new Error('会社情報が変わりました。再読み込みしてから再開してください。');
           if (outcome === 'applied') {
+            inputsChanged = true;
             await save('stage1:autopilot-document-input');
             checked = await loadStage1(true);
           }
@@ -204,6 +214,7 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
         }
         const existing = after.stage1Issues ?? [];
         if (existing.length < 5) {
+          inputsChanged = true;
           after.setStage1Issues([...existing, checked.suggestedFinancialIssue]);
           await save('stage1:autopilot-financial-issue');
           checked = await loadStage1(true);
@@ -212,12 +223,12 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       setSnapshot(checked);
       if (checked.stage1Blockers?.length) throw new Error('STAGE1の入力と論点を確認してください。');
       setCompleted(1);
-      advance(2, '全社戦略案を作成中');
+      advance(2, '保存済みの全社戦略案を確認中');
 
       const run = { current, request, save, detail: setDetail };
-      await runStage2WorkingDraft(run, { ...checked, publicData: evidence });
+      await runStage2WorkingDraft(run, { ...checked, publicData: evidence }, inputsChanged);
       setCompleted(2);
-      advance(3, '部門戦略案を作成中');
+      advance(3, '保存済みの部門戦略案を確認中');
       const departmentDraft = await runStage3WorkingDraft(run);
       setCompleted(3);
 
