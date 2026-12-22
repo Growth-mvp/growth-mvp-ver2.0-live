@@ -71,29 +71,42 @@ function WorkingPlans({ companyId, strategyId, canAdopt }: { companyId: string; 
   if (!plans.length) return null;
   return (
     <section id="autopilot-execution-plans" className="scroll-mt-6 space-y-3 rounded-xl border bg-white p-4">
-      <h2 className="text-lg font-semibold">AutoPilotの実行計画案</h2>
-      <p className="text-sm text-zinc-600">STAGE3の未採用施策に紐づく検討用の計画です。</p>
-      {canAdopt && plans.length > 1 && (
-        <button type="button" className="plan-btn-quiet" disabled={saving} onClick={() => void adopt(plans)}>
-          全{plans.length}件を本採用
-        </button>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">AutoPilotの実行計画案</h2>
+          <p className="text-sm text-zinc-600">未採用の計画案 {plans.length}件</p>
+        </div>
+        {canAdopt && plans.length > 1 && (
+          <button type="button" className="rounded-lg bg-blue-800 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-900 disabled:opacity-50" disabled={saving} onClick={() => void adopt(plans)}>
+            全{plans.length}件を一括で本採用
+          </button>
+        )}
+      </div>
+      {saving && <p role="status" className="text-sm text-zinc-600">採用を保存中…</p>}
       {message && <p role="alert" className="text-sm text-zinc-700">{message}</p>}
       {plans.map((plan) => (
-        <details key={plan.candidateId} className="rounded-md border p-3">
-          <summary className="cursor-pointer font-medium">{plan.departmentName} ／ {plan.projectTitle}</summary>
-          {canAdopt && (
-            <button type="button" className="plan-btn-quiet my-2" disabled={saving} onClick={() => void adopt([plan])}>
-              この計画を本採用
-            </button>
-          )}
-          <PlanDocument
-            bundle={plan.bundle} readOnly showAdoption={false} persisted mode="read" committed={{}} draft={{}}
-            adopted={false} adoptable={false} blockers={[]} notice={null}
-            onEnterEdit={noop} onApply={noop} onDiscard={noop} onDraftChange={noop}
-            onAdopt={noop} onUnadopt={noop} onOpenStart={noop}
-          />
-        </details>
+        <div key={plan.candidateId} className="rounded-lg border bg-white p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 basis-64">
+              <p className="text-xs font-medium text-zinc-600">{plan.departmentName}</p>
+              <h3 className="break-words text-sm font-semibold text-zinc-900">{plan.projectTitle}</h3>
+            </div>
+            {canAdopt && (
+              <button type="button" className="rounded-lg border border-blue-700 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-900 hover:bg-blue-100 disabled:opacity-50" disabled={saving} onClick={() => void adopt([plan])}>
+                この計画を本採用
+              </button>
+            )}
+          </div>
+          <details className="mt-3">
+            <summary className="cursor-pointer text-sm font-medium text-blue-800">計画書の詳細</summary>
+            <PlanDocument
+              bundle={plan.bundle} readOnly showAdoption={false} persisted mode="read" committed={{}} draft={{}}
+              adopted={false} adoptable={false} blockers={[]} notice={null}
+              onEnterEdit={noop} onApply={noop} onDiscard={noop} onDraftChange={noop}
+              onAdopt={noop} onUnadopt={noop} onOpenStart={noop}
+            />
+          </details>
+        </div>
       ))}
       <Link className="text-sm text-blue-700 underline" href="/cascade">STAGE3の施策案を確認する</Link>
     </section>
