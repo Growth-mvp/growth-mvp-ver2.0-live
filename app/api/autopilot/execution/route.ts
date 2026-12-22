@@ -42,14 +42,14 @@ export async function POST(req: Request) {
     const candidate = draft?.draftId === key.draftId ? draft.newProjects.find((entry) => entry.candidateId === key.candidateId) : undefined;
     const department = (access.departments as unknown as Department[]).find((dept) =>
       departmentKeyOf(dept as unknown as Record<string, unknown>) === candidate?.departmentKey);
-    const pending = workspace.state.projectSelections.some(({ candidateId, decision }) =>
-      candidateId === key.candidateId && decision === 'pending');
-    if (!draft || !candidate || !department) return json({ error: '施策案が変更されたため、部門戦略を再読み込みしてください。' }, 409);
+    const selection = workspace.state.projectSelections.find(({ candidateId }) => candidateId === key.candidateId);
+    if (!draft || !candidate || !department || !selection) return json({ error: '施策案が変更されたため、部門戦略を再読み込みしてください。' }, 409);
     const candidateSignature = JSON.stringify(candidate.project);
     const savedPlan = workspace.state.autoPilotPlans?.find((item) =>
       item.draftId === key.draftId && item.candidateId === key.candidateId && item.candidateSignature === candidateSignature);
-    const adopted = department.projects?.some((project) => project.sourceCandidateId === key.candidateId);
-    if (!pending && !(adopted && savedPlan)) return json({ error: '施策案が変更されたため、部門戦略を再読み込みしてください。' }, 409);
+    // 保存済みの確定プロジェクトは、その計画案を再利用してSTAGE4の未完了工程から続ける。
+    if (selection.decision === 'applied' && savedPlan) return json({ plan: savedPlan });
+    if (selection.decision !== 'pending') return json({ error: '施策案が変更されたため、部門戦略を再読み込みしてください。' }, 409);
 
     const { data: row, error } = await admin.from('strategy_data').select('*')
       .eq('company_id', key.companyId).eq('id', key.strategyId).eq('revision', access.revision).maybeSingle();
