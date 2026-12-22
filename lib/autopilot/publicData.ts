@@ -102,10 +102,10 @@ async function edinetData(companyName: string, needSegments: boolean, signal: Ab
   };
 }
 
-async function webProfile(companyName: string): Promise<{ business: PublicData['business']; inputs: Stage1Inputs } | null> {
+async function webProfile(companyName: string, officialUrl?: string): Promise<{ business: PublicData['business']; inputs: Stage1Inputs } | null> {
   const key = process.env.OPENAI_API_KEY;
   if (!key) return null;
-  const result = await searchPublicCompanyProfile(new OpenAI({ apiKey: key }), companyName);
+  const result = await searchPublicCompanyProfile(new OpenAI({ apiKey: key }), companyName, undefined, undefined, officialUrl);
   if (result.status !== 'completed') return null;
   const found = buildWebProfileCandidate({ query: companyName, facts: result.facts, confirmedOn: result.confirmedOn });
   if (found.status !== 'FOUND') return null;
@@ -121,21 +121,21 @@ async function webProfile(companyName: string): Promise<{ business: PublicData['
   };
 }
 
-export async function collectPublicData(snapshot: Snapshot, requestSignal: AbortSignal): Promise<{ evidence: PublicData; stage1Inputs?: Stage1Inputs } | undefined> {
+export async function collectPublicData(snapshot: Snapshot, requestSignal: AbortSignal, officialUrl?: string): Promise<{ evidence: PublicData; stage1Inputs?: Stage1Inputs } | undefined> {
   const needBusiness = !snapshot.business && !snapshot.segments.length;
   const needFinance = !snapshot.actuals.length;
   const needSegments = snapshot.needsSegmentData ?? !snapshot.segments.length;
-  if (!needBusiness && !needFinance && !needSegments) return undefined;
+  if (!needBusiness && !needFinance && !needSegments && !officialUrl) return undefined;
 
   const lookupSignal = AbortSignal.any([requestSignal, AbortSignal.timeout(SOURCE_BUDGET_MS)]);
   const [filing, web] = await Promise.all([
     (needFinance || needSegments) ? edinetData(snapshot.companyName, needSegments, lookupSignal).catch(() => ({
       business: null, financials: null, inputs: undefined, segmentSource: null, notice: UNAVAILABLE,
     })) : Promise.resolve(null),
-    needBusiness ? webProfile(snapshot.companyName).catch(() => null) : Promise.resolve(null),
+    (needBusiness || officialUrl) ? webProfile(snapshot.companyName, officialUrl).catch(() => null) : Promise.resolve(null),
   ]);
   requestSignal.throwIfAborted();
-  const business = needBusiness ? filing?.business ?? web?.business ?? null : null;
+  const business = (officialUrl ? web?.business : undefined) ?? (needBusiness ? filing?.business ?? web?.business ?? null : null);
   const parsed = publicDataSchema.safeParse({
     companyName: snapshot.companyName,
     business,
@@ -143,10 +143,11 @@ export async function collectPublicData(snapshot: Snapshot, requestSignal: Abort
     reportableSegments: filing?.segmentSource ?? undefined,
     notices: [
       needFinance ? filing?.notice : null,
+      officialUrl && !web?.business ? '指定の公式サイトでは会社情報を確認できませんでした。' : null,
       needBusiness && !business ? '公開資料から対象企業の事業内容を確認できませんでした。' : null,
       needSegments && !filing?.segmentSource ? '報告セグメントの名称を確認できませんでした。' : null,
       filing?.segmentSource && !filing.inputs?.segmentActuals?.some(({ rows }) => rows.length) ? '照合できた報告セグメントの名称を入力します。事業別の数値は確認できませんでした。' : null,
-    ].filter(Boolean),
+    ].filter(Boolean).slice(0, 4),
   });
   if (!parsed.success) return undefined;
   const inputs = stage1InputsSchema.safeParse({

@@ -1,12 +1,15 @@
 'use client';
 
 import { z, ZodError } from 'zod';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { applyStage1Inputs } from '@/lib/autopilot/applyStage1';
-import { snapshotSchema, type Snapshot } from '@/lib/autopilot/schema';
+import { officialUrlSchema, snapshotSchema, type Snapshot } from '@/lib/autopilot/schema';
 import { runStage2WorkingDraft, type StageRequest } from '@/lib/autopilot/stage2WorkingDraft';
 import { runStage3WorkingDraft } from '@/lib/autopilot/stage3WorkingDraft';
+import { applyGoals, goalFieldsSchema, initialGoalFields } from '@/lib/autopilot/goals';
+import { documentInputs } from '@/lib/autopilot/documentInputs';
+import { runDocumentFinance } from '@/lib/autofill/publicClient';
 import { AutoPilotPlanSchema } from '@/lib/cascade/stage3StrategyBook';
 import { useUserStore } from '@/store/userStore';
 import { useStrategyStore } from '@/store/strategyStore';
@@ -32,23 +35,64 @@ export default function AutoPilot() {
 }
 
 function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: string; strategyId: string; userId: string }) {
+  const [open, setOpen] = useState(false);
+  const [showForm, setShowForm] = useState(true);
   const [progress, setProgress] = useState(0);
   const [completed, setCompleted] = useState(0);
+  const [stoppedAt, setStoppedAt] = useState(0);
+  const [detail, setDetail] = useState('');
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [message, setMessage] = useState('');
+  const [notices, setNotices] = useState<string[]>([]);
+  const [companyName, setCompanyName] = useState('');
+  const [officialUrl, setOfficialUrl] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const [goals, setGoals] = useState(() => initialGoalFields(useStrategyStore.getState().companyTargets ?? []));
+  const registeredName = useStrategyStore((state) => state.companyName?.trim());
   const requestInFlight = useRef<AbortController | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const openedBefore = useRef(false);
+  const launch = useRef<HTMLButtonElement>(null);
+  const filePicker = useRef<HTMLInputElement>(null);
 
   useEffect(() => () => requestInFlight.current?.abort(), []);
+  useEffect(() => {
+    const element = dialog.current;
+    if (!open || !element) return;
+    if (typeof element.showModal === 'function') element.showModal();
+    else element.setAttribute('open', '');
+    return () => launch.current?.focus();
+  }, [open]);
 
-  async function start() {
+  async function start(event?: FormEvent) {
+    event?.preventDefault();
     if (requestInFlight.current) return;
+    const yearAndGoals = goalFieldsSchema.safeParse(goals);
+    const site = officialUrl.trim() ? officialUrlSchema.safeParse(officialUrl) : undefined;
+    const name = (registeredName || companyName.trim());
+    if (!name || name.length > 180) { setMessage('会社名を入力してください。'); return; }
+    if (!yearAndGoals.success) { setMessage('目標年度・売上高・営業利益を入力してください。'); return; }
+    if (site && !site.success) { setMessage('会社の公式サイトをHTTPSのURLで入力してください。'); return; }
+    if (files.some((file) => file.size > 20 * 1024 * 1024)) {
+      setMessage('1ファイル20MB以内の資料を選択してください。');
+      return;
+    }
     const controller = new AbortController();
     requestInFlight.current = controller;
     const scope = { companyId, strategyId };
+    setShowForm(false);
     setMessage('');
+    setNotices([]);
     setCompleted(0);
+    setStoppedAt(0);
     setSnapshot(undefined);
-    setProgress(1);
+    let activeStage = 1;
+    const advance = (stage: number, label: string) => {
+      activeStage = stage;
+      setProgress(stage);
+      setDetail(label);
+    };
+    advance(1, '会社情報・財務実績を確認中');
 
     function current() {
       controller.signal.throwIfAborted();
@@ -61,14 +105,18 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       return state;
     }
 
-    const request: StageRequest = async (path, options = {}) => {
+    const accessToken = async () => {
       current();
       const { data } = await supabase.auth.getSession();
       if (!data.session || data.session.user.id !== userId) throw new Error('再ログインしてください。');
       current();
+      return data.session.access_token;
+    };
+    const request: StageRequest = async (path, options = {}) => {
+      const token = await accessToken();
       const response = await fetch(path, {
         method: options.method ?? 'GET',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session.access_token}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: options.body ? JSON.stringify(options.body) : undefined,
         signal: controller.signal,
         cache: 'no-store',
@@ -88,21 +136,66 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       current();
     };
     const loadStage1 = async (checkOnly = false) => {
-      const response = await request('/api/autopilot', { method: 'POST', body: { ...scope, step: 'stage1', checkOnly } });
+      const response = await request('/api/autopilot', { method: 'POST', body: {
+        ...scope, step: 'stage1', checkOnly,
+        officialUrl: !checkOnly && site?.success ? site.data : undefined,
+      } });
       return z.object({ snapshot: snapshotSchema }).parse(response).snapshot;
     };
 
     try {
+      const first = current();
+      if (first.dirty) throw new Error('「全体保存」で編集中の内容を保存してから再開してください。');
+      const needsCompanyName = !first.companyName?.trim();
+      const priorGoals = first.companyTargets ?? [];
+      const nextGoals = applyGoals(priorGoals, yearAndGoals.data);
+      const goalsChanged = nextGoals.some((target, index) => target !== priorGoals[index]);
+      if (needsCompanyName) first.setProfile({ companyName: name });
+      if (goalsChanged) first.setCompanyTargets(nextGoals);
+      if (needsCompanyName || goalsChanged) await save('stage2:autopilot-goals');
+
+
       const initial = await loadStage1();
       setSnapshot(initial);
+      setNotices(initial.publicData?.notices ?? []);
       const state = current();
+      if (state.dirty) throw new Error('「全体保存」で編集中の内容を保存してから再開してください。');
+      let checked = initial;
+      let evidence = initial.publicData;
       const applied = applyStage1Inputs(state, initial);
       if (applied === 'source_changed') throw new Error('会社情報が変わりました。再読み込みしてから再開してください。');
-      if (state.dirty) throw new Error('他の編集と一緒に「全体保存」し、AutoPilotを再開してください。');
-      let checked = initial;
       if (applied === 'applied') {
         await save('stage1:autopilot-public-input');
         checked = await loadStage1(true);
+      }
+      if (files.length) {
+        setDetail('添付資料を読み取り中');
+        const before = current();
+        const token = await accessToken();
+        const result = await runDocumentFinance({
+          files, autoPilotCompany: name, token, signal: controller.signal,
+        }).catch(() => ({
+          status: 'NOT_CONFIRMED' as const,
+          message: '添付資料を読み取れませんでした。公開情報と登録済みデータで続けます。',
+        }));
+        const after = current();
+        if (after.dirty || after.revision !== before.revision || after.version !== before.version) {
+          throw new Error('資料の読み取り中に会社情報が変わりました。再開してください。');
+        }
+        if (result.status === 'FOUND') {
+          const attached = documentInputs(checked, result.candidate);
+          const outcome = applyStage1Inputs(after, attached);
+          if (outcome === 'source_changed') throw new Error('会社情報が変わりました。再読み込みしてから再開してください。');
+          if (outcome === 'applied') {
+            await save('stage1:autopilot-document-input');
+            checked = await loadStage1(true);
+          }
+          if (attached.publicData?.business) {
+            evidence = { ...attached.publicData, ...evidence, business: attached.publicData.business };
+          }
+        } else {
+          setNotices((existing) => [...existing, result.message]);
+        }
       }
       if (checked.suggestedFinancialIssue) {
         const after = current();
@@ -119,26 +212,28 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       setSnapshot(checked);
       if (checked.stage1Blockers?.length) throw new Error('STAGE1の入力と論点を確認してください。');
       setCompleted(1);
-      setProgress(2);
+      advance(2, '全社戦略案を作成中');
 
-      const run = { current, request, save };
-      await runStage2WorkingDraft(run, { ...checked, publicData: initial.publicData });
+      const run = { current, request, save, detail: setDetail };
+      await runStage2WorkingDraft(run, { ...checked, publicData: evidence });
       setCompleted(2);
-      setProgress(3);
+      advance(3, '部門戦略案を作成中');
       const departmentDraft = await runStage3WorkingDraft(run);
       setCompleted(3);
 
       if (!departmentDraft?.newProjects.length) throw new Error('部門戦略案に、実行計画を作成できる未採用の施策案がありません。');
-      setProgress(4);
-      for (const { candidateId } of departmentDraft.newProjects) {
+      advance(4, '実行計画案を作成中');
+      for (const [index, { candidateId }] of departmentDraft.newProjects.entries()) {
+        setDetail(`実行計画案を作成中（${index + 1}/${departmentDraft.newProjects.length}）`);
         const plan = await request('/api/autopilot/execution', { method: 'POST', body: {
           ...scope, draftId: departmentDraft.draftId, candidateId,
         } });
         z.object({ plan: AutoPilotPlanSchema }).parse(plan);
       }
       setCompleted(4);
-      setMessage('STAGE1〜4の各画面に、入力と検討用の案を保存しました。');
+      setMessage('STAGE1〜4の各画面にたたき台を保存しました。');
     } catch (error) {
+      setStoppedAt(activeStage);
       setMessage(controller.signal.aborted ? '作成を中断しました。' :
         error instanceof ZodError ? '応答の形式を確認できませんでした。保存済みの内容から再開できます。' :
         error instanceof Error ? error.message : 'たたき台の作成を続けられませんでした。');
@@ -150,33 +245,101 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
     }
   }
 
+  function openPanel() {
+    if (!openedBefore.current) {
+      setGoals(initialGoalFields(useStrategyStore.getState().companyTargets ?? []));
+      openedBefore.current = true;
+    }
+    setOpen(true);
+  }
+  const primary = 'rounded-lg bg-[#30569e] px-4 py-2 text-sm font-semibold text-white hover:bg-[#264780]';
+  const field = 'mt-1.5 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-sm text-zinc-900';
   return (
-    <section aria-labelledby="autopilot-title" className="mx-auto max-w-4xl rounded-2xl border border-zinc-200 bg-white px-5 py-4">
-      <h2 id="autopilot-title" className="font-semibold">AutoPilot</h2>
-      <p className="mb-3 text-sm text-zinc-600">公開資料と登録データをもとに、STAGE1〜4の各画面に検討用の案を作成します。</p>
-      <div className="flex flex-wrap items-center gap-3">
-        {progress ? (
-          <button type="button" className="rounded-lg border px-4 py-2 text-sm" onClick={() => requestInFlight.current?.abort()}>中断する</button>
-        ) : (
-          <button type="button" className="rounded-lg bg-[#30569e] px-4 py-2 text-sm font-medium text-white" onClick={() => void start()}>
-            AutoPilotで一括作成
-          </button>
-        )}
-        <p role="status" className="text-sm">{progress ? `STAGE${progress} ${stages[progress - 1].name}を作成中` : message}</p>
-      </div>
-      {progress > 0 && <p className="mt-2 text-xs text-zinc-600">処理が終わるまでこのタブを開いておいてください。</p>}
-      {!progress && !!snapshot?.stage1Blockers?.length && (
-        <ul aria-label="STAGE1で確認が必要な項目" className="mt-2 list-disc space-y-1 pl-5 text-sm">
-          {snapshot.stage1Blockers.map((item) => <li key={item}>{item}</li>)}
-        </ul>
+    <>
+      <button type="button" ref={launch} className={primary} onClick={openPanel} aria-haspopup="dialog">
+        AutoPilot{progress ? '（実行中）' : ''}
+      </button>
+      {open && (
+        <dialog ref={dialog} aria-labelledby="autopilot-title" className="m-auto max-h-[90dvh] w-[min(92vw,38rem)] overflow-y-auto rounded-2xl p-0 text-zinc-900 shadow-2xl backdrop:bg-zinc-950/45"
+          onCancel={(event) => { event.preventDefault(); setOpen(false); }}>
+          <div className="border-b border-zinc-200 px-6 py-4 flex items-center justify-between">
+            <h2 id="autopilot-title" className="text-lg font-semibold">AutoPilot</h2>
+            <button type="button" className="rounded px-2 py-1 text-sm text-zinc-600 hover:bg-zinc-100" onClick={() => setOpen(false)}>閉じる</button>
+          </div>
+          {showForm ? (
+            <form onSubmit={start} className="space-y-5 p-6">
+              <label className="block text-sm font-medium">対象企業
+                <input className={field} value={registeredName || companyName} readOnly={!!registeredName} required maxLength={180}
+                  onChange={(event) => setCompanyName(event.target.value)} />
+              </label>
+              <fieldset>
+                <legend className="text-sm font-semibold">業績目標</legend>
+                <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                  <label className="text-sm">目標年度
+                    <input className={field} required inputMode="numeric" placeholder="2029" value={goals.year}
+                      onChange={(e) => setGoals({ ...goals, year: e.target.value })} />
+                  </label>
+                  <label className="text-sm">売上高（百万円）
+                    <input className={field} required inputMode="decimal" value={goals.revenue}
+                      onChange={(e) => setGoals({ ...goals, revenue: e.target.value })} />
+                  </label>
+                  <label className="text-sm">営業利益（百万円）
+                    <input className={field} required inputMode="decimal" value={goals.operatingProfit}
+                      onChange={(e) => setGoals({ ...goals, operatingProfit: e.target.value })} />
+                  </label>
+                </div>
+              </fieldset>
+              <details className="rounded-xl border border-zinc-200 p-4">
+                <summary className="cursor-pointer text-sm font-medium">参考資料を追加（任意）</summary>
+                <label className="mt-3 block text-sm">公式サイトURL
+                  <input className={field} type="url" placeholder="https://" value={officialUrl} maxLength={2048}
+                    onChange={(e) => setOfficialUrl(e.target.value)} />
+                </label>
+                <label className="mt-3 block text-sm">会社案内・決算資料（PDF・Excel・CSV）
+                  <input ref={filePicker} className={field} type="file" multiple accept=".pdf,.xlsx,.xls,.csv"
+                    onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
+                </label>
+                {!!files.length && <p className="mt-2 text-xs text-zinc-600">{files.map((file) => file.name).join('、')}</p>}
+                {files.length > 0 && <button type="button" className="mt-2 text-xs underline" onClick={() => { if (filePicker.current) filePicker.current.value = ''; setFiles([]); }}>添付を解除</button>}
+              </details>
+              {message && <p role="alert" className="text-sm text-red-700">{message}</p>}
+              <div className="flex justify-end"><button type="submit" className={primary}>一括作成を開始</button></div>
+            </form>
+          ) : (
+            <div className="space-y-4 p-6">
+              <ol className="divide-y divide-zinc-100" aria-label="進行状況">
+                {stages.map(({ name, href }, index) => {
+                  const stage = index + 1;
+                  return (
+                    <li key={href} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-sm">
+                      {!progress && (completed >= stage || (stoppedAt === stage && stage < 4)) ? <Link href={href} className="text-blue-700 underline">STAGE{stage} {name}</Link> : <span>STAGE{stage} {name}</span>}
+                      <span className="font-medium text-zinc-600">{completed >= stage ? '保存済み' : progress === stage ? '実行中' : stoppedAt === stage ? '停止' : '待機中'}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+              <p role="status" className="text-sm">{progress ? detail : message}</p>
+              {progress > 0 && <p className="text-xs text-zinc-600">このページを開いている間は、モーダルを閉じても作成が続きます。</p>}
+              {!progress && !!snapshot?.stage1Blockers?.length && stoppedAt === 1 && (
+                <ul aria-label="STAGE1で確認が必要な項目" className="list-disc space-y-1 pl-5 text-sm">
+                  {snapshot.stage1Blockers.map((item) => <li key={item}>{item}</li>)}
+                </ul>
+              )}
+              {!!notices.length && <ul className="list-disc space-y-1 pl-5 text-xs text-zinc-600">{notices.map((notice) => <li key={notice}>{notice}</li>)}</ul>}
+              <div className="flex flex-wrap justify-end gap-2">
+                {progress > 0 ? (
+                  <button type="button" className="rounded-lg border px-4 py-2 text-sm" onClick={() => requestInFlight.current?.abort()}>中断する</button>
+                ) : (
+                  <>
+                    <button type="button" className="rounded-lg border px-4 py-2 text-sm" onClick={() => { setMessage(''); setShowForm(true); }}>入力に戻る</button>
+                    {completed < 4 && <button type="button" className={primary} onClick={() => void start()}>再開する</button>}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+        </dialog>
       )}
-      {!progress && (snapshot || completed > 0) && (
-        <nav aria-label="AutoPilotの保存先" className="mt-3 flex flex-wrap gap-3 text-sm">
-          {stages.slice(0, completed === 3 ? 4 : Math.max(1, completed)).map(({ name, href }, index) => (
-            <Link key={href} href={href} className="text-blue-700 underline">STAGE{index + 1} {name}</Link>
-          ))}
-        </nav>
-      )}
-    </section>
+    </>
   );
 }

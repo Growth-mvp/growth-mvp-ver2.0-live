@@ -16,7 +16,7 @@ jest.mock('@/store/strategyStore', () => {
   const state = {
     companyId: 'company', strategyId: 'strategy', companyName: 'ＮＧＫ株式会社',
     dirty: false, revision: 3, setProfile: jest.fn(), setFinancePL: jest.fn(), setFinanceBS: jest.fn(),
-    setStage1Issues: jest.fn(),
+    setStage1Issues: jest.fn(), setCompanyTargets: jest.fn(),
     saveStrategyData: jest.fn().mockResolvedValue({ ok: true }),
   };
   return { useStrategyStore: Object.assign((select: (s: typeof state) => unknown) => select(state), { getState: () => state }) };
@@ -43,6 +43,18 @@ const result: Checkpoint = {
   plans: [],
 };
 
+function fillForm(site?: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'AutoPilot' }));
+  fireEvent.change(screen.getByLabelText('目標年度'), { target: { value: '2029' } });
+  fireEvent.change(screen.getByLabelText('売上高（百万円）'), { target: { value: '720000' } });
+  fireEvent.change(screen.getByLabelText('営業利益（百万円）'), { target: { value: '100000' } });
+  if (site) fireEvent.change(screen.getByLabelText('公式サイトURL'), { target: { value: site } });
+}
+function start(site?: string) {
+  fillForm(site);
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '一括作成を開始' }));
+}
 const featureFlag = process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED;
 beforeEach(() => {
   jest.clearAllMocks();
@@ -59,8 +71,13 @@ afterEach(() => {
 
 test('一括作成ボタンで取得結果がSTAGE1の入力欄用storeへ渡り、既存の保存処理が呼ばれる', async () => {
   render(<AutoPilot />);
-  fireEvent.click(screen.getByRole('button', { name: 'AutoPilotで一括作成' }));
+  start();
   const state = useStrategyStore.getState();
+  await waitFor(() => expect(state.setCompanyTargets).toHaveBeenCalledWith(expect.arrayContaining([
+    expect.objectContaining({ label: '売上高', unit: '百万円', dueYear: 2029, base: 720000 }),
+    expect.objectContaining({ label: '営業利益', unit: '百万円', dueYear: 2029, base: 100000 }),
+  ])));
+  expect(state.saveStrategyData).toHaveBeenNthCalledWith(1, { reason: 'stage2:autopilot-goals', conflictRetry: false });
   await waitFor(() => expect(state.saveStrategyData).toHaveBeenCalledWith({ reason: 'stage1:autopilot-public-input', conflictRetry: false }));
   await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
   await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
@@ -71,14 +88,14 @@ test('一括作成ボタンで取得結果がSTAGE1の入力欄用storeへ渡り
   expect((await screen.findByRole('link', { name: 'STAGE1 企業価値分析' })).getAttribute('href')).toBe('/stage1');
 });
 
-test('既存の未保存編集がある状態では入力だけを行い、まとめて保存できる旨を案内する', async () => {
+test('既存の未保存編集がある状態では入力を変えず、先に全体保存を案内する', async () => {
   const state = useStrategyStore.getState();
   state.dirty = true;
   try {
     render(<AutoPilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'AutoPilotで一括作成' }));
-    expect(await screen.findByText(/他の編集と一緒に「全体保存」/)).toBeTruthy();
-    expect(state.setFinancePL).toHaveBeenCalled();
+    start();
+    expect(await screen.findByText(/「全体保存」で編集中の内容を保存/)).toBeTruthy();
+    expect(state.setFinancePL).not.toHaveBeenCalled();
     expect(state.saveStrategyData).not.toHaveBeenCalled();
   } finally {
     state.dirty = false;
@@ -112,17 +129,32 @@ test('取得した財務を保存してから論点を登録し、登録結果�
       projectTitle: '製品別採算の改善', bundle: {},
     } }) } as Response);
   render(<AutoPilot />);
-  fireEvent.click(screen.getByRole('button', { name: 'AutoPilotで一括作成' }));
+  start();
   const state = useStrategyStore.getState();
   await waitFor(() => expect(runStage2WorkingDraft).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
     registeredIssues: [issue], stage1Blockers: [],
   })));
   expect(state.setStage1Issues).toHaveBeenCalledTimes(1);
   expect(state.setStage1Issues).toHaveBeenCalledWith([issue]);
-  expect(state.saveStrategyData).toHaveBeenNthCalledWith(1, { reason: 'stage1:autopilot-public-input', conflictRetry: false });
-  expect(state.saveStrategyData).toHaveBeenNthCalledWith(2, { reason: 'stage1:autopilot-financial-issue', conflictRetry: false });
-  expect(await screen.findByText(/各画面に、入力と検討用の案を保存/)).toBeTruthy();
+  expect(state.saveStrategyData).toHaveBeenNthCalledWith(2, { reason: 'stage1:autopilot-public-input', conflictRetry: false });
+  expect(state.saveStrategyData).toHaveBeenNthCalledWith(3, { reason: 'stage1:autopilot-financial-issue', conflictRetry: false });
+  expect(await screen.findByText(/各画面にたたき台を保存/)).toBeTruthy();
   expect(globalThis.fetch).toHaveBeenCalledTimes(4);
   expect(jest.mocked(globalThis.fetch).mock.calls[3][0]).toBe('/api/autopilot/execution');
   expect(screen.getByRole('link', { name: 'STAGE4 実行計画' }).getAttribute('href')).toBe('/okr#autopilot-execution-plans');
+});
+
+test('公式サイトを指定でき、進行中に閉じて再表示しても処理は中断しない', async () => {
+  const pending = new Promise(() => {});
+  jest.mocked(fetch).mockReturnValueOnce(pending as Promise<Response>);
+  render(<AutoPilot />);
+  start('https://example.com/');
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  const init = jest.mocked(fetch).mock.calls[0][1];
+  expect(JSON.parse(String(init?.body))).toMatchObject({ officialUrl: 'https://example.com/' });
+  fireEvent.click(screen.getByRole('button', { name: '閉じる' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'AutoPilot（実行中）' }));
+  expect(screen.getByRole('status').textContent).toContain('会社情報');
+  expect(init?.signal?.aborted).toBe(false);
 });

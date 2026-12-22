@@ -28,6 +28,13 @@ const filingSource = z.object({
   docId: z.string().regex(/^S[0-9A-Z]{7}$/),
   periodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
+export const officialUrlSchema = z.string().trim().max(2048).url().refine((value) => {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port && !url.search &&
+      /^[a-z0-9.-]+\.[a-z]{2,}$/iu.test(url.hostname) && !/\.(?:localhost|local|internal|test)$/iu.test(url.hostname);
+  } catch { return false; }
+});
 const webSource = z.object({
   kind: z.literal('WEB'),
   url: z.string().max(2048).url().refine((url) => url.startsWith('https://')),
@@ -64,7 +71,7 @@ export const publicDataSchema = z.object({
   companyName: shortText,
   business: z.object({
     text: optionalContext.min(1),
-    source: z.discriminatedUnion('kind', [filingSource, webSource]),
+    source: z.discriminatedUnion('kind', [filingSource, webSource, z.object({ kind: z.literal('DOCUMENT'), fileName: shortText })]),
   }).nullable(),
   financials: z.object({
     source: filingSource,
@@ -116,6 +123,26 @@ export const snapshotSchema = z.object({
   }),
   registeredIssues: z.array(stage1IssueSchema).max(20),
   missing: z.array(shortText).max(12),
+});
+
+const midtermText = z.string().trim().min(1).max(1200);
+const midtermList = z.array(midtermText).min(1).max(8);
+
+export const midtermDraftSchema = z.object({
+  midtermConcept: midtermText,
+  targetVisionForMidterm: midtermText,
+  priorityStrategicThemes: midtermList,
+  growthStrategy: midtermText,
+  profitImprovementStrategy: midtermText,
+  portfolioPolicy: midtermText.optional(),
+  companyWideDecisionCriteria: midtermList,
+  deploymentPrinciplesForUnits: midtermList,
+  managementMeetingIssues: midtermList.optional(),
+  strategicCore: z.object({
+    customerValue: midtermText.optional(), primaryShift: midtermText.optional(),
+    concreteDomains: midtermList.optional(), coreCapabilities: midtermList.optional(),
+    portfolioShift: midtermText.optional(), behaviorChange: midtermText.optional(), nonNegotiableThemes: midtermList.optional(),
+  }).optional(),
 });
 
 export const stage2InputProposalSchema = z.object({
@@ -214,8 +241,9 @@ const scope = z.object({ companyId: z.string().uuid(), strategyId: z.string().uu
 const continuation = scope.extend({ revision: snapshotSchema.shape.revision, asOfMonth: month, publicData: publicDataSchema.optional() });
 
 export const requestSchema = z.discriminatedUnion('step', [
-  scope.extend({ step: z.literal('stage1'), checkOnly: z.boolean().optional() }),
+  scope.extend({ step: z.literal('stage1'), checkOnly: z.boolean().optional(), officialUrl: officialUrlSchema.optional() }),
   continuation.extend({ step: z.literal('stage2-inputs') }),
+  scope.extend({ step: z.literal('stage2-midterm'), expectedRevision: z.number().int() }),
   continuation.extend({ step: z.literal('stage2') }),
   continuation.extend({ step: z.literal('stage3'), strategy: stage2Schema }),
   continuation.extend({

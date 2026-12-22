@@ -11,7 +11,7 @@ const proposal = {
   value: '品質重視', strength: '既存顧客', weakness: '採算性', opportunity: '新しい顧客層', threat: '購買変化',
   answers: STAGE2_QUESTIONS_12.map(({ id }) => ({ id, answer: '公開情報からの回答案' })),
 };
-const snapshot = { revision: 'a'.repeat(64), asOfMonth: '2026-12', registeredIssues: [] } as unknown as Snapshot;
+const snapshot = { revision: 'a'.repeat(64), asOfMonth: '2026-12', registeredIssues: [], actuals: [], targets: [{ label: '売上高', value: 720_000, unit: '百万円', year: 2029 }] } as unknown as Snapshot;
 
 function setup() {
   const state = {
@@ -26,7 +26,9 @@ function setup() {
     setWinPatternsCandidate: jest.fn((winPatternsCandidate): void => { Object.assign(state, { winPatternsCandidate }); }),
     applyGeneratedDraft: jest.fn((finalStoryDraft): void => { Object.assign(state, { finalStoryDraft }); }),
     setFinalStoryEdited: jest.fn((finalStoryEdited): void => { Object.assign(state, { finalStoryEdited }); }),
-    setFinalStoryFinal: jest.fn(), setMidtermStrategy: jest.fn(),
+    setFinalStoryFinal: jest.fn(),
+    setMidtermStrategy: jest.fn((midtermStrategy): void => { Object.assign(state, { midtermStrategy }); }),
+    setStage2FinalDocumentEdits: jest.fn((stage2FinalDocumentEdits): void => { Object.assign(state, { stage2FinalDocumentEdits }); }),
   };
   const save = jest.fn().mockResolvedValue(undefined);
   const request = jest.fn<ReturnType<WorkingRun['request']>, Parameters<WorkingRun['request']>>();
@@ -45,33 +47,50 @@ test('経営者の入力と既存回答を保ち、MVV・SWOTと空欄の回答�
   expect(state.answers12[1].answer).toBe('【仮回答】公開情報からの回答案');
 });
 
-test('STAGE2の既存APIで下書きと最終案を作成し、未確定の入力として保存する', async () => {
+test('STAGE2は中計が欠けた時に自動生成し、保存した最終案を承認操作なしで引き渡す', async () => {
   const { state, run, request, save } = setup();
   request
     .mockResolvedValueOnce({ proposal })
     .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
     .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
-    .mockResolvedValueOnce({ finalStory: chapters });
-  await runStage2WorkingDraft(run, snapshot);
+    .mockResolvedValueOnce({ finalStory: chapters })
+    .mockResolvedValueOnce({ midtermStrategy: {
+      midtermConcept: '採算改善と成長を両立する', targetVisionForMidterm: '継続的に成長する事業構造',
+      priorityStrategicThemes: ['採算の改善'], growthStrategy: '重点事業を伸ばす', profitImprovementStrategy: '原価を見直す',
+      companyWideDecisionCriteria: ['配分効果による判断'], deploymentPrinciplesForUnits: ['事業別の採算を計測'],
+    } })
+    .mockResolvedValueOnce({ keyThemes: ['採算改善'], departmentIssues: [], kpiCriteria: [], commonBehaviorChanges: [], generatedAt: '2026-12-22' });
+  const handoff = await runStage2WorkingDraft(run, snapshot);
   expect(request.mock.calls.map(([path]) => path)).toEqual([
     '/api/autopilot', '/api/generate-ot', '/api/stage2/analyze-issues', '/api/stage2/generate-draft', '/api/stage2/generate-final',
+    '/api/autopilot', '/api/stage3/generate-strategy-bridge',
   ]);
   expect(state.applyGeneratedStoryDraft).toHaveBeenCalledWith(chapters);
   expect(state.setFinalStoryEdited).toHaveBeenCalledWith(chapters);
   expect(state.setFinalStoryFinal).not.toHaveBeenCalled();
-  expect(save).toHaveBeenLastCalledWith('stage2:autopilot-final-draft');
+  expect(request.mock.calls[5][1]?.body).toMatchObject({ step: 'stage2-midterm', expectedRevision: 3 });
+  expect(save).toHaveBeenLastCalledWith('stage2:autopilot-handoff');
+  expect(handoff.bridge.keyThemes).toEqual(['採算改善']);
+  await expect(runStage2WorkingDraft(run, snapshot)).resolves.toEqual(handoff);
+  expect(request).toHaveBeenCalledTimes(7);
 });
 
 test('STAGE3では施策を未採用候補として通常の事業・部門戦略書へ保存する', async () => {
   const { state, run, request } = setup();
   const dept = { id: 'dept-1', name: '既存事業', mission: '', projects: [], finalized: false };
-  Object.assign(state, { finalStoryDraft: chapters, departments: [dept] });
+  const handoffId = 'eaa27890-1956-4cd1-9d12-a6f44a9830a9';
+  const bridge = { keyThemes: ['採算改善'], departmentIssues: [], kpiCriteria: [], commonBehaviorChanges: [], generatedAt: '2026-12-22' };
+  Object.assign(state, {
+    finalStoryDraft: chapters, finalStoryFinal: chapters.map((chapter) => ({ ...chapter, body: '旧確定版' })),
+    stage2FinalDocumentEdits: { autoPilot: { handoff: { id: handoffId, bridge } } },
+    departments: [dept],
+  });
   let workspace = emptyWorkspaceState();
   let version = 0;
   request.mockImplementation(async (path, options) => {
     if (path === '/api/generate-cascade') {
-      expect(options?.body).toMatchObject({ finalStory: chapters });
+      expect(options?.body).toMatchObject({ finalStory: chapters, finalStoryFinal: undefined, stage3_strategy_bridge: bridge });
       return { departments: [{ name: dept.name, missionDraft: '採算を見直す', projects: [{ title: '原価の見直し', okrs: [{ id: 'old', objective: '原価を把握', keyResults: ['採算を把握する'] }] }] }] };
     }
     if (options?.method === 'PUT') {
@@ -86,6 +105,7 @@ test('STAGE3では施策を未採用候補として通常の事業・部門戦�
   });
   const draft = await runStage3WorkingDraft(run);
   expect(draft?.newProjects).toHaveLength(1);
+  expect(draft?.autoPilotHandoffId).toBe(handoffId);
   expect(workspace.status).toBe('draft');
   expect(workspace.confirmed).toBeNull();
   expect(workspace.projectSelections[0].decision).toBe('pending');

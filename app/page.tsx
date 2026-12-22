@@ -57,12 +57,8 @@ export default function Home() {
         </div>
       </section>
 
-      <div className="container mx-auto px-6 pt-4 empty:hidden">
-        <AutoPilot />
-      </div>
-
       {/* ===== Overview Panels ===== */}
-      <section className="home-overview container mx-auto px-6 pt-0 pb-8 sm:pt-0 lg:pt-0 lg:pb-10">
+      <section className="home-overview container mx-auto px-6 pt-4 pb-8 lg:pb-10">
         <h2 className="sr-only">GROWTHトップ概要</h2>
 
         <motion.div
@@ -75,10 +71,11 @@ export default function Home() {
           <div className="home-overview-grid">
             {/* LEFT: STRATEGY */}
             <div className="flex h-full min-w-0 flex-col">
-              <div className="mb-1.5 px-1">
+              <div className="mb-1.5 flex min-h-9 flex-wrap items-center justify-between gap-2 px-1">
                 <h3 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-900 xl:dark:text-white">
                   戦略をつくる
                 </h3>
+                <AutoPilot />
               </div>
 
               <div className="h-full rounded-2xl border border-zinc-200 bg-white xl:dark:bg-neutral-950">
@@ -95,7 +92,7 @@ export default function Home() {
 
             {/* RIGHT: EXECUTION */}
             <div className="flex h-full min-w-0 flex-col">
-              <div className="mb-1.5 px-1">
+              <div className="mb-1.5 flex min-h-9 items-center px-1">
                 <h3 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-900 xl:dark:text-white">
                   戦略を動かす
                 </h3>

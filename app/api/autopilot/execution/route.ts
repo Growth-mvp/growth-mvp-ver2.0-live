@@ -44,18 +44,24 @@ export async function POST(req: Request) {
       departmentKeyOf(dept as unknown as Record<string, unknown>) === candidate?.departmentKey);
     const pending = workspace.state.projectSelections.some(({ candidateId, decision }) =>
       candidateId === key.candidateId && decision === 'pending');
-    if (!candidate || !department || !pending) return json({ error: '施策案が変更されたため、部門戦略を再読み込みしてください。' }, 409);
+    if (!draft || !candidate || !department || !pending) return json({ error: '施策案が変更されたため、部門戦略を再読み込みしてください。' }, 409);
     const candidateSignature = JSON.stringify(candidate.project);
     const savedPlan = workspace.state.autoPilotPlans?.find((item) =>
       item.draftId === key.draftId && item.candidateId === key.candidateId && item.candidateSignature === candidateSignature);
-    if (savedPlan) return json({ plan: savedPlan });
 
     const { data: row, error } = await admin.from('strategy_data').select('*')
       .eq('company_id', key.companyId).eq('id', key.strategyId).eq('revision', access.revision).maybeSingle();
     if (error || !row) return json({ error: '保存済みの戦略データが更新されました。' }, 409);
     const strategy = stage4Generation.mapStrategy(row);
-    const finalStory = [row.final_story_final, row.final_story_edited, row.final_story_draft].find(isValidFinalStoryDraft);
-    if (!finalStory) return json({ error: 'STAGE2の最終戦略案が保存されていません。' }, 409);
+    const handoff = strategy.stage2FinalDocumentEdits?.autoPilot?.handoff;
+    if (draft.autoPilotHandoffId && handoff?.id !== draft.autoPilotHandoffId) {
+      return json({ error: '全社戦略案が更新されました。部門戦略案から再開してください。' }, 409);
+    }
+    if (savedPlan) return json({ plan: savedPlan });
+    const finalStory = draft.autoPilotHandoffId
+      ? row.final_story_draft
+      : [row.final_story_final, row.final_story_edited, row.final_story_draft].find(isValidFinalStoryDraft);
+    if (!isValidFinalStoryDraft(finalStory)) return json({ error: 'STAGE2の最終戦略案が保存されていません。' }, 409);
 
     const departmentRole = workspace.state.selections.find((selection) =>
       selection.departmentKey === candidate.departmentKey && selection.item === 'mission' && selection.decision === 'pending');
@@ -65,6 +71,7 @@ export async function POST(req: Request) {
       requestedProjectId: key.candidateId, currentYm: currentMonthInJapan(),
       strategy: {
         ...strategy, finalStory,
+        stage3_strategy_bridge: draft.autoPilotHandoffId ? handoff?.bridge : strategy.stage3_strategy_bridge,
         departments: (strategy.departments ?? []).map((entry) =>
           departmentKeyOf(entry as unknown as Record<string, unknown>) === candidate.departmentKey
             ? { ...entry, id: entry.id ?? candidate.departmentKey, mission: typeof departmentRole?.proposed.mission === 'string' ? departmentRole.proposed.mission : entry.mission, projects: [...(entry.projects ?? []), project] }

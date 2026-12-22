@@ -58,6 +58,7 @@ export async function searchPublicCompanyProfile(
   companyName: string,
   now: Date = new Date(),
   timeoutMs: number = PUBLIC_PROFILE_TIMEOUT_MS,
+  officialUrl?: string,
 ): Promise<PublicSearchResult> {
   const confirmedOn = now.toISOString().slice(0, 10);
   const params = getResponsesParamsForProcess('ceoChatWebSearch');
@@ -68,7 +69,7 @@ export async function searchPublicCompanyProfile(
         {
           ...params,
           instructions: buildProfileSearchInstructions(now),
-          input: `対象の会社名: ${companyName}`,
+          input: `対象の会社名: ${companyName}${officialUrl ? `\n照合する公式サイト（参考URL）: ${officialUrl}` : ''}`,
           tools: [{ type: 'web_search' }],
           tool_choice: 'required',
           include: SOURCES_INCLUDE,
@@ -81,6 +82,18 @@ export async function searchPublicCompanyProfile(
   } catch (e) {
     return { status: statusOfError(e), facts: [], confirmedOn };
   }
-  const facts = parseSearchResponseWithStats(response, now).facts.map(stripCitationMarkup).filter((f) => f.text !== '');
+  const host = officialUrl ? new URL(officialUrl).hostname.replace(/^www\./u, '') : undefined;
+  const facts = parseSearchResponseWithStats(response, now).facts.map(stripCitationMarkup).flatMap((fact) => {
+    if (!fact.text) return [];
+    if (!host) return [fact];
+    const sources = fact.sources.filter(({ url }) => {
+      try {
+        const found = new URL(url);
+        return found.protocol === 'https:' && found.hostname.replace(/^www\./u, '') === host;
+      } catch { return false; }
+    });
+    return sources.length ? [{ ...fact, sources }] : [];
+  });
   return { status: facts.length > 0 ? 'completed' : 'no_results', facts, confirmedOn };
 }
+

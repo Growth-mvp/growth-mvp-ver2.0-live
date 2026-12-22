@@ -5,8 +5,9 @@ import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGua
 import { extractAuditMetadata, logAuditEvent } from '@/lib/server/auditLog';
 import { departmentsMatch, projectId, requestSchema } from '@/lib/autopilot/schema';
 import { currentMonthInJapan, makeSnapshot } from '@/lib/autopilot/snapshot';
-import { generateDepartments, generateExecution, generateStrategy, InvalidDraftError, proposeStage2Inputs } from '@/lib/autopilot/generate';
+import { generateDepartments, generateExecution, generateMidtermDraft, generateStrategy, InvalidDraftError, proposeStage2Inputs } from '@/lib/autopilot/generate';
 
+import { isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 import { collectPublicData } from '@/lib/autopilot/publicData';
 
 export const runtime = 'nodejs';
@@ -16,7 +17,7 @@ export const maxDuration = 60;
 const STRATEGY_FIELDS = [
   'id', 'company_id', 'revision', 'company_name', 'industry', 'business_content', 'customer_segment',
   'mission', 'vision', 'value', 'ceo_intent', 'thought', 'strength', 'weakness', 'opportunity', 'threat', 'answers12', 'business_segments', 'stage1_issues',
-  'company_targets', 'departments', 'is_listed', 'finance_pl', 'finance_summary', 'csv_finance_data', 'pbr_manual',
+  'company_targets', 'final_story_draft', 'departments', 'is_listed', 'finance_pl', 'finance_summary', 'csv_finance_data', 'pbr_manual',
 ].join(',');
 
 function respond(body: unknown, status = 200) {
@@ -65,7 +66,7 @@ export async function POST(request: NextRequest) {
     const { snapshot } = result;
     if (step === 'stage1') {
       if (input.checkOnly) return respond({ snapshot });
-      const collected = await collectPublicData(snapshot, request.signal);
+      const collected = await (input.officialUrl ? collectPublicData(snapshot, request.signal, input.officialUrl) : collectPublicData(snapshot, request.signal));
       const publicData = collected?.evidence;
       const enriched = { ...snapshot, publicData, stage1Inputs: collected?.stage1Inputs };
       await logAuditEvent({
@@ -73,6 +74,15 @@ export async function POST(request: NextRequest) {
         targetType: 'strategy_data', targetId: strategyId, ...extractAuditMetadata(request),
       });
       return respond({ snapshot: enriched });
+    }
+
+    if (step === 'stage2-midterm') {
+      if (snapshot.baseRevision !== input.expectedRevision) return respond({ error: '戦略案が更新されました。' }, 409);
+      const { final_story_draft: finalStory, strength, weakness, opportunity, threat, answers12 } = registered;
+      if (!isValidFinalStoryDraft(finalStory) || !snapshot.targets.length) {
+        return respond({ error: '最終戦略案と業績目標を保存してから中計設計を作成してください。' }, 422);
+      }
+      return respond({ midtermStrategy: await generateMidtermDraft(snapshot, { finalStory, strength, weakness, opportunity, threat, answers12 }, request.signal) });
     }
 
     if (input.revision !== snapshot.revision || input.asOfMonth !== snapshot.asOfMonth) {

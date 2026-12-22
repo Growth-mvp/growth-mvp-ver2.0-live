@@ -65,6 +65,7 @@ export const StrategyDraftSchema = z.object({
   draftId: z.string().regex(/^draft-[A-Za-z0-9_-]{1,40}$/),
   kind: z.enum(['initial', 'regenerated']),
   source: z.literal('autopilot').optional(),
+  autoPilotHandoffId: z.string().uuid().optional(),
   version: z.number().int().min(1).max(10_000),
   createdAt: z.string().max(40),
   departments: z.array(DraftDepartmentSchema).min(1).max(30),

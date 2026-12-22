@@ -5,7 +5,7 @@ import { getOpenAIModelParamsForProcess, type ProcessKey } from '@/lib/modelConf
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
 import {
   DEPARTMENT_QUESTIONS, departmentsMatch, effectiveBusiness, executionMatches,
-  stage2InputProposalSchema, stage2Schema, stage3Schema, stage4Schema,
+  midtermDraftSchema, stage2InputProposalSchema, stage2Schema, stage3Schema, stage4Schema,
   type DepartmentDraft, type Snapshot, type StrategyDraft,
 } from './schema';
 
@@ -44,6 +44,16 @@ async function generate<T>(
   const draft = schema.safeParse(parsed);
   if (!draft.success) throw new InvalidDraftError();
   return draft.data;
+}
+
+export function generateMidtermDraft(snapshot: Snapshot, inputs: object, signal: AbortSignal) {
+  return generate(midtermDraftSchema, 'stage2Midterm', `保存済みの全社戦略案から中期経営計画の設計案を作成する。
+snapshot.targetsが利用者の設定した業績目標。年度、金額、単位の解釈を変えず、金額を勝手に追加しない。
+登録情報と仮説を区別し、売上高と営業利益の目標に向け、事業ごとの注力・収益改善・資源配分の判断を表現する。
+JSONの必須キーは midtermConcept、targetVisionForMidterm、priorityStrategicThemes（配列）、growthStrategy、
+profitImprovementStrategy、companyWideDecisionCriteria（配列）、deploymentPrinciplesForUnits（配列）。
+必要に応じて portfolioPolicy、managementMeetingIssues（配列）、strategicCore（customerValue、primaryShift等）を追加する。`,
+  { snapshot, inputs }, signal);
 }
 
 export function proposeStage2Inputs(snapshot: Snapshot, registeredInputs: Record<string, unknown>, signal: AbortSignal) {

@@ -1,18 +1,19 @@
 import { z } from 'zod';
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
 import { externalAnalysisFingerprintOf, issueAnalysisFingerprintOf, separateIssueIds } from '@/lib/stage2/issueAnalysis';
-import { FINAL_STORY_PLACEHOLDER_BODY, isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
+import { isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 import { buildStage2FinancePayload } from '@/utils/finance/stage2FinancePayload';
 import type { StrategyState } from '@/store/strategyStore';
-import type { MidtermStrategy, WinPatternCandidate } from '@/types/strategy';
+import type { WinPatternCandidate } from '@/types/strategy';
 import type { Snapshot } from './schema';
-import { stage2InputProposalSchema } from './schema';
+import { midtermDraftSchema, stage2InputProposalSchema } from './schema';
 
 export type StageRequest = (path: string, options?: { method?: 'GET' | 'POST' | 'PUT'; body?: object }) => Promise<unknown>;
 export type WorkingRun = {
   current: () => StrategyState;
   save: (reason: string) => Promise<void>;
   request: StageRequest;
+  detail?: (message: string) => void;
 };
 
 const profileKeys = ['ceoIntent', 'thought', 'mission', 'vision', 'value'] as const;
@@ -57,14 +58,35 @@ const nativeFinalSchema = z.object({
   midtermStrategy: z.record(z.string(), z.unknown()).optional(),
 });
 
+const bridgeSchema = z.object({
+  keyThemes: z.array(z.string()).min(1),
+  departmentIssues: z.array(z.string()),
+  kpiCriteria: z.array(z.string()),
+  commonBehaviorChanges: z.array(z.string()),
+  departmentTranslationRules: z.array(z.string()).optional(),
+  strategicCore: z.record(z.string(), z.unknown()).optional(),
+  generatedAt: z.string(),
+});
+
 export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot) {
-  const { current, save, request } = run;
+  const { current, save, request, detail } = run;
   const first = current();
-  const hasEditing = first.finalStoryEdited?.some(({ body }) => body.trim() && body.trim() !== FINAL_STORY_PLACEHOLDER_BODY);
-  if (isValidFinalStoryDraft(first.finalStoryFinal) || isValidFinalStoryDraft(first.finalStoryEdited) ||
-      isValidFinalStoryDraft(first.finalStoryDraft)) return;
-  if (hasEditing) {
-    throw new Error('STAGE2に編集中の最終戦略があります。内容を確認してから再開してください。');
+  if (!snapshot.targets.length) throw new Error('業績目標を保存してから全社戦略案を作成してください。');
+  const basis = JSON.stringify({
+    targets: snapshot.targets.map(({ label, value, unit, year }) => [label, value, unit, year]),
+    actuals: snapshot.actuals.map(({ year, revenueMJPY, operatingIncomeMJPY }) => [year, revenueMJPY, operatingIncomeMJPY]),
+    issues: snapshot.registeredIssues.map(({ title, description }) => [title, description]),
+    business: snapshot.business,
+    segments: snapshot.registeredSegmentActuals?.map(({ name, summary, year, revenueMJPY, operatingIncomeMJPY, totalAssetsMJPY }) =>
+      [name, summary, year, revenueMJPY, operatingIncomeMJPY, totalAssetsMJPY]),
+  });
+  const checkpoint = () => current().stage2FinalDocumentEdits?.autoPilot ?? {};
+  const existingHandoff = checkpoint().handoff;
+  if (existingHandoff?.basis === basis && isValidFinalStoryDraft(first.finalStoryDraft) &&
+      checkpoint().midtermBasis === basis && midtermDraftSchema.safeParse(first.midtermStrategy).success) return existingHandoff;
+  function record(patch: Partial<NonNullable<NonNullable<StrategyState['stage2FinalDocumentEdits']>['autoPilot']>>) {
+    const state = current();
+    state.setStage2FinalDocumentEdits({ ...state.stage2FinalDocumentEdits, autoPilot: { ...checkpoint(), ...patch } });
   }
 
   const needInputs = inputKeys.some((key) => !text(first[key])) ||
@@ -81,6 +103,7 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot)
   }
 
   if (needInputs) {
+    detail?.('経営者の思い・MVV・SWOTを準備中');
     const proposal = z.object({ proposal: stage2InputProposalSchema }).parse(await ask('/api/autopilot', {
       step: 'stage2-inputs', strategyId: first.strategyId, companyId: first.companyId,
       revision: snapshot.revision, asOfMonth: snapshot.asOfMonth, publicData: snapshot.publicData,
@@ -100,6 +123,7 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot)
   });
   let ot = start.swotSuggestions;
   if (!ot?.generatedAt || ot.analysisScopeFingerprint !== scopeKey) {
+    detail?.('市場を分析中');
     const response = await ask('/api/generate-ot', {
       companyName: start.companyName, industry, location: start.location, employees: start.employees,
       businessContent, businessSegments, financeRows, ...mvv, ceoIntent: start.ceoIntent,
@@ -135,6 +159,7 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot)
   };
   const fingerprint = issueAnalysisFingerprintOf(issueInput);
   if (ot.issueAnalysis?.inputFingerprint !== fingerprint) {
+    detail?.('業績目標を踏まえて経営課題を整理中');
     const analysisResponse = z.object({
       issues: z.array(z.object({ id: z.string(), title: z.string() }).passthrough()).min(1).max(5), generatedAt: z.string(),
     }).parse(await ask('/api/stage2/analyze-issues', {
@@ -161,23 +186,57 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot)
     swotSuggestions, industry, businessSegments, segments: businessSegments?.map(({ name }) => name) ?? [], businessPortfolio,
   };
   const existing = current();
-  if (!isValidFinalStoryDraft(existing.storyDraft)) {
+  if (checkpoint().draftBasis !== basis || !isValidFinalStoryDraft(existing.storyDraft)) {
+    detail?.('全社戦略のたたき台を作成中');
     const draft = nativeDraftSchema.parse(await ask('/api/stage2/generate-draft', draftPayload));
     if (!isValidFinalStoryDraft(draft.storyDraft)) throw new Error('全社戦略のたたき台を確認できませんでした。');
     const state = current();
     state.applyGeneratedStoryDraft(draft.storyDraft);
-    if (!state.winPatternsCandidate?.length) state.setWinPatternsCandidate(draft.winPatternsCandidate as WinPatternCandidate[]);
+    state.setWinPatternsCandidate(draft.winPatternsCandidate as WinPatternCandidate[]);
+    record({ draftBasis: basis, finalBasis: undefined, midtermBasis: undefined, handoff: undefined });
     await save('stage2:autopilot-strategy-draft');
   }
 
   const state = current();
-  const final = nativeFinalSchema.parse(await ask('/api/stage2/generate-final', {
-    ...draftPayload, storyDraft: state.storyDraft, winPatternsCandidate: state.winPatternsCandidate, csvFinanceData: financeRows,
+  if (checkpoint().finalBasis !== basis || !isValidFinalStoryDraft(state.finalStoryDraft)) {
+    detail?.('最終戦略案を作成中');
+    const final = nativeFinalSchema.parse(await ask('/api/stage2/generate-final', {
+      ...draftPayload, storyDraft: state.storyDraft, winPatternsCandidate: state.winPatternsCandidate, csvFinanceData: financeRows,
+    }));
+    if (!isValidFinalStoryDraft(final.finalStory)) throw new Error('最終戦略案の4章を確認できませんでした。');
+    const after = current();
+    after.applyGeneratedDraft(final.finalStory);
+    after.setFinalStoryEdited(final.finalStory);
+    const midterm = midtermDraftSchema.safeParse(final.midtermStrategy);
+    after.setMidtermStrategy(midterm.success ? midterm.data : undefined);
+    record({ finalBasis: basis, midtermBasis: midterm.success ? basis : undefined, handoff: undefined });
+    await save('stage2:autopilot-final-draft');
+  }
+
+  let midterm = midtermDraftSchema.safeParse(current().midtermStrategy);
+  if (!midterm.success || checkpoint().midtermBasis !== basis) {
+    detail?.('中期経営計画を作成中');
+    const result = z.object({ midtermStrategy: midtermDraftSchema }).parse(await ask('/api/autopilot', {
+      step: 'stage2-midterm', companyId, strategyId, expectedRevision: current().revision,
+    }));
+    current().setMidtermStrategy(result.midtermStrategy);
+    record({ midtermBasis: basis });
+    await save('stage2:autopilot-midterm-draft');
+    midterm = midtermDraftSchema.safeParse(current().midtermStrategy);
+  }
+  if (!midterm.success) throw new Error('中計設計を保存できませんでした。');
+  detail?.('部門戦略への引き渡しを準備中');
+  const latest = current();
+  const bridge = bridgeSchema.parse(await ask('/api/stage3/generate-strategy-bridge', {
+    companyId,
+    finalStoryFinal: latest.finalStoryDraft,
+    stage2FinalDocumentEdits: { midtermStrategy: midterm.data },
   }));
-  if (!isValidFinalStoryDraft(final.finalStory)) throw new Error('最終戦略案の4章を確認できませんでした。');
-  const after = current();
-  after.applyGeneratedDraft(final.finalStory);
-  after.setFinalStoryEdited(final.finalStory);
-  if (!after.midtermStrategy && final.midtermStrategy) after.setMidtermStrategy(final.midtermStrategy as MidtermStrategy);
-  await save('stage2:autopilot-final-draft');
+  const handoff = {
+    id: crypto.randomUUID(), basis, at: new Date().toISOString(),
+    bridge: bridge as NonNullable<StrategyState['stage3_strategy_bridge']>,
+  };
+  record({ handoff });
+  await save('stage2:autopilot-handoff');
+  return handoff;
 }

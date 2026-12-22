@@ -1819,6 +1819,14 @@ export type MidtermStrategy = {
  * ========================================================= */
 
 export type Stage2FinalDocumentEdits = {
+  /** Checkpoints for an AutoPilot run. A handoff is scoped to working drafts. */
+  autoPilot?: {
+    draftBasis?: string;
+    finalBasis?: string;
+    midtermBasis?: string;
+    handoff?: { id: string; basis: string; at: string; bridge: NonNullable<StrategyData['stage3_strategy_bridge']> };
+  };
+
   /** この戦略ストーリーの結論 */
   conclusion?: string;
 

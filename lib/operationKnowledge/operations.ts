@@ -43,13 +43,13 @@ export const OPERATIONS: readonly OperationEntry[] = [
   {
     operationId: 'home.autopilot-draft',
     screenIds: ['home'],
-    label: 'AutoPilotで一括作成',
-    source: { file: 'components/home/AutoPilot.tsx', line: 162 },
+    label: 'AutoPilot',
+    source: { file: 'components/home/AutoPilot.tsx', line: 260 },
     purpose: '公開資料と登録実績を使い、STAGE1〜4の通常画面に検討用の入力と草案を作成する。',
-    steps: ['トップページの「AutoPilotで一括作成」を押す', '同じタブで作成完了を待ち、各STAGEのリンクから保存内容を確認する'],
-    conditions: 'AutoPilotが有効で、会社名を含む戦略データが保存済み',
+    steps: ['「戦略をつくる」の右側にある「AutoPilot」を押す', '目標年度・売上高・営業利益を入力する。公式サイトと資料は任意で追加する', '「一括作成を開始」を押す。モーダルで進行状況を見て、各STAGEのリンクを開く'],
+    conditions: 'AutoPilotが有効な会社の管理者・管理職。目標を入力すると途中で承認せずにSTAGE4のたたき台まで進む',
     permission: { minRole: 'manager', enforcement: 'ui-and-api', apiRoute: '/api/autopilot', mfaRequired: false },
-    save: { kind: 'auto', target: 'STAGE1と2の入力・戦略案、STAGE3の作業版、STAGE4の未採用施策の実行計画案を保存する' },
+    save: { kind: 'auto', target: '業績目標をSTAGE2へ保存し、財務論点・中計・最終戦略案・部門戦略案・未採用施策の実行計画案を作成する' },
   },
   // ---- STAGE1 ----
   {
