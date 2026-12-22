@@ -551,9 +551,9 @@ export default function PlanDocument(props: PlanDocumentProps) {
                 {doc.impact.financeLines.map((f) => (
                   <li key={f.label}>
                     <span className={`plan-fin plan-fin-${f.status === 'NOT_CALCULATED' ? 'none' : 'some'}`}>
-                      {f.status === 'NOT_CALCULATED' ? '未試算' : f.status === 'CONFIRMED' ? 'STAGE6に反映' : '参考試算（未反映）'}
+                      {f.status === 'NOT_CALCULATED' ? '未算定／未確認' : f.status === 'CONFIRMED' ? 'STAGE6に反映' : '参考試算（未反映）'}
                     </span>{' '}
-                    <strong>{f.label}</strong>：{f.basis || '算定根拠は未入力です'}
+                    <strong>{f.label}</strong>：{f.status === 'NOT_CALCULATED' ? f.text : (f.basis || '算定根拠は未入力です')}
                   </li>
                 ))}
               </ul>

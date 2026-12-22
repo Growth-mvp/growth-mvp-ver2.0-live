@@ -29,6 +29,7 @@ jest.doMock('@/components/okr/execution-plan/planStores', () => ({
   planStoreFor: () => ({ load: (_actor: unknown, key: PlanDocKey) => mockLoad(key) }),
 }));
 jest.doMock('@/lib/stage4/plan/projectPlanPdf', () => ({
+  ...jest.requireActual('@/lib/stage4/plan/projectPlanPdf'),
   downloadProjectPlanPdf: (input: unknown) => mockDownload(input),
 }));
 jest.doMock('@/components/stage5/ActionProgressEditor', () => {
@@ -161,5 +162,43 @@ describe('STAGE5 のプロジェクトモーダル：実行開始済みの計画
     fireEvent.click(await screen.findByRole('button', { name: 'PDFをダウンロード' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(mockDownload).not.toHaveBeenCalled();
+  });
+
+  it('実行計画書を見る：読み取り専用の計画書を開き、財務効果・必要投資額の欄を出す（金額が読めなければ未確認）', async () => {
+    mockLoad = async (k) => ({ status: 'FOUND', record: { ...started, key: k } });
+    delete mockStoreState.fiscalYearEnd;
+    render(createElement(ProjectPlanSection as never, props()));
+    fireEvent.click(await screen.findByRole('button', { name: '実行計画書を見る' }));
+    expect(await screen.findByText('実行計画書（読み取り専用）')).not.toBeNull();
+    expect(screen.getByText(/財務効果・必要投資額/)).not.toBeNull();
+    expect(screen.getByText(/財務効果を読み込めないため、金額は表示できません（未確認）/)).not.toBeNull();
+    expect(screen.getByText(/投資額を読み込めないため、表示できません（未確認）/)).not.toBeNull();
+    expect(screen.queryByRole('button', { name: /保存|開始|採用/ })).toBeNull();
+  });
+
+  it('責任者が担当部門の仮置きのとき、実際の担当者をSTAGE5で確認・設定する旨を出す', async () => {
+    const original = { aiDraft: started.aiDraft, userEdits: started.userEdits };
+    const flagged = JSON.parse(JSON.stringify(started.aiDraft));
+    flagged.autoPilotOwnerProvisional = true;
+    flagged.plan.section5.responsible.name = null;
+    flagged.context.ownerCandidates = ['営業部（担当部門・仮）'];
+    try {
+      started.aiDraft = flagged;
+      started.userEdits = {};
+      mockLoad = async (k) => ({ status: 'FOUND', record: { ...started, key: k } });
+      render(createElement(ProjectPlanSection as never, props()));
+      fireEvent.click(await screen.findByRole('button', { name: '実行計画書を見る' }));
+      expect(await screen.findByText(/AutoPilotが担当候補を仮置きしています。STAGE5で実際の担当者を確認・設定してください。/)).not.toBeNull();
+    } finally {
+      Object.assign(started, original);
+    }
+  });
+
+  it('利用者が責任者を入力した計画は、仮置きの案内を出さない', async () => {
+    mockLoad = async (k) => ({ status: 'FOUND', record: { ...started, key: k } });
+    render(createElement(ProjectPlanSection as never, props()));
+    fireEvent.click(await screen.findByRole('button', { name: '実行計画書を見る' }));
+    await screen.findByText('実行計画書（読み取り専用）');
+    expect(screen.queryByText(/AutoPilotが担当候補を仮置きしています/)).toBeNull();
   });
 });
