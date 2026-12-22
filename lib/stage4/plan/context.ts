@@ -126,6 +126,15 @@ export function buildPlanContext(source: PlanSource, scope: PlanScope): PlanCont
   stage2.finalStory.slice(0, 6).forEach((c, i) =>
     add({ ref: `S2-STORY-${i + 1}`, stage: 'STAGE2', role: 'PRIMARY', label: `最終戦略の結論（${c.title}）`, text: clip(`${c.title}：${c.body}`, 300) })
   );
+  stage2.companyTargets.slice(0, 12).forEach((target, i) =>
+    add({
+      ref: `S2-TARGET-${i + 1}`,
+      stage: 'STAGE2',
+      role: 'SUPPORT',
+      label: '全社の業績目標（個別施策への配賦は未確定）',
+      text: `${target.label}：${target.base}${target.unit}、期限 ${target.dueYear ?? '未設定'}年度。全社目標であり、このプロジェクトの寄与額を示すものではない`,
+    })
+  );
   if (stage2.customerValue) {
     add({ ref: 'S2-CORE', stage: 'STAGE2', role: 'PRIMARY', label: '顧客にとっての価値', text: stage2.customerValue });
   }
