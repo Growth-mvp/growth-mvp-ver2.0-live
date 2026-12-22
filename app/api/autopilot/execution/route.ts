@@ -44,10 +44,12 @@ export async function POST(req: Request) {
       departmentKeyOf(dept as unknown as Record<string, unknown>) === candidate?.departmentKey);
     const pending = workspace.state.projectSelections.some(({ candidateId, decision }) =>
       candidateId === key.candidateId && decision === 'pending');
-    if (!draft || !candidate || !department || !pending) return json({ error: '施策案が変更されたため、部門戦略を再読み込みしてください。' }, 409);
+    if (!draft || !candidate || !department) return json({ error: '施策案が変更されたため、部門戦略を再読み込みしてください。' }, 409);
     const candidateSignature = JSON.stringify(candidate.project);
     const savedPlan = workspace.state.autoPilotPlans?.find((item) =>
       item.draftId === key.draftId && item.candidateId === key.candidateId && item.candidateSignature === candidateSignature);
+    const adopted = department.projects?.some((project) => project.sourceCandidateId === key.candidateId);
+    if (!pending && !(adopted && savedPlan)) return json({ error: '施策案が変更されたため、部門戦略を再読み込みしてください。' }, 409);
 
     const { data: row, error } = await admin.from('strategy_data').select('*')
       .eq('company_id', key.companyId).eq('id', key.strategyId).eq('revision', access.revision).maybeSingle();
