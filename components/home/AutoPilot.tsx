@@ -1,9 +1,9 @@
 'use client';
 
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import { useEffect, useRef, useState } from 'react';
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
-import { checkpointSchema, DEPARTMENT_QUESTIONS, projectId, publicFinanceIndicators, type Checkpoint, type ExecutionDraft } from '@/lib/autopilot/schema';
+import { checkpointSchema, DEPARTMENT_QUESTIONS, projectId, publicFinanceIndicators, snapshotSchema, type Checkpoint, type ExecutionDraft } from '@/lib/autopilot/schema';
 import { applyStage1Inputs } from '@/lib/autopilot/applyStage1';
 import { runDraft, type Progress } from '@/lib/autopilot/run';
 import { useUserStore } from '@/store/userStore';
@@ -24,7 +24,7 @@ export default function AutoPilot() {
   const strategyCompany = useStrategyStore((state) => state.companyId);
   if (process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED !== 'true' || !verified || !companyId || !userId ||
       !strategyId || strategyCompany !== companyId || (role !== 'admin' && role !== 'manager')) return null;
-  const scopeKey = `growth-shift:autopilot:v4:${userId}:${companyId}:${strategyId}`;
+  const scopeKey = `growth-shift:autopilot:v5:${userId}:${companyId}:${strategyId}`;
   return <DraftPanel key={scopeKey} scopeKey={scopeKey} companyId={companyId} strategyId={strategyId} userId={userId} />;
 }
 
@@ -69,57 +69,67 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
     if (!continueDraft) save();
 
     try {
-      const completed = await runDraft({
-        scope: { companyId, strategyId },
+      const scope = { companyId, strategyId };
+      const request: Parameters<typeof runDraft>[0]['request'] = async (body) => {
+        controller.signal.throwIfAborted();
+        const { data } = await supabase.auth.getSession();
+        if (!data.session || data.session.user.id !== userId) throw new Error('再ログインしてください。');
+        if (useUserStore.getState().companyId !== companyId || useStrategyStore.getState().strategyId !== strategyId) {
+          throw new Error('選択中の会社または戦略が変わりました。');
+        }
+        const response = await fetch('/api/autopilot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session.access_token}` },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+          cache: 'no-store',
+        });
+        const payload = await response.json().catch(() => null);
+        controller.signal.throwIfAborted();
+        if (!response.ok) {
+          if (payload?.code === 'SOURCE_CHANGED' || payload?.code === 'STAGE1_INCOMPLETE') setSourceChanged(true);
+          throw new Error(response.status === 429
+            ? '呼び出し上限に達しました。時間をおいて再開してください。'
+            : payload?.error ?? '作成を続けられませんでした。');
+        }
+        return payload;
+      };
+      await runDraft({
+        scope,
         initial: continueDraft ? draft : undefined,
         checkpoint: save,
         progress: setProgress,
-        request: async (body) => {
+        request,
+        prepareStage1: async (snapshot) => {
           controller.signal.throwIfAborted();
-          const { data } = await supabase.auth.getSession();
-          if (!data.session || data.session.user.id !== userId) throw new Error('再ログインしてください。');
-          if (useUserStore.getState().companyId !== companyId || useStrategyStore.getState().strategyId !== strategyId) {
-            throw new Error('選択中の会社または戦略が変わりました。');
+          const user = useUserStore.getState();
+          const current = useStrategyStore.getState();
+          if (!user.membershipVerified || (user.role !== 'admin' && user.role !== 'manager') ||
+              user.user?.id !== userId || user.companyId !== companyId ||
+              current.companyId !== companyId || current.strategyId !== strategyId) {
+            throw new Error('選択中の会社、戦略または編集権限が変わりました。');
           }
-          const response = await fetch('/api/autopilot', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session.access_token}` },
-            body: JSON.stringify(body),
-            signal: controller.signal,
-            cache: 'no-store',
-          });
-          const payload = await response.json().catch(() => null);
-          controller.signal.throwIfAborted();
-          if (!response.ok) {
-            if (payload?.code === 'SOURCE_CHANGED') setSourceChanged(true);
-            throw new Error(response.status === 429
-              ? '呼び出し上限に達しました。時間をおいて再開してください。'
-              : payload?.error ?? '作成を続けられませんでした。');
+          const hadUnsavedChanges = current.dirty;
+          const applied = applyStage1Inputs(current, snapshot);
+          if (applied === 'source_changed') {
+            setSourceChanged(true);
+            throw new Error('会社情報が変わったため、STAGE1の入力を見送りました。再実行してください。');
           }
-          return payload;
+          if (applied === 'unchanged') return snapshot;
+          setStage1Applied(true);
+          if (hadUnsavedChanges) {
+            setSourceChanged(true);
+            throw new Error('STAGE1の空欄に入力しました。他の編集と一緒に「全体保存」し、再実行してください。');
+          }
+          const saved = await useStrategyStore.getState().saveStrategyData({ reason: 'stage1:autopilot-public-input' });
+          if (!saved.ok) {
+            setSourceChanged(true);
+            throw new Error('STAGE1に入力しました。保存できなかったため、入力を確認して「全体保存」をお試しください。');
+          }
+          const checked = z.object({ snapshot: snapshotSchema }).parse(await request({ ...scope, step: 'stage1', checkOnly: true })).snapshot;
+          return { ...checked, publicData: snapshot.publicData };
         },
       });
-      controller.signal.throwIfAborted();
-      const user = useUserStore.getState();
-      const current = useStrategyStore.getState();
-      if (!user.membershipVerified || (user.role !== 'admin' && user.role !== 'manager') ||
-          user.user?.id !== userId || user.companyId !== companyId ||
-          current.companyId !== companyId || current.strategyId !== strategyId) return;
-      const hadUnsavedChanges = current.dirty;
-      const applied = applyStage1Inputs(current, completed.snapshot);
-      if (applied === 'source_changed') {
-        setMessage('たたき台を作成しました。会社情報が変わったため、STAGE1の入力を見送りました。');
-      } else if (applied === 'applied') {
-        setStage1Applied(true);
-        if (hadUnsavedChanges) {
-          setMessage('STAGE1の空欄に入力しました。他の編集と一緒に「全体保存」で保存できます。');
-        } else {
-          const saved = await useStrategyStore.getState().saveStrategyData({ reason: 'stage1:autopilot-public-input' });
-          setMessage(saved.ok
-            ? '公開情報でSTAGE1の空欄を補い、保存しました。STAGE2〜4のたたき台も作成しました。'
-            : 'STAGE1の空欄に入力しました。保存できなかったため、入力を確認して「全体保存」をお試しください。');
-        }
-      }
     } catch (error) {
       if (controller.signal.aborted) setMessage('作成を中断しました。');
       else setMessage(error instanceof ZodError ? '生成結果を確認できませんでした。再開してください。' :
@@ -132,7 +142,8 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
     }
   }
 
-  const complete = !!draft?.departments && draft.plans.length === draft.departments.departments.length;
+  const blockers = draft?.snapshot.stage1Blockers ?? [];
+  const complete = !blockers.length && !!draft?.departments && draft.plans.length === draft.departments.departments.length;
   return (
     <section aria-labelledby="autopilot-title" className="mx-auto max-w-4xl rounded-2xl border border-zinc-200 bg-white p-5 text-zinc-900 dark:border-zinc-800 dark:bg-neutral-950 dark:text-neutral-100 sm:p-6">
       <h2 id="autopilot-title" className="text-lg font-semibold">AutoPilot</h2>
@@ -140,12 +151,12 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
         公開資料でSTAGE1の空欄を補い、STAGE2〜4のたたき台を作成します。
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        {!progress && (!draft || complete || sourceChanged) && (
+        {!progress && (!draft || complete || sourceChanged || blockers.length > 0) && (
           <button type="button" className="rounded-lg bg-[#30569e] px-4 py-2 text-sm font-medium text-white" onClick={() => void start(false)}>
-            {draft ? '新しく作成する' : 'AutoPilotで一括作成'}
+            {blockers.length ? 'STAGE1を再確認する' : draft ? '新しく作成する' : 'AutoPilotで一括作成'}
           </button>
         )}
-        {!progress && draft && !complete && !sourceChanged && (
+        {!progress && draft && !complete && !sourceChanged && !blockers.length && (
           <button type="button" className="rounded-lg bg-[#30569e] px-4 py-2 text-sm font-medium text-white" onClick={() => void start(true)}>続きから再開する</button>
         )}
         {progress && (
@@ -154,11 +165,16 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
         <p role="status" className="text-sm">
           {progress
             ? progress.stage === 1 ? '会社情報・公開資料を確認中' : `STAGE${progress.stage} ${STAGES[progress.stage - 1]}を作成中${progress.total ? `（${progress.completed}/${progress.total}件完了）` : ''}`
-            : message || (complete ? 'STAGE1〜4のたたき台ができました。' : '')}
+            : message || (complete ? 'STAGE1の入力を確認し、STAGE2〜4のたたき台を作成しました。' : blockers.length ? 'STAGE1の入力待ちです。' : '')}
         </p>
       </div>
-      {stage1Applied && <Link href="/stage1" className="mt-2 inline-block text-sm text-blue-700 underline dark:text-blue-300">STAGE1の入力を確認する</Link>}
+      {(stage1Applied || blockers.length > 0) && <Link href="/stage1" className="mt-2 inline-block text-sm text-blue-700 underline dark:text-blue-300">STAGE1の入力を確認する</Link>}
       {progress && <p className="mt-2 text-xs text-zinc-600 dark:text-neutral-400">作成が終わるまでこのタブを開いておいてください。</p>}
+      {!progress && blockers.length > 0 && (
+        <ul aria-label="STAGE1で未入力の項目" className="mt-2 list-disc space-y-1 pl-5 text-sm">
+          {blockers.map((item) => <li key={item}>{item}</li>)}
+        </ul>
+      )}
       {draft && <DraftResults draft={draft} />}
     </section>
   );

@@ -60,7 +60,7 @@ export async function generateDepartments(snapshot: Snapshot, strategy: Strategy
 全社課題のどれに貢献するかを priorities の0始まりの位置で指定。施策の重複があれば役割を分け、資源配分・協力・見送る案の要点をcoordinationに記載する。
 {"departments":[{"departmentId":"入力ID","role":"部門の役割案","answers":["6問それぞれの仮回答"],"project":{"title":"施策案","priorityIndex":0,"rationale":"選択理由","kpi":"施策成果を測る指標"}}],"coordination":[{"departmentIds":["入力ID","入力ID"],"decision":"協力・役割分担の案"}]}
 coordinationは必要な場合のみ。空配列可。`, {
-    departments: snapshot.departments, business: effectiveBusiness(snapshot), publicData: snapshot.publicData, asOfMonth: snapshot.asOfMonth,
+    departments: snapshot.departments, segmentActuals: snapshot.registeredSegmentActuals, business: effectiveBusiness(snapshot), publicData: snapshot.publicData, asOfMonth: snapshot.asOfMonth,
     strategy: strategy.strategy, priorities: strategy.priorities, questions: DEPARTMENT_QUESTIONS,
   }, signal);
   if (!departmentsMatch(draft, snapshot, strategy)) throw new InvalidDraftError();
@@ -78,6 +78,7 @@ KPI名はSTAGE3のproject.kpiをそのまま使用する。過去の期限を使
     asOfMonth: snapshot.asOfMonth,
     business: effectiveBusiness(snapshot),
     actuals: snapshot.actuals,
+    segmentActuals: snapshot.registeredSegmentActuals,
     publicData: snapshot.publicData,
     strategy: strategy.strategy,
     priority: strategy.priorities[department.project.priorityIndex],

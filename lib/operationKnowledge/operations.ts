@@ -44,7 +44,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'home.autopilot-draft',
     screenIds: ['home'],
     label: 'AutoPilotで一括作成',
-    source: { file: 'components/home/AutoPilot.tsx', line: 145 },
+    source: { file: 'components/home/AutoPilot.tsx', line: 156 },
     purpose: '公開資料でSTAGE1の空欄を補い、全社戦略から実行計画までのたたき台を作成する。',
     steps: ['トップページの「AutoPilotで一括作成」を押す', '同じタブで作成完了を待ち、たたき台を開く'],
     conditions: 'AutoPilotが有効で、会社名を含む戦略データが保存済み',

@@ -66,6 +66,28 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
   }
 
   const segments = (normalized.businessSegments ?? []).map((segment) => textOf(segment.name, 180)).filter(Boolean);
+  const fiscalYear = actuals[0]?.year;
+  const stage1Blockers: string[] = [];
+  const registeredSegmentActuals: NonNullable<ReturnType<typeof snapshotSchema.parse>['registeredSegmentActuals']> = [];
+  if (!segments.length) stage1Blockers.push('事業セグメントの登録');
+  if (!fiscalYear) stage1Blockers.push('全社の財務実績の登録');
+  let needsSegmentData = !segments.length;
+  for (const segment of (normalized.businessSegments ?? []).filter((item) => textOf(item.name, 180)).slice(0, 24)) {
+    const name = textOf(segment.name, 180);
+    const summary = textOf(segment.summary);
+    const pl = normalized.segmentPL?.[name]?.find(({ year }) => year === fiscalYear);
+    const bs = normalized.segmentBS?.[name]?.find(({ year }) => year === fiscalYear);
+    const revenueMJPY = toMillions(pl?.revenue);
+    const operatingIncomeMJPY = toMillions(readOperatingIncome(pl));
+    const totalAssetsMJPY = toMillions(bs?.totalAssets);
+    if (!summary) stage1Blockers.push(`${name}の事業概要`);
+    if (revenueMJPY === null || operatingIncomeMJPY === null) stage1Blockers.push(`${name}の事業別PL（売上高・営業利益）`);
+    if (totalAssetsMJPY === null || totalAssetsMJPY <= 0) stage1Blockers.push(`${name}の事業別BS（総資産）`);
+    if (!summary || revenueMJPY === null || operatingIncomeMJPY === null || totalAssetsMJPY === null || totalAssetsMJPY <= 0) {
+      needsSegmentData = true;
+    }
+    if (fiscalYear) registeredSegmentActuals.push({ name, summary, year: fiscalYear, revenueMJPY, operatingIncomeMJPY, totalAssetsMJPY });
+  }
   const rawTargets = Array.isArray(row.company_targets) ? row.company_targets : [];
   const targets = rawTargets.flatMap((entry: unknown) => {
     if (!entry || typeof entry !== 'object') return [];
@@ -87,11 +109,9 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
   const registeredIssues = (normalized.stage1Issues ?? []).map((issue) => textOf(issue.title, 180)).filter(Boolean).slice(0, 20);
   const snapshot = snapshotSchema.safeParse({
     baseRevision: finite(row.revision) ?? undefined,
-    needsSegmentData: !segments.length || segments.some((name) =>
-      !(normalized.segmentPL?.[name] ?? []).some((entry) =>
-        finite(entry.revenue) !== null || finite(entry.operatingIncome) !== null,
-      ),
-    ),
+    needsSegmentData,
+    stage1Blockers,
+    registeredSegmentActuals,
     companyName: textOf(normalized.companyName, 180),
     revision: createHash('sha256').update(JSON.stringify(row)).digest('hex'),
     asOfMonth,

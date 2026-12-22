@@ -19,6 +19,7 @@ jest.mock('@/lib/autofill/edinetDocuments');
 jest.mock('@/lib/autofill/edinetZip');
 jest.mock('@/lib/autofill/xbrlFacts');
 jest.mock('@/lib/autofill/publicSearch');
+jest.mock('./readFilingPdf', () => ({ readFilingPdf: jest.fn().mockResolvedValue('') }));
 
 const savedEdinet = process.env.EDINET_API_KEY;
 const savedOpenAI = process.env.OPENAI_API_KEY;

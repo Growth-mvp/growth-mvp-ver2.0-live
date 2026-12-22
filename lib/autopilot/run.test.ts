@@ -106,3 +106,20 @@ test('別の部門IDを返すSTAGE3の結果を次に渡さない', async () => 
   })).rejects.toThrow();
   expect(checkpoint).not.toHaveBeenCalled();
 });
+
+test('STAGE1を保存して再確認した後も未入力なら、STAGE2以降を呼ばない', async () => {
+  const incomplete = { ...snapshot, stage1Blockers: ['宅配の事業別BS（総資産）'] };
+  const request = jest.fn<ReturnType<StepRequest>, Parameters<StepRequest>>().mockResolvedValue({ snapshot: incomplete });
+  const prepareStage1 = jest.fn().mockResolvedValue(incomplete);
+  await expect(runDraft({ scope, request, prepareStage1, checkpoint: jest.fn(), progress: jest.fn() }))
+    .rejects.toThrow('STAGE2〜4の生成を待っています');
+  expect(prepareStage1).toHaveBeenCalled();
+  expect(request.mock.calls.map(([body]) => body.step)).toEqual(['stage1']);
+});
+
+test('STAGE1保存後に取得したrevisionでSTAGE2を始める', async () => {
+  const request = mockRequest();
+  const saved = { ...snapshot, revision: 'e'.repeat(64), stage1Blockers: [] };
+  await runDraft({ scope, request, checkpoint: jest.fn(), progress: jest.fn(), prepareStage1: async () => saved });
+  expect(request.mock.calls.find(([body]) => body.step === 'stage2')?.[0]).toMatchObject({ revision: saved.revision });
+});

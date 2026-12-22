@@ -46,7 +46,10 @@ export const stage1InputsSchema = z.object({
   segmentNames: z.array(shortText).max(24).optional(),
   segmentActuals: z.array(z.object({
     name: shortText,
-    rows: z.array(z.object({ year: fiscalYear, revenue: yen.optional(), operatingIncome: yen.optional() })).max(2),
+    summary: z.string().trim().min(1).max(240).optional(),
+    rows: z.array(z.object({
+      year: fiscalYear, revenue: yen.optional(), operatingIncome: yen.optional(), totalAssets: yen.optional(),
+    })).max(2),
   })).max(24).optional(),
   pl: z.array(z.object({
     year: fiscalYear, revenue: yen.optional(), operatingIncome: yen.optional(), netIncome: yen.optional(),
@@ -73,6 +76,11 @@ export const publicDataSchema = z.object({
 export const snapshotSchema = z.object({
   stage1Inputs: stage1InputsSchema.optional(),
   needsSegmentData: z.boolean().optional(),
+  stage1Blockers: z.array(z.string().max(260)).max(74).optional(),
+  registeredSegmentActuals: z.array(z.object({
+    name: shortText, summary: optionalContext, year: fiscalYear,
+    revenueMJPY: numberOrUnknown, operatingIncomeMJPY: numberOrUnknown, totalAssetsMJPY: numberOrUnknown,
+  })).max(24).optional(),
   baseRevision: z.number().int().optional(),
   companyName: shortText,
   revision: z.string().regex(/^[a-f0-9]{64}$/),
@@ -182,7 +190,7 @@ const scope = z.object({ companyId: z.string().uuid(), strategyId: z.string().uu
 const continuation = scope.extend({ revision: snapshotSchema.shape.revision, asOfMonth: month, publicData: publicDataSchema.optional() });
 
 export const requestSchema = z.discriminatedUnion('step', [
-  scope.extend({ step: z.literal('stage1') }),
+  scope.extend({ step: z.literal('stage1'), checkOnly: z.boolean().optional() }),
   continuation.extend({ step: z.literal('stage2') }),
   continuation.extend({ step: z.literal('stage3'), strategy: stage2Schema }),
   continuation.extend({
@@ -200,6 +208,9 @@ export const checkpointSchema = z.object({
   plans: z.array(z.object({ projectId: shortText, plan: stage4Schema })).max(MAX_DEPARTMENTS),
 }).superRefine((checkpoint, ctx) => {
   const { snapshot, strategy, departments, plans } = checkpoint;
+  if (snapshot.stage1Blockers?.length && (strategy || departments || plans.length)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'STAGE1 inputs are incomplete' });
+  }
   const projects = new Map(departments?.departments.map(({ departmentId, project }) => [projectId(departmentId), project]));
   if ((departments && (!strategy || !departmentsMatch(departments, snapshot, strategy))) ||
       new Set(plans.map((plan) => plan.projectId)).size !== plans.length ||

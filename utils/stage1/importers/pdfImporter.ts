@@ -17,6 +17,11 @@ const loadPdfParse = () => (pdfParseModule ??= loadNative('pdf-parse'));
 /** 埋め込まれていない日本語フォントの文字コードを読むためのCMap（pdf.js 同梱）。無いと本文が空になる */
 const CMAP_DIR = path.join(process.cwd(), 'node_modules', 'pdfjs-dist', 'cmaps').replace(/\\/g, '/') + '/';
 
+export async function openPdfParser(buffer: Buffer) {
+  const { PDFParse } = await loadPdfParse();
+  return new PDFParse({ data: new Uint8Array(buffer), cMapUrl: CMAP_DIR, cMapPacked: true });
+}
+
 /** ページごとの抽出結果 */
 export type PdfPageText = {
   pageNumber: number;
@@ -81,8 +86,7 @@ export async function parsePdf(buffer: Buffer, options: { maxPages?: number } = 
     ? Math.min(options.maxPages!, 80)
     : MAX_PAGES;
   const warnings: string[] = [];
-  const { PDFParse } = await loadPdfParse();
-  const parser = new PDFParse({ data: new Uint8Array(buffer), cMapUrl: CMAP_DIR, cMapPacked: true });
+  const parser = await openPdfParser(buffer);
 
   try {
     const info = await parser.getInfo();

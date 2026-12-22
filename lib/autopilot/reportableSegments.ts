@@ -2,7 +2,8 @@ import type { CsvRow } from '@/lib/autofill/edinetZip';
 
 export type SegmentActuals = {
   name: string;
-  rows: Array<{ year: number; revenue?: number; operatingIncome?: number }>;
+  summary?: string;
+  rows: Array<{ year: number; revenue?: number; operatingIncome?: number; totalAssets?: number }>;
 };
 
 const REPORTABLE_MEMBER = /(?:^|[_:])([A-Za-z][A-Za-z0-9]*ReportableSegmentsMember)(?=_|$)/;
@@ -79,12 +80,13 @@ export function segmentLabels(xml: string): Map<string, string> {
   return names;
 }
 
-function reading(row: CsvRow): 'revenue' | 'operatingIncome' | undefined {
+function reading(row: CsvRow): 'revenue' | 'operatingIncome' | 'totalAssets' | undefined {
   const element = row.elementId.split(':').pop();
   const label = plainText(row.label);
   if (element === 'SalesToExternalCustomers' || element === 'RevenueFromExternalCustomers' || element === 'NetSalesToExternalCustomers' ||
       /^外部顧客(?:へ|から)の(?:売上高|売上収益|収益)(?:、|$)/u.test(label) ||
       (element === 'NetSales' && /(?:^|[_:])(?:ExternalCustomers|ExternalCustomer|ExternalSales)Member(?:_|$)/u.test(row.contextId))) return 'revenue';
+  if (element === 'SegmentAssets' || /^セグメント資産(?:、|$)/u.test(label)) return 'totalAssets';
   if (element === 'SegmentProfitLoss' || element === 'OperatingIncome' ||
       /^セグメント(?:利益|損失)/u.test(label)) return 'operatingIncome';
   return undefined;
@@ -94,17 +96,17 @@ export function segmentValues(
   rows: CsvRow[], year: number, names: string[], members: Map<string, string>,
 ): SegmentActuals[] {
   const namesByKey = new Map(names.map((name) => [segmentNameKey(name), name]));
-  const values = new Map<string, { name: string; year: number; metric: 'revenue' | 'operatingIncome'; value: number | null }>();
+  const values = new Map<string, { name: string; year: number; metric: 'revenue' | 'operatingIncome' | 'totalAssets'; value: number | null }>();
   for (const row of rows) {
-    const period = /^(CurrentYear|Prior1Year)Duration_(.+)$/u.exec(row.contextId);
+    const period = /^(CurrentYear|Prior1Year)(Duration|Instant)_(.+)$/u.exec(row.contextId);
     if (!period || row.unit !== '円' || !['連結', 'その他'].includes(row.scope) ||
-        /(?:^|[_:])NonConsolidatedMember(?:_|$)/u.test(period[2])) continue;
-    const member = REPORTABLE_MEMBER.exec(period[2])?.[1];
+        /(?:^|[_:])NonConsolidatedMember(?:_|$)/u.test(period[3])) continue;
+    const member = REPORTABLE_MEMBER.exec(period[3])?.[1];
     const label = member && members.get(member);
     const alias = label && names.filter((name) => segmentNameKey(name).replace(/事業$/u, '') === segmentNameKey(label).replace(/事業$/u, ''));
     const name = label && (namesByKey.get(segmentNameKey(label)) ?? (alias && alias.length === 1 ? alias[0] : undefined));
     const metric = reading(row);
-    if (!name || !metric || !/^[+-]?\d[\d,]*$/u.test(row.value.trim())) continue;
+    if (!name || !metric || (metric === 'totalAssets') !== (period[2] === 'Instant') || !/^[+-]?\d[\d,]*$/u.test(row.value.trim())) continue;
     const value = Number(row.value.replace(/,/g, ''));
     if (!Number.isSafeInteger(value)) continue;
     const fiscalYear = period[1] === 'Prior1Year' ? year - 1 : year;

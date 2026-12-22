@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGuard';
 import { extractAuditMetadata, logAuditEvent } from '@/lib/server/auditLog';
-import { departmentsMatch, hasBusinessOrFinancialContext, projectId, requestSchema } from '@/lib/autopilot/schema';
+import { departmentsMatch, projectId, requestSchema } from '@/lib/autopilot/schema';
 import { currentMonthInJapan, makeSnapshot } from '@/lib/autopilot/snapshot';
 import { generateDepartments, generateExecution, generateStrategy, InvalidDraftError } from '@/lib/autopilot/generate';
 
@@ -63,16 +63,10 @@ export async function POST(request: NextRequest) {
     }
     const { snapshot } = result;
     if (step === 'stage1') {
+      if (input.checkOnly) return respond({ snapshot });
       const collected = await collectPublicData(snapshot, request.signal);
       const publicData = collected?.evidence;
       const enriched = { ...snapshot, publicData, stage1Inputs: collected?.stage1Inputs };
-      if (!hasBusinessOrFinancialContext(enriched)) {
-        return respond({
-          error: ['事業内容も財務実績も確認できなかったため、一括作成を開始できませんでした。',
-            ...(publicData?.notices ?? []),
-            '会社名を確認して再試行するか、STAGE1に事業内容を一文追加してください。'].join(' '),
-        }, 422);
-      }
       await logAuditEvent({
         actorUserId: userId, companyId, action: 'AUTOPILOT_DRAFT_STARTED',
         targetType: 'strategy_data', targetId: strategyId, ...extractAuditMetadata(request),
@@ -87,8 +81,11 @@ export async function POST(request: NextRequest) {
       return respond({ error: '公開情報の会社名と登録情報が一致しません。' }, 422);
     }
     const enriched = { ...snapshot, publicData: input.publicData };
-    if (!hasBusinessOrFinancialContext(enriched)) {
-      return respond({ error: '事業内容または財務実績が必要です。新しく作成してください。', code: 'SOURCE_CHANGED' }, 422);
+    if (snapshot.stage1Blockers?.length) {
+      return respond({
+        error: 'STAGE1に未入力の項目があります。入力・保存後にもう一度実行してください。',
+        code: 'STAGE1_INCOMPLETE', blockers: snapshot.stage1Blockers,
+      }, 422);
     }
     if (step === 'stage2') return respond({ strategy: await generateStrategy(enriched, request.signal) });
     if (step === 'stage3') return respond({ departments: await generateDepartments(enriched, input.strategy, request.signal) });

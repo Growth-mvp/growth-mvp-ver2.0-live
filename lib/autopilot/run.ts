@@ -9,13 +9,14 @@ type Scope = Pick<Request, 'companyId' | 'strategyId'>;
 export type Progress = { stage: 1 | 2 | 3 | 4; completed?: number; total?: number };
 
 export async function runDraft({
-  scope, initial, request, checkpoint, progress,
+  scope, initial, request, checkpoint, progress, prepareStage1,
 }: {
   scope: Scope;
   initial?: Checkpoint;
   request: (body: Request) => Promise<unknown>;
   checkpoint: (draft: Checkpoint) => void;
   progress: (state: Progress) => void;
+  prepareStage1?: (snapshot: Checkpoint['snapshot']) => Promise<Checkpoint['snapshot']>;
 }): Promise<Checkpoint> {
   const publish = (draft: Checkpoint) => {
     const valid = checkpointSchema.parse(draft);
@@ -23,10 +24,14 @@ export async function runDraft({
     return valid;
   };
   let draft = initial;
-  if (!draft) {
+  if (!draft || draft.snapshot.stage1Blockers?.length) {
     progress({ stage: 1 });
     const { snapshot } = z.object({ snapshot: snapshotSchema }).parse(await request({ ...scope, step: 'stage1' }));
     draft = publish({ snapshot, plans: [] });
+    if (prepareStage1) draft = publish({ snapshot: await prepareStage1(snapshot), plans: [] });
+  }
+  if (draft.snapshot.stage1Blockers?.length) {
+    throw new Error('STAGE1に未入力の項目があるため、STAGE2〜4の生成を待っています。');
   }
   const continuation = {
     ...scope, revision: draft.snapshot.revision, asOfMonth: draft.snapshot.asOfMonth,

@@ -1148,6 +1148,7 @@ export type SegmentPLRow = FinancePLRow; // 構造は同一
  */
 export type SegmentBSRow = {
   year: number;
+  totalAssets?: number;          // セグメント資産の公表額（円）
   ar?: number;                   // 売掛金・受取手形
   inventory?: number;            // 棚卸資産
   ap?: number;                   // 買掛金・支払手形

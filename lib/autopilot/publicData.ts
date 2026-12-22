@@ -4,7 +4,9 @@ import { getCodeListIndex } from '@/lib/autofill/edinetCodeList';
 import { downloadEdinetCsvZip, downloadEdinetFilingZip, listAnnualDocsForDate } from '@/lib/autofill/edinetDocuments';
 import { findAnnualReportForPeriod, normalizeCompanyName, recentPeriodEnds } from '@/lib/autofill/edinetIdentify';
 import { decodeEdinetText, parseEdinetCsv, readZipEntries } from '@/lib/autofill/edinetZip';
-import { reportableNames, segmentLabels, segmentValues } from './reportableSegments';
+import { filingOverview, filingSegmentTable } from './filingSegmentTable';
+import { readFilingPdf } from './readFilingPdf';
+import { reportableNames, segmentLabels, segmentNameKey, segmentValues } from './reportableSegments';
 import { mapEdinetIndustry } from '@/lib/autofill/industryMap';
 import { extractFacts } from '@/lib/autofill/xbrlFacts';
 import { buildWebProfileCandidate } from '@/lib/autofill/publicCandidate';
@@ -54,7 +56,7 @@ async function edinetData(companyName: string, needSegments: boolean, signal: Ab
     })).sort((a, b) => b.year - a.year).slice(0, 5) : [];
   const names = needSegments ? reportableNames(rows, facts.businessText).slice(0, 24) : [];
   const year = Number(periodEnd.slice(0, 4));
-  const segmentActuals = names.length ? await downloadEdinetFilingZip(doc.docId, apiKey, fetchBounded)
+  const tagged = names.length ? downloadEdinetFilingZip(doc.docId, apiKey, fetchBounded)
     .then((zip) => {
       const labels = new Map<string, string>();
       for (const entry of readZipEntries(zip)) {
@@ -62,7 +64,22 @@ async function edinetData(companyName: string, needSegments: boolean, signal: Ab
         for (const [member, label] of segmentLabels(decodeEdinetText(entry.data))) labels.set(member, label);
       }
       return segmentValues(rows, year, names, labels);
-    }).catch(() => []) : [];
+    }).catch(() => []) : Promise.resolve([]);
+  const [taggedValues, pdfText] = await Promise.all([
+    tagged, names.length ? readFilingPdf(doc.docId, signal).catch(() => '') : Promise.resolve(''),
+  ]);
+  const pdfValues = filingSegmentTable(pdfText, names, year);
+  const summaries = filingOverview(facts.businessText ?? pdfText, names);
+  const pdfSummaries = filingOverview(pdfText, names);
+  const segmentActuals = names.map((name) => {
+    const key = segmentNameKey(name);
+    const reported = pdfValues.find((segment) => segment.name === name);
+    const structured = taggedValues.find((segment) => segment.name === name);
+    return {
+      name, summary: summaries.get(key) ?? pdfSummaries.get(key),
+      rows: reported?.rows ?? structured?.rows ?? [],
+    };
+  });
   const industry = mapEdinetIndustry(filer.industryName);
   const inputs: Stage1Inputs = {
     ticker: filer.secCode ?? undefined,
@@ -128,7 +145,7 @@ export async function collectPublicData(snapshot: Snapshot, requestSignal: Abort
       needFinance ? filing?.notice : null,
       needBusiness && !business ? '公開資料から対象企業の事業内容を確認できませんでした。' : null,
       needSegments && !filing?.segmentSource ? '報告セグメントの名称を確認できませんでした。' : null,
-      filing?.segmentSource && !filing.inputs?.segmentActuals?.length ? '照合できた報告セグメントの名称を入力します。事業別の数値は確認できませんでした。' : null,
+      filing?.segmentSource && !filing.inputs?.segmentActuals?.some(({ rows }) => rows.length) ? '照合できた報告セグメントの名称を入力します。事業別の数値は確認できませんでした。' : null,
     ].filter(Boolean),
   });
   if (!parsed.success) return undefined;

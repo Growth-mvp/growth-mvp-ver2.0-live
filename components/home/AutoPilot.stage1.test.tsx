@@ -4,7 +4,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Checkpoint } from '@/lib/autopilot/schema';
 
 jest.mock('@/lib/autopilot/run', () => ({ runDraft: jest.fn() }));
-jest.mock('@/utils/supabase/client', () => ({ supabase: {} }));
+jest.mock('@/utils/supabase/client', () => ({
+  supabase: { auth: { getSession: async () => ({ data: { session: { user: { id: 'user' }, access_token: 'fixture' } } }) } },
+}));
 jest.mock('@/store/userStore', () => {
   const state = { user: { id: 'user' }, companyId: 'company', role: 'admin', membershipVerified: true };
   return { useUserStore: Object.assign((select: (s: typeof state) => unknown) => select(state), { getState: () => state }) };
@@ -43,7 +45,14 @@ beforeEach(() => {
   jest.clearAllMocks();
   sessionStorage.clear();
   process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED = 'true';
-  jest.mocked(runDraft).mockResolvedValue(result);
+  jest.mocked(runDraft).mockImplementation(async ({ prepareStage1, checkpoint }) => {
+    checkpoint(result);
+    if (prepareStage1) await prepareStage1(result.snapshot);
+    return result;
+  });
+  globalThis.fetch = jest.fn().mockResolvedValue({
+    ok: true, json: async () => ({ snapshot: { ...result.snapshot, stage1Blockers: [] } }),
+  });
 });
 afterEach(() => {
   if (featureFlag === undefined) delete process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED;
@@ -55,6 +64,9 @@ test('一括作成ボタンで取得結果がSTAGE1の入力欄用storeへ渡り
   fireEvent.click(screen.getByRole('button', { name: 'AutoPilotで一括作成' }));
   const state = useStrategyStore.getState();
   await waitFor(() => expect(state.saveStrategyData).toHaveBeenCalledWith({ reason: 'stage1:autopilot-public-input' }));
+  await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+  const request = jest.mocked(globalThis.fetch).mock.calls[0][1];
+  expect(JSON.parse(String(request?.body))).toMatchObject({ step: 'stage1', checkOnly: true });
   expect(state.setProfile).toHaveBeenCalledWith({ businessContent: 'セラミック製品の製造・販売', fiscalYearEnd: '3' });
   expect(state.setFinancePL).toHaveBeenCalledWith([{ year: 2026, revenue: 670_125_000_000 }]);
   expect(screen.getByRole('link', { name: 'STAGE1の入力を確認する' }).getAttribute('href')).toBe('/stage1');

@@ -29,7 +29,7 @@ type State = Parameters<typeof applyStage1Inputs>[0];
 function makeState(overrides: Partial<State> = {}) {
   return {
     companyName: 'NGK株式会社', revision: 3, financePL: [{ year: 2025 }], financeSummary: [{ year: 2025 }] as unknown as State['financeSummary'],
-    setProfile: jest.fn(), setFinancePL: jest.fn(), setFinanceBS: jest.fn(), setFinanceSummary: jest.fn(), setSegmentPL: jest.fn(),
+    setProfile: jest.fn(), setFinancePL: jest.fn(), setFinanceBS: jest.fn(), setFinanceSummary: jest.fn(), setSegmentPL: jest.fn(), setSegmentBS: jest.fn(),
     ...overrides,
   };
 }
@@ -116,5 +116,25 @@ test('既存セグメントの名称と手入力の売上高を維持し、照�
   expect(current.setSegmentPL).toHaveBeenCalledWith(
     { 'エネルギー＆インダストリー事業': [{ year: 2026, revenue: 55, operatingIncome: 9 }] },
     ['エネルギー＆インダストリー事業'],
+  );
+});
+
+test('既存セグメントIDを保ったまま概要とセグメント資産を入力する', () => {
+  const current = makeState({
+    businessSegments: [{ id: 'existing', name: '環境事業' }],
+    segmentBS: { 環境事業: [{ year: 2026, ar: 100 }] },
+  });
+  expect(applyStage1Inputs(current, {
+    ...snapshot,
+    stage1Inputs: { segmentActuals: [{
+      name: '環境事業', summary: '自動車部品の製造と販売。',
+      rows: [{ year: 2026, totalAssets: 539_162_000_000 }],
+    }] },
+  })).toBe('applied');
+  expect(current.setProfile).toHaveBeenCalledWith(expect.objectContaining({
+    businessSegments: [{ id: 'existing', name: '環境事業', summary: '自動車部品の製造と販売。' }],
+  }));
+  expect(current.setSegmentBS).toHaveBeenCalledWith(
+    { 環境事業: [{ year: 2026, ar: 100, totalAssets: 539_162_000_000 }] }, ['環境事業'],
   );
 });
