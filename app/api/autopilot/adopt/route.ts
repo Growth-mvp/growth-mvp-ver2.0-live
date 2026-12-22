@@ -97,6 +97,10 @@ export async function POST(req: Request) {
     }),
   });
   if (saveError) {
+    console.error('[autopilot-adopt] DB write failed', { code: saveError.code, message: saveError.message });
+    if (/invalid_state/u.test(saveError.message)) {
+      return error('部門戦略書の状態を確認できませんでした。画面を再読み込みしてください。', 409);
+    }
     const conflict = /revision_changed|version_conflict|duplicate key/u.test(saveError.message);
     return conflict ? stale() : error('採用を保存できませんでした。実行計画とプロジェクトの登録を確認してください。', 503);
   }
