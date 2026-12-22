@@ -42,4 +42,34 @@ describe('AutoPilot計画の担当の仮置き（STARTゲート）', () => {
     expect(view.d.sections[4].blocks[0].responsible.provisional).toBe(false);
     expect(view.gate.startable).toBe(true);
   });
+
+  it('フラグ導入前の旧形式のAutoPilot計画は、部門名の仮の担当候補で開始の判定を通す', () => {
+    const bundle = withOwner({ flag: undefined, name: null, candidates: [] });
+    bundle.caseId = 'autopilot:np-legacy01';
+    bundle.context.departmentName = '営業部';
+    const view = computePlanView(bundle, INITIAL_PLAN_STATE);
+    const responsible = view.d.sections[4].blocks[0].responsible;
+    expect(view.gate.startable).toBe(true);
+    expect(responsible.provisional).toBe(true);
+    expect(responsible.value).toBe('営業部（担当部門・仮）');
+    expect(responsible.candidates).toEqual(['営業部（担当部門・仮）']);
+  });
+
+  it('旧形式でも、AutoPilot以外の計画（gen:）は担当候補の仮置きをしない', () => {
+    const bundle = withOwner({ flag: undefined, name: null, candidates: [] });
+    bundle.caseId = 'gen:p-normal01';
+    bundle.context.departmentName = '営業部';
+    const view = computePlanView(bundle, INITIAL_PLAN_STATE);
+    expect(view.gate.startable).toBe(false);
+    expect(view.d.sections[4].blocks[0].responsible.provisional).toBe(false);
+    expect(view.d.sections[4].blocks[0].responsible.value).toBeNull();
+  });
+
+  it('通常の計画は、担当候補があっても仮置きせず、責任者の確認を必須にする', () => {
+    const bundle = withOwner({ flag: undefined, name: null, candidates: ['営業部'] });
+    bundle.caseId = 'gen:p-normal02';
+    const view = computePlanView(bundle, INITIAL_PLAN_STATE);
+    expect(view.gate.startable).toBe(false);
+    expect(view.d.sections[4].blocks[0].responsible.provisional).toBe(false);
+  });
 });
