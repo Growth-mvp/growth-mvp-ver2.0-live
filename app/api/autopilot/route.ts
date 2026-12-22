@@ -16,7 +16,7 @@ export const maxDuration = 60;
 const STRATEGY_FIELDS = [
   'id', 'company_id', 'revision', 'company_name', 'industry', 'business_content', 'customer_segment',
   'mission', 'vision', 'value', 'ceo_intent', 'business_segments', 'stage1_issues',
-  'company_targets', 'departments', 'finance_pl', 'finance_summary', 'csv_finance_data', 'pbr_manual',
+  'company_targets', 'departments', 'is_listed', 'finance_pl', 'finance_summary', 'csv_finance_data', 'pbr_manual',
 ].join(',');
 
 function respond(body: unknown, status = 200) {
@@ -83,7 +83,7 @@ export async function POST(request: NextRequest) {
     const enriched = { ...snapshot, publicData: input.publicData };
     if (snapshot.stage1Blockers?.length) {
       return respond({
-        error: 'STAGE1に未入力の項目があります。入力・保存後にもう一度実行してください。',
+        error: 'STAGE1の入力または論点整理が未完了です。',
         code: 'STAGE1_INCOMPLETE', blockers: snapshot.stage1Blockers,
       }, 422);
     }

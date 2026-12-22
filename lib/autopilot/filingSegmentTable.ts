@@ -7,6 +7,7 @@ const METRICS = {
   revenue: /^外部顧客へ(?:の)?売上高\s+(.+)$/mu,
   operatingIncome: /^セグメント利益(?:又は損失)?(?:\(△\))?\s+(.+)$/mu,
   totalAssets: /^セグメント資産\s+(.+)$/mu,
+  depreciation: /^減価償却費\s+(.+)$/mu,
 } as const;
 
 function orderedNames(header: string, names: string[]): string[] {
@@ -57,8 +58,10 @@ export function filingSegmentTable(text: string, names: string[], fiscalYear: nu
     const profit = verifiedNumbers(METRICS.operatingIncome.exec(region)?.[1] ?? '', names.length, unitOf[unit]);
     const assets = verifiedNumbers(METRICS.totalAssets.exec(region)?.[1] ?? '', names.length, unitOf[unit]);
     if (!revenue || !profit || !assets) continue;
+    const depreciation = verifiedNumbers(METRICS.depreciation.exec(region)?.[1] ?? '', names.length, unitOf[unit]);
     order.forEach((name, pos) => entries.get(name)?.push({
       year, revenue: revenue[pos], operatingIncome: profit[pos], totalAssets: assets[pos],
+      ...(depreciation && depreciation[pos] >= 0 ? { depreciation: depreciation[pos] } : {}),
     }));
   }
   // A second table for the same period may use a different segment basis. Avoid a positional guess.

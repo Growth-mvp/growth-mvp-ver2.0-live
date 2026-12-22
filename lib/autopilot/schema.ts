@@ -49,6 +49,7 @@ export const stage1InputsSchema = z.object({
     summary: z.string().trim().min(1).max(240).optional(),
     rows: z.array(z.object({
       year: fiscalYear, revenue: yen.optional(), operatingIncome: yen.optional(), totalAssets: yen.optional(),
+      depreciation: yen.nonnegative().optional(),
     })).max(2),
   })).max(24).optional(),
   pl: z.array(z.object({
@@ -73,10 +74,19 @@ export const publicDataSchema = z.object({
   notices: z.array(shortText).max(4),
 });
 
+export const stage1IssueSchema = z.object({
+  title: shortText,
+  description: optionalContext.min(1),
+  scope: z.enum(['company', 'business']),
+  linkedMetrics: z.array(shortText).max(12),
+  segmentName: shortText.optional(),
+});
+
 export const snapshotSchema = z.object({
   stage1Inputs: stage1InputsSchema.optional(),
   needsSegmentData: z.boolean().optional(),
-  stage1Blockers: z.array(z.string().max(260)).max(74).optional(),
+  stage1Blockers: z.array(z.string().max(260)).max(75).optional(),
+  suggestedFinancialIssue: stage1IssueSchema.optional(),
   registeredSegmentActuals: z.array(z.object({
     name: shortText, summary: optionalContext, year: fiscalYear,
     revenueMJPY: numberOrUnknown, operatingIncomeMJPY: numberOrUnknown, totalAssetsMJPY: numberOrUnknown,
@@ -104,7 +114,7 @@ export const snapshotSchema = z.object({
     revenueCagrPct: numberOrUnknown,
     roicPct: numberOrUnknown,
   }),
-  registeredIssues: z.array(shortText).max(20),
+  registeredIssues: z.array(stage1IssueSchema).max(20),
   missing: z.array(shortText).max(12),
 });
 

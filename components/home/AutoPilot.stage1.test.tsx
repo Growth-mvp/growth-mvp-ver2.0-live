@@ -15,6 +15,7 @@ jest.mock('@/store/strategyStore', () => {
   const state = {
     companyId: 'company', strategyId: 'strategy', companyName: 'ＮＧＫ株式会社',
     dirty: false, revision: 3, setProfile: jest.fn(), setFinancePL: jest.fn(), setFinanceBS: jest.fn(),
+    setStage1Issues: jest.fn(),
     saveStrategyData: jest.fn().mockResolvedValue({ ok: true }),
   };
   return { useStrategyStore: Object.assign((select: (s: typeof state) => unknown) => select(state), { getState: () => state }) };
@@ -84,4 +85,39 @@ test('既存の未保存編集がある状態では入力だけを行い、ま�
   } finally {
     state.dirty = false;
   }
+});
+
+test('取得した財務を保存してから論点を登録し、登録結果を再取得する', async () => {
+  const issue = {
+    title: 'エネルギー＆インダストリー事業の赤字の要因と改善余地を確認',
+    description: '2026年決算の営業損失1,322百万円。製品別採算や費用を確認する。',
+    scope: 'business' as const,
+    segmentName: 'エネルギー＆インダストリー事業',
+    linkedMetrics: ['operatingMargin'],
+  };
+  const afterInput = { ...result.snapshot,
+    stage1Blockers: ['財務分析に基づく論点の登録'], suggestedFinancialIssue: issue,
+  };
+  const afterIssue = { ...result.snapshot, stage1Blockers: [], registeredIssues: [issue] };
+  const prepared = jest.fn();
+  jest.mocked(runDraft).mockImplementation(async ({ prepareStage1, checkpoint }) => {
+    const snapshot = await prepareStage1!(result.snapshot);
+    prepared(snapshot);
+    checkpoint({ snapshot, plans: [] });
+    return { snapshot, plans: [] };
+  });
+  jest.mocked(globalThis.fetch)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ snapshot: afterInput }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ snapshot: afterIssue }) } as Response);
+  render(<AutoPilot />);
+  fireEvent.click(screen.getByRole('button', { name: 'AutoPilotで一括作成' }));
+  const state = useStrategyStore.getState();
+  await waitFor(() => expect(prepared).toHaveBeenCalledWith(expect.objectContaining({
+    registeredIssues: [issue], stage1Blockers: [],
+  })));
+  expect(state.setStage1Issues).toHaveBeenCalledTimes(1);
+  expect(state.setStage1Issues).toHaveBeenCalledWith([issue]);
+  expect(state.saveStrategyData).toHaveBeenNthCalledWith(1, { reason: 'stage1:autopilot-public-input' });
+  expect(state.saveStrategyData).toHaveBeenNthCalledWith(2, { reason: 'stage1:autopilot-financial-issue', conflictRetry: false });
+  expect(globalThis.fetch).toHaveBeenCalledTimes(2);
 });

@@ -140,11 +140,23 @@ test('会社名だけでも公開資料を取得し、保存済みの事業概�
   maybeSingle.mockResolvedValue({ data: registered, error: null });
   const check = await POST(request({ step: 'stage1', companyId, strategyId, checkOnly: true }));
   const saved = (await check.json()).snapshot;
-  expect(saved.stage1Blockers).toEqual([]);
+  expect(saved.stage1Blockers).toEqual(['財務分析に基づく論点の登録']);
+  expect(saved.suggestedFinancialIssue).toMatchObject({
+    scope: 'business', segmentName: '環境事業', description: expect.stringContaining('営業損失8百万円'),
+  });
+  const beforeIssue = await POST(request({ step: 'stage2', companyId, strategyId, revision: saved.revision, asOfMonth: saved.asOfMonth }));
+  expect(beforeIssue.status).toBe(422);
+  expect(generateStrategy).not.toHaveBeenCalled();
   expect(saved.revision).not.toBe(snapshot.revision);
-  await POST(request({ step: 'stage2', companyId, strategyId, revision: saved.revision,
+  const withIssue = { ...registered, stage1_issues: [saved.suggestedFinancialIssue] };
+  maybeSingle.mockResolvedValue({ data: withIssue, error: null });
+  const confirmed = makeSnapshot(withIssue, saved.asOfMonth);
+  if (!confirmed.ok) throw new Error('Snapshot failed');
+  expect(confirmed.snapshot.stage1Blockers).toEqual([]);
+  await POST(request({ step: 'stage2', companyId, strategyId, revision: confirmed.snapshot.revision,
     asOfMonth: saved.asOfMonth, publicData: supplement }));
   expect(generateStrategy).toHaveBeenCalledWith(expect.objectContaining({
+    registeredIssues: [saved.suggestedFinancialIssue],
     registeredSegmentActuals: [expect.objectContaining({ year: 2026, operatingIncomeMJPY: -8, totalAssetsMJPY: 70 })],
   }), expect.anything());
   expect(collectPublicData).toHaveBeenCalledTimes(1);
@@ -157,7 +169,7 @@ test('事業名とPLが入っても、同年度の事業別BSまたは概要が�
   }, error: null });
   const check = await POST(request({ step: 'stage1', companyId, strategyId, checkOnly: true }));
   const saved = (await check.json()).snapshot;
-  expect(saved.stage1Blockers).toEqual(['宅配の事業概要', '宅配の事業別BS（総資産）']);
+  expect(saved.stage1Blockers).toEqual(['宅配の事業概要', '宅配の事業別BS（総資産）', '財務分析に基づく論点の登録']);
   const response = await POST(request({ step: 'stage2', companyId, strategyId, revision: saved.revision, asOfMonth: saved.asOfMonth }));
   expect(response.status).toBe(422);
   expect(generateStrategy).not.toHaveBeenCalled();

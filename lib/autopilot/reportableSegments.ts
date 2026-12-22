@@ -3,7 +3,7 @@ import type { CsvRow } from '@/lib/autofill/edinetZip';
 export type SegmentActuals = {
   name: string;
   summary?: string;
-  rows: Array<{ year: number; revenue?: number; operatingIncome?: number; totalAssets?: number }>;
+  rows: Array<{ year: number; revenue?: number; operatingIncome?: number; totalAssets?: number; depreciation?: number }>;
 };
 
 const REPORTABLE_MEMBER = /(?:^|[_:])([A-Za-z][A-Za-z0-9]*ReportableSegmentsMember)(?=_|$)/;
@@ -80,12 +80,15 @@ export function segmentLabels(xml: string): Map<string, string> {
   return names;
 }
 
-function reading(row: CsvRow): 'revenue' | 'operatingIncome' | 'totalAssets' | undefined {
+type SegmentMetric = Exclude<keyof SegmentActuals['rows'][number], 'year'>;
+
+function reading(row: CsvRow): SegmentMetric | undefined {
   const element = row.elementId.split(':').pop();
   const label = plainText(row.label);
   if (element === 'SalesToExternalCustomers' || element === 'RevenueFromExternalCustomers' || element === 'NetSalesToExternalCustomers' ||
       /^外部顧客(?:へ|から)の(?:売上高|売上収益|収益)(?:、|$)/u.test(label) ||
       (element === 'NetSales' && /(?:^|[_:])(?:ExternalCustomers|ExternalCustomer|ExternalSales)Member(?:_|$)/u.test(row.contextId))) return 'revenue';
+  if (element === 'DepreciationSegmentInformation' || /^減価償却費(?:、|$)/u.test(label)) return 'depreciation';
   if (element === 'SegmentAssets' || /^セグメント資産(?:、|$)/u.test(label)) return 'totalAssets';
   if (element === 'SegmentProfitLoss' || element === 'OperatingIncome' ||
       /^セグメント(?:利益|損失)/u.test(label)) return 'operatingIncome';
@@ -96,7 +99,7 @@ export function segmentValues(
   rows: CsvRow[], year: number, names: string[], members: Map<string, string>,
 ): SegmentActuals[] {
   const namesByKey = new Map(names.map((name) => [segmentNameKey(name), name]));
-  const values = new Map<string, { name: string; year: number; metric: 'revenue' | 'operatingIncome' | 'totalAssets'; value: number | null }>();
+  const values = new Map<string, { name: string; year: number; metric: SegmentMetric; value: number | null }>();
   for (const row of rows) {
     const period = /^(CurrentYear|Prior1Year)(Duration|Instant)_(.+)$/u.exec(row.contextId);
     if (!period || row.unit !== '円' || !['連結', 'その他'].includes(row.scope) ||
@@ -108,7 +111,7 @@ export function segmentValues(
     const metric = reading(row);
     if (!name || !metric || (metric === 'totalAssets') !== (period[2] === 'Instant') || !/^[+-]?\d[\d,]*$/u.test(row.value.trim())) continue;
     const value = Number(row.value.replace(/,/g, ''));
-    if (!Number.isSafeInteger(value)) continue;
+    if (!Number.isSafeInteger(value) || (metric === 'depreciation' && value < 0)) continue;
     const fiscalYear = period[1] === 'Prior1Year' ? year - 1 : year;
     const key = JSON.stringify([name, fiscalYear, metric]);
     const previous = values.get(key);

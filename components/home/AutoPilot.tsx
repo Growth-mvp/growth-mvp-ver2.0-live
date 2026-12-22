@@ -24,7 +24,7 @@ export default function AutoPilot() {
   const strategyCompany = useStrategyStore((state) => state.companyId);
   if (process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED !== 'true' || !verified || !companyId || !userId ||
       !strategyId || strategyCompany !== companyId || (role !== 'admin' && role !== 'manager')) return null;
-  const scopeKey = `growth-shift:autopilot:v5:${userId}:${companyId}:${strategyId}`;
+  const scopeKey = `growth-shift:autopilot:v6:${userId}:${companyId}:${strategyId}`;
   return <DraftPanel key={scopeKey} scopeKey={scopeKey} companyId={companyId} strategyId={strategyId} userId={userId} />;
 }
 
@@ -94,6 +94,17 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
         }
         return payload;
       };
+      const currentStage1 = () => {
+        controller.signal.throwIfAborted();
+        const user = useUserStore.getState();
+        const current = useStrategyStore.getState();
+        if (!user.membershipVerified || (user.role !== 'admin' && user.role !== 'manager') ||
+            user.user?.id !== userId || user.companyId !== companyId ||
+            current.companyId !== companyId || current.strategyId !== strategyId) {
+          throw new Error('選択中の会社、戦略または編集権限が変わりました。');
+        }
+        return current;
+      };
       await runDraft({
         scope,
         initial: continueDraft ? draft : undefined,
@@ -101,33 +112,47 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
         progress: setProgress,
         request,
         prepareStage1: async (snapshot) => {
-          controller.signal.throwIfAborted();
-          const user = useUserStore.getState();
-          const current = useStrategyStore.getState();
-          if (!user.membershipVerified || (user.role !== 'admin' && user.role !== 'manager') ||
-              user.user?.id !== userId || user.companyId !== companyId ||
-              current.companyId !== companyId || current.strategyId !== strategyId) {
-            throw new Error('選択中の会社、戦略または編集権限が変わりました。');
-          }
+          const saveStage1 = async (reason: 'stage1:autopilot-public-input' | 'stage1:autopilot-financial-issue') => {
+            const saved = await currentStage1().saveStrategyData(
+              reason === 'stage1:autopilot-financial-issue' ? { reason, conflictRetry: false } : { reason },
+            );
+            if (!saved.ok) {
+              setSourceChanged(true);
+              throw new Error('STAGE1を保存できませんでした。内容を確認して「全体保存」をお試しください。');
+            }
+            const response = await request({ ...scope, step: 'stage1', checkOnly: true });
+            const checked = z.object({ snapshot: snapshotSchema }).parse(response).snapshot;
+            return { ...checked, publicData: snapshot.publicData };
+          };
+          const current = currentStage1();
           const hadUnsavedChanges = current.dirty;
           const applied = applyStage1Inputs(current, snapshot);
           if (applied === 'source_changed') {
             setSourceChanged(true);
             throw new Error('会社情報が変わったため、STAGE1の入力を見送りました。再実行してください。');
           }
-          if (applied === 'unchanged') return snapshot;
+          let checked = snapshot;
+          if (applied === 'applied') {
+            setStage1Applied(true);
+            if (hadUnsavedChanges) {
+              setSourceChanged(true);
+              throw new Error('STAGE1の空欄に入力しました。他の編集と一緒に「全体保存」し、再実行してください。');
+            }
+            checked = await saveStage1('stage1:autopilot-public-input');
+          }
+          const issue = checked.suggestedFinancialIssue;
+          if (!issue) return checked;
+
+          const state = currentStage1();
+          if (state.dirty || (checked.baseRevision !== undefined && state.revision !== checked.baseRevision)) {
+            setSourceChanged(true);
+            throw new Error('STAGE1に別の編集があります。入力を保存または再読み込みしてから再実行してください。');
+          }
+          const existing = state.stage1Issues ?? [];
+          if (existing.length >= 5) return checked;
+          state.setStage1Issues([...existing, issue]);
           setStage1Applied(true);
-          if (hadUnsavedChanges) {
-            setSourceChanged(true);
-            throw new Error('STAGE1の空欄に入力しました。他の編集と一緒に「全体保存」し、再実行してください。');
-          }
-          const saved = await useStrategyStore.getState().saveStrategyData({ reason: 'stage1:autopilot-public-input' });
-          if (!saved.ok) {
-            setSourceChanged(true);
-            throw new Error('STAGE1に入力しました。保存できなかったため、入力を確認して「全体保存」をお試しください。');
-          }
-          const checked = z.object({ snapshot: snapshotSchema }).parse(await request({ ...scope, step: 'stage1', checkOnly: true })).snapshot;
-          return { ...checked, publicData: snapshot.publicData };
+          return saveStage1('stage1:autopilot-financial-issue');
         },
       });
     } catch (error) {
@@ -148,7 +173,7 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
     <section aria-labelledby="autopilot-title" className="mx-auto max-w-4xl rounded-2xl border border-zinc-200 bg-white p-5 text-zinc-900 dark:border-zinc-800 dark:bg-neutral-950 dark:text-neutral-100 sm:p-6">
       <h2 id="autopilot-title" className="text-lg font-semibold">AutoPilot</h2>
       <p className="mb-4 mt-1 text-sm text-zinc-600 dark:text-neutral-400">
-        公開資料でSTAGE1の空欄を補い、STAGE2〜4のたたき台を作成します。
+        公開資料でSTAGE1の空欄を補い、財務論点を整理してからSTAGE2〜4のたたき台を作成します。
       </p>
       <div className="flex flex-wrap items-center gap-3">
         {!progress && (!draft || complete || sourceChanged || blockers.length > 0) && (
@@ -164,14 +189,14 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
         )}
         <p role="status" className="text-sm">
           {progress
-            ? progress.stage === 1 ? '会社情報・公開資料を確認中' : `STAGE${progress.stage} ${STAGES[progress.stage - 1]}を作成中${progress.total ? `（${progress.completed}/${progress.total}件完了）` : ''}`
-            : message || (complete ? 'STAGE1の入力を確認し、STAGE2〜4のたたき台を作成しました。' : blockers.length ? 'STAGE1の入力待ちです。' : '')}
+            ? progress.stage === 1 ? '会社情報・公開資料・財務論点を確認中' : `STAGE${progress.stage} ${STAGES[progress.stage - 1]}を作成中${progress.total ? `（${progress.completed}/${progress.total}件完了）` : ''}`
+            : message || (complete ? 'STAGE1の入力と論点を確認し、STAGE2〜4のたたき台を作成しました。' : blockers.length ? 'STAGE1に確認が必要な項目があります。' : '')}
         </p>
       </div>
       {(stage1Applied || blockers.length > 0) && <Link href="/stage1" className="mt-2 inline-block text-sm text-blue-700 underline dark:text-blue-300">STAGE1の入力を確認する</Link>}
       {progress && <p className="mt-2 text-xs text-zinc-600 dark:text-neutral-400">作成が終わるまでこのタブを開いておいてください。</p>}
       {!progress && blockers.length > 0 && (
-        <ul aria-label="STAGE1で未入力の項目" className="mt-2 list-disc space-y-1 pl-5 text-sm">
+        <ul aria-label="STAGE1で確認が必要な項目" className="mt-2 list-disc space-y-1 pl-5 text-sm">
           {blockers.map((item) => <li key={item}>{item}</li>)}
         </ul>
       )}
@@ -222,7 +247,14 @@ function DraftResults({ draft }: { draft: Checkpoint }) {
             </div>
           )}
           {snapshot.publicData?.notices.map((notice) => <p key={notice}>{notice}</p>)}
-          {snapshot.registeredIssues.length > 0 && <p>登録済みの論点　{snapshot.registeredIssues.join('、')}</p>}
+          {snapshot.registeredIssues.length > 0 && (
+            <div>
+              <p className="font-medium">STAGE2に引き継ぐ論点</p>
+              <ul className="list-disc pl-5">{snapshot.registeredIssues.map((issue, index) => (
+                <li key={index}><strong>{issue.title}</strong><p>{issue.description}</p></li>
+              ))}</ul>
+            </div>
+          )}
           {snapshot.missing.length > 0 && <ul className="list-disc pl-5">{snapshot.missing.map((item) => <li key={item}>{item}</li>)}</ul>}
         </div>
       </details>

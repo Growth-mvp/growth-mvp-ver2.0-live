@@ -2,7 +2,7 @@ import 'server-only';
 import { createHash } from 'node:crypto';
 import { normalizeStrategyData } from '@/utils/supabase/normalize';
 import { computeStage1ValueAnalysis, readOperatingIncome } from '@/utils/valueAnalysis';
-import { MAX_DEPARTMENTS, snapshotSchema } from './schema';
+import { MAX_DEPARTMENTS, snapshotSchema, stage1IssueSchema, type Snapshot } from './schema';
 
 export function currentMonthInJapan(now = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -21,6 +21,29 @@ function finite(value: unknown): number | null {
 function toMillions(value: unknown): number | null {
   const yen = finite(value);
   return yen === null ? null : yen / 1_000_000;
+}
+
+const amount = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 3 });
+
+function financialIssue(segments: NonNullable<Snapshot['registeredSegmentActuals']>) {
+  const losses = segments.filter(({ operatingIncomeMJPY }) => operatingIncomeMJPY !== null && operatingIncomeMJPY < 0)
+    .sort((a, b) => (a.operatingIncomeMJPY ?? 0) - (b.operatingIncomeMJPY ?? 0));
+  const largest = segments.filter(({ revenueMJPY }) => revenueMJPY !== null && revenueMJPY > 0)
+    .sort((a, b) => (b.revenueMJPY ?? 0) - (a.revenueMJPY ?? 0))[0];
+  const segment = losses[0] ?? largest;
+  if (!segment || segment.operatingIncomeMJPY === null || segment.revenueMJPY === null) return undefined;
+
+  const { name, year, operatingIncomeMJPY, revenueMJPY } = segment;
+  const loss = operatingIncomeMJPY < 0;
+  const result = loss ? '赤字の要因と改善余地を確認' : '収益を支える要因と持続性を確認';
+  const margin = revenueMJPY > 0 ? `、売上高に対する営業利益率は${(operatingIncomeMJPY / revenueMJPY * 100).toFixed(1)}％` : '';
+  return stage1IssueSchema.parse({
+    title: `${name.slice(0, 150)}の${result}`,
+    description: `${year}年決算の登録実績は売上高${amount.format(revenueMJPY)}百万円、${loss ? '営業損失' : '営業利益'}${amount.format(Math.abs(operatingIncomeMJPY))}百万円${margin}。製品別採算や費用の内訳を確認し、${loss ? '赤字の要因と改善余地' : '利益を支える要因とその持続性'}を見極める。`,
+    scope: 'business',
+    segmentName: name,
+    linkedMetrics: revenueMJPY > 0 ? ['operatingMargin'] : [],
+  });
 }
 
 export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
@@ -68,7 +91,7 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
   const segments = (normalized.businessSegments ?? []).map((segment) => textOf(segment.name, 180)).filter(Boolean);
   const fiscalYear = actuals[0]?.year;
   const stage1Blockers: string[] = [];
-  const registeredSegmentActuals: NonNullable<ReturnType<typeof snapshotSchema.parse>['registeredSegmentActuals']> = [];
+  const registeredSegmentActuals: NonNullable<Snapshot['registeredSegmentActuals']> = [];
   if (!segments.length) stage1Blockers.push('事業セグメントの登録');
   if (!fiscalYear) stage1Blockers.push('全社の財務実績の登録');
   let needsSegmentData = !segments.length;
@@ -86,6 +109,7 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
     if (!summary || revenueMJPY === null || operatingIncomeMJPY === null || totalAssetsMJPY === null || totalAssetsMJPY <= 0) {
       needsSegmentData = true;
     }
+    if (row.is_listed === true && finite(pl?.depreciation) === null) needsSegmentData = true;
     if (fiscalYear) registeredSegmentActuals.push({ name, summary, year: fiscalYear, revenueMJPY, operatingIncomeMJPY, totalAssetsMJPY });
   }
   const rawTargets = Array.isArray(row.company_targets) ? row.company_targets : [];
@@ -106,11 +130,26 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
     !textOf(normalized.businessContent) && !segments.length && '事業内容が未登録です。',
   ].filter((item): item is string => typeof item === 'string');
 
-  const registeredIssues = (normalized.stage1Issues ?? []).map((issue) => textOf(issue.title, 180)).filter(Boolean).slice(0, 20);
+  const registeredIssues = (normalized.stage1Issues ?? []).flatMap((issue) => {
+    if (!issue || typeof issue !== 'object') return [];
+    const parsed = stage1IssueSchema.safeParse({
+      title: textOf(issue.title, 180),
+      description: textOf(issue.description),
+      scope: issue.scope,
+      linkedMetrics: Array.isArray(issue.linkedMetrics)
+        ? issue.linkedMetrics.map((metric) => textOf(metric, 180)).filter(Boolean).slice(0, 12) : [],
+      segmentName: 'segmentName' in issue ? textOf(issue.segmentName, 180) || undefined : undefined,
+    });
+    return parsed.success ? [parsed.data] : [];
+  }).slice(0, 20);
+  const suggestedFinancialIssue = !stage1Blockers.length && !registeredIssues.length
+    ? financialIssue(registeredSegmentActuals) : undefined;
+  if (!registeredIssues.length) stage1Blockers.push('財務分析に基づく論点の登録');
   const snapshot = snapshotSchema.safeParse({
     baseRevision: finite(row.revision) ?? undefined,
     needsSegmentData,
     stage1Blockers,
+    suggestedFinancialIssue,
     registeredSegmentActuals,
     companyName: textOf(normalized.companyName, 180),
     revision: createHash('sha256').update(JSON.stringify(row)).digest('hex'),

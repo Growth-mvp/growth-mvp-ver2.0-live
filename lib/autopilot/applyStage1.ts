@@ -79,7 +79,7 @@ export function applyStage1Inputs(state: Stage1State, snapshot: Snapshot): 'appl
     if (segments.filter(({ name }) => segmentNameKey(name) === key).length !== 1) continue;
     const matches = inputs?.segmentActuals?.filter((candidate) => segmentNameKey(candidate.name) === key);
     if (matches?.length !== 1) continue;
-    const merged = mergeFinancialRows(byName.get(segment.name) ?? [], matches[0].rows, ['revenue', 'operatingIncome']);
+    const merged = mergeFinancialRows(byName.get(segment.name) ?? [], matches[0].rows, ['revenue', 'operatingIncome', 'depreciation']);
     if (merged) {
       byName.set(segment.name, merged);
       changedSegments.push(segment.name);

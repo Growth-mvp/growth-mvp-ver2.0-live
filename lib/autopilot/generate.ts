@@ -48,6 +48,7 @@ async function generate<T>(
 
 export function generateStrategy(snapshot: Snapshot, signal: AbortSignal) {
   return generate(stage2Schema, 'autopilotStage2', `STAGE2の全社戦略案を作る。
+registeredIssues にあるSTAGE1の論点とその根拠を起点にし、それらに対応する経営課題を具体化する。論点にある確認事項は未検証のまま扱う。
 登録済み事業と財務の現状を踏まえ、業績に影響する課題を優先する。外部環境や顧客行動の未検証の見立ては仮説と表示する。
 12問すべてに、受け取ったIDと順序を維持して短く仮回答する。
 {"strategy":"全社戦略案","priorities":[{"title":"課題","reason":"優先理由","evidence":"登録情報にある根拠または未確認と明記","uncertainty":"検証事項"}],"swot":{"strengths":"強み","weaknesses":"弱み","opportunities":"機会の仮説","threats":"脅威の仮説"},"answers":[{"id":"入力の質問ID","answer":"仮回答"}]}

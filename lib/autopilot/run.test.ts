@@ -112,7 +112,7 @@ test('STAGE1を保存して再確認した後も未入力なら、STAGE2以降�
   const request = jest.fn<ReturnType<StepRequest>, Parameters<StepRequest>>().mockResolvedValue({ snapshot: incomplete });
   const prepareStage1 = jest.fn().mockResolvedValue(incomplete);
   await expect(runDraft({ scope, request, prepareStage1, checkpoint: jest.fn(), progress: jest.fn() }))
-    .rejects.toThrow('STAGE2〜4の生成を待っています');
+    .rejects.toThrow('STAGE2〜4の生成を保留しました');
   expect(prepareStage1).toHaveBeenCalled();
   expect(request.mock.calls.map(([body]) => body.step)).toEqual(['stage1']);
 });

@@ -31,7 +31,7 @@ export async function runDraft({
     if (prepareStage1) draft = publish({ snapshot: await prepareStage1(snapshot), plans: [] });
   }
   if (draft.snapshot.stage1Blockers?.length) {
-    throw new Error('STAGE1に未入力の項目があるため、STAGE2〜4の生成を待っています。');
+    throw new Error('STAGE1の入力または論点整理が未完了のため、STAGE2〜4の生成を保留しました。');
   }
   const continuation = {
     ...scope, revision: draft.snapshot.revision, asOfMonth: draft.snapshot.asOfMonth,
