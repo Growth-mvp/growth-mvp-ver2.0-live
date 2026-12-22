@@ -5,7 +5,7 @@ import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGua
 import { extractAuditMetadata, logAuditEvent } from '@/lib/server/auditLog';
 import { departmentsMatch, projectId, requestSchema } from '@/lib/autopilot/schema';
 import { currentMonthInJapan, makeSnapshot } from '@/lib/autopilot/snapshot';
-import { generateDepartments, generateExecution, generateStrategy, InvalidDraftError } from '@/lib/autopilot/generate';
+import { generateDepartments, generateExecution, generateStrategy, InvalidDraftError, proposeStage2Inputs } from '@/lib/autopilot/generate';
 
 import { collectPublicData } from '@/lib/autopilot/publicData';
 
@@ -15,7 +15,7 @@ export const maxDuration = 60;
 
 const STRATEGY_FIELDS = [
   'id', 'company_id', 'revision', 'company_name', 'industry', 'business_content', 'customer_segment',
-  'mission', 'vision', 'value', 'ceo_intent', 'business_segments', 'stage1_issues',
+  'mission', 'vision', 'value', 'ceo_intent', 'thought', 'strength', 'weakness', 'opportunity', 'threat', 'answers12', 'business_segments', 'stage1_issues',
   'company_targets', 'departments', 'is_listed', 'finance_pl', 'finance_summary', 'csv_finance_data', 'pbr_manual',
 ].join(',');
 
@@ -54,7 +54,8 @@ export async function POST(request: NextRequest) {
       .eq('id', strategyId).eq('company_id', companyId).maybeSingle();
     if (error) return respond({ error: '登録済みの戦略データを読み込めませんでした。' }, 500);
     if (!row) return respond({ error: '対象の会社に保存済みの戦略データがありません。' }, 404);
-    const result = makeSnapshot(row as unknown as Record<string, unknown>, currentMonthInJapan());
+    const registered = row as unknown as Record<string, unknown>;
+    const result = makeSnapshot(registered, currentMonthInJapan());
     if (!result.ok) {
       const message = result.reason === 'department_limit'
         ? '現在のAutoPilotは8部門まで対応しています。'
@@ -86,6 +87,10 @@ export async function POST(request: NextRequest) {
         error: 'STAGE1の入力または論点整理が未完了です。',
         code: 'STAGE1_INCOMPLETE', blockers: snapshot.stage1Blockers,
       }, 422);
+    }
+    if (step === 'stage2-inputs') {
+      const { thought, strength, weakness, opportunity, threat, answers12 } = registered;
+      return respond({ proposal: await proposeStage2Inputs(enriched, { thought, strength, weakness, opportunity, threat, answers12 }, request.signal) });
     }
     if (step === 'stage2') return respond({ strategy: await generateStrategy(enriched, request.signal) });
     if (step === 'stage3') return respond({ departments: await generateDepartments(enriched, input.strategy, request.signal) });

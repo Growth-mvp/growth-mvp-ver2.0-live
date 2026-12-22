@@ -1,6 +1,6 @@
 import { STAGE3_SNAPSHOT_STRATEGIES } from '@/lib/stage4/planView/fixtures/stage3Snapshot';
 import { createMockModel } from './mockGenerate';
-import { generatePlanDraft, previewPlanDraft, type GenerateDeps } from './planGenerate';
+import { generatePlanDraft, generateWorkingPlan, previewPlanDraft, type GenerateDeps } from './planGenerate';
 import type { GatewayResult, PlanGateway, ServiceContext } from './planService';
 import type { PlanDocRecord } from './planDocumentStore';
 import type { RawPlanStrategy } from './source';
@@ -242,4 +242,25 @@ describe('再生成のプレビュー（保存しない）', () => {
     const out = await previewPlanDraft(ctxOf(t.g), args, deps({ modelFor: async () => { throw new Error('not called'); } }));
     expect(out.status).toBe('DENIED');
   });
+});
+
+test('STAGE3の未採用施策を既存の計画エンジンで草案にし、実行可能な計画にはしない', async () => {
+  const candidateId = 'np-12345678';
+  const strategy = strategyRow() as unknown as RawPlanStrategy;
+  const department = strategy.departments?.[0];
+  if (!department) throw new Error('Missing fixture department');
+  const project = { id: candidateId, title: '保守契約の採算改善', description: '採算の内訳を見直す' };
+  const raw = {
+    strategy: { ...strategy, departments: [{ ...department, projects: [project] }] },
+    membershipCompanyId: CO, requestedStrategyId: ST, requestedProjectId: candidateId, currentYm: '2026-12',
+  };
+  const generated = await generateWorkingPlan(raw, { companyName: '評価用企業', departmentName: department.name }, {
+    now: () => '2026-12-22T00:00:00Z', currentYm: () => raw.currentYm,
+    mapStrategy: () => raw.strategy,
+    modelFor: async (input) => createMockModel(input),
+  });
+  expect(generated.ok).toBe(true);
+  if (!generated.ok) throw new Error(generated.message);
+  expect(generated.bundle).toMatchObject({ caseId: 'autopilot:np-12345678', executionStartable: false, rawOutput: '' });
+  expect(generated.bundle.plan).toBeTruthy();
 });

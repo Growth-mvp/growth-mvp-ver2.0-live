@@ -211,6 +211,26 @@ async function draftWithModel(raw: RawPlanInput, deps: GenerateDeps): Promise<{ 
   return { result, reply };
 }
 
+/** Create an editable-format plan for a working STAGE3 candidate without registering the candidate as a live project. */
+export async function generateWorkingPlan(
+  raw: RawPlanInput,
+  args: { companyName: string; departmentName: string },
+  deps: GenerateDeps,
+): Promise<{ ok: true; bundle: Record<string, unknown> } | { ok: false; message: string }> {
+  try {
+    const { result, reply } = await draftWithModel(raw, deps);
+    if (!result.ok || !result.plan) return { ok: false, message: validationMessagesOf(result.issues).join(' ') };
+    const bundle = toRunRecord({
+      result, raw, reply, createdAt: deps.now(),
+      caseId: `autopilot:${raw.requestedProjectId}`, ...args,
+    });
+    return { ok: true, bundle: { ...bundle, rawOutput: '', executionStartable: false } };
+  } catch (error) {
+    if (error instanceof ZodError) return { ok: false, message: inputMessages(error).join(' ') };
+    return { ok: false, message: MODEL_FAILED_BY_CAUSE[modelCauseOf(error)] };
+  }
+}
+
 export async function generatePlanDraft(
   ctx: ServiceContext,
   args: { companyId: string; strategyId: string; projectId: string; companyName: string },

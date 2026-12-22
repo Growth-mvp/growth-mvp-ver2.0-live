@@ -5,7 +5,7 @@ import { getOpenAIModelParamsForProcess, type ProcessKey } from '@/lib/modelConf
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
 import {
   DEPARTMENT_QUESTIONS, departmentsMatch, effectiveBusiness, executionMatches,
-  stage2Schema, stage3Schema, stage4Schema,
+  stage2InputProposalSchema, stage2Schema, stage3Schema, stage4Schema,
   type DepartmentDraft, type Snapshot, type StrategyDraft,
 } from './schema';
 
@@ -44,6 +44,16 @@ async function generate<T>(
   const draft = schema.safeParse(parsed);
   if (!draft.success) throw new InvalidDraftError();
   return draft.data;
+}
+
+export function proposeStage2Inputs(snapshot: Snapshot, registeredInputs: Record<string, unknown>, signal: AbortSignal) {
+  return generate(stage2InputProposalSchema, 'autopilotStage2', `STAGE2の入力欄を補う検討用の原案を作る。
+ceoIntentは公開情報・既存の財務論点から考えられる「経営者と議論したい方針」の案。本人の発言や意向を創作しない。
+thought（事業への思いの案）、mission（使命）、vision（目指す姿）、value（判断基準）をそれぞれ短く書く。
+strength、weaknessは実績や事業概要に根拠を置く。opportunity、threatは仮説と確認すべきことを書く。既存の入力を尊重する。
+answersは質問IDを受け取った順のまま12問全てに短く仮回答する。
+{"ceoIntent":"方針案","thought":"思いの案","mission":"使命案","vision":"目指す姿の案","value":"判断基準案","strength":"強み案","weakness":"弱み案","opportunity":"機会の仮説","threat":"脅威の仮説","answers":[{"id":"入力の質問ID","answer":"仮回答"}]}`,
+  { snapshot, registeredInputs, questions: STAGE2_QUESTIONS_12.map(({ id, question }) => ({ id, question })) }, signal);
 }
 
 export function generateStrategy(snapshot: Snapshot, signal: AbortSignal) {

@@ -118,6 +118,20 @@ export const snapshotSchema = z.object({
   missing: z.array(shortText).max(12),
 });
 
+export const stage2InputProposalSchema = z.object({
+  ceoIntent: explanation,
+  thought: explanation,
+  mission: explanation,
+  vision: explanation,
+  value: explanation,
+  strength: explanation,
+  weakness: explanation,
+  opportunity: explanation,
+  threat: explanation,
+  answers: z.array(z.object({ id: shortText, answer: explanation })).length(STAGE2_QUESTIONS_12.length)
+    .refine((answers) => answers.every((answer, i) => answer.id === STAGE2_QUESTIONS_12[i].id)),
+});
+
 export const stage2Schema = z.object({
   strategy: explanation,
   priorities: z.array(z.object({ title: shortText, reason: explanation, evidence: explanation, uncertainty: explanation })).min(1).max(4),
@@ -201,6 +215,7 @@ const continuation = scope.extend({ revision: snapshotSchema.shape.revision, asO
 
 export const requestSchema = z.discriminatedUnion('step', [
   scope.extend({ step: z.literal('stage1'), checkOnly: z.boolean().optional() }),
+  continuation.extend({ step: z.literal('stage2-inputs') }),
   continuation.extend({ step: z.literal('stage2') }),
   continuation.extend({ step: z.literal('stage3'), strategy: stage2Schema }),
   continuation.extend({

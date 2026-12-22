@@ -19,6 +19,7 @@ const IdsSchema = z.object({ companyId: z.string().uuid(), strategyId: z.string(
 
 const PutSchema = IdsSchema.extend({
   expectedVersion: z.number().int().min(0),
+  expectedStrategyRevision: z.number().int().optional(),
   state: z.unknown(),
 });
 
@@ -71,6 +72,9 @@ export async function PUT(req: Request) {
     const access = await loadStrategyAccess(admin, req, body);
     if (!access.ok) return failResponse(access.status, access.error);
 
+    if (body.expectedStrategyRevision !== undefined && body.expectedStrategyRevision !== access.access.revision) {
+      return failResponse(409, 'revision_changed');
+    }
     const shape = WorkspaceStateSchema.safeParse(body.state);
     if (!shape.success) return failResponse(400, 'invalid_state');
     if (shape.data.status === 'confirmed' && !CONFIRM_ROLES.includes(access.access.role)) {
@@ -89,7 +93,11 @@ export async function PUT(req: Request) {
       strategyId: body.strategyId,
       userId: access.access.userId,
       expectedVersion: body.expectedVersion,
-      state: { ...verified.state, confirmedJudgments: existing?.ok ? existing.workspace.state.confirmedJudgments : undefined },
+      state: {
+        ...verified.state,
+        confirmedJudgments: existing?.ok ? existing.workspace.state.confirmedJudgments : undefined,
+        autoPilotPlans: existing?.ok ? existing.workspace.state.autoPilotPlans : undefined,
+      },
     });
     if (!saved.ok) return failResponse(saved.status, saved.error);
 

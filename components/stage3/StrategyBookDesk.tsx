@@ -1848,7 +1848,7 @@ export function StrategyBookDesk({
   /* 画面の上部に1か所だけ出す、操作を止める重大な問題（STAGE2の状態・作業データの保存先） */
   const blockingError: string | null = !loaded
     ? null
-    : stage2.status === 'not_confirmed'
+    : stage2.status === 'not_confirmed' && latest?.source !== 'autopilot'
       ? ERROR_MESSAGE.stage2_not_confirmed
       : stage2.status === 'story_missing'
         ? ERROR_MESSAGE.stage2_story_missing
@@ -3089,6 +3089,12 @@ export function StrategyBookDesk({
             </Button>
           )}
         </div>
+      )}
+
+      {latest?.source === 'autopilot' && !stage2Ready && (
+        <p className="rounded-xl bg-accent-soft px-4 py-3 text-sm text-accent-ink">
+          AutoPilotが作成した検討用の部門戦略案です。全社戦略と施策は未確定です。
+        </p>
       )}
 
       {confirmed && (

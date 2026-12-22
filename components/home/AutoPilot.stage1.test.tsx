@@ -3,7 +3,8 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Checkpoint } from '@/lib/autopilot/schema';
 
-jest.mock('@/lib/autopilot/run', () => ({ runDraft: jest.fn() }));
+jest.mock('@/lib/autopilot/stage2WorkingDraft');
+jest.mock('@/lib/autopilot/stage3WorkingDraft');
 jest.mock('@/utils/supabase/client', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: { user: { id: 'user' }, access_token: 'fixture' } } }) } },
 }));
@@ -21,7 +22,8 @@ jest.mock('@/store/strategyStore', () => {
   return { useStrategyStore: Object.assign((select: (s: typeof state) => unknown) => select(state), { getState: () => state }) };
 });
 
-const { runDraft } = require('@/lib/autopilot/run') as typeof import('@/lib/autopilot/run');
+const { runStage2WorkingDraft } = require('@/lib/autopilot/stage2WorkingDraft') as typeof import('@/lib/autopilot/stage2WorkingDraft');
+const { runStage3WorkingDraft } = require('@/lib/autopilot/stage3WorkingDraft') as typeof import('@/lib/autopilot/stage3WorkingDraft');
 const { useStrategyStore } = require('@/store/strategyStore') as typeof import('@/store/strategyStore');
 const AutoPilot = (require('./AutoPilot') as typeof import('./AutoPilot')).default;
 
@@ -44,13 +46,8 @@ const result: Checkpoint = {
 const featureFlag = process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED;
 beforeEach(() => {
   jest.clearAllMocks();
-  sessionStorage.clear();
   process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED = 'true';
-  jest.mocked(runDraft).mockImplementation(async ({ prepareStage1, checkpoint }) => {
-    checkpoint(result);
-    if (prepareStage1) await prepareStage1(result.snapshot);
-    return result;
-  });
+  jest.mocked(runStage3WorkingDraft).mockResolvedValue(null);
   globalThis.fetch = jest.fn().mockResolvedValue({
     ok: true, json: async () => ({ snapshot: { ...result.snapshot, stage1Blockers: [] } }),
   });
@@ -64,13 +61,14 @@ test('一括作成ボタンで取得結果がSTAGE1の入力欄用storeへ渡り
   render(<AutoPilot />);
   fireEvent.click(screen.getByRole('button', { name: 'AutoPilotで一括作成' }));
   const state = useStrategyStore.getState();
-  await waitFor(() => expect(state.saveStrategyData).toHaveBeenCalledWith({ reason: 'stage1:autopilot-public-input' }));
+  await waitFor(() => expect(state.saveStrategyData).toHaveBeenCalledWith({ reason: 'stage1:autopilot-public-input', conflictRetry: false }));
   await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-  const request = jest.mocked(globalThis.fetch).mock.calls[0][1];
+  await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
+  const request = jest.mocked(globalThis.fetch).mock.calls[1][1];
   expect(JSON.parse(String(request?.body))).toMatchObject({ step: 'stage1', checkOnly: true });
   expect(state.setProfile).toHaveBeenCalledWith({ businessContent: 'セラミック製品の製造・販売', fiscalYearEnd: '3' });
   expect(state.setFinancePL).toHaveBeenCalledWith([{ year: 2026, revenue: 670_125_000_000 }]);
-  expect(screen.getByRole('link', { name: 'STAGE1の入力を確認する' }).getAttribute('href')).toBe('/stage1');
+  expect((await screen.findByRole('link', { name: 'STAGE1 企業価値分析' })).getAttribute('href')).toBe('/stage1');
 });
 
 test('既存の未保存編集がある状態では入力だけを行い、まとめて保存できる旨を案内する', async () => {
@@ -99,25 +97,32 @@ test('取得した財務を保存してから論点を登録し、登録結果�
     stage1Blockers: ['財務分析に基づく論点の登録'], suggestedFinancialIssue: issue,
   };
   const afterIssue = { ...result.snapshot, stage1Blockers: [], registeredIssues: [issue] };
-  const prepared = jest.fn();
-  jest.mocked(runDraft).mockImplementation(async ({ prepareStage1, checkpoint }) => {
-    const snapshot = await prepareStage1!(result.snapshot);
-    prepared(snapshot);
-    checkpoint({ snapshot, plans: [] });
-    return { snapshot, plans: [] };
+  const candidateId = 'np-12345678';
+  const draftId = 'draft-test';
+  jest.mocked(runStage3WorkingDraft).mockResolvedValue({
+    draftId, version: 1, kind: 'initial', createdAt: '', departments: [],
+    newProjects: [{ departmentKey: 'energy', candidateId, project: { title: '製品別採算の改善' } }],
   });
   jest.mocked(globalThis.fetch)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ snapshot: result.snapshot }) } as Response)
     .mockResolvedValueOnce({ ok: true, json: async () => ({ snapshot: afterInput }) } as Response)
-    .mockResolvedValueOnce({ ok: true, json: async () => ({ snapshot: afterIssue }) } as Response);
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ snapshot: afterIssue }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ plan: {
+      draftId, candidateId, candidateSignature: '{}', departmentName: 'エネルギー事業',
+      projectTitle: '製品別採算の改善', bundle: {},
+    } }) } as Response);
   render(<AutoPilot />);
   fireEvent.click(screen.getByRole('button', { name: 'AutoPilotで一括作成' }));
   const state = useStrategyStore.getState();
-  await waitFor(() => expect(prepared).toHaveBeenCalledWith(expect.objectContaining({
+  await waitFor(() => expect(runStage2WorkingDraft).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
     registeredIssues: [issue], stage1Blockers: [],
   })));
   expect(state.setStage1Issues).toHaveBeenCalledTimes(1);
   expect(state.setStage1Issues).toHaveBeenCalledWith([issue]);
-  expect(state.saveStrategyData).toHaveBeenNthCalledWith(1, { reason: 'stage1:autopilot-public-input' });
+  expect(state.saveStrategyData).toHaveBeenNthCalledWith(1, { reason: 'stage1:autopilot-public-input', conflictRetry: false });
   expect(state.saveStrategyData).toHaveBeenNthCalledWith(2, { reason: 'stage1:autopilot-financial-issue', conflictRetry: false });
-  expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+  expect(await screen.findByText(/各画面に、入力と検討用の案を保存/)).toBeTruthy();
+  expect(globalThis.fetch).toHaveBeenCalledTimes(4);
+  expect(jest.mocked(globalThis.fetch).mock.calls[3][0]).toBe('/api/autopilot/execution');
+  expect(screen.getByRole('link', { name: 'STAGE4 実行計画' }).getAttribute('href')).toBe('/okr#autopilot-execution-plans');
 });

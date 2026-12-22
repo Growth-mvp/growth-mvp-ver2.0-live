@@ -64,6 +64,7 @@ export type NewProjectCandidate = z.infer<typeof NewProjectCandidateSchema>;
 export const StrategyDraftSchema = z.object({
   draftId: z.string().regex(/^draft-[A-Za-z0-9_-]{1,40}$/),
   kind: z.enum(['initial', 'regenerated']),
+  source: z.literal('autopilot').optional(),
   version: z.number().int().min(1).max(10_000),
   createdAt: z.string().max(40),
   departments: z.array(DraftDepartmentSchema).min(1).max(30),
@@ -180,10 +181,20 @@ const ConfirmedJudgmentSchema = z.object({
 
 export type ConfirmedJudgment = z.infer<typeof ConfirmedJudgmentSchema>;
 
+export const AutoPilotPlanSchema = z.object({
+  draftId: StrategyDraftSchema.shape.draftId,
+  candidateId: z.string().regex(CANDIDATE_PROJECT_ID),
+  departmentName: z.string().min(1).max(200),
+  projectTitle: z.string().min(1).max(300),
+  candidateSignature: z.string().max(20_000),
+  bundle: z.record(z.string(), z.unknown()).refine((value) => JSON.stringify(value).length <= 120_000),
+});
+
 export const WorkspaceStateSchema = z.object({
   schemaVersion: z.literal(1),
   status: z.enum(['draft', 'confirmed']),
   drafts: z.array(StrategyDraftSchema).max(MAX_DRAFTS),
+  autoPilotPlans: z.array(AutoPilotPlanSchema).max(30).optional(),
   analysis: AnalysisSchema.nullable(),
   candidateDecisions: z.record(z.string().regex(/^adj-\d{1,2}$/), z.enum(CANDIDATE_DECISIONS)).default({}),
   adjustmentProposals: z.array(AdjustmentProposalSchema).max(8).default([]),
