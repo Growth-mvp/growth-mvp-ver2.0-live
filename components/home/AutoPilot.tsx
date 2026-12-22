@@ -11,6 +11,8 @@ import { applyGoals, goalFieldsSchema, initialGoalFields } from '@/lib/autopilot
 import { documentInputs } from '@/lib/autopilot/documentInputs';
 import { runDocumentFinance } from '@/lib/autofill/publicClient';
 import { AutoPilotPlanSchema } from '@/lib/cascade/stage3StrategyBook';
+import { plannedProjectIdOf } from '@/lib/cascade/stage3Confirm';
+import { isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 import { useUserStore } from '@/store/userStore';
 import { useStrategyStore } from '@/store/strategyStore';
 import { supabase } from '@/utils/supabase/client';
@@ -133,6 +135,12 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
           const codes = reasons.length ? `（${reasons.join('、')}）` : '';
           throw new Error(`${result.deptName}の${phase}で停止しました${codes}。保存済みの部門案から再開できます。`);
         }
+        if (result?.status === 'BLOCKED' && Array.isArray(result.blockers)) {
+          const blockers = result.blockers.filter((item: unknown): item is string => typeof item === 'string').slice(0, 8);
+          throw new Error(blockers.length
+            ? `実行開始条件を満たしていません：${blockers.join('、')}`
+            : '実行開始条件を満たしていません。STAGE4の計画書を確認してください。');
+        }
         throw new Error(typeof result?.error === 'string' ? result.error : 'たたき台を作成できませんでした。');
       }
       return result;
@@ -226,11 +234,44 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       advance(2, '保存済みの全社戦略案を確認中');
 
       const run = { current, request, save, detail: setDetail };
-      await runStage2WorkingDraft(run, { ...checked, publicData: evidence }, inputsChanged);
+      const handoff = await runStage2WorkingDraft(run, { ...checked, publicData: evidence }, inputsChanged);
+      const stage2State = current();
+      const confirmedStory = stage2State.finalStoryDraft;
+      if (!confirmedStory?.length || !handoff?.bridge) {
+        throw new Error('STAGE2の最終戦略案とSTAGE3への引き渡しを確認できませんでした。');
+      }
+      const alreadyConfirmed = isValidFinalStoryDraft(stage2State.finalStoryFinal) &&
+        JSON.stringify(stage2State.finalStoryFinal) === JSON.stringify(confirmedStory) &&
+        JSON.stringify(stage2State.stage3_strategy_bridge) === JSON.stringify(handoff.bridge) &&
+        !!stage2State.stage2FinalDocumentEdits?.confirmed?.confirmedAt;
+      if (!alreadyConfirmed) {
+        const confirmedAt = new Date().toISOString();
+        useStrategyStore.setState((state) => ({
+          ...state,
+          finalStoryFinal: confirmedStory,
+          finalStoryEdited: confirmedStory,
+          finalStory: confirmedStory,
+          stage3_strategy_bridge: handoff.bridge,
+          stage2FinalDocumentEdits: {
+            ...(state.stage2FinalDocumentEdits ?? {}),
+            confirmed: {
+              conclusion: state.stage2FinalDocumentEdits?.conclusion,
+              assumptions: state.stage2FinalDocumentEdits?.assumptions,
+              confirmedAt,
+            },
+          },
+          dirty: true,
+          version: (state.version ?? 0) + 1,
+        }));
+        await save('stage2:autopilot-confirm-and-bridge');
+      }
+      const confirmedStage2 = current();
+      if (!confirmedStage2.finalStoryFinal?.length || !confirmedStage2.stage3_strategy_bridge) {
+        throw new Error('STAGE2の確定保存を確認できませんでした。STAGE3には進みません。');
+      }
       setCompleted(2);
-      advance(3, '保存済みの部門戦略案を確認中');
+      advance(3, '部門間の役割・施策案をまとめて確定中');
       const departmentDraft = await runStage3WorkingDraft(run);
-      setCompleted(3);
 
       if (!departmentDraft?.newProjects.length) throw new Error('部門戦略案に、実行計画を作成できる未採用の施策案がありません。');
       advance(4, '実行計画案を作成中');
@@ -241,8 +282,40 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
         } });
         z.object({ plan: AutoPilotPlanSchema }).parse(plan);
       }
+      setDetail('部門戦略と実行計画を正式データに保存中');
+      const adoption = await request('/api/autopilot/adopt', { method: 'POST', body: {
+        ...scope,
+        draftId: departmentDraft.draftId,
+        candidateIds: departmentDraft.newProjects.map(({ candidateId }) => candidateId),
+      } });
+      const adoptedCount = z.object({ count: z.number().int().min(1) }).parse(adoption).count;
+      if (adoptedCount !== departmentDraft.newProjects.length) {
+        throw new Error('STAGE3の部門戦略・施策案がすべて確定されたことを確認できませんでした。');
+      }
+      setCompleted(3);
+
+      for (const [index, { candidateId, project }] of departmentDraft.newProjects.entries()) {
+        setDetail(`実行計画を開始中（${index + 1}/${departmentDraft.newProjects.length}）`);
+        const projectId = plannedProjectIdOf(candidateId);
+        const query = new URLSearchParams({ ...scope, projectId });
+        const loadedPlan = z.object({ status: z.literal('FOUND'), record: z.object({
+          version: z.number().int().positive(), adopted: z.boolean().optional(),
+          adoption: z.unknown().nullable().optional(), startInfo: z.unknown().nullable().optional(),
+        }).passthrough() }).parse(await request(`/api/stage4/plan-documents?${query}`));
+        if (loadedPlan.record.startInfo) continue;
+        const started = await request('/api/stage4/plan-documents/transition', { method: 'POST', body: {
+          ...scope, projectId, expectedVersion: loadedPlan.record.version, action: 'START',
+        } });
+        const result = z.object({ status: z.string(), record: z.object({ startInfo: z.unknown().nullable().optional() }).passthrough(), blockers: z.array(z.string()).optional() }).safeParse(started);
+        if (!result.success || result.data.status !== 'OK' || !result.data.record.startInfo) {
+          const blockers = result.success ? result.data.blockers ?? [] : [];
+          throw new Error(blockers.length
+            ? `「${project.title}」は実行開始条件を満たしていません：${blockers.join('、')}`
+            : `「${project.title}」の実行開始を保存できませんでした。STAGE4の状態を確認して再開してください。`);
+        }
+      }
       setCompleted(4);
-      setMessage('STAGE1〜4の各画面にたたき台を保存しました。');
+      setMessage('STAGE1〜4の通常画面に保存し、STAGE4の実行を開始しました。STAGE5で進捗を登録できます。');
     } catch (error) {
       setStoppedAt(activeStage);
       setMessage(controller.signal.aborted ? '作成を中断しました。' :
