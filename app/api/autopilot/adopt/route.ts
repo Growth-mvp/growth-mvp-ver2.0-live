@@ -44,7 +44,7 @@ export async function POST(req: Request) {
   const ids = new Set(candidateIds);
   const candidates = draft.newProjects.filter((candidate) => ids.has(candidate.candidateId));
   if (candidates.length !== ids.size) return stale();
-  const plans = [];
+  const plans: z.infer<typeof AutoPilotPlanSchema>[] = [];
   const selectionsByCandidate = new Map(state.projectSelections.map((item) => [item.candidateId, item] as const));
   for (const candidate of candidates) {
     const selection = selectionsByCandidate.get(candidate.candidateId);
