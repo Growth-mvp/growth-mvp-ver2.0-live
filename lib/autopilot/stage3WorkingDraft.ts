@@ -14,11 +14,13 @@ const cascadeResponse = z.object({
   }).passthrough()),
 });
 
-const unadoptedDraftOf = (state: WorkspaceState) => {
+const unadoptedDraftOf = (state: WorkspaceState, includeApplied = false) => {
   const draft = latestDraft(state);
   if (!draft) return null;
-  const pending = new Set(state.projectSelections.filter(({ decision }) => decision === 'pending').map(({ candidateId }) => candidateId));
-  return { ...draft, newProjects: draft.newProjects.filter(({ candidateId }) => pending.has(candidateId)) };
+  const eligible = new Set(state.projectSelections
+    .filter(({ decision }) => decision === 'pending' || (includeApplied && decision === 'applied'))
+    .map(({ candidateId }) => candidateId));
+  return { ...draft, newProjects: draft.newProjects.filter(({ candidateId }) => eligible.has(candidateId)) };
 };
 
 export async function runStage3WorkingDraft({ current, save, request, detail }: WorkingRun) {
@@ -143,5 +145,5 @@ export async function runStage3WorkingDraft({ current, save, request, detail }: 
       throw new Error('部門戦略案の保存を確認できませんでした。最新の内容で再開してください。');
     }
   }
-  return unadoptedDraftOf(before.state);
+  return unadoptedDraftOf(before.state, latestDraft(before.state)?.source === 'autopilot');
 }
