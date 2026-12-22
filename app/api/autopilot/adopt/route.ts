@@ -45,18 +45,34 @@ export async function POST(req: Request) {
   const candidates = draft.newProjects.filter((candidate) => ids.has(candidate.candidateId));
   if (candidates.length !== ids.size) return stale();
   const plans = [];
+  const selectionsByCandidate = new Map(state.projectSelections.map((item) => [item.candidateId, item] as const));
   for (const candidate of candidates) {
-    const selection = state.projectSelections.find((item) => item.candidateId === candidate.candidateId);
+    const selection = selectionsByCandidate.get(candidate.candidateId);
     const plan = state.autoPilotPlans?.find((item) => item.draftId === draftId &&
       item.candidateId === candidate.candidateId && item.candidateSignature === JSON.stringify(candidate.project));
-    if (!selection || selection.decision !== 'pending' || !plan || plan.bundle.ok !== true) return stale();
+    if (!selection || !['pending', 'applied'].includes(selection.decision) || !plan || plan.bundle.ok !== true) return stale();
     plans.push(plan);
   }
+  // Atomic adoption already committed all candidates. A resumed run must continue at STAGE4,
+  // not attempt to insert the same projects and plan documents a second time.
+  if (candidates.every((candidate) => selectionsByCandidate.get(candidate.candidateId)?.decision === 'applied')) {
+    return NextResponse.json({ count: candidates.length, confirmedDepartments: new Set(candidates.map((candidate) => candidate.departmentKey)).size });
+  }
+  if (candidates.some((candidate) => selectionsByCandidate.get(candidate.candidateId)?.decision !== 'pending')) return stale();
+
+  const departmentKeys = new Set(candidates.map((candidate) => candidate.departmentKey));
+  const finalSelections = state.selections.map((selection) =>
+    departmentKeys.has(selection.departmentKey) && selection.decision === 'pending'
+      ? { ...selection, decision: 'applied' as const }
+      : selection);
+  const changes = finalSelections
+    .filter((selection) => departmentKeys.has(selection.departmentKey) && selection.decision === 'applied')
+    .map(({ departmentKey, departmentName, item, proposed, base }) => ({ departmentKey, departmentName, item, proposed, base }));
 
   const now = new Date().toISOString();
   const confirmed = planConfirm({
     departments: access.departments,
-    changes: [],
+    changes,
     adoptions: candidates.map((candidate, index) => ({
       ...candidate, departmentName: plans[index].departmentName,
     })),
@@ -65,7 +81,7 @@ export async function POST(req: Request) {
     actorUserId: access.userId,
   });
   if (!confirmed.ok || confirmed.adoptedProjectIds.length !== candidates.length) {
-    return error('既存のプロジェクトを確認してください。', 409);
+    return error('部門戦略案の整合を確認できませんでした。画面を再読み込みして再開してください。', 409);
   }
   const projectSelections = state.projectSelections.map((item) =>
     ids.has(item.candidateId) ? { ...item, decision: 'applied' as const } : item);
@@ -75,6 +91,7 @@ export async function POST(req: Request) {
     draftVersion: draft.version,
     confirmedAt: now,
   });
+  const confirmedDepartmentKeys = [...new Set([...(state.confirmedDepartmentKeys ?? []), ...departmentKeys])];
   const { error: saveError } = await admin.rpc('autopilot_adopt_plans', {
     p_company_id: scope.companyId,
     p_strategy_id: scope.strategyId,
@@ -84,7 +101,15 @@ export async function POST(req: Request) {
     p_departments: confirmed.departments,
     p_state: {
       ...state,
+      status: 'confirmed',
+      selections: finalSelections,
       projectSelections,
+      confirmedDepartmentKeys,
+      confirmed: {
+        confirmedAt: now,
+        appliedCount: changes.length + candidates.length,
+        scopeDepartmentKeys: [...departmentKeys],
+      },
       confirmedJudgments,
     },
     p_plans: plans.map((plan, index) => {
@@ -104,5 +129,5 @@ export async function POST(req: Request) {
     const conflict = /revision_changed|version_conflict|duplicate key/u.test(saveError.message);
     return conflict ? stale() : error('採用を保存できませんでした。実行計画とプロジェクトの登録を確認してください。', 503);
   }
-  return NextResponse.json({ count: plans.length });
+  return NextResponse.json({ count: plans.length, confirmedDepartments: departmentKeys.size });
 }
