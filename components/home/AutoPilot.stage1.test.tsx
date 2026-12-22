@@ -116,6 +116,13 @@ test('取得した財務を保存してから論点を登録し、登録結果�
   const afterIssue = { ...result.snapshot, stage1Blockers: [], registeredIssues: [issue] };
   const candidateId = 'np-12345678';
   const draftId = 'draft-test';
+  const chapters = [1, 2, 3, 4].map((n) => ({ title: `章${n}`, body: `本文${n}` }));
+  const bridge = { keyThemes: ['テーマ'], departmentIssues: [], kpiCriteria: [] };
+  Object.assign(useStrategyStore.getState() as unknown as Record<string, unknown>, {
+    finalStoryDraft: chapters, finalStoryFinal: chapters, stage3_strategy_bridge: bridge,
+    stage2FinalDocumentEdits: { confirmed: { confirmedAt: '2026-12-22T00:00:00.000Z' } },
+  });
+  jest.mocked(runStage2WorkingDraft).mockResolvedValue({ bridge } as never);
   jest.mocked(runStage3WorkingDraft).mockResolvedValue({
     draftId, version: 1, kind: 'initial', createdAt: '', departments: [],
     newProjects: [{ departmentKey: 'energy', candidateId, project: { title: '製品別採算の改善' } }],
@@ -127,7 +134,10 @@ test('取得した財務を保存してから論点を登録し、登録結果�
     .mockResolvedValueOnce({ ok: true, json: async () => ({ plan: {
       draftId, candidateId, candidateSignature: '{}', departmentName: 'エネルギー事業',
       projectTitle: '製品別採算の改善', bundle: {},
-    } }) } as Response);
+    } }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ count: 1, confirmedDepartments: 1 }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'FOUND', record: { version: 2, adopted: true, adoption: {}, startInfo: null } }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'OK', record: { startInfo: { at: '' } }, blockers: [] }) } as Response);
   render(<AutoPilot />);
   start();
   const state = useStrategyStore.getState();
@@ -138,9 +148,10 @@ test('取得した財務を保存してから論点を登録し、登録結果�
   expect(state.setStage1Issues).toHaveBeenCalledWith([issue]);
   expect(state.saveStrategyData).toHaveBeenNthCalledWith(2, { reason: 'stage1:autopilot-public-input', conflictRetry: false });
   expect(state.saveStrategyData).toHaveBeenNthCalledWith(3, { reason: 'stage1:autopilot-financial-issue', conflictRetry: false });
-  expect(await screen.findByText(/各画面にたたき台を保存/)).toBeTruthy();
-  expect(globalThis.fetch).toHaveBeenCalledTimes(4);
+  expect(await screen.findByText(/STAGE4の実行を開始しました/)).toBeTruthy();
+  expect(globalThis.fetch).toHaveBeenCalledTimes(7);
   expect(jest.mocked(globalThis.fetch).mock.calls[3][0]).toBe('/api/autopilot/execution');
+  expect(jest.mocked(globalThis.fetch).mock.calls[4][0]).toBe('/api/autopilot/adopt');
   expect(screen.getByRole('link', { name: 'STAGE4 実行計画' }).getAttribute('href')).toBe('/okr#autopilot-execution-plans');
 });
 

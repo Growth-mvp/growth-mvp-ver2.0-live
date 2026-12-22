@@ -229,7 +229,7 @@ export async function generateWorkingPlan(
       result, raw, reply, createdAt: deps.now(),
       caseId: `autopilot:${raw.requestedProjectId}`, ...args,
     });
-    return { ok: true, bundle: { ...bundle, rawOutput: '', executionStartable: false } };
+    return { ok: true, bundle: { ...bundle, rawOutput: '', executionStartable: false, autoPilotOwnerProvisional: true } };
   } catch (error) {
     if (error instanceof ZodError) return { ok: false, message: inputMessages(error).join(' ') };
     return { ok: false, message: MODEL_FAILED_BY_CAUSE[modelCauseOf(error)] };

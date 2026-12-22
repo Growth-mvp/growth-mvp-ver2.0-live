@@ -11,6 +11,7 @@ import { generateWorkingPlan } from '@/lib/stage4/plan/planGenerate';
 import { stage4Generation } from '@/lib/stage4/plan/serverWiring';
 import { isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 import { currentMonthInJapan } from '@/lib/autopilot/snapshot';
+import { withDepartmentOwnerFallback } from '@/lib/autopilot/ownerCandidate';
 import type { Department, Project } from '@/types/strategy';
 
 export const runtime = 'nodejs';
@@ -67,7 +68,9 @@ export async function POST(req: Request) {
 
     const departmentRole = workspace.state.selections.find((selection) =>
       selection.departmentKey === candidate.departmentKey && selection.item === 'mission' && selection.decision === 'pending');
-    const project = { ...candidate.project, id: key.candidateId } as unknown as Project;
+    const project = withDepartmentOwnerFallback(
+      { ...candidate.project, id: key.candidateId } as unknown as Project, department.name,
+    );
     const outcome = await generateWorkingPlan({
       membershipCompanyId: key.companyId, requestedStrategyId: key.strategyId,
       requestedProjectId: key.candidateId, currentYm: currentMonthInJapan(),
