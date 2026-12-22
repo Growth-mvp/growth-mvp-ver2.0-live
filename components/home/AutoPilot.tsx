@@ -3,7 +3,7 @@
 import { ZodError } from 'zod';
 import { useEffect, useRef, useState } from 'react';
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
-import { checkpointSchema, DEPARTMENT_QUESTIONS, projectId, type Checkpoint, type ExecutionDraft } from '@/lib/autopilot/schema';
+import { checkpointSchema, DEPARTMENT_QUESTIONS, projectId, publicFinanceIndicators, type Checkpoint, type ExecutionDraft } from '@/lib/autopilot/schema';
 import { runDraft, type Progress } from '@/lib/autopilot/run';
 import { useUserStore } from '@/store/userStore';
 import { useStrategyStore } from '@/store/strategyStore';
@@ -22,7 +22,7 @@ export default function AutoPilot() {
   const strategyCompany = useStrategyStore((state) => state.companyId);
   if (process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED !== 'true' || !verified || !companyId || !userId ||
       !strategyId || strategyCompany !== companyId || (role !== 'admin' && role !== 'manager')) return null;
-  const scopeKey = `growth-shift:autopilot:v1:${userId}:${companyId}:${strategyId}`;
+  const scopeKey = `growth-shift:autopilot:v2:${userId}:${companyId}:${strategyId}`;
   return <DraftPanel key={scopeKey} scopeKey={scopeKey} companyId={companyId} strategyId={strategyId} userId={userId} />;
 }
 
@@ -112,7 +112,7 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
     <section aria-labelledby="autopilot-title" className="mx-auto max-w-4xl rounded-2xl border border-zinc-200 bg-white p-5 text-zinc-900 dark:border-zinc-800 dark:bg-neutral-950 dark:text-neutral-100 sm:p-6">
       <h2 id="autopilot-title" className="text-lg font-semibold">AutoPilot</h2>
       <p className="mb-4 mt-1 text-sm text-zinc-600 dark:text-neutral-400">
-        登録済みの会社情報を使い、企業価値分析から実行計画までのたたき台を一括で作成します。
+        登録情報や公開資料を使い、企業価値分析から実行計画までのたたき台を作成します。
       </p>
       <div className="flex flex-wrap items-center gap-3">
         {!progress && (!draft || complete || sourceChanged) && (
@@ -128,7 +128,7 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
         )}
         <p role="status" className="text-sm">
           {progress
-            ? `STAGE${progress.stage} ${STAGES[progress.stage - 1]}を作成中${progress.total ? `（${progress.completed}/${progress.total}件完了）` : ''}`
+            ? progress.stage === 1 ? '会社情報・公開資料を確認中' : `STAGE${progress.stage} ${STAGES[progress.stage - 1]}を作成中${progress.total ? `（${progress.completed}/${progress.total}件完了）` : ''}`
             : message || (complete ? 'STAGE1〜4のたたき台ができました。' : '')}
         </p>
       </div>
@@ -141,6 +141,11 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
 function DraftResults({ draft }: { draft: Checkpoint }) {
   const { snapshot, strategy, departments, plans } = draft;
   const names = new Map(snapshot.departments.map((department) => [department.id, department.name]));
+  const publicBusiness = snapshot.publicData?.business;
+  const publicFinance = snapshot.publicData?.financials;
+  const source = publicBusiness?.source;
+  const actuals = snapshot.actuals.length ? snapshot.actuals : publicFinance?.actuals ?? [];
+  const indicators = publicFinance && !snapshot.actuals.length ? publicFinanceIndicators(actuals) : snapshot.indicators;
   return (
     <div className="mt-5 space-y-3 border-t border-zinc-200 pt-4 text-sm dark:border-zinc-800">
       <p><strong>{snapshot.companyName}</strong> のたたき台。各案は確認・検討用です。</p>
@@ -148,16 +153,26 @@ function DraftResults({ draft }: { draft: Checkpoint }) {
         <summary className="cursor-pointer font-medium">STAGE1　企業価値分析</summary>
         <div className="mt-2 space-y-2">
           {snapshot.business && <p>{snapshot.business}</p>}
-          {snapshot.actuals.length > 0 && (
+          {publicBusiness && (
+            <div>
+              <p className="font-medium">公開資料からの事業情報</p>
+              <p>{publicBusiness.text}</p>
+              {source?.kind === 'WEB' && <a className="underline" href={source.url} target="_blank" rel="noreferrer">出典を見る</a>}
+              {source?.kind === 'EDINET' && <p>出典　有価証券報告書（{source.periodEnd}、{source.docId}）</p>}
+            </div>
+          )}
+          {actuals.length > 0 && (
             <table className="w-full text-left">
-              <caption className="text-left">登録実績（百万円）</caption>
+              <caption className="text-left">{snapshot.actuals.length ? '登録実績（百万円）' : 'EDINETの連結実績（百万円）'}</caption>
               <thead><tr><th scope="col">年度</th><th scope="col">売上高</th><th scope="col">営業利益</th></tr></thead>
-              <tbody>{snapshot.actuals.map((row, index) => (
+              <tbody>{actuals.map((row, index) => (
                 <tr key={`${row.year}-${index}`}><td>{row.year}</td><td>{formatAmount(row.revenueMJPY)}</td><td>{formatAmount(row.operatingIncomeMJPY)}</td></tr>
               ))}</tbody>
             </table>
           )}
-          <p>営業利益率 {snapshot.indicators.operatingMarginPct === null ? '未算定' : `${money.format(snapshot.indicators.operatingMarginPct)}%`} ／ 売上高CAGR {snapshot.indicators.revenueCagrPct === null ? '未算定' : `${money.format(snapshot.indicators.revenueCagrPct)}%`} ／ ROIC {snapshot.indicators.roicPct === null ? '未算定' : `${money.format(snapshot.indicators.roicPct)}%`}</p>
+          <p>営業利益率 {indicators.operatingMarginPct === null ? '未算定' : `${money.format(indicators.operatingMarginPct)}%`} ／ 売上高CAGR {indicators.revenueCagrPct === null ? '未算定' : `${money.format(indicators.revenueCagrPct)}%`} ／ ROIC {indicators.roicPct === null ? '未算定' : `${money.format(indicators.roicPct)}%`}</p>
+          {publicFinance && !snapshot.actuals.length && <p>出典　有価証券報告書（{publicFinance.source.periodEnd}、{publicFinance.source.docId}）</p>}
+          {snapshot.publicData?.notices.map((notice) => <p key={notice}>{notice}</p>)}
           {snapshot.registeredIssues.length > 0 && <p>登録済みの論点　{snapshot.registeredIssues.join('、')}</p>}
           {snapshot.missing.length > 0 && <ul className="list-disc pl-5">{snapshot.missing.map((item) => <li key={item}>{item}</li>)}</ul>}
         </div>

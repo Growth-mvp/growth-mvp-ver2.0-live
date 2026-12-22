@@ -3,9 +3,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGuard';
 import { extractAuditMetadata, logAuditEvent } from '@/lib/server/auditLog';
-import { departmentsMatch, projectId, requestSchema } from '@/lib/autopilot/schema';
+import { departmentsMatch, hasBusinessOrFinancialContext, projectId, requestSchema } from '@/lib/autopilot/schema';
 import { currentMonthInJapan, makeSnapshot } from '@/lib/autopilot/snapshot';
 import { generateDepartments, generateExecution, generateStrategy, InvalidDraftError } from '@/lib/autopilot/generate';
+
+import { collectPublicData } from '@/lib/autopilot/publicData';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -61,25 +63,41 @@ export async function POST(request: NextRequest) {
     }
     const { snapshot } = result;
     if (step === 'stage1') {
+      const publicData = await collectPublicData(snapshot, request.signal);
+      const enriched = { ...snapshot, publicData };
+      if (!hasBusinessOrFinancialContext(enriched)) {
+        return respond({
+          error: ['事業内容も財務実績も確認できなかったため、一括作成を開始できませんでした。',
+            ...(publicData?.notices ?? []),
+            '会社名を確認して再試行するか、STAGE1に事業内容を一文追加してください。'].join(' '),
+        }, 422);
+      }
       await logAuditEvent({
         actorUserId: userId, companyId, action: 'AUTOPILOT_DRAFT_STARTED',
         targetType: 'strategy_data', targetId: strategyId, ...extractAuditMetadata(request),
       });
-      return respond({ snapshot });
+      return respond({ snapshot: enriched });
     }
 
     if (input.revision !== snapshot.revision || input.asOfMonth !== snapshot.asOfMonth) {
       return respond({ error: '参照元の登録情報または基準月が変わりました。新しく作成してください。', code: 'SOURCE_CHANGED' }, 409);
     }
-    if (step === 'stage2') return respond({ strategy: await generateStrategy(snapshot, request.signal) });
-    if (step === 'stage3') return respond({ departments: await generateDepartments(snapshot, input.strategy, request.signal) });
+    if (input.publicData && input.publicData.companyName !== snapshot.companyName) {
+      return respond({ error: '公開情報の会社名と登録情報が一致しません。' }, 422);
+    }
+    const enriched = { ...snapshot, publicData: input.publicData };
+    if (!hasBusinessOrFinancialContext(enriched)) {
+      return respond({ error: '事業内容または財務実績が必要です。新しく作成してください。', code: 'SOURCE_CHANGED' }, 422);
+    }
+    if (step === 'stage2') return respond({ strategy: await generateStrategy(enriched, request.signal) });
+    if (step === 'stage3') return respond({ departments: await generateDepartments(enriched, input.strategy, request.signal) });
 
     if (!departmentsMatch(input.departments, snapshot, input.strategy)) {
       return respond({ error: '部門戦略の下書きと登録情報が一致しません。' }, 422);
     }
     const department = input.departments.departments.find(({ departmentId }) => departmentId === input.departmentId);
     if (!department) return respond({ error: '施策の下書きが見つかりません。' }, 422);
-    const plan = await generateExecution(snapshot, input.strategy, department, request.signal);
+    const plan = await generateExecution(enriched, input.strategy, department, request.signal);
     return respond({ projectId: projectId(department.departmentId), plan });
   } catch (error) {
     const kind = error instanceof Error ? error.name : 'UnknownError';

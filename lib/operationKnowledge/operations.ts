@@ -45,7 +45,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     screenIds: ['home'],
     label: 'AutoPilotで一括作成',
     source: { file: 'components/home/AutoPilot.tsx', line: 120 },
-    purpose: '保存済みの会社情報からSTAGE1〜4のたたき台を一括作成する。',
+    purpose: '登録済みの会社情報と取得できた公開資料から、STAGE1〜4のたたき台を一括作成する。',
     steps: ['トップページの「AutoPilotで一括作成」を押す', '同じタブで作成完了を待ち、たたき台を開く'],
     conditions: 'AutoPilotが有効で、会社名を含む戦略データが保存済み',
     permission: { minRole: 'manager', enforcement: 'ui-and-api', apiRoute: '/api/autopilot', mfaRequired: false },

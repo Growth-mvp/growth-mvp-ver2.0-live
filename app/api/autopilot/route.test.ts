@@ -5,12 +5,14 @@ import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGua
 import { logAuditEvent } from '@/lib/server/auditLog';
 import { generateStrategy } from '@/lib/autopilot/generate';
 import { currentMonthInJapan, makeSnapshot } from '@/lib/autopilot/snapshot';
+import { collectPublicData } from '@/lib/autopilot/publicData';
 import { POST } from './route';
 
 jest.mock('@/lib/supabaseAdmin');
 jest.mock('@/lib/server/rbacGuard');
 jest.mock('@/lib/server/auditLog');
 jest.mock('@/lib/autopilot/generate');
+jest.mock('@/lib/autopilot/publicData');
 
 const companyId = '4ac0442c-7c0a-4eb2-9403-e390c2686b95';
 const strategyId = 'a5df4cd2-cac4-49e6-b02e-0bca4e0a131d';
@@ -27,6 +29,7 @@ function request(body: object) {
 }
 
 const originalFlag = process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED;
+const maybeSingle = jest.fn();
 const eq = jest.fn();
 const from = jest.fn();
 
@@ -35,7 +38,9 @@ beforeEach(() => {
   process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED = 'true';
   jest.mocked(getAuthUserIdFromBearer).mockResolvedValue(userId);
   jest.mocked(requireMembership).mockResolvedValue({ userId, companyId, role: 'manager', departmentId: null });
-  const query = { eq, maybeSingle: jest.fn().mockResolvedValue({ data: row, error: null }) };
+  jest.mocked(collectPublicData).mockResolvedValue(undefined);
+  maybeSingle.mockResolvedValue({ data: row, error: null });
+  const query = { eq, maybeSingle };
   eq.mockReturnValue(query);
   from.mockReturnValue({ select: jest.fn().mockReturnValue(query) });
   jest.mocked(getSupabaseAdmin).mockReturnValue({ from } as unknown as ReturnType<typeof getSupabaseAdmin>);
@@ -87,4 +92,49 @@ test('実績がない会社でも仮の全社担当範囲を用意し、財務�
   expect(result.snapshot.actuals).toEqual([]);
   expect(result.snapshot.departments).toEqual([expect.objectContaining({ name: '全社', basis: 'proposed' })]);
   expect(result.snapshot.missing).toContain('損益の登録実績がありません。');
+});
+
+const emptyCompany = { ...row, company_name: 'ＮＧＫ株式会社', business_content: '', finance_pl: [], departments: [] };
+const supplement = {
+  companyName: emptyCompany.company_name,
+  business: {
+    text: '検証用の事業内容',
+    source: { kind: 'WEB' as const, url: 'https://example.com/profile' },
+  },
+  financials: {
+    source: { kind: 'EDINET' as const, docId: 'S100TEST', periodEnd: '2026-03-31' },
+    actuals: [{ year: 2026, revenueMJPY: 100, operatingIncomeMJPY: 8 }],
+  },
+  notices: [],
+};
+
+test('会社名だけでも公開資料を下書きに読み込み、全社戦略の入力に渡す', async () => {
+  maybeSingle.mockResolvedValue({ data: emptyCompany, error: null });
+  jest.mocked(collectPublicData).mockResolvedValue(supplement);
+
+  const start = await POST(request({ step: 'stage1', companyId, strategyId }));
+  expect(start.status).toBe(200);
+  const { snapshot } = await start.json();
+  expect(snapshot.actuals).toEqual([]);
+  expect(snapshot.publicData).toEqual(supplement);
+  expect(collectPublicData).toHaveBeenCalledWith(expect.objectContaining({ companyName: 'ＮＧＫ株式会社' }), expect.anything());
+
+  await POST(request({ step: 'stage2', companyId, strategyId, revision: snapshot.revision,
+    asOfMonth: snapshot.asOfMonth, publicData: snapshot.publicData }));
+  expect(generateStrategy).toHaveBeenCalledWith(expect.objectContaining({
+    actuals: [], publicData: supplement,
+  }), expect.anything());
+  expect(collectPublicData).toHaveBeenCalledTimes(1);
+});
+
+test('事業内容と財務実績が両方未取得なら一般論の作成を開始しない', async () => {
+  maybeSingle.mockResolvedValue({ data: emptyCompany, error: null });
+  jest.mocked(collectPublicData).mockResolvedValue({
+    companyName: emptyCompany.company_name, business: null, financials: null, notices: ['EDINET APIは未設定です。'],
+  });
+  const response = await POST(request({ step: 'stage1', companyId, strategyId }));
+  expect(response.status).toBe(422);
+  expect(await response.json()).toEqual({ error: expect.stringContaining('EDINET APIは未設定です。') });
+  expect(logAuditEvent).not.toHaveBeenCalled();
+  expect(generateStrategy).not.toHaveBeenCalled();
 });

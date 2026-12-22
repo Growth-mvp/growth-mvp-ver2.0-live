@@ -28,7 +28,10 @@ export async function runDraft({
     const { snapshot } = z.object({ snapshot: snapshotSchema }).parse(await request({ ...scope, step: 'stage1' }));
     draft = publish({ snapshot, plans: [] });
   }
-  const continuation = { ...scope, revision: draft.snapshot.revision, asOfMonth: draft.snapshot.asOfMonth };
+  const continuation = {
+    ...scope, revision: draft.snapshot.revision, asOfMonth: draft.snapshot.asOfMonth,
+    publicData: draft.snapshot.publicData,
+  };
   let strategy = draft.strategy;
   if (!strategy) {
     progress({ stage: 2 });

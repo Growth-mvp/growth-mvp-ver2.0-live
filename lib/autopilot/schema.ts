@@ -17,6 +17,35 @@ export const DEPARTMENT_QUESTIONS = [
   '優先度を下げる活動や、見直しを判断する条件は何か',
 ] as const;
 
+const actualSchema = z.object({
+  year: z.number().int(),
+  revenueMJPY: numberOrUnknown,
+  operatingIncomeMJPY: numberOrUnknown,
+});
+
+const filingSource = z.object({
+  kind: z.literal('EDINET'),
+  docId: z.string().regex(/^S[0-9A-Z]{7}$/),
+  periodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+const webSource = z.object({
+  kind: z.literal('WEB'),
+  url: z.string().max(2048).url().refine((url) => url.startsWith('https://')),
+});
+
+export const publicDataSchema = z.object({
+  companyName: shortText,
+  business: z.object({
+    text: optionalContext.min(1),
+    source: z.discriminatedUnion('kind', [filingSource, webSource]),
+  }).nullable(),
+  financials: z.object({
+    source: filingSource,
+    actuals: z.array(actualSchema).min(1).max(5),
+  }).nullable(),
+  notices: z.array(shortText).max(4),
+});
+
 export const snapshotSchema = z.object({
   companyName: shortText,
   revision: z.string().regex(/^[a-f0-9]{64}$/),
@@ -33,11 +62,8 @@ export const snapshotSchema = z.object({
     mission: optionalContext,
     existingProjects: z.array(shortText).max(20),
   })).min(1).max(MAX_DEPARTMENTS),
-  actuals: z.array(z.object({
-    year: z.number().int(),
-    revenueMJPY: numberOrUnknown,
-    operatingIncomeMJPY: numberOrUnknown,
-  })).max(10),
+  actuals: z.array(actualSchema).max(10),
+  publicData: publicDataSchema.optional(),
   indicators: z.object({
     operatingMarginPct: numberOrUnknown,
     revenueCagrPct: numberOrUnknown,
@@ -99,6 +125,7 @@ export const stage4Schema = z.object({
   confirmationItems: z.array(explanation).min(1).max(6),
 });
 
+export type PublicData = z.infer<typeof publicDataSchema>;
 export type Snapshot = z.infer<typeof snapshotSchema>;
 export type StrategyDraft = z.infer<typeof stage2Schema>;
 export type DepartmentDraft = z.infer<typeof stage3Schema>;
@@ -124,7 +151,7 @@ export function executionMatches(draft: ExecutionDraft, kpi: string, asOfMonth: 
 }
 
 const scope = z.object({ companyId: z.string().uuid(), strategyId: z.string().uuid() });
-const continuation = scope.extend({ revision: snapshotSchema.shape.revision, asOfMonth: month });
+const continuation = scope.extend({ revision: snapshotSchema.shape.revision, asOfMonth: month, publicData: publicDataSchema.optional() });
 
 export const requestSchema = z.discriminatedUnion('step', [
   scope.extend({ step: z.literal('stage1') }),
@@ -158,4 +185,28 @@ export type Checkpoint = z.infer<typeof checkpointSchema>;
 /** One proposed project per department in this release. Its ID is local to a draft. */
 export function projectId(departmentId: string): string {
   return `ap:${departmentId}:1`;
+}
+
+export function effectiveBusiness(snapshot: Snapshot): string {
+  return snapshot.business || snapshot.publicData?.business?.text || '';
+}
+
+export function effectiveActuals(snapshot: Snapshot): Snapshot['actuals'] {
+  return snapshot.actuals.length ? snapshot.actuals : snapshot.publicData?.financials?.actuals ?? [];
+}
+
+export function hasBusinessOrFinancialContext(snapshot: Snapshot): boolean {
+  return !!effectiveBusiness(snapshot) || snapshot.segments.length > 0 || effectiveActuals(snapshot).length > 0;
+}
+
+export function publicFinanceIndicators(actuals: Snapshot['actuals']): Snapshot['indicators'] {
+  if (!actuals.length) return { operatingMarginPct: null, revenueCagrPct: null, roicPct: null };
+  const [latest, ...prior] = [...actuals].sort((a, b) => b.year - a.year);
+  const oldest = prior.findLast(({ revenueMJPY }) => revenueMJPY !== null && revenueMJPY > 0);
+  const revenue = latest.revenueMJPY;
+  const operatingMarginPct = revenue !== null && revenue > 0 && latest.operatingIncomeMJPY !== null
+    ? 100 * latest.operatingIncomeMJPY / revenue : null;
+  const revenueCagrPct = revenue !== null && revenue > 0 && oldest?.revenueMJPY && latest.year > oldest.year
+    ? 100 * ((revenue / oldest.revenueMJPY) ** (1 / (latest.year - oldest.year)) - 1) : null;
+  return { operatingMarginPct, revenueCagrPct, roicPct: null };
 }

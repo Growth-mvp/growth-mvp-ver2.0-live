@@ -1,0 +1,110 @@
+/** @jest-environment node */
+import { CodeListIndex, getCodeListIndex, type CodeListEntry } from '@/lib/autofill/edinetCodeList';
+import { findAnnualReportForPeriod } from '@/lib/autofill/edinetIdentify';
+import { downloadEdinetCsvZip } from '@/lib/autofill/edinetDocuments';
+import { readZipEntries } from '@/lib/autofill/edinetZip';
+import { extractFacts } from '@/lib/autofill/xbrlFacts';
+import { searchPublicCompanyProfile } from '@/lib/autofill/publicSearch';
+import { collectPublicData } from './publicData';
+import { publicFinanceIndicators, type Snapshot } from './schema';
+
+jest.mock('@/lib/autofill/edinetCodeList', () => ({
+  ...jest.requireActual('@/lib/autofill/edinetCodeList'), getCodeListIndex: jest.fn(),
+}));
+jest.mock('@/lib/autofill/edinetIdentify', () => ({
+  ...jest.requireActual('@/lib/autofill/edinetIdentify'), findAnnualReportForPeriod: jest.fn(),
+  recentPeriodEnds: jest.fn(() => ['2026-03-31']),
+}));
+jest.mock('@/lib/autofill/edinetDocuments');
+jest.mock('@/lib/autofill/edinetZip');
+jest.mock('@/lib/autofill/xbrlFacts');
+jest.mock('@/lib/autofill/publicSearch');
+
+const savedEdinet = process.env.EDINET_API_KEY;
+const savedOpenAI = process.env.OPENAI_API_KEY;
+const companyName = 'ＮＧＫ株式会社';
+const snapshot: Snapshot = {
+  companyName, revision: 'a'.repeat(64), asOfMonth: '2026-12', industry: '', business: '', customerSegment: '', segments: [],
+  principles: { mission: '', vision: '', values: '', ceoIntent: '' }, targets: [], actuals: [], registeredIssues: [],
+  indicators: { operatingMarginPct: null, revenueCagrPct: null, roicPct: null },
+  departments: [{ id: 'company-wide', name: '全社', basis: 'proposed', mission: '', existingProjects: [] }],
+  missing: [],
+};
+const filer: CodeListEntry = {
+  name: 'NGK株式会社', nameKana: '', edinetCode: 'E00001', secCode: '1234', address: '', listed: true,
+  consolidated: true, fiscalYearEndMonth: 3, fiscalYearEndDay: 31, industryName: null, corporateNumber: null,
+};
+const sourceDoc = {
+  docId: 'S100TEST', secCode: '1234', edinetCode: filer.edinetCode, filerName: filer.name,
+  docTypeCode: '120', docDescription: null, periodStart: '2025-04-01', periodEnd: '2026-03-31',
+  submitDate: '2026-06-25', withdrawn: false,
+};
+const facts = {
+  periodEnd: '2026-03-31', fiscalYearEndMonth: 3, fiscalYear: 2026, filerNameDei: filer.name,
+  companyName: filer.name, address: null, exchange: null, employees: null,
+  businessText: '<p>セラミック製品を製造する。</p>', accountingStandard: null, bs: [], checks: [], issues: [],
+  consolidationConfirmed: true, pl: [{ year: 2025, revenue: 80_000_000 }, { year: 2026, revenue: 100_000_000, operatingIncome: 8_000_000 }],
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  process.env.EDINET_API_KEY = 'fixture';
+  process.env.OPENAI_API_KEY = 'fixture';
+  jest.mocked(getCodeListIndex).mockResolvedValue(new CodeListIndex([filer]));
+  jest.mocked(findAnnualReportForPeriod).mockResolvedValue({ status: 'FOUND', annual: sourceDoc, amendments: [], scannedDays: 1 });
+  jest.mocked(downloadEdinetCsvZip).mockResolvedValue(Buffer.from('fixture'));
+  jest.mocked(readZipEntries).mockReturnValue([{ name: 'jpcrp030000-asr-fixture.csv', data: Buffer.from('fixture') }]);
+  jest.mocked(extractFacts).mockReturnValue(facts);
+  jest.mocked(searchPublicCompanyProfile).mockResolvedValue({
+    status: 'completed', confirmedOn: '2026-12-22', facts: [
+      { text: '会社名: NGK株式会社', sources: [{ title: '会社概要', url: 'https://example.com' }] },
+      { text: '事業内容: 公開資料の事業内容', sources: [{ title: '会社概要', url: 'https://example.com' }] },
+    ] as Awaited<ReturnType<typeof searchPublicCompanyProfile>>['facts'],
+  });
+});
+
+afterAll(() => {
+  if (savedEdinet === undefined) delete process.env.EDINET_API_KEY;
+  else process.env.EDINET_API_KEY = savedEdinet;
+  if (savedOpenAI === undefined) delete process.env.OPENAI_API_KEY;
+  else process.env.OPENAI_API_KEY = savedOpenAI;
+});
+
+test('全角社名を照合し、連結財務を百万円に換算して出典を残す', async () => {
+  const result = await collectPublicData(snapshot, new AbortController().signal);
+  expect(result?.business?.text).toBe('セラミック製品を製造する。');
+  expect(result?.financials).toEqual({
+    source: { kind: 'EDINET', docId: 'S100TEST', periodEnd: '2026-03-31' },
+    actuals: [{ year: 2026, revenueMJPY: 100, operatingIncomeMJPY: 8 },
+      { year: 2025, revenueMJPY: 80, operatingIncomeMJPY: null }],
+  });
+  expect(publicFinanceIndicators(result!.financials!.actuals)).toEqual({
+    operatingMarginPct: 8, revenueCagrPct: 25, roicPct: null,
+  });
+});
+
+test('部分一致の別法人のEDINET財務は使わず、会社名を確認できたWeb候補だけ残す', async () => {
+  jest.mocked(getCodeListIndex).mockResolvedValue(new CodeListIndex([{ ...filer, name: 'NGK関連株式会社' }]));
+  const result = await collectPublicData(snapshot, new AbortController().signal);
+  expect(findAnnualReportForPeriod).not.toHaveBeenCalled();
+  expect(result?.financials).toBeNull();
+  expect(result?.business).toEqual({
+    text: '公開資料の事業内容', source: { kind: 'WEB', url: 'https://example.com' },
+  });
+});
+
+test('事業内容と財務の両方が登録済みなら公開情報を検索しない', async () => {
+  const result = await collectPublicData({
+    ...snapshot, business: '登録事業', actuals: [{ year: 2025, revenueMJPY: 80, operatingIncomeMJPY: 6 }],
+  }, new AbortController().signal);
+  expect(result).toBeUndefined();
+  expect(getCodeListIndex).not.toHaveBeenCalled();
+  expect(searchPublicCompanyProfile).not.toHaveBeenCalled();
+});
+
+test('連結照合ができない財務を公表実績として表示しない', async () => {
+  jest.mocked(extractFacts).mockReturnValue({ ...facts, consolidationConfirmed: false });
+  const result = await collectPublicData(snapshot, new AbortController().signal);
+  expect(result?.financials).toBeNull();
+  expect(result?.notices).toContain('EDINETから照合済みの財務実績を取得できませんでした。');
+});
