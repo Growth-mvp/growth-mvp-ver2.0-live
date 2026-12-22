@@ -19,6 +19,42 @@ export function cascadeStrategyReferences(evidence: string): Array<{ id: string;
     .map((text, index) => ({ id: `S${index + 1}`, text }));
 }
 
+const unspecifiedThemeValue = /^(?:(?:主な)?(?:対象|顧客|購入者|テーマ|施策|事業|セグメント)(?:候補)?(?:は|[:：])?)?\s*(?:[（(「【]\s*)?(?:未確認|未設定|不明|未定|TBD)(?:\s*[）)」】])?[。.!！]?$/iu;
+
+export function validateCascadeThemePlan(
+  plan: any,
+  requiredSlots: readonly { slot: number }[],
+  allowedPartners: readonly string[],
+  referenceIds: ReadonlySet<string>,
+): string[] {
+  const issues: string[] = [];
+  const hasText = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+  for (const field of ['missionDraft', 'missionDescription', 'currentPosition', 'strategicRole']) {
+    if (!hasText(plan?.[field])) issues.push(`missing_${field}`);
+  }
+  const themes: any[] = Array.isArray(plan?.themes) ? plan.themes : [];
+  if (themes.length !== requiredSlots.length) issues.push('theme_count');
+  for (const { slot } of requiredSlots) {
+    const matches = themes.filter((theme) => theme?.slot === slot);
+    if (matches.length !== 1) {
+      issues.push(`slot_${slot}_theme`);
+      continue;
+    }
+    const theme = matches[0];
+    if (['title', 'buyer', 'problem', 'intervention', 'customerChange', 'revenueMechanism', 'differentiation']
+      .some((field) => !hasText(theme[field]))) issues.push(`slot_${slot}_theme_detail`);
+    const titleAndBuyer = [theme.title, theme.buyer].filter(hasText).map((value) => value.normalize('NFKC').trim());
+    if (titleAndBuyer.some((value) => unspecifiedThemeValue.test(value))) issues.push(`slot_${slot}_unspecified_theme`);
+    if (titleAndBuyer.some((value) => /別セグメント|別事業/u.test(value))) issues.push(`slot_${slot}_out_of_scope_theme`);
+    if (slot === 5 && !allowedPartners.includes(theme.partnerDepartment)) issues.push('unregistered_partner');
+    if (referenceIds.size > 0 && (!Array.isArray(theme.strategyBasisIds) || theme.strategyBasisIds.length === 0 ||
+        !theme.strategyBasisIds.every((id: unknown) => typeof id === 'string' && referenceIds.has(id)))) {
+      issues.push(`slot_${slot}_basis`);
+    }
+  }
+  return issues;
+}
+
 export function normalizeCascadeReview(raw: any, evidence: string): any {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.projects)) return raw;
   const refs = new Map(cascadeStrategyReferences(evidence).map((ref) => [ref.id, ref.text]));
