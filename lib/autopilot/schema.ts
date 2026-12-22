@@ -33,6 +33,25 @@ const webSource = z.object({
   url: z.string().max(2048).url().refine((url) => url.startsWith('https://')),
 });
 
+const yen = z.number().int().safe();
+const fiscalYear = z.number().int().min(1900).max(2200);
+
+export const stage1InputsSchema = z.object({
+  ticker: z.string().regex(/^[0-9A-Z]{4}$/).optional(),
+  fiscalYearEnd: z.string().regex(/^(?:[1-9]|1[0-2])$/).optional(),
+  isListed: z.literal(true).optional(),
+  industry: shortText.optional(),
+  location: shortText.optional(),
+  employees: z.number().int().positive().safe().optional(),
+  segmentNames: z.array(shortText).max(24).optional(),
+  pl: z.array(z.object({
+    year: fiscalYear, revenue: yen.optional(), operatingIncome: yen.optional(), netIncome: yen.optional(),
+  })).max(5).optional(),
+  bs: z.array(z.object({
+    year: fiscalYear, totalAssets: yen.optional(), netAssets: yen.optional(),
+  })).max(5).optional(),
+});
+
 export const publicDataSchema = z.object({
   companyName: shortText,
   business: z.object({
@@ -47,6 +66,8 @@ export const publicDataSchema = z.object({
 });
 
 export const snapshotSchema = z.object({
+  stage1Inputs: stage1InputsSchema.optional(),
+  baseRevision: z.number().int().optional(),
   companyName: shortText,
   revision: z.string().regex(/^[a-f0-9]{64}$/),
   asOfMonth: month,
@@ -125,6 +146,7 @@ export const stage4Schema = z.object({
   confirmationItems: z.array(explanation).min(1).max(6),
 });
 
+export type Stage1Inputs = z.infer<typeof stage1InputsSchema>;
 export type PublicData = z.infer<typeof publicDataSchema>;
 export type Snapshot = z.infer<typeof snapshotSchema>;
 export type StrategyDraft = z.infer<typeof stage2Schema>;

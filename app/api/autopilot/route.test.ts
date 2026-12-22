@@ -110,13 +110,16 @@ const supplement = {
 
 test('会社名だけでも公開資料を下書きに読み込み、全社戦略の入力に渡す', async () => {
   maybeSingle.mockResolvedValue({ data: emptyCompany, error: null });
-  jest.mocked(collectPublicData).mockResolvedValue(supplement);
+  jest.mocked(collectPublicData).mockResolvedValue({
+    evidence: supplement, stage1Inputs: { fiscalYearEnd: '3', pl: [{ year: 2026, revenue: 100_000_000 }] },
+  });
 
   const start = await POST(request({ step: 'stage1', companyId, strategyId }));
   expect(start.status).toBe(200);
   const { snapshot } = await start.json();
   expect(snapshot.actuals).toEqual([]);
   expect(snapshot.publicData).toEqual(supplement);
+  expect(snapshot.stage1Inputs).toMatchObject({ fiscalYearEnd: '3', pl: [{ year: 2026, revenue: 100_000_000 }] });
   expect(collectPublicData).toHaveBeenCalledWith(expect.objectContaining({ companyName: 'ＮＧＫ株式会社' }), expect.anything());
 
   await POST(request({ step: 'stage2', companyId, strategyId, revision: snapshot.revision,
@@ -130,7 +133,7 @@ test('会社名だけでも公開資料を下書きに読み込み、全社戦�
 test('事業内容と財務実績が両方未取得なら一般論の作成を開始しない', async () => {
   maybeSingle.mockResolvedValue({ data: emptyCompany, error: null });
   jest.mocked(collectPublicData).mockResolvedValue({
-    companyName: emptyCompany.company_name, business: null, financials: null, notices: ['EDINET APIは未設定です。'],
+    evidence: { companyName: emptyCompany.company_name, business: null, financials: null, notices: ['EDINET APIは未設定です。'] },
   });
   const response = await POST(request({ step: 'stage1', companyId, strategyId }));
   expect(response.status).toBe(422);

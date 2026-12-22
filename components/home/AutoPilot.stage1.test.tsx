@@ -1,0 +1,75 @@
+/** @jest-environment jsdom */
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { Checkpoint } from '@/lib/autopilot/schema';
+
+jest.mock('@/lib/autopilot/run', () => ({ runDraft: jest.fn() }));
+jest.mock('@/utils/supabase/client', () => ({ supabase: {} }));
+jest.mock('@/store/userStore', () => {
+  const state = { user: { id: 'user' }, companyId: 'company', role: 'admin', membershipVerified: true };
+  return { useUserStore: Object.assign((select: (s: typeof state) => unknown) => select(state), { getState: () => state }) };
+});
+jest.mock('@/store/strategyStore', () => {
+  const state = {
+    companyId: 'company', strategyId: 'strategy', companyName: 'ＮＧＫ株式会社',
+    dirty: false, revision: 3, setProfile: jest.fn(), setFinancePL: jest.fn(), setFinanceBS: jest.fn(),
+    saveStrategyData: jest.fn().mockResolvedValue({ ok: true }),
+  };
+  return { useStrategyStore: Object.assign((select: (s: typeof state) => unknown) => select(state), { getState: () => state }) };
+});
+
+const { runDraft } = require('@/lib/autopilot/run') as typeof import('@/lib/autopilot/run');
+const { useStrategyStore } = require('@/store/strategyStore') as typeof import('@/store/strategyStore');
+const AutoPilot = (require('./AutoPilot') as typeof import('./AutoPilot')).default;
+
+const result: Checkpoint = {
+  snapshot: {
+    companyName: 'ＮＧＫ株式会社', revision: 'e'.repeat(64), baseRevision: 3, asOfMonth: '2026-12',
+    industry: '', business: '', customerSegment: '', segments: [], targets: [], actuals: [],
+    departments: [{ id: 'company-wide', name: '全社', basis: 'proposed', mission: '', existingProjects: [] }],
+    principles: { mission: '', vision: '', values: '', ceoIntent: '' },
+    indicators: { operatingMarginPct: null, revenueCagrPct: null, roicPct: null },
+    missing: [], registeredIssues: [],
+    publicData: { companyName: 'ＮＧＫ株式会社', financials: null, notices: [], business: {
+      text: 'セラミック製品の製造・販売', source: { kind: 'EDINET', docId: 'S100YF7M', periodEnd: '2026-03-31' },
+    } },
+    stage1Inputs: { fiscalYearEnd: '3', pl: [{ year: 2026, revenue: 670_125_000_000 }] },
+  },
+  plans: [],
+};
+
+const featureFlag = process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED;
+beforeEach(() => {
+  jest.clearAllMocks();
+  sessionStorage.clear();
+  process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED = 'true';
+  jest.mocked(runDraft).mockResolvedValue(result);
+});
+afterEach(() => {
+  if (featureFlag === undefined) delete process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED;
+  else process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED = featureFlag;
+});
+
+test('一括作成ボタンで取得結果がSTAGE1の入力欄用storeへ渡り、既存の保存処理が呼ばれる', async () => {
+  render(<AutoPilot />);
+  fireEvent.click(screen.getByRole('button', { name: 'AutoPilotで一括作成' }));
+  const state = useStrategyStore.getState();
+  await waitFor(() => expect(state.saveStrategyData).toHaveBeenCalledWith({ reason: 'stage1:autopilot-public-input' }));
+  expect(state.setProfile).toHaveBeenCalledWith({ businessContent: 'セラミック製品の製造・販売', fiscalYearEnd: '3' });
+  expect(state.setFinancePL).toHaveBeenCalledWith([{ year: 2026, revenue: 670_125_000_000 }]);
+  expect(screen.getByRole('link', { name: 'STAGE1の入力を確認する' }).getAttribute('href')).toBe('/stage1');
+});
+
+test('既存の未保存編集がある状態では入力だけを行い、まとめて保存できる旨を案内する', async () => {
+  const state = useStrategyStore.getState();
+  state.dirty = true;
+  try {
+    render(<AutoPilot />);
+    fireEvent.click(screen.getByRole('button', { name: 'AutoPilotで一括作成' }));
+    expect(await screen.findByText(/他の編集と一緒に「全体保存」/)).toBeTruthy();
+    expect(state.setFinancePL).toHaveBeenCalled();
+    expect(state.saveStrategyData).not.toHaveBeenCalled();
+  } finally {
+    state.dirty = false;
+  }
+});

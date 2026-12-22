@@ -4,9 +4,11 @@ import { ZodError } from 'zod';
 import { useEffect, useRef, useState } from 'react';
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
 import { checkpointSchema, DEPARTMENT_QUESTIONS, projectId, publicFinanceIndicators, type Checkpoint, type ExecutionDraft } from '@/lib/autopilot/schema';
+import { applyStage1Inputs } from '@/lib/autopilot/applyStage1';
 import { runDraft, type Progress } from '@/lib/autopilot/run';
 import { useUserStore } from '@/store/userStore';
 import { useStrategyStore } from '@/store/strategyStore';
+import Link from 'next/link';
 import { supabase } from '@/utils/supabase/client';
 
 const STAGES = ['企業価値分析', '全社戦略', '部門戦略', '実行計画'];
@@ -22,7 +24,7 @@ export default function AutoPilot() {
   const strategyCompany = useStrategyStore((state) => state.companyId);
   if (process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED !== 'true' || !verified || !companyId || !userId ||
       !strategyId || strategyCompany !== companyId || (role !== 'admin' && role !== 'manager')) return null;
-  const scopeKey = `growth-shift:autopilot:v2:${userId}:${companyId}:${strategyId}`;
+  const scopeKey = `growth-shift:autopilot:v3:${userId}:${companyId}:${strategyId}`;
   return <DraftPanel key={scopeKey} scopeKey={scopeKey} companyId={companyId} strategyId={strategyId} userId={userId} />;
 }
 
@@ -32,6 +34,7 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
   const [draft, setDraft] = useState<Checkpoint>();
   const [progress, setProgress] = useState<Progress>();
   const [message, setMessage] = useState('');
+  const [stage1Applied, setStage1Applied] = useState(false);
   const [sourceChanged, setSourceChanged] = useState(false);
   const requestInFlight = useRef<AbortController | null>(null);
 
@@ -61,11 +64,12 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
     const controller = new AbortController();
     requestInFlight.current = controller;
     setMessage('');
+    setStage1Applied(false);
     setSourceChanged(false);
     if (!continueDraft) save();
 
     try {
-      await runDraft({
+      const completed = await runDraft({
         scope: { companyId, strategyId },
         initial: continueDraft ? draft : undefined,
         checkpoint: save,
@@ -95,6 +99,27 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
           return payload;
         },
       });
+      controller.signal.throwIfAborted();
+      const user = useUserStore.getState();
+      const current = useStrategyStore.getState();
+      if (!user.membershipVerified || (user.role !== 'admin' && user.role !== 'manager') ||
+          user.user?.id !== userId || user.companyId !== companyId ||
+          current.companyId !== companyId || current.strategyId !== strategyId) return;
+      const hadUnsavedChanges = current.dirty;
+      const applied = applyStage1Inputs(current, completed.snapshot);
+      if (applied === 'source_changed') {
+        setMessage('たたき台を作成しました。会社情報が変わったため、STAGE1の入力を見送りました。');
+      } else if (applied === 'applied') {
+        setStage1Applied(true);
+        if (hadUnsavedChanges) {
+          setMessage('STAGE1の空欄に入力しました。他の編集と一緒に「全体保存」で保存できます。');
+        } else {
+          const saved = await useStrategyStore.getState().saveStrategyData({ reason: 'stage1:autopilot-public-input' });
+          setMessage(saved.ok
+            ? '公開情報でSTAGE1の空欄を補い、保存しました。STAGE2〜4のたたき台も作成しました。'
+            : 'STAGE1の空欄に入力しました。保存できなかったため、入力を確認して「全体保存」をお試しください。');
+        }
+      }
     } catch (error) {
       if (controller.signal.aborted) setMessage('作成を中断しました。');
       else setMessage(error instanceof ZodError ? '生成結果を確認できませんでした。再開してください。' :
@@ -112,7 +137,7 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
     <section aria-labelledby="autopilot-title" className="mx-auto max-w-4xl rounded-2xl border border-zinc-200 bg-white p-5 text-zinc-900 dark:border-zinc-800 dark:bg-neutral-950 dark:text-neutral-100 sm:p-6">
       <h2 id="autopilot-title" className="text-lg font-semibold">AutoPilot</h2>
       <p className="mb-4 mt-1 text-sm text-zinc-600 dark:text-neutral-400">
-        登録情報や公開資料を使い、企業価値分析から実行計画までのたたき台を作成します。
+        公開資料でSTAGE1の空欄を補い、STAGE2〜4のたたき台を作成します。
       </p>
       <div className="flex flex-wrap items-center gap-3">
         {!progress && (!draft || complete || sourceChanged) && (
@@ -132,6 +157,7 @@ function DraftPanel({ scopeKey, companyId, strategyId, userId }: {
             : message || (complete ? 'STAGE1〜4のたたき台ができました。' : '')}
         </p>
       </div>
+      {stage1Applied && <Link href="/stage1" className="mt-2 inline-block text-sm text-blue-700 underline dark:text-blue-300">STAGE1の入力を確認する</Link>}
       {progress && <p className="mt-2 text-xs text-zinc-600 dark:text-neutral-400">作成が終わるまでこのタブを開いておいてください。</p>}
       {draft && <DraftResults draft={draft} />}
     </section>

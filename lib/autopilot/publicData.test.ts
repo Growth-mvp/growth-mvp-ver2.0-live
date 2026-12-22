@@ -2,7 +2,7 @@
 import { CodeListIndex, getCodeListIndex, type CodeListEntry } from '@/lib/autofill/edinetCodeList';
 import { findAnnualReportForPeriod } from '@/lib/autofill/edinetIdentify';
 import { downloadEdinetCsvZip } from '@/lib/autofill/edinetDocuments';
-import { readZipEntries } from '@/lib/autofill/edinetZip';
+import { parseEdinetCsv, readZipEntries } from '@/lib/autofill/edinetZip';
 import { extractFacts } from '@/lib/autofill/xbrlFacts';
 import { searchPublicCompanyProfile } from '@/lib/autofill/publicSearch';
 import { collectPublicData } from './publicData';
@@ -54,6 +54,7 @@ beforeEach(() => {
   jest.mocked(findAnnualReportForPeriod).mockResolvedValue({ status: 'FOUND', annual: sourceDoc, amendments: [], scannedDays: 1 });
   jest.mocked(downloadEdinetCsvZip).mockResolvedValue(Buffer.from('fixture'));
   jest.mocked(readZipEntries).mockReturnValue([{ name: 'jpcrp030000-asr-fixture.csv', data: Buffer.from('fixture') }]);
+  jest.mocked(parseEdinetCsv).mockReturnValue([]);
   jest.mocked(extractFacts).mockReturnValue(facts);
   jest.mocked(searchPublicCompanyProfile).mockResolvedValue({
     status: 'completed', confirmedOn: '2026-12-22', facts: [
@@ -72,13 +73,14 @@ afterAll(() => {
 
 test('全角社名を照合し、連結財務を百万円に換算して出典を残す', async () => {
   const result = await collectPublicData(snapshot, new AbortController().signal);
-  expect(result?.business?.text).toBe('セラミック製品を製造する。');
-  expect(result?.financials).toEqual({
+  expect(result?.evidence.business?.text).toBe('セラミック製品を製造する。');
+  expect(result?.stage1Inputs).toMatchObject({ ticker: '1234', fiscalYearEnd: '3', pl: facts.pl });
+  expect(result?.evidence.financials).toEqual({
     source: { kind: 'EDINET', docId: 'S100TEST', periodEnd: '2026-03-31' },
     actuals: [{ year: 2026, revenueMJPY: 100, operatingIncomeMJPY: 8 },
       { year: 2025, revenueMJPY: 80, operatingIncomeMJPY: null }],
   });
-  expect(publicFinanceIndicators(result!.financials!.actuals)).toEqual({
+  expect(publicFinanceIndicators(result!.evidence.financials!.actuals)).toEqual({
     operatingMarginPct: 8, revenueCagrPct: 25, roicPct: null,
   });
 });
@@ -87,8 +89,8 @@ test('部分一致の別法人のEDINET財務は使わず、会社名を確認�
   jest.mocked(getCodeListIndex).mockResolvedValue(new CodeListIndex([{ ...filer, name: 'NGK関連株式会社' }]));
   const result = await collectPublicData(snapshot, new AbortController().signal);
   expect(findAnnualReportForPeriod).not.toHaveBeenCalled();
-  expect(result?.financials).toBeNull();
-  expect(result?.business).toEqual({
+  expect(result?.evidence.financials).toBeNull();
+  expect(result?.evidence.business).toEqual({
     text: '公開資料の事業内容', source: { kind: 'WEB', url: 'https://example.com' },
   });
 });
@@ -105,6 +107,6 @@ test('事業内容と財務の両方が登録済みなら公開情報を検索�
 test('連結照合ができない財務を公表実績として表示しない', async () => {
   jest.mocked(extractFacts).mockReturnValue({ ...facts, consolidationConfirmed: false });
   const result = await collectPublicData(snapshot, new AbortController().signal);
-  expect(result?.financials).toBeNull();
-  expect(result?.notices).toContain('EDINETから照合済みの財務実績を取得できませんでした。');
+  expect(result?.evidence.financials).toBeNull();
+  expect(result?.evidence.notices).toContain('EDINETから照合済みの財務実績を取得できませんでした。');
 });

@@ -63,8 +63,9 @@ export async function POST(request: NextRequest) {
     }
     const { snapshot } = result;
     if (step === 'stage1') {
-      const publicData = await collectPublicData(snapshot, request.signal);
-      const enriched = { ...snapshot, publicData };
+      const collected = await collectPublicData(snapshot, request.signal);
+      const publicData = collected?.evidence;
+      const enriched = { ...snapshot, publicData, stage1Inputs: collected?.stage1Inputs };
       if (!hasBusinessOrFinancialContext(enriched)) {
         return respond({
           error: ['事業内容も財務実績も確認できなかったため、一括作成を開始できませんでした。',
