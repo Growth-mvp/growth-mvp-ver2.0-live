@@ -184,6 +184,18 @@
       "jsonMode": true,
       "effort": "low"
     },
+    "autopilotMidterm": {
+      "modelRole": "reasoning",
+      "maxCompletionTokens": 3600,
+      "jsonMode": true,
+      "effort": "low"
+    },
+    "autopilotStage2Repair": {
+      "modelRole": "reasoning",
+      "maxCompletionTokens": 7200,
+      "jsonMode": true,
+      "effort": "low"
+    },
     "autopilotStage3": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 7800,

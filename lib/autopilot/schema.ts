@@ -129,11 +129,11 @@ const midtermText = z.string().trim().min(1).max(1200);
 const midtermList = z.array(midtermText).min(1).max(8);
 
 export const midtermDraftSchema = z.object({
-  midtermConcept: midtermText,
+  midtermConcept: midtermText.optional(),
   targetVisionForMidterm: midtermText,
   priorityStrategicThemes: midtermList,
-  growthStrategy: midtermText,
-  profitImprovementStrategy: midtermText,
+  growthStrategy: midtermText.optional(),
+  profitImprovementStrategy: midtermText.optional(),
   portfolioPolicy: midtermText.optional(),
   companyWideDecisionCriteria: midtermList,
   deploymentPrinciplesForUnits: midtermList,

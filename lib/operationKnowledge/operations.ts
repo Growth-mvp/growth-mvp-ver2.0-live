@@ -46,7 +46,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     label: 'AutoPilot',
     source: { file: 'components/home/AutoPilot.tsx', line: 260 },
     purpose: '公開資料と登録実績を使い、STAGE1〜4の通常画面に検討用の入力と草案を作成する。',
-    steps: ['「戦略をつくる」の右側にある「AutoPilot」を押す', '目標年度・売上高・営業利益を入力する。公式サイトと資料は任意で追加する', '「一括作成を開始」を押す。モーダルで進行状況を見て、各STAGEのリンクを開く'],
+    steps: ['「戦略をつくる」の右側にある「AutoPilot」を押す', '目標年度・売上高・営業利益を入力する。公式サイトと資料は任意で追加する', '「一括作成を開始」を押す。モーダルで進行状況を見て、各STAGEのリンクを開く', '停止時はモーダルの処理名と理由を確認し、必要に応じて「再開する」を押す'],
     conditions: 'AutoPilotが有効な会社の管理者・管理職。目標を入力すると途中で承認せずにSTAGE4のたたき台まで進む',
     permission: { minRole: 'manager', enforcement: 'ui-and-api', apiRoute: '/api/autopilot', mfaRequired: false },
     save: { kind: 'auto', target: '業績目標をSTAGE2へ保存し、財務論点・中計・最終戦略案・部門戦略案・未採用施策の実行計画案を作成する' },

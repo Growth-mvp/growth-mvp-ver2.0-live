@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGuard';
 import { logAuditEvent } from '@/lib/server/auditLog';
-import { generateStrategy } from '@/lib/autopilot/generate';
+import { generateMidtermDraft, generateStrategy, InvalidDraftError } from '@/lib/autopilot/generate';
 import { currentMonthInJapan, makeSnapshot } from '@/lib/autopilot/snapshot';
 import { collectPublicData } from '@/lib/autopilot/publicData';
 import { POST } from './route';
@@ -186,4 +186,21 @@ test('公開資料が未取得でもSTAGE1の未入力項目と取得状況を�
   expect(start.stage1Blockers).toContain('事業セグメントの登録');
   expect(start.publicData.notices).toContain('EDINET APIは未設定です。');
   expect(generateStrategy).not.toHaveBeenCalled();
+});
+
+test('中計設計が出力途中で止まった場合は、工程名と理由を返す', async () => {
+  maybeSingle.mockResolvedValue({ data: {
+    ...row, revision: 12,
+    company_targets: [{ label: '売上高', base: 200, unit: '百万円', dueYear: 2029 }],
+    final_story_draft: Array.from({ length: 4 }, () => ({ title: '方針', body: '全社戦略案を保存済み' })),
+  }, error: null });
+  jest.mocked(generateMidtermDraft).mockRejectedValue(
+    Object.assign(new InvalidDraftError('incomplete'), { reason: 'incomplete' }),
+  );
+  const response = await POST(request({ step: 'stage2-midterm', companyId, strategyId, expectedRevision: 12 }));
+  expect(response.status).toBe(502);
+  expect(await response.json()).toMatchObject({
+    code: 'INVALID_DRAFT', step: 'stage2-midterm', reason: 'incomplete',
+    error: expect.stringContaining('中計設計を作成できませんでした。AIの応答が途中で終わりました。'),
+  });
 });

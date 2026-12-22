@@ -13,6 +13,14 @@ const proposal = {
 };
 const snapshot = { revision: 'a'.repeat(64), asOfMonth: '2026-12', registeredIssues: [], actuals: [], targets: [{ label: '売上高', value: 720_000, unit: '百万円', year: 2029 }] } as unknown as Snapshot;
 
+const bridge = { keyThemes: ['採算改善'], departmentIssues: [], kpiCriteria: [], commonBehaviorChanges: [], generatedAt: '2026-12-22' };
+const nativeMidterm = {
+  targetVisionForMidterm: '継続的に成長する事業構造',
+  priorityStrategicThemes: ['採算の改善'],
+  companyWideDecisionCriteria: ['配分効果による判断'],
+  deploymentPrinciplesForUnits: ['事業別の採算を計測'],
+};
+
 function setup() {
   const state = {
     companyId: 'company', strategyId: 'strategy', revision: 3, dirty: false, version: 2,
@@ -60,7 +68,7 @@ test('STAGE2は中計が欠けた時に自動生成し、保存した最終案�
       priorityStrategicThemes: ['採算の改善'], growthStrategy: '重点事業を伸ばす', profitImprovementStrategy: '原価を見直す',
       companyWideDecisionCriteria: ['配分効果による判断'], deploymentPrinciplesForUnits: ['事業別の採算を計測'],
     } })
-    .mockResolvedValueOnce({ keyThemes: ['採算改善'], departmentIssues: [], kpiCriteria: [], commonBehaviorChanges: [], generatedAt: '2026-12-22' });
+    .mockResolvedValueOnce(bridge);
   const handoff = await runStage2WorkingDraft(run, snapshot);
   expect(request.mock.calls.map(([path]) => path)).toEqual([
     '/api/autopilot', '/api/generate-ot', '/api/stage2/analyze-issues', '/api/stage2/generate-draft', '/api/stage2/generate-final',
@@ -76,11 +84,47 @@ test('STAGE2は中計が欠けた時に自動生成し、保存した最終案�
   expect(request).toHaveBeenCalledTimes(7);
 });
 
+test('中計設計の生成が一度止まっても、保存済みのSTAGE2の案から再開する', async () => {
+  const { state, run, request, save } = setup();
+  request
+    .mockResolvedValueOnce({ proposal })
+    .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
+    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
+    .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
+    .mockResolvedValueOnce({ finalStory: chapters })
+    .mockRejectedValueOnce(new Error('中計設計の応答が途中で終わりました。'));
+
+  await expect(runStage2WorkingDraft(run, snapshot)).rejects.toThrow('中計設計の応答が途中で終わりました。');
+  expect(save).toHaveBeenLastCalledWith('stage2:autopilot-final-draft');
+  request.mockClear().mockResolvedValueOnce({ midtermStrategy: nativeMidterm }).mockResolvedValueOnce(bridge);
+
+  const handoff = await runStage2WorkingDraft(run, snapshot);
+  expect(handoff.bridge).toEqual(bridge);
+  expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/autopilot', '/api/stage3/generate-strategy-bridge']);
+  expect(request.mock.calls[0][1]?.body).toMatchObject({ step: 'stage2-midterm' });
+  expect(state.applyGeneratedDraft).toHaveBeenCalledTimes(1);
+});
+
+test('通常の最終生成から引き渡しに必要な中計4項目が揃ったら、追生成を省く', async () => {
+  const { run, request, save } = setup();
+  request
+    .mockResolvedValueOnce({ proposal })
+    .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
+    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
+    .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
+    .mockResolvedValueOnce({ finalStory: chapters, midtermStrategy: nativeMidterm })
+    .mockResolvedValueOnce(bridge);
+
+  await runStage2WorkingDraft(run, snapshot);
+  expect(request.mock.calls.at(-1)?.[0]).toBe('/api/stage3/generate-strategy-bridge');
+  expect(request.mock.calls.some(([, options]) => options?.body && 'step' in options.body && options.body.step === 'stage2-midterm')).toBe(false);
+  expect(save).toHaveBeenLastCalledWith('stage2:autopilot-handoff');
+});
+
 test('STAGE3では施策を未採用候補として通常の事業・部門戦略書へ保存する', async () => {
   const { state, run, request } = setup();
   const dept = { id: 'dept-1', name: '既存事業', mission: '', projects: [], finalized: false };
   const handoffId = 'eaa27890-1956-4cd1-9d12-a6f44a9830a9';
-  const bridge = { keyThemes: ['採算改善'], departmentIssues: [], kpiCriteria: [], commonBehaviorChanges: [], generatedAt: '2026-12-22' };
   Object.assign(state, {
     finalStoryDraft: chapters, finalStoryFinal: chapters.map((chapter) => ({ ...chapter, body: '旧確定版' })),
     stage2FinalDocumentEdits: { autoPilot: { handoff: { id: handoffId, bridge } } },

@@ -318,6 +318,9 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
                   );
                 })}
               </ol>
+              {!progress && stoppedAt > 0 && detail && (
+                <p className="text-xs text-zinc-600">停止した処理　{detail.replace(/中$/u, '')}</p>
+              )}
               <p role="status" className="text-sm">{progress ? detail : message}</p>
               {progress > 0 && <p className="text-xs text-zinc-600">このページを開いている間は、モーダルを閉じても作成が続きます。</p>}
               {!progress && !!snapshot?.stage1Blockers?.length && stoppedAt === 1 && (

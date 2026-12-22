@@ -29,6 +29,7 @@ export async function POST(request: NextRequest) {
     return respond({ error: 'AutoPilotは現在利用できません。' }, 404);
   }
 
+  let activeStep: string | undefined;
   try {
     const admin = getSupabaseAdmin();
     const userId = await getAuthUserIdFromBearer(admin, request);
@@ -46,6 +47,7 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) return respond({ error: 'AutoPilotの入力を確認できませんでした。' }, 400);
     const input = parsed.data;
     const { companyId, strategyId, step } = input;
+    activeStep = step;
     const membership = await requireMembership(admin, userId, companyId);
     if (membership?.role !== 'admin' && membership?.role !== 'manager') {
       return respond({ error: 'この会社のAutoPilotを実行できる権限がありません。' }, 403);
@@ -113,12 +115,19 @@ export async function POST(request: NextRequest) {
     const plan = await generateExecution(enriched, input.strategy, department, request.signal);
     return respond({ projectId: projectId(department.departmentId), plan });
   } catch (error) {
+    if (error instanceof InvalidDraftError) {
+      console.warn('[autopilot] Invalid draft', { step: activeStep, reason: error.reason });
+      const phase = activeStep === 'stage2-midterm' ? '中計設計' : activeStep === 'stage2-inputs' ? '経営者の思い・MVV・SWOTの入力案' : 'たたき台';
+      const reason = error.reason === 'incomplete'
+        ? 'AIの応答が途中で終わりました。'
+        : error.reason === 'refused'
+          ? 'AIから生成結果が返りませんでした。'
+          : 'AIの応答を所定の形式で読み取れませんでした。';
+      return respond({ error: `${phase}を作成できませんでした。${reason}保存済みの内容から再開できます。`,
+        code: 'INVALID_DRAFT', step: activeStep, reason: error.reason }, 502);
+    }
     const kind = error instanceof Error ? error.name : 'UnknownError';
-    console.error('[autopilot] Draft step failed', { kind });
-    return respond({
-      error: error instanceof InvalidDraftError
-        ? 'AIの生成結果の整合性を確認できませんでした。作成済みの段階から再開できます。'
-        : 'たたき台の作成を続けられませんでした。時間をおいて再開してください。',
-    }, 502);
+    console.error('[autopilot] Draft step failed', { kind, step: activeStep });
+    return respond({ error: 'たたき台の作成を続けられませんでした。時間をおいて再開してください。' }, 502);
   }
 }
