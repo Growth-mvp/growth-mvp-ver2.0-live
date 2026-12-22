@@ -68,6 +68,14 @@ export const PlanSourceSchema = z
     }),
     stage2: z.object({
       swot: z.object({ strength: InText, weakness: InText, opportunity: InText, threat: InText }),
+      /** STAGE2で設定した全社目標。計画の文脈に使い、個別プロジェクトの効果へ機械的に配賦しない。 */
+      companyTargets: z.array(z.object({
+        id: z.string().min(1).max(200),
+        label: z.string().min(1).max(200),
+        unit: z.string().max(80),
+        base: z.number().finite(),
+        dueYear: z.number().int().nullable(),
+      })).max(30),
       finalStory: z.array(z.object({ title: z.string(), body: z.string() })).max(20),
       customerValue: InText.nullable(),
       priorityThemes: InStrList,
