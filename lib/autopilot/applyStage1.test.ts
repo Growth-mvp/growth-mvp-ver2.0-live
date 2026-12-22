@@ -29,7 +29,7 @@ type State = Parameters<typeof applyStage1Inputs>[0];
 function makeState(overrides: Partial<State> = {}) {
   return {
     companyName: 'NGK株式会社', revision: 3, financePL: [{ year: 2025 }], financeSummary: [{ year: 2025 }] as unknown as State['financeSummary'],
-    setProfile: jest.fn(), setFinancePL: jest.fn(), setFinanceBS: jest.fn(), setFinanceSummary: jest.fn(),
+    setProfile: jest.fn(), setFinancePL: jest.fn(), setFinanceBS: jest.fn(), setFinanceSummary: jest.fn(), setSegmentPL: jest.fn(),
     ...overrides,
   };
 }
@@ -77,4 +77,44 @@ test.each([
   expect(current.setProfile).not.toHaveBeenCalled();
   expect(current.setFinancePL).not.toHaveBeenCalled();
   expect(current.setFinanceBS).not.toHaveBeenCalled();
+});
+
+test('登録済み企業情報・全社財務を残したまま報告セグメントと円建ての事業別PLを補う', () => {
+  const current = makeState({
+    companyName: 'ＮＧＫ株式会社', businessContent: '既存説明',
+    financePL: [{ year: 2026, revenue: 670_125_000_000 }],
+  });
+  const input: Snapshot = {
+    ...snapshot,
+    stage1Inputs: {
+      segmentNames: ['エンバイロメント事業'],
+      segmentActuals: [{ name: 'エンバイロメント事業', rows: [{ year: 2026, revenue: 399_469_000_000, operatingIncome: 68_617_000_000 }] }],
+    },
+  };
+  expect(applyStage1Inputs(current, input)).toBe('applied');
+  expect(current.setProfile).toHaveBeenCalledWith({ businessSegments: [
+    { id: expect.any(String), name: 'エンバイロメント事業', revenue: 399469, profit: 68617 },
+  ] });
+  expect(current.setSegmentPL).toHaveBeenCalledWith(
+    { エンバイロメント事業: [{ year: 2026, revenue: 399_469_000_000, operatingIncome: 68_617_000_000 }] },
+    ['エンバイロメント事業'],
+  );
+  expect(current.setFinancePL).not.toHaveBeenCalled();
+});
+
+test('既存セグメントの名称と手入力の売上高を維持し、照合できた空欄だけを補う', () => {
+  const current = makeState({
+    businessContent: '既存説明',
+    businessSegments: [{ id: 'existing', name: 'エネルギー＆インダストリー事業' }],
+    segmentPL: { 'エネルギー＆インダストリー事業': [{ year: 2026, revenue: 55 }] },
+  });
+  expect(applyStage1Inputs(current, {
+    ...snapshot,
+    stage1Inputs: { segmentActuals: [{ name: 'エネルギー&インダストリー事業', rows: [{ year: 2026, revenue: 77, operatingIncome: 9 }] }] },
+  })).toBe('applied');
+  expect(current.setProfile).not.toHaveBeenCalled();
+  expect(current.setSegmentPL).toHaveBeenCalledWith(
+    { 'エネルギー＆インダストリー事業': [{ year: 2026, revenue: 55, operatingIncome: 9 }] },
+    ['エネルギー＆インダストリー事業'],
+  );
 });

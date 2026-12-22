@@ -24,7 +24,7 @@ export default function AutoPilot() {
   const strategyCompany = useStrategyStore((state) => state.companyId);
   if (process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED !== 'true' || !verified || !companyId || !userId ||
       !strategyId || strategyCompany !== companyId || (role !== 'admin' && role !== 'manager')) return null;
-  const scopeKey = `growth-shift:autopilot:v3:${userId}:${companyId}:${strategyId}`;
+  const scopeKey = `growth-shift:autopilot:v4:${userId}:${companyId}:${strategyId}`;
   return <DraftPanel key={scopeKey} scopeKey={scopeKey} companyId={companyId} strategyId={strategyId} userId={userId} />;
 }
 
@@ -198,6 +198,13 @@ function DraftResults({ draft }: { draft: Checkpoint }) {
           )}
           <p>営業利益率 {indicators.operatingMarginPct === null ? '未算定' : `${money.format(indicators.operatingMarginPct)}%`} ／ 売上高CAGR {indicators.revenueCagrPct === null ? '未算定' : `${money.format(indicators.revenueCagrPct)}%`} ／ ROIC {indicators.roicPct === null ? '未算定' : `${money.format(indicators.roicPct)}%`}</p>
           {publicFinance && !snapshot.actuals.length && <p>出典　有価証券報告書（{publicFinance.source.periodEnd}、{publicFinance.source.docId}）</p>}
+          {snapshot.publicData?.reportableSegments && (
+            <div>
+              <p className="font-medium">有価証券報告書の報告セグメント</p>
+              <p>{snapshot.publicData.reportableSegments.names.join('、')}</p>
+              <p>出典　{snapshot.publicData.reportableSegments.source.periodEnd}（{snapshot.publicData.reportableSegments.source.docId}）</p>
+            </div>
+          )}
           {snapshot.publicData?.notices.map((notice) => <p key={notice}>{notice}</p>)}
           {snapshot.registeredIssues.length > 0 && <p>登録済みの論点　{snapshot.registeredIssues.join('、')}</p>}
           {snapshot.missing.length > 0 && <ul className="list-disc pl-5">{snapshot.missing.map((item) => <li key={item}>{item}</li>)}</ul>}

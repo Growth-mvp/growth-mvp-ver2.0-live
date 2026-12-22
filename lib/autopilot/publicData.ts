@@ -1,10 +1,10 @@
 import 'server-only';
 import OpenAI from 'openai';
 import { getCodeListIndex } from '@/lib/autofill/edinetCodeList';
-import { downloadEdinetCsvZip, listAnnualDocsForDate } from '@/lib/autofill/edinetDocuments';
+import { downloadEdinetCsvZip, downloadEdinetFilingZip, listAnnualDocsForDate } from '@/lib/autofill/edinetDocuments';
 import { findAnnualReportForPeriod, normalizeCompanyName, recentPeriodEnds } from '@/lib/autofill/edinetIdentify';
 import { decodeEdinetText, parseEdinetCsv, readZipEntries } from '@/lib/autofill/edinetZip';
-import { extractSegments } from '@/lib/autofill/segments';
+import { reportableNames, segmentLabels, segmentValues } from './reportableSegments';
 import { mapEdinetIndustry } from '@/lib/autofill/industryMap';
 import { extractFacts } from '@/lib/autofill/xbrlFacts';
 import { buildWebProfileCandidate } from '@/lib/autofill/publicCandidate';
@@ -14,8 +14,8 @@ import { publicDataSchema, stage1InputsSchema, type PublicData, type Snapshot, t
 const SOURCE_BUDGET_MS = 25_000;
 const UNAVAILABLE = 'EDINETから照合済みの財務実績を取得できませんでした。';
 
-async function edinetData(companyName: string, signal: AbortSignal) {
-  const none = { business: null, financials: null, inputs: undefined };
+async function edinetData(companyName: string, needSegments: boolean, signal: AbortSignal) {
+  const none = { business: null, financials: null, inputs: undefined, segmentSource: null };
   const apiKey = process.env.EDINET_API_KEY;
   if (!apiKey) return { ...none, notice: 'EDINET APIが未設定のため、公開財務を取得できませんでした。' };
   const fetchBounded: typeof fetch = (input, init) => fetch(input, { ...init, signal, cache: 'no-store' });
@@ -52,7 +52,17 @@ async function edinetData(companyName: string, signal: AbortSignal) {
       year, revenueMJPY: revenue === undefined ? null : revenue / 1_000_000,
       operatingIncomeMJPY: operatingIncome === undefined ? null : operatingIncome / 1_000_000,
     })).sort((a, b) => b.year - a.year).slice(0, 5) : [];
-  const segments = extractSegments(rows, periodEnd);
+  const names = needSegments ? reportableNames(rows, facts.businessText).slice(0, 24) : [];
+  const year = Number(periodEnd.slice(0, 4));
+  const segmentActuals = names.length ? await downloadEdinetFilingZip(doc.docId, apiKey, fetchBounded)
+    .then((zip) => {
+      const labels = new Map<string, string>();
+      for (const entry of readZipEntries(zip)) {
+        if (!/(?:^|\/)PublicDoc\/.*[-_]lab\.xml$/i.test(entry.name)) continue;
+        for (const [member, label] of segmentLabels(decodeEdinetText(entry.data))) labels.set(member, label);
+      }
+      return segmentValues(rows, year, names, labels);
+    }).catch(() => []) : [];
   const industry = mapEdinetIndustry(filer.industryName);
   const inputs: Stage1Inputs = {
     ticker: filer.secCode ?? undefined,
@@ -61,7 +71,8 @@ async function edinetData(companyName: string, signal: AbortSignal) {
     industry: industry.status === 'MAPPED' ? industry.value : undefined,
     location: (facts.address ?? filer.address).trim().slice(0, 180) || undefined,
     employees: facts.employees && Number.isSafeInteger(facts.employees) && facts.employees > 0 ? facts.employees : undefined,
-    segmentNames: segments.names.filter(Boolean).slice(0, 24),
+    segmentNames: names,
+    segmentActuals,
     pl: facts.consolidationConfirmed ? facts.pl.slice(-5) : undefined,
     bs: facts.consolidationConfirmed ? facts.bs.slice(-5) : undefined,
   };
@@ -69,6 +80,7 @@ async function edinetData(companyName: string, signal: AbortSignal) {
     inputs,
     business: text ? { text, source } : null,
     financials: actuals.length ? { source, actuals } : null,
+    segmentSource: names.length ? { source, names } : null,
     notice: actuals.length ? null : UNAVAILABLE,
   };
 }
@@ -95,12 +107,13 @@ async function webProfile(companyName: string): Promise<{ business: PublicData['
 export async function collectPublicData(snapshot: Snapshot, requestSignal: AbortSignal): Promise<{ evidence: PublicData; stage1Inputs?: Stage1Inputs } | undefined> {
   const needBusiness = !snapshot.business && !snapshot.segments.length;
   const needFinance = !snapshot.actuals.length;
-  if (!needBusiness && !needFinance) return undefined;
+  const needSegments = snapshot.needsSegmentData ?? !snapshot.segments.length;
+  if (!needBusiness && !needFinance && !needSegments) return undefined;
 
   const lookupSignal = AbortSignal.any([requestSignal, AbortSignal.timeout(SOURCE_BUDGET_MS)]);
   const [filing, web] = await Promise.all([
-    needFinance ? edinetData(snapshot.companyName, lookupSignal).catch(() => ({
-      business: null, financials: null, inputs: undefined, notice: UNAVAILABLE,
+    (needFinance || needSegments) ? edinetData(snapshot.companyName, needSegments, lookupSignal).catch(() => ({
+      business: null, financials: null, inputs: undefined, segmentSource: null, notice: UNAVAILABLE,
     })) : Promise.resolve(null),
     needBusiness ? webProfile(snapshot.companyName).catch(() => null) : Promise.resolve(null),
   ]);
@@ -109,15 +122,20 @@ export async function collectPublicData(snapshot: Snapshot, requestSignal: Abort
   const parsed = publicDataSchema.safeParse({
     companyName: snapshot.companyName,
     business,
-    financials: filing?.financials ?? null,
+    financials: needFinance ? filing?.financials ?? null : null,
+    reportableSegments: filing?.segmentSource ?? undefined,
     notices: [
-      filing?.notice,
+      needFinance ? filing?.notice : null,
       needBusiness && !business ? '公開資料から対象企業の事業内容を確認できませんでした。' : null,
+      needSegments && !filing?.segmentSource ? '報告セグメントの名称を確認できませんでした。' : null,
+      filing?.segmentSource && !filing.inputs?.segmentActuals?.length ? '照合できた報告セグメントの名称を入力します。事業別の数値は確認できませんでした。' : null,
     ].filter(Boolean),
   });
   if (!parsed.success) return undefined;
   const inputs = stage1InputsSchema.safeParse({
     ...filing?.inputs,
+    pl: needFinance ? filing?.inputs?.pl : undefined,
+    bs: needFinance ? filing?.inputs?.bs : undefined,
     industry: filing?.inputs?.industry ?? web?.inputs.industry,
     location: filing?.inputs?.location ?? web?.inputs.location,
     employees: filing?.inputs?.employees ?? web?.inputs.employees,

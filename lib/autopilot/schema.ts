@@ -44,6 +44,10 @@ export const stage1InputsSchema = z.object({
   location: shortText.optional(),
   employees: z.number().int().positive().safe().optional(),
   segmentNames: z.array(shortText).max(24).optional(),
+  segmentActuals: z.array(z.object({
+    name: shortText,
+    rows: z.array(z.object({ year: fiscalYear, revenue: yen.optional(), operatingIncome: yen.optional() })).max(2),
+  })).max(24).optional(),
   pl: z.array(z.object({
     year: fiscalYear, revenue: yen.optional(), operatingIncome: yen.optional(), netIncome: yen.optional(),
   })).max(5).optional(),
@@ -62,11 +66,13 @@ export const publicDataSchema = z.object({
     source: filingSource,
     actuals: z.array(actualSchema).min(1).max(5),
   }).nullable(),
+  reportableSegments: z.object({ source: filingSource, names: z.array(shortText).min(1).max(24) }).optional(),
   notices: z.array(shortText).max(4),
 });
 
 export const snapshotSchema = z.object({
   stage1Inputs: stage1InputsSchema.optional(),
+  needsSegmentData: z.boolean().optional(),
   baseRevision: z.number().int().optional(),
   companyName: shortText,
   revision: z.string().regex(/^[a-f0-9]{64}$/),

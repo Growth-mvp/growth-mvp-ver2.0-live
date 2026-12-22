@@ -87,6 +87,11 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
   const registeredIssues = (normalized.stage1Issues ?? []).map((issue) => textOf(issue.title, 180)).filter(Boolean).slice(0, 20);
   const snapshot = snapshotSchema.safeParse({
     baseRevision: finite(row.revision) ?? undefined,
+    needsSegmentData: !segments.length || segments.some((name) =>
+      !(normalized.segmentPL?.[name] ?? []).some((entry) =>
+        finite(entry.revenue) !== null || finite(entry.operatingIncome) !== null,
+      ),
+    ),
     companyName: textOf(normalized.companyName, 180),
     revision: createHash('sha256').update(JSON.stringify(row)).digest('hex'),
     asOfMonth,
