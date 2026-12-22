@@ -196,12 +196,13 @@ async function targetOf(
   return { ok: true, target: { key, raw, departmentName } };
 }
 
-/* モデルを1回呼び、計画エンジンで検証する。モデルの応答が無ければ例外 */
-async function draftWithModel(raw: RawPlanInput, deps: GenerateDeps): Promise<{ result: Awaited<ReturnType<typeof runExecutionPlanEngine>>; reply: ModelReply }> {
+/* 計画エンジンで草案を作成・検証する。モデルの応答が無ければ例外 */
+async function draftWithModel(raw: RawPlanInput, deps: GenerateDeps, autoPilotWorkingDraft = false): Promise<{ result: Awaited<ReturnType<typeof runExecutionPlanEngine>>; reply: ModelReply }> {
   let reply: ModelReply | null = null;
   const callModel = await deps.modelFor(raw);
   const result = await runExecutionPlanEngine({
     raw,
+    autoPilotWorkingDraft,
     callModel: async (prompt) => {
       reply = await callModel(prompt);
       return reply.text;
@@ -218,8 +219,12 @@ export async function generateWorkingPlan(
   deps: GenerateDeps,
 ): Promise<{ ok: true; bundle: Record<string, unknown> } | { ok: false; message: string }> {
   try {
-    const { result, reply } = await draftWithModel(raw, deps);
-    if (!result.ok || !result.plan) return { ok: false, message: validationMessagesOf(result.issues).join(' ') };
+    const { result, reply } = await draftWithModel(raw, deps, true);
+    if (!result.ok || !result.plan) {
+      console.warn('[stage4-autopilot] invalid plan', result.issues.filter((issue) => issue.severity === 'error')
+        .map(({ code, path }) => ({ code, path })));
+      return { ok: false, message: validationMessagesOf(result.issues).join(' ') };
+    }
     const bundle = toRunRecord({
       result, raw, reply, createdAt: deps.now(),
       caseId: `autopilot:${raw.requestedProjectId}`, ...args,

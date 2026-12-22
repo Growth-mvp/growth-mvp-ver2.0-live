@@ -52,9 +52,33 @@ function safeTypeSummary(value: unknown): { receivedType: string; characterLengt
 
 const hasReferenceError = (issues: PlanIssue[]): boolean => issues.some((i) => i.severity === 'error' && i.code === 'SOURCE_REF_UNKNOWN');
 
+/** AutoPilotの追加KPIだけを、紐付く行動がすべて終わる最初の月に測れるよう調整する。 */
+function alignWorkingKpiDueDates(plan: AssembledPlan, notes: PlanIssue[]): AssembledPlan {
+  const { startYm, endYm } = plan.period;
+  const inPeriod = (ym: string) => ym >= startYm && ym <= endYm;
+  const actionMonths = new Map(plan.section2.actions.map(({ order, dueYm }) => [order, dueYm]));
+  const proposedKpis = plan.section3.proposedKpis.map((kpi) => {
+    if (!kpi.due || !inPeriod(kpi.due)) return kpi;
+    let due = kpi.due;
+    for (const order of kpi.supportsActionOrders) {
+      const actionMonth = actionMonths.get(order);
+      if (!actionMonth || !inPeriod(actionMonth)) return kpi;
+      if (actionMonth > due) due = actionMonth;
+    }
+    if (due === kpi.due) return kpi;
+    notes.push({
+      severity: 'info', code: 'AUTOPILOT_KPI_DUE_ALIGNED', path: `section3.${kpi.key}`,
+      message: `追加KPI「${kpi.label}」の仮期限を、最後の関連行動の期限に合わせて ${kpi.due} から ${due} に調整した`,
+    });
+    return { ...kpi, due };
+  });
+  return { ...plan, section3: { ...plan.section3, proposedKpis } };
+}
+
 export async function runExecutionPlanEngine(args: {
   raw: RawPlanInput;
   callModel: (prompt: string) => Promise<string>;
+  autoPilotWorkingDraft?: boolean;
   /** 時刻（ミリ秒）。既定は実時間。修正をするかどうかの判断に使う */
   clock?: () => number;
 }): Promise<ExecutionPlanEngineResult> {
@@ -73,7 +97,7 @@ export async function runExecutionPlanEngine(args: {
   const firstStart = clock();
   const firstText = await callModel(buildExecutionPlanPrompt(ctx0));
   const firstMs = clock() - firstStart;
-  let core = evaluateOutput(firstText, ctx0, normalizations);
+  let core = evaluateOutput(firstText, ctx0, normalizations, args.autoPilotWorkingDraft);
 
   if (!core.ok && hasReferenceError(core.issues)) {
     if (clock() - startedAt + firstMs > REPAIR_TIME_LIMIT_MS) {
@@ -93,7 +117,7 @@ export async function runExecutionPlanEngine(args: {
       if (repairedText === null) {
         notes.push({ severity: 'info', code: 'REF_REPAIR_FAILED', path: 'sourceRefs', message: '参照IDの修正の呼び出しに失敗した' });
       } else {
-        core = evaluateOutput(repairedText, ctx0, normalizations);
+        core = evaluateOutput(repairedText, ctx0, normalizations, args.autoPilotWorkingDraft);
         notes.push(
           core.ok
             ? { severity: 'info', code: 'REF_REPAIRED', path: 'sourceRefs', message: '入力にない参照IDを、AIに一度だけ修正させ、修正後の出力を検証した' }
@@ -113,7 +137,7 @@ export async function runExecutionPlanEngine(args: {
 }
 
 /* モデルの応答を、JSONの取り出し・形の検証・参照IDの正規化・計画の組み立て・計画の検証にかける */
-function evaluateOutput(text: string, ctx0: PlanContext, normalizations: Normalization[]): EngineCore {
+function evaluateOutput(text: string, ctx0: PlanContext, normalizations: Normalization[], autoPilotWorkingDraft = false): EngineCore {
   const fail = (issue: PlanIssue): EngineCore => ({
     ok: false,
     plan: null,
@@ -186,7 +210,8 @@ function evaluateOutput(text: string, ctx0: PlanContext, normalizations: Normali
     ctx = { ...ctx0, endYm: draft.provisionalPeriod.endYm, periodBasis: 'AI_PROVISIONAL' };
   }
 
-  const plan = assemblePlan(draft, ctx);
+  const assembled = assemblePlan(draft, ctx);
+  const plan = autoPilotWorkingDraft ? alignWorkingKpiDueDates(assembled, issues) : assembled;
   issues.push(...validatePlan(plan, ctx));
 
   return {

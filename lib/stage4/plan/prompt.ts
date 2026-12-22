@@ -241,7 +241,7 @@ ${protectedLines.length ? protectedLines.join('\n') : '（なし）'}
 ## 計画の期間
 ${periodSection(ctx)}
 - 行動は order を 1 から連番にし、dependsOn には先行する order のみを書く。先行行動の期限は後続以前にする。
-- KPIの期限は、その KPI を支える行動の期限より後にする（行動より前の期限は書かない）。
+- 追加KPIの期限は、supportsActionOrders に挙げたすべての行動のうち、最も遅い期限と同じ月か、それ以降の月にする。
 
 ## 担当者・予算
 - 担当者名は次の候補からのみ選ぶ、または null：${ownerLine}

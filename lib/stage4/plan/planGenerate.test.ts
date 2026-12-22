@@ -3,7 +3,8 @@ import { createMockModel } from './mockGenerate';
 import { generatePlanDraft, generateWorkingPlan, previewPlanDraft, type GenerateDeps } from './planGenerate';
 import type { GatewayResult, PlanGateway, ServiceContext } from './planService';
 import type { PlanDocRecord } from './planDocumentStore';
-import type { RawPlanStrategy } from './source';
+import type { RawPlanInput, RawPlanStrategy } from './source';
+import type { PlanDraft } from './types';
 
 const CO = 'fict-co-a';
 const ST = 'fict-strategy-a';
@@ -263,4 +264,64 @@ test('STAGE3の未採用施策を既存の計画エンジンで草案にし、�
   if (!generated.ok) throw new Error(generated.message);
   expect(generated.bundle).toMatchObject({ caseId: 'autopilot:np-12345678', executionStartable: false, rawOutput: '' });
   expect(generated.bundle.plan).toBeTruthy();
+});
+
+describe('AutoPilotの実行計画に追加されたKPIの期限', () => {
+  function modelWithEarlyKpi(actionOrders: number[]) {
+    return async (raw: RawPlanInput) => {
+      const mock = createMockModel(raw);
+      return async (prompt: string) => {
+        const reply = await mock(prompt);
+        const plan: PlanDraft = JSON.parse(reply.text);
+        plan.section3.kpis = [{
+          key: 'A1', kind: 'LEADING', label: '保守手順の確認件数',
+          target: 4, unit: '件', targetBasis: 'AI_PROVISIONAL',
+          due: plan.section2.actions[0].dueYm, owner: null,
+          measurement: '保守手順の確認記録を集計する', supportsActionOrders: actionOrders,
+        }];
+        return { ...reply, text: JSON.stringify(plan) };
+      };
+    };
+  }
+
+  const workingInput = (): RawPlanInput => ({
+    strategy: strategyRow() as unknown as RawPlanStrategy,
+    membershipCompanyId: CO, requestedStrategyId: ST, requestedProjectId: RENEWAL, currentYm: '2026-11',
+  });
+  const scope = { companyName: '架空', departmentName: '既存部門' };
+
+  it('追加KPIの期限だけを最も遅い関連行動に合わせ、1回のモデル呼び出しで保存可能な草案にする', async () => {
+    const raw = workingInput();
+    const modelWithKpi = await modelWithEarlyKpi([3, 1, 2])(raw);
+    const model = jest.fn(modelWithKpi);
+    const outcome = await generateWorkingPlan(raw, scope, deps({ modelFor: async () => model }));
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) throw new Error(outcome.message);
+    expect(model).toHaveBeenCalledTimes(1);
+    const original: PlanDraft = JSON.parse((await modelWithKpi('')).text);
+    const plan = outcome.bundle.plan as import('./types').AssembledPlan;
+    expect(plan.section2).toEqual(original.section2);
+    expect(plan.section3.proposedKpis).toEqual([{ ...original.section3.kpis[0], due: original.section2.actions[2].dueYm }]);
+    const baseline = await generateWorkingPlan(raw, scope, deps());
+    expect(baseline.ok).toBe(true);
+    if (!baseline.ok) throw new Error(baseline.message);
+    expect(plan.section3.protectedKpis).toEqual((baseline.bundle.plan as import('./types').AssembledPlan).section3.protectedKpis);
+    expect(outcome.bundle.issues).toEqual(expect.arrayContaining([expect.objectContaining({
+      code: 'AUTOPILOT_KPI_DUE_ALIGNED', path: 'section3.A1',
+    })]));
+  });
+
+  it('存在しない行動への参照があれば、期限の調整だけで通過させない', async () => {
+    const outcome = await generateWorkingPlan(workingInput(), scope, deps({ modelFor: modelWithEarlyKpi([3, 9]) }));
+    expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('存在しない行動 9') });
+  });
+
+  it('通常の実行計画生成では同じ期限矛盾を引き続き検証エラーにする', async () => {
+    const target = gateway();
+    const outcome = await generatePlanDraft(ctxOf(target.g), args, deps({ modelFor: modelWithEarlyKpi([3]) }));
+    expect(outcome).toMatchObject({ status: 'INVALID', cause: 'VALIDATION', messages: expect.arrayContaining([
+      'KPIの期限が、それを支える行動の期限より前',
+    ]) });
+    expect(target.calls.complete).toBe(0);
+  });
 });
