@@ -429,7 +429,9 @@ export default function PlanDocument(props: PlanDocumentProps) {
                   ) : (
                     <>
                       {doc.responsible.text}
-                      {doc.responsible.candidate && <span className="plan-note"> （候補。実行開始前に確定します）</span>}
+                      {doc.responsible.provisional
+                        ? <span className="plan-note"> AutoPilotが担当候補を仮置きしています。STAGE5で実際の担当者を確認・設定してください。</span>
+                        : doc.responsible.candidate && <span className="plan-note"> （候補。実行開始前に確定します）</span>}
                     </>
                   )}
                 </td>
@@ -549,9 +551,9 @@ export default function PlanDocument(props: PlanDocumentProps) {
                 {doc.impact.financeLines.map((f) => (
                   <li key={f.label}>
                     <span className={`plan-fin plan-fin-${f.status === 'NOT_CALCULATED' ? 'none' : 'some'}`}>
-                      {f.status === 'NOT_CALCULATED' ? '未試算' : f.status === 'CONFIRMED' ? 'STAGE6に反映' : '参考試算（未反映）'}
+                      {f.status === 'NOT_CALCULATED' ? '未算定／未確認' : f.status === 'CONFIRMED' ? 'STAGE6に反映' : '参考試算（未反映）'}
                     </span>{' '}
-                    <strong>{f.label}</strong>：{f.basis || '算定根拠は未入力です'}
+                    <strong>{f.label}</strong>：{f.status === 'NOT_CALCULATED' ? f.text : (f.basis || '算定根拠は未入力です')}
                   </li>
                 ))}
               </ul>

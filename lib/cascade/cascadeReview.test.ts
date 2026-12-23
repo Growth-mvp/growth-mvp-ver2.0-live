@@ -4,6 +4,7 @@ import {
   normalizeCascadeReview,
   reviewSlotCandidate,
   validateCascadeReview,
+  validateCascadeThemePlan,
   MAIN_LEVER_CORRECTION,
   INDIRECT_DEPARTMENT_GUIDANCE,
   departmentScopeFields,
@@ -396,5 +397,45 @@ describe('スロット4の診断（本文を含めない）', () => {
     expect(first.slot4.conditions.kpi_count).toBe(true);
     expect(first.slot4.structure.phaseCount).toBe(2);
     expect(JSON.stringify(diagnostics)).not.toContain('秘密の施策名');
+  });
+});
+
+describe('部門戦略のテーマ設計', () => {
+  const slots = [1, 2, 3, 4, 5].map((slot) => ({ slot }));
+  const refs = new Set(['S1']);
+  const plan = {
+    missionDraft: '電力機器事業の収益性を改善する',
+    missionDescription: '設備保全の支援を強化する',
+    currentPosition: '電力機器を供給する',
+    strategicRole: '保全需要の獲得と採算改善を担う',
+    themes: [
+      { slot: 1, title: '保全需要が未確認の設備向け点検提案', buyer: '更新時期が未確認の送配電事業者' },
+      { slot: 2, title: '点検基準が未設定の設備向け維持管理の提案', buyer: '電力設備の保守会社' },
+      { slot: 3, title: '診断サービスへの支払意思が未確認の顧客への有償検証', buyer: '蓄電設備を運用する事業者' },
+      { slot: 4, title: '保全提案を営業と技術で標準化', buyer: '電力機器の既存顧客' },
+      { slot: 5, title: '開発部と共同で導入条件が未確認の診断手順を検証', buyer: '電力設備の保全担当', partnerDepartment: '開発部' },
+    ].map((theme) => ({
+      ...theme, problem: '点検計画の判断に時間がかかる', intervention: '現場で診断手順を検証する',
+      customerChange: '点検の優先順位を決めやすくなる', revenueMechanism: '保全提案の継続契約を検証する',
+      differentiation: '担当する設備や提供段階ごとに分ける', strategyBasisIds: ['S1'],
+    })),
+  };
+
+  it('具体的なテーマと顧客に未確認・未設定の条件があっても通す', () => {
+    expect(validateCascadeThemePlan(plan, slots, PARTNERS, refs)).toEqual([]);
+  });
+
+  it.each(['未確認', '顧客：未設定', '（未確認）', '未定'])('顧客の具体性がない記入 %s は差し戻す', (buyer) => {
+    const themes = plan.themes.map((theme) => theme.slot === 3 ? { ...theme, buyer } : theme);
+    expect(validateCascadeThemePlan({ ...plan, themes }, slots, PARTNERS, refs)).toEqual(['slot_3_unspecified_theme']);
+  });
+
+  it('対象外のテーマ、無効な根拠、未登録の連携先を差し戻す', () => {
+    const themes = plan.themes.map((theme) => theme.slot === 5
+      ? { ...theme, title: '別セグメント向けの新規提案', strategyBasisIds: ['S99'], partnerDepartment: '未登録の部門' }
+      : theme);
+    expect(validateCascadeThemePlan({ ...plan, themes }, slots, PARTNERS, refs)).toEqual([
+      'slot_5_out_of_scope_theme', 'unregistered_partner', 'slot_5_basis',
+    ]);
   });
 });

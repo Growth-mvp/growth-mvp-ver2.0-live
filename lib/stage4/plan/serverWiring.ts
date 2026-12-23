@@ -12,7 +12,7 @@ import { buildStateFromDbRow } from '@/utils/supabase/strategy';
 import { createMockModel } from './mockGenerate';
 import { createPlanApi } from './planApi';
 import { createSupabasePlanGateway } from './planGatewaySupabase';
-import type { ModelReply } from './planGenerate';
+import type { GenerateDeps, ModelReply } from './planGenerate';
 import type { RawPlanInput, RawPlanStrategy } from './source';
 
 /* テーブルが無いことを示すPostgreSQL（42P01）とPostgREST（PGRST205）のコード */
@@ -53,6 +53,19 @@ async function openAiCall(prompt: string): Promise<ModelReply> {
   };
 }
 
+export const stage4Generation: GenerateDeps = {
+  now: () => new Date().toISOString(),
+  currentYm: () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  },
+  mapStrategy: (row) => ({ ...buildStateFromDbRow(row), id: row.id, company_id: row.company_id }) as unknown as RawPlanStrategy,
+  modelFor: async (raw: RawPlanInput) =>
+    process.env.STAGE4_PLAN_MODEL_MOCK === 'true' && process.env.NODE_ENV !== 'production'
+      ? createMockModel(raw)
+      : openAiCall,
+};
+
 export const stage4PlanApi = createPlanApi({
   verifyUser: (req) => getAuthUserIdFromBearer(getSupabaseAdmin(), req),
   gatewayFor: (req) => createSupabasePlanGateway(
@@ -66,16 +79,5 @@ export const stage4PlanApi = createPlanApi({
     const { error } = await userScopedClient(req).from('stage4_plan_documents').select('id').limit(0);
     return !error || !MISSING_TABLE_CODES.has(error.code ?? '');
   },
-  generation: {
-    now: () => new Date().toISOString(),
-    currentYm: () => {
-      const d = new Date();
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    },
-    mapStrategy: (row) => ({ ...buildStateFromDbRow(row), id: row.id, company_id: row.company_id }) as unknown as RawPlanStrategy,
-    modelFor: async (raw: RawPlanInput) =>
-      process.env.STAGE4_PLAN_MODEL_MOCK === 'true' && process.env.NODE_ENV !== 'production'
-        ? createMockModel(raw)
-        : openAiCall,
-  },
+  generation: stage4Generation,
 });

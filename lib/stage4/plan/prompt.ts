@@ -171,6 +171,8 @@ const FINANCE_RULES = `## 財務入力（section4）
 - 限界利益・粗利は、売上増加でも費用増加でもない。投資回収・回収期間・回収見込みも、売上増加・費用増加ではない。これらの項目の kind は NOT_FINANCIAL にし、method は FREE にする。freeNote に、算定に必要な入力（売上・直接原価・投資額・回収期間など）と、確認が必要な点を書く。これらは財務効果として反映せず、確認事項として残す。
 - kind が NOT_FINANCIAL の項目は、金額を作らない（value は null のままにする）。
 - 算定に使う入力の value は、入力情報から確認できる場合だけ数値。推定しかできないものは basis を HYPOTHESIS にして数値を書いてよい。根拠が無い場合は value を null、basis を UNCONFIRMED、confirmState を UNCONFIRMED にする。
+- STAGE2の全社業績目標（S2-TARGET）は、プロジェクトの目的・寄与を考える文脈として使う。全社目標との差額を個別プロジェクトへ機械的に割り振らず、このプロジェクト自身の因果関係と根拠がある場合だけ、寄与の仮説を section4 に記載する。仮説値は必ず HYPOTHESIS / AI_PROPOSED とし、確定効果として扱わない。
+- プロジェクトの因果関係に沿う数値入力を作れない場合も、財務効果を空欄扱いにせず NOT_FINANCIAL または FREE の項目にし、不足データ・次に確認する項目を明示する。
 - 金額（円）そのものは書かない。エンジンが入力から計算する。
 - confirmState は UNCONFIRMED（根拠なし）か AI_PROPOSED（AIの提案）だけを書く。USER_CONFIRMED は書かない（確認は利用者だけが行う）。
 - 顧客の売上増加と、自社の売上増加を混同しない。顧客の売上の変化は CUSTOMER_OUTCOME の KPI で示し、財務項目の根拠にしない。`;
@@ -241,7 +243,7 @@ ${protectedLines.length ? protectedLines.join('\n') : '（なし）'}
 ## 計画の期間
 ${periodSection(ctx)}
 - 行動は order を 1 から連番にし、dependsOn には先行する order のみを書く。先行行動の期限は後続以前にする。
-- KPIの期限は、その KPI を支える行動の期限より後にする（行動より前の期限は書かない）。
+- 追加KPIの期限は、supportsActionOrders に挙げたすべての行動のうち、最も遅い期限と同じ月か、それ以降の月にする。
 
 ## 担当者・予算
 - 担当者名は次の候補からのみ選ぶ、または null：${ownerLine}

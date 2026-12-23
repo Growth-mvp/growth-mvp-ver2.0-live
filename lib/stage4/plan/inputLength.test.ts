@@ -151,6 +151,7 @@ describe('上流の保存データの文字数で、計画書の入力を拒否�
       stage1: { financeYears: [], operatingMarginPct: null, roicPct: null, waccPct: null },
       stage2: {
         swot: { strength: 'a', weakness: 'b', opportunity: 'c', threat: 'd' },
+        companyTargets: [],
         finalStory: [],
         customerValue: null,
         priorityThemes: [],

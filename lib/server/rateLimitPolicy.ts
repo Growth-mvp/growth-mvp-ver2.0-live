@@ -21,6 +21,7 @@ export const RATE_LIMIT_RULES = {
 
 // 費用の発生する生成系（OpenAI を直接呼ぶ）
 const AI_GENERATION_PATTERNS: RegExp[] = [
+  /^\/api\/autopilot$/,
   /^\/api\/generate(?:-[^/]+)?$/,
   /^\/api\/recommend-[^/]+$/,
   /^\/api\/okr-from-exec$/,

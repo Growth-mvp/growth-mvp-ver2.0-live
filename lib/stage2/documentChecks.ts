@@ -25,7 +25,7 @@ const UNIT_TO_OKU: Record<string, number> = {
 const MONEY_MENTION = /(売上高|売上|営業利益)([^。\n、]{0,24}?)(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(億円|百万円|万円|千円)/g;
 const INTERNAL_TERM = /STAGE\s*\d/gi;
 /** 過去の実績・前期の数値は、登録目標（将来の目標）とは別物として扱う */
-const NOT_A_TARGET = /実績|前期|前年|現状|過去|3月期/;
+const NOT_A_TARGET = /実績|前期|前年|現状|過去|3月期|最新年度\s*[=＝：:]/;
 
 function snippetAround(text: string, index: number, length: number): string {
   const start = Math.max(0, index - 12);

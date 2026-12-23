@@ -2,6 +2,7 @@ import { FINANCE_EFFECT_BASIS_LABEL, FINANCE_EFFECT_METHOD_LABEL } from '@/lib/f
 import { downloadPlanPdf } from '@/lib/plans/export/downloadPlanPdf';
 import { displayColumnWeights, normalizeDisplayName, type PlanBlock, type PlanExportDocument, type PlanInline } from '@/lib/plans/export/planExportDocument';
 import { buildDocModel, ymJa, type DocModel, type Edits } from '@/lib/stage4/planView/documentModel';
+import type { FinanceLine } from '@/lib/stage4/planView/financeBridge';
 import { formatManYen } from '@/lib/stage4/planView/moneyInput';
 import type { ProjectPlanEffect, ProjectPlanFinance, ProjectPlanInvestment } from '@/lib/stage4/plan/projectPlanFinance';
 import type { FinanceEffectProjectStatus } from '@/utils/stage6/financeEffectPlan';
@@ -353,6 +354,27 @@ export function projectPlanExportDocument(input: ProjectPlanPdfInput): PlanExpor
       ...riskBlocks(doc),
     ],
   };
+}
+
+/* 画面の計画書の財務効果の行。PDFと同じ金額の言葉を使い、金額が算定できない効果は「未算定」とする（金額は補わない） */
+export function projectPlanFinanceLines(finance: ProjectPlanFinance): FinanceLine[] {
+  return finance.effects.map((item) => {
+    const title = KIND_TITLE[item.effect.kind];
+    const status: FinanceLine['status'] = item.result.status === 'INCOMPLETE'
+      ? 'NOT_CALCULATED'
+      : item.stage6.status === 'REFLECTED' ? 'CONFIRMED' : 'AI_ESTIMATE';
+    return {
+      label: title,
+      status,
+      text: `${title}：${amountText(item)}。営業利益への効果：${operatingText(item)}。STAGE6：${STAGE6_TEXT[item.stage6.status](item.stage6.reason)}`,
+      basis: item.effect.sourceNote ?? '',
+    };
+  });
+}
+
+/* 画面の計画書の投資・追加費用の表（PDFと同じ項目） */
+export function projectPlanInvestmentTable(finance: ProjectPlanFinance): { header: string[]; rows: string[][] } {
+  return { header: ['項目', '区分', '金額', '支出時期', 'STAGE6への反映'], rows: finance.investments.map(investmentRow) };
 }
 
 export async function downloadProjectPlanPdf(input: ProjectPlanPdfInput): Promise<void> {

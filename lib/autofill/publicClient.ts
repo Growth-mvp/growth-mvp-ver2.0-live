@@ -42,6 +42,7 @@ async function runDocumentFinanceInner(args: {
   token: string;
   signal?: AbortSignal;
   now?: () => string;
+  autoPilotCompany?: string;
   fetchImpl?: typeof fetch;
 }): Promise<PublicCandidateResult> {
   const doFetch = args.fetchImpl ?? fetch;
@@ -65,5 +66,6 @@ async function runDocumentFinanceInner(args: {
     candidates: json.candidates ?? [],
     profiles: (json.documentProfiles ?? []).map((p) => p.profile),
     fetchedAt,
+    autoPilotCompany: args.autoPilotCompany,
   });
 }

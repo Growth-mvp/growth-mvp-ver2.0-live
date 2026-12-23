@@ -257,4 +257,27 @@ describe('PUT /api/stage3/strategy-book', () => {
     expect(body.version).toBe(1);
     expect(body.state.drafts[0].draftId).toBe('draft-r1');
   });
+  it('元戦略が更新された場合は、自動生成した部門戦略案を保存しない', async () => {
+    const res = await PUT(put({ companyId: C1, strategyId: S1, expectedVersion: 0, expectedStrategyRevision: 6, state: draftState() }));
+    expect(res.status).toBe(409);
+    expect(writes).toEqual([]);
+  });
+
+  it('部門戦略書の通常保存は、保存済みのAutoPilot実行計画案を保持する', async () => {
+    const existingPlan = {
+      draftId: 'draft-execution', candidateId: 'np-12345678', departmentName: '営業部',
+      projectTitle: '計画案', candidateSignature: '{}', bundle: { stored: true },
+    };
+    tables.stage3_strategy_books = [{
+      strategy_id: S1, company_id: C1, version: 1,
+      state: { ...draftState(), autoPilotPlans: [existingPlan] },
+    }];
+    const res = await PUT(put({
+      companyId: C1, strategyId: S1, expectedVersion: 1,
+      state: { ...draftState(), autoPilotPlans: [{ ...existingPlan, bundle: { supplied: true } }] },
+    }));
+    expect(res.status).toBe(200);
+    expect(tables.stage3_strategy_books[0].state).toMatchObject({ autoPilotPlans: [existingPlan] });
+  });
+
 });

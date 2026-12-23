@@ -142,6 +142,18 @@ export function buildPlanSource(raw: RawPlanInput): { source: PlanSource; scope:
         opportunity: str(strategy.opportunity) ?? '',
         threat: str(strategy.threat) ?? '',
       },
+      companyTargets: (strategy.companyTargets ?? []).slice(0, 30).flatMap((target) => {
+        const base = num(target.base);
+        const label = str(target.label);
+        if (base === null || !label) return [];
+        return [{
+          id: str(target.id) ?? label,
+          label,
+          unit: str(target.unit) ?? '',
+          base,
+          dueYear: num(target.dueYear),
+        }];
+      }),
       finalStory: (strategy.finalStory ?? []).map((c) => ({ title: c.title ?? '', body: c.body ?? '' })),
       customerValue: str(mid?.strategicCore?.customerValue),
       priorityThemes: strs(mid?.priorityStrategicThemes),

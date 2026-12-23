@@ -26,7 +26,7 @@ export type ScreenEntry = {
 };
 
 export const SCREENS: readonly ScreenEntry[] = [
-  { id: 'home', helpEnabled: true, pathname: '/', label: 'トップページ', area: 'home', navVisible: true, status: 'active' },
+  { id: 'home', helpEnabled: true, pathname: '/', label: 'トップページ', area: 'home', navVisible: true, status: 'active', note: '「戦略をつくる」のAutoPilotからSTAGE1〜4を一括作成し、モーダルで進行状況と停止した工程・理由を確認できる' },
 
   { id: 'stage0', helpEnabled: true, pathname: '/stage0', label: 'STAGE0 アイスブレイク', area: 'stage', stage: 0, navVisible: true, status: 'active' },
   { id: 'stage1', helpEnabled: true, pathname: '/stage1', label: 'STAGE1 会社の現状はどうか', area: 'stage', stage: 1, navVisible: true, status: 'active' },

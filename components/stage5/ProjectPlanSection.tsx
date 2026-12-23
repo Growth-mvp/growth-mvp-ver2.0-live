@@ -5,13 +5,15 @@
  * 同じIDのプロジェクトが複数ある場合は、どの計画か特定できないため表示しない。 */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
+import PlanDocument from '@/components/okr/execution-plan/PlanDocument';
 import { currentPlanStoreKind, planStoreFor } from '@/components/okr/execution-plan/planStores';
 import { ActionProgressEditor, type LinkableKr } from '@/components/stage5/ActionProgressEditor';
 import { findProjectPositionById } from '@/lib/stage4/planView/financeBridgeStore';
+import type { FinanceLine } from '@/lib/stage4/planView/financeBridge';
 import type { Edits } from '@/lib/stage4/planView/documentModel';
 import { isStage4DocumentScreenEnabled } from '@/lib/stage4/plan/documentScreenFlag';
 import type { PlanDocActor, PlanDocKey, PlanDocRecord } from '@/lib/stage4/plan/planDocumentStore';
-import { downloadProjectPlanPdf } from '@/lib/stage4/plan/projectPlanPdf';
+import { downloadProjectPlanPdf, projectPlanFinanceLines, projectPlanInvestmentTable } from '@/lib/stage4/plan/projectPlanPdf';
 import { projectPlanFinanceOf } from '@/lib/stage4/plan/projectPlanFinance';
 import { progressOf, type ActionProgressRecord } from '@/lib/stage5/actionProgress';
 import type { ConsultActionRow } from '@/lib/stage5/consultFocusItems';
@@ -19,6 +21,8 @@ import { startedPlanView, type StartedPlanView } from '@/lib/stage5/startedPlans
 import { findDuplicateProjectIds } from '@/lib/strategy/projectIds';
 import { useStrategyStore } from '@/store/strategyStore';
 import { useUserStore } from '@/store/userStore';
+
+const noop = () => undefined;
 
 type Status =
   | { kind: 'idle' }
@@ -72,6 +76,7 @@ export function ProjectPlanSection(props: ProjectPlanSectionProps) {
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [showPlan, setShowPlan] = useState(false);
 
   const onLoadedRef = useRef(props.onLoaded);
   onLoadedRef.current = props.onLoaded;
@@ -156,6 +161,15 @@ export function ProjectPlanSection(props: ProjectPlanSectionProps) {
 
   const { view, record } = status;
   const progress = progressFor(departments, projectId);
+  const finance = storeCompanyId === companyId && storeStrategyId === strategyId
+    ? projectPlanFinanceOf({ departments, fiscalYearEnd, projectId })
+    : null;
+  const planFinanceLines: FinanceLine[] = !finance
+    ? [{ label: '財務効果', status: 'NOT_CALCULATED', text: '財務効果を読み込めないため、金額は表示できません（未確認）', basis: '' }]
+    : finance.effects.length > 0
+      ? projectPlanFinanceLines(finance)
+      : [{ label: '財務効果', status: 'NOT_CALCULATED', text: '財務効果は登録されていません（未算定）', basis: '' }];
+  const investments = finance ? projectPlanInvestmentTable(finance) : null;
 
   const openPdf = async () => {
     const finance = storeCompanyId === companyId && storeStrategyId === strategyId
@@ -195,6 +209,14 @@ export function ProjectPlanSection(props: ProjectPlanSectionProps) {
         <div className="flex flex-col items-start gap-1 md:items-end">
           <button
             type="button"
+            onClick={() => setShowPlan((open) => !open)}
+            aria-expanded={showPlan}
+            className="rounded-2xl border border-black/10 bg-white px-3 py-1.5 text-sm font-semibold text-gray-800 hover:bg-gray-50"
+          >
+            {showPlan ? '実行計画書を閉じる' : '実行計画書を見る'}
+          </button>
+          <button
+            type="button"
             onClick={openPdf}
             disabled={pdfBusy}
             className="rounded-2xl border border-black/10 bg-white px-3 py-1.5 text-sm font-semibold text-gray-800 hover:bg-gray-50 disabled:opacity-50"
@@ -210,6 +232,53 @@ export function ProjectPlanSection(props: ProjectPlanSectionProps) {
       </header>
 
       <p className="text-xs text-gray-600">責任者：{view.responsible || '未定'}</p>
+      {showPlan && (
+        <div className="space-y-3 rounded-2xl border border-black/10 p-3">
+          <p className="text-xs text-gray-600">実行計画書（読み取り専用）</p>
+          <PlanDocument
+            bundle={record.aiDraft}
+            readOnly
+            showAdoption={false}
+            persisted
+            mode="read"
+            committed={record.userEdits as Edits}
+            draft={{}}
+            adopted
+            adoptable={false}
+            blockers={[]}
+            notice={null}
+            financeLines={planFinanceLines}
+            onEnterEdit={noop}
+            onApply={noop}
+            onDiscard={noop}
+            onDraftChange={noop}
+            onAdopt={noop}
+            onUnadopt={noop}
+            onOpenStart={noop}
+          />
+          <div>
+            <h3 className="mb-2 text-sm font-semibold text-gray-800">必要投資額・追加経費（保存済み・読み取り専用）</h3>
+            {investments && investments.rows.length > 0 ? (
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr>{investments.header.map((h) => <th key={h} className="px-2 py-1 font-semibold text-gray-600">{h}</th>)}</tr>
+                </thead>
+                <tbody>
+                  {investments.rows.map((row, i) => (
+                    <tr key={i} className="border-t border-black/5">
+                      {row.map((cell, j) => <td key={j} className="px-2 py-1">{cell}</td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="text-xs text-gray-600">
+                {investments ? '必要投資額・追加経費は登録されていません（未算定）。' : '投資額を読み込めないため、表示できません（未確認）。'}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
       {children}
 
       <div>
