@@ -13,6 +13,8 @@ import { failResponse } from '@/lib/server/stage3DepartmentWrite';
 import { loadStrategyAccess } from '@/lib/server/stage3Adjustment';
 import { loadWorkspace, saveWorkspace } from '@/lib/server/stage3StrategyBook';
 import { verifyWorkspaceState, WorkspaceStateSchema } from '@/lib/cascade/stage3StrategyBook';
+import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
+import { isProjectActive } from '@/lib/cascade/projectLifecycle';
 import { settleLegacySelections } from '@/lib/cascade/stage3Settle';
 
 const IdsSchema = z.object({ companyId: z.string().uuid(), strategyId: z.string().uuid() });
@@ -54,6 +56,14 @@ export async function GET(req: Request) {
       version: loaded.workspace.version,
       state: settled.state,
       legacySettled: settled.counts,
+      linkedProjects: access.access.departments.flatMap((entry) => {
+        const department = entry as Record<string, unknown>;
+        const departmentKey = departmentKeyOf(department);
+        const projects = Array.isArray(department.projects) ? department.projects : [];
+        return projects.flatMap((project: Record<string, unknown>) =>
+          typeof project?.sourceCandidateId === 'string' && isProjectActive(project)
+            ? [{ departmentKey, candidateId: project.sourceCandidateId }] : []);
+      }),
       revision: access.access.revision,
       ...stage2,
     });
