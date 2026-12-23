@@ -123,12 +123,12 @@ test('取得した財務を保存してから論点を登録し、登録結果�
       departments: [{ name: 'エネルギー事業', projects: [{ id: `p-${candidateId}` }] }],
     });
   });
-  const chapters = [1, 2, 3, 4].map((n) => ({ title: `章${n}`, body: `本文${n}` }));
+  const chapters = [1, 2, 3, 4].map((n) => ({ title: `章${n}`, body: `第${n}章では、既存事業の実績と市場の変化を比較し、会社が資源を振り向ける事業を整理する。製品別の売上と採算を確認し、開発と販売が同じ重点用途に取り組めるよう、事業ごとの判断基準を定める。` }));
   const bridge = { keyThemes: ['テーマ'], departmentIssues: [], kpiCriteria: [] };
   Object.assign(useStrategyStore.getState() as unknown as Record<string, unknown>, {
     refetchFromServer: refresh,
     finalStoryDraft: chapters, finalStoryFinal: chapters, stage3_strategy_bridge: bridge,
-    stage2FinalDocumentEdits: { confirmed: { confirmedAt: '2026-12-22T00:00:00.000Z' } },
+    stage2FinalDocumentEdits: { confirmed: { confirmedAt: '2026-12-22T00:00:00.000Z', assumptions: { external: [], internal: [], implications: [] } } },
   });
   jest.mocked(runStage2WorkingDraft).mockResolvedValue({ bridge } as never);
   jest.mocked(runStage3WorkingDraft).mockResolvedValue({
@@ -172,11 +172,11 @@ test('STAGE3の戦略書で確定が確認できなければ、STAGE4の実行�
     segmentName: 'エネルギー＆インダストリー事業',
     linkedMetrics: ['operatingMargin'],
   };
-  const chapters = [1, 2, 3, 4].map((n) => ({ title: `章${n}`, body: `本文${n}` }));
+  const chapters = [1, 2, 3, 4].map((n) => ({ title: `章${n}`, body: `第${n}章では、既存事業の実績と市場の変化を比較し、会社が資源を振り向ける事業を整理する。製品別の売上と採算を確認し、開発と販売が同じ重点用途に取り組めるよう、事業ごとの判断基準を定める。` }));
   const bridge = { keyThemes: ['テーマ'], departmentIssues: [], kpiCriteria: [] };
   Object.assign(useStrategyStore.getState() as unknown as Record<string, unknown>, {
     finalStoryDraft: chapters, finalStoryFinal: chapters, stage3_strategy_bridge: bridge,
-    stage2FinalDocumentEdits: { confirmed: { confirmedAt: '2026-12-22T00:00:00.000Z' } },
+    stage2FinalDocumentEdits: { confirmed: { confirmedAt: '2026-12-22T00:00:00.000Z', assumptions: { external: [], internal: [], implications: [] } } },
   });
   jest.mocked(runStage2WorkingDraft).mockResolvedValue({ bridge } as never);
   jest.mocked(runStage3WorkingDraft).mockResolvedValue({
