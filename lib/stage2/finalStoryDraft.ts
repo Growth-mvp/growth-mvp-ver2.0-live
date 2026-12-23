@@ -33,6 +33,16 @@ export function isValidFinalStoryDraft(value: unknown): value is StoryChapter[] 
   );
 }
 
+/** 項目一覧や内部メモが長くても、第1章の本文としては扱わない。 */
+export function hasSubstantiveChapterOne(body: string): boolean {
+  const prose = body.split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => !/^(?:[・-]\s*)?(?:【(?:会社|MVV|財務|SWOT|勝ちパターン|事業ポートフォリオ)】|[（(]財務[）)]|(?:業種|売上高?|人数|最新年度|[MVSWOT]|Val)\s*[=＝])/iu.test(line))
+    .join('')
+    .replace(/\s/gu, '');
+  return prose.length >= 80 && prose.includes('。');
+}
+
 export type FinalStoryDraftSaveResult = {
   data?: { revision?: number; finalStoryDraft?: StoryChapter[]; finalStoryEdited?: StoryChapter[]; finalStoryFinal?: StoryChapter[] } | null;
   error: unknown;
