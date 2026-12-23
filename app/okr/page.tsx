@@ -7,7 +7,6 @@ if (typeof window !== 'undefined') {
 }
 
 import StrategyGuard from '@/app/StrategyGuard';
-import AutoPilotWorkingPlans from '@/components/okr/execution-plan/AutoPilotWorkingPlans';
 import { useSearchParams } from 'next/navigation';
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useCallback } from 'react';
@@ -5431,8 +5430,9 @@ const aggregateMilestones = (okrsV2: any[] | undefined) => {
       )}
 
       {/* header */}
-      <OKRHeader isHydrating={isHydrating} />
-      {process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED === 'true' && <AutoPilotWorkingPlans />}
+      <div id="autopilot-execution-plans" className="scroll-mt-6">
+        <OKRHeader isHydrating={isHydrating} />
+      </div>
 
       {/* STAGE4 作業エリア：中央寄せ＆幅最適化 */}
       <div className="mx-auto max-w-6xl">
@@ -5614,8 +5614,9 @@ const aggregateMilestones = (okrsV2: any[] | undefined) => {
                 <>
                   <ReflectionCandidatesSection onDelete={handleDeleteOKRCandidate} />
                   {stageHandoffs}
-                  <OKRHeader isHydrating={isHydrating} />
-                  {process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED === 'true' && <AutoPilotWorkingPlans />}
+                  <div id="autopilot-execution-plans" className="scroll-mt-6">
+                    <OKRHeader isHydrating={isHydrating} />
+                  </div>
                 </>
               }
             />
