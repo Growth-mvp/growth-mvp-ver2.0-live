@@ -13,6 +13,7 @@ const workspaceResponse = z.object({
   revision: z.number().int(),
   stage2Status: z.enum(['confirmed', 'not_confirmed', 'story_missing']).optional(),
   stage2PendingChanges: z.boolean().optional(),
+  linkedProjects: z.array(z.object({ departmentKey: z.string(), candidateId: z.string() })).optional(),
 });
 const cascadeResponse = z.object({
   departments: z.array(z.object({
@@ -172,10 +173,14 @@ export async function verifyStage3Adoption(
   const workspace = workspaceResponse.parse(await request(`/api/stage3/strategy-book?${new URLSearchParams(scope)}`));
   const departments = current().departments ?? [];
   const confirmed = confirmedDepartmentKeysOf(workspace.state, departments);
-  const decisions = new Map(workspace.state.projectSelections.map(({ candidateId, decision }) => [candidateId, decision]));
+  const decisions = new Map(workspace.state.projectSelections.map((selection) => [selection.candidateId, selection]));
+  const linked = new Map(workspace.linkedProjects?.map(({ candidateId, departmentKey }) => [candidateId, departmentKey]));
   const unconfirmed = departments
     .filter((dept) => !confirmed.has(departmentKeyOf(dept as unknown as Record<string, unknown>)))
     .map((dept) => dept.name);
-  const unapplied = candidateIds.filter((id) => decisions.get(id) !== 'applied');
+  const unapplied = candidateIds.filter((id) => {
+    const selection = decisions.get(id);
+    return selection?.decision !== 'applied' || linked.get(id) !== selection.departmentKey;
+  });
   return { unconfirmed, unapplied };
 }
