@@ -1884,9 +1884,15 @@ export function StrategyBookDesk({
     const hasRegen = hasInitial && regenVersion > initialVersion;
     // 全社一括確定でも、再生成案のない部門を『PDF出力可』と誤表示しない。
     // 正式に確定済みの部門は、別の部門の作業を始めても確定表示・確定版の閲覧・PDFを保つ。修正の作業中（revisingDept）だけ編集に戻す
-    const deptConfirmed = hasInitial && hasRegen && confirmedInScope(key) && !revisingDept[key];
+    const latestForDept = [...state.drafts].reverse().find((draft) => draft.generatedDepartmentKeys?.includes(key));
+    const autoPilotConfirmed = confirmedInScope(key) && latestForDept?.source === 'autopilot' &&
+      latestForDept.newProjects.some((candidate) =>
+        candidate.departmentKey === key &&
+        state.projectSelections.some((selection) => selection.candidateId === candidate.candidateId && selection.decision === 'applied') &&
+        !!linkedProjectOf(departments, candidate.candidateId));
+    const deptConfirmed = hasInitial && (hasRegen || autoPilotConfirmed) && confirmedInScope(key) && !revisingDept[key];
     const current: Phase = !hasInitial ? 1 : deptConfirmed ? 6 : !hasRegen ? 1 : 4;
-    return { hasInitial, hasRegen, deptConfirmed, current };
+    return { hasInitial, hasRegen, autoPilotConfirmed, deptConfirmed, current };
   };
 
   /* 表示中の段階。閲覧できる段階だけを、利用者の選択として採る（それ以外は作業の進み具合の段階） */
@@ -2504,6 +2510,7 @@ export function StrategyBookDesk({
               編集中のためPDFは出力できません。「編集を保存」か「編集をやめる」を押してから、出力してください。
             </p>
           )}
+          {!(progress.autoPilotConfirmed && !progress.hasRegen && effective === 6) && (
           <nav className="py-2" aria-label="戦略書の作業手順">
             <ol className="flex items-start">
               {STEPS.map((s, idx) => {
@@ -2554,6 +2561,7 @@ export function StrategyBookDesk({
               })}
             </ol>
           </nav>
+          )}
           {isOpen(1) && progress.hasInitial && initialDept && !progress.hasRegen && (
             <div className="flex flex-wrap items-center justify-between gap-4 border-y border-zinc-200 py-4">
               <div className="space-y-1">
@@ -2966,6 +2974,12 @@ export function StrategyBookDesk({
         {isOpen(6) && (
         <section className={sectionClass}>
           <h4 className={summaryClass}>この部門の確定内容</h4>
+          {progress.autoPilotConfirmed && !progress.hasRegen && (
+            <div className="space-y-3 px-4 py-4">
+              <p className="text-sm text-zinc-700">AutoPilotで確定した部門戦略です。</p>
+              {currentDoc && <StrategyBookDocument {...currentDoc} />}
+            </div>
+          )}
           <div className="space-y-4 border-t px-4 py-4">
             {confirmResultNote}
             <div className="flex flex-wrap items-center gap-3">
@@ -2999,12 +3013,14 @@ export function StrategyBookDesk({
                     </p>
                   );
                 })}
+                {(!progress.autoPilotConfirmed || progress.hasRegen) && (
                 <div className="flex flex-wrap items-center gap-3">
                   <Button variant="outline" onClick={reviseJudgments} disabled={!canOperate} className="rounded-full h-8 px-3 text-xs">
                     採否を変更する
                   </Button>
                   <span className="text-xs text-zinc-600">変更すると、確定した内容は未確定になり、再確定が必要です</span>
                 </div>
+                )}
               </div>
             )}
             <div className="space-y-2">
