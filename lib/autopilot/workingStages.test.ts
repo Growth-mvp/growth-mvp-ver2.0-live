@@ -179,7 +179,7 @@ test('STAGE3では施策を未採用候補として通常の事業・部門戦�
       workspace = validated.state;
       version += 1;
     }
-    return { state: workspace, version, revision: 3 };
+    return { state: workspace, version, revision: 3, stage2Status: 'confirmed', stage2PendingChanges: false };
   });
   const draft = await runStage3WorkingDraft(run);
   expect(draft?.newProjects).toHaveLength(1);
@@ -219,7 +219,7 @@ test('次の部門が停止しても、リロード後に保存済み部門を�
       workspace = verified.state;
       version += 1;
     }
-    return JSON.parse(JSON.stringify({ state: workspace, version, revision: 3 }));
+    return JSON.parse(JSON.stringify({ state: workspace, version, revision: 3, stage2Status: 'confirmed', stage2PendingChanges: false }));
   };
   const first = setup();
   Object.assign(first.state, stage2);
