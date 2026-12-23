@@ -149,18 +149,39 @@ export async function runExecutionPlanEngine(args: {
 
   const firstStart = clock();
   const prompt = buildExecutionPlanPrompt(ctx0);
-  const firstText = await callModel(args.autoPilotWorkingDraft ? `${prompt}
+  const generationPrompt = args.autoPilotWorkingDraft ? `${prompt}
 
 ## AutoPilotの財務効果案
 - 施策を実施しない同期間との差を対象とする。全社目標、既存事業の自然増、事業全体の平均値を施策へ配賦しない。
 - 増収なら増分数量と単価、削減なら回避できる費用に対応する数量と単価を示す。通常の売上目標や余った工数をそのまま金額にしない。
 - 数字を使えるのは、この案件に登録された確定済みKPIが必要な値を明示する場合。目標は仮定として扱い、入力の label、value、unit はKPIと一致させ、該当の S3-KPI 参照だけを付ける。
 - 不明な数量・価格・増分費用・投資見積は null。売上だけ算定可能なら売上のみ扱い、営業利益に必要な追加原価・追加費用は確認事項に残す。
-- 金額が出なくても財務効果案を最低1件残す。freeNote に試算の式と対象製品・顧客・期間、不足データと確認先を短く書く。投資支出と営業費用は区別する。` : prompt);
+- 金額が出なくても財務効果案を最低1件残す。freeNote に試算の式と対象製品・顧客・期間、不足データと確認先を短く書く。投資支出と営業費用は区別する。` : prompt;
+  const firstText = await callModel(generationPrompt);
   const firstMs = clock() - firstStart;
   let core = evaluateOutput(firstText, ctx0, normalizations, args.autoPilotWorkingDraft);
 
-  if (!core.ok && hasReferenceError(core.issues)) {
+  const shapeFailure = core.issues.find(({ code }) => code === 'JSON_NOT_FOUND' || code === 'SCHEMA_INVALID');
+  if (args.autoPilotWorkingDraft && !core.ok && shapeFailure) {
+    if (clock() - startedAt + firstMs <= REPAIR_TIME_LIMIT_MS) {
+      try {
+        const retriedText = await callModel(`${generationPrompt}
+
+直前の出力は計画書のJSONとして検証できなかった。同じ案件について最初から出力し直す。
+JSONオブジェクトを1つだけ返し、例のキー・値の型・必須項目に従う。長い説明は短くし、途中で切らず閉じ括弧まで出力する。`);
+        core = evaluateOutput(retriedText, ctx0, normalizations, args.autoPilotWorkingDraft);
+        notes.push({
+          severity: 'info', code: 'AUTOPILOT_SHAPE_RETRY', path: shapeFailure.path,
+          message: core.ok ? '形式エラーの後、再生成した計画案の検証に通った' : '形式エラーの後の再生成も検証に通らなかった',
+        });
+      } catch {
+        notes.push({
+          severity: 'info', code: 'AUTOPILOT_SHAPE_RETRY_FAILED', path: shapeFailure.path,
+          message: '形式エラーの後の再生成に失敗した',
+        });
+      }
+    }
+  } else if (!core.ok && hasReferenceError(core.issues)) {
     if (clock() - startedAt + firstMs > REPAIR_TIME_LIMIT_MS) {
       notes.push({ severity: 'info', code: 'REF_REPAIR_SKIPPED', path: 'sourceRefs', message: '残り時間が足りないため、参照IDの修正は行わなかった' });
     } else {
