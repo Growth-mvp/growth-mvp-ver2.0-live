@@ -1886,25 +1886,26 @@ export function StrategyBookDesk({
     const hasRegen = initialVersion > 0 && regenVersion > initialVersion;
     // 全社一括確定でも、再生成案のない部門を『PDF出力可』と誤表示しない。
     // 正式に確定済みの部門は、別の部門の作業を始めても確定表示・確定版の閲覧・PDFを保つ。修正の作業中（revisingDept）だけ編集に戻す
-    const activeCandidates = (latestForDept?.newProjects ?? []).filter((candidate) => {
-      if (candidate.departmentKey !== key) return false;
-      const decision = state.projectSelections.find((selection) => selection.candidateId === candidate.candidateId)?.decision;
-      return decision === 'pending' || decision === 'applied';
-    });
-    const autoPilotConfirmed = autoPilotDraft && confirmedInScope(key) && activeCandidates.length > 0 &&
-      activeCandidates.every((candidate) =>
-        state.projectSelections.some((selection) => selection.candidateId === candidate.candidateId && selection.decision === 'applied') &&
-        !!linkedProjectOf(departments, candidate.candidateId));
+    const official = departments.find((dept) => departmentKeyOf(dept as unknown as AnyRecord) === key);
+    const autoPilotConfirmed = autoPilotDraft && confirmedInScope(key) &&
+      state.drafts.some((draft) => draft.source === 'autopilot' && draft.newProjects.some((candidate) => {
+        if (candidate.departmentKey !== key) return false;
+        const linked = linkedProjectOf(official ? [official] : [], candidate.candidateId);
+        if (!linked || !isProjectActive(linked)) return false;
+        const decision = state.projectSelections.find((selection) => selection.candidateId === candidate.candidateId)?.decision;
+        const judgment = confirmedJudgmentOf(state.confirmedJudgments, 'project', key, candidate.candidateId);
+        return decision === 'applied' || judgment?.decision === 'adopted';
+      }));
     const deptConfirmed = hasInitial && (hasRegen || autoPilotConfirmed) && confirmedInScope(key) && !revisingDept[key];
     const current: Phase = !hasInitial ? 1 : deptConfirmed ? 6 : !hasRegen ? 1 : 4;
-    return { hasInitial, hasRegen, autoPilotConfirmed, deptConfirmed, current };
+    return { hasInitial, hasRegen, autoPilotConfirmed, deptConfirmed, current, autoPilotDraft: autoPilotDraft ? latestForDept : undefined };
   };
 
   /* 表示中の段階。閲覧できる段階だけを、利用者の選択として採る（それ以外は作業の進み具合の段階） */
   const phaseOf = (key: string, progress: ReturnType<typeof progressOf>): Phase => {
     const requested = viewByDept[key];
     // 確定済みのSTEP4は確定完了画面（Phase6）。採否の変更を始めた部門だけ採否画面を開く
-    if (requested === 5 && progress.deptConfirmed && !revisingDept[key]) return 6;
+    if (progress.deptConfirmed && (progress.autoPilotConfirmed || requested === 5)) return 6;
     const allowed =
       requested === 1 ||
       (requested === 2 && progress.hasInitial) ||
@@ -2421,7 +2422,7 @@ export function StrategyBookDesk({
     };
     const initialDoc = docFor(latestInitial);
     const regenDoc = docFor(latestRegen);
-    const currentDoc = docFor(latestRegen ?? latestInitial);
+    const currentDoc = docFor(latestRegen ?? (progress.autoPilotConfirmed ? progress.autoPilotDraft : undefined) ?? latestInitial);
     const oldVersionRows = DOC_FIELDS.map((f) => ({
       f,
       text: linesOf(baseOf(f.item)[DEPT_PROPOSAL_ITEMS[f.item].keys[0]]).map(showText).join(f.lines ? '\n' : ''),
