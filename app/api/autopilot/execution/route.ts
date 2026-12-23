@@ -40,17 +40,34 @@ export async function POST(req: Request) {
     if (!loaded.ok) return json({ error: '部門戦略の作業版を確認できませんでした。' }, loaded.status);
     const { workspace } = loaded;
     const draft = latestDraft(workspace.state);
-    const candidate = draft?.draftId === key.draftId ? draft.newProjects.find((entry) => entry.candidateId === key.candidateId) : undefined;
+    const conflict = (code: string, error: string) => {
+      console.warn('[autopilot-execution] candidate conflict', {
+        code, requestedDraftId: key.draftId, currentDraftId: draft?.draftId,
+        candidateId: key.candidateId, workspaceVersion: workspace.version,
+      });
+      return json({ code, error }, 409);
+    };
+    if (!draft || draft.draftId !== key.draftId) {
+      return conflict('draft_changed', '部門戦略の作業版が変わりました。再読み込みしてから再開してください。');
+    }
+    const candidate = draft.newProjects.find((entry) => entry.candidateId === key.candidateId);
+    if (!candidate) return conflict('candidate_missing', '対象の施策案が部門戦略の作業版にありません。');
     const department = (access.departments as unknown as Department[]).find((dept) =>
       departmentKeyOf(dept as unknown as Record<string, unknown>) === candidate?.departmentKey);
     const selection = workspace.state.projectSelections.find(({ candidateId }) => candidateId === key.candidateId);
-    if (!draft || !candidate || !department || !selection) return json({ error: '施策案が変更されたため、部門戦略を再読み込みしてください。' }, 409);
+    if (!department) return conflict('department_missing', '施策案に紐づく事業・部門が見つかりません。');
+    if (!selection) return conflict('selection_missing', '対象の施策案の採否記録が見つかりません。');
     const candidateSignature = JSON.stringify(candidate.project);
     const savedPlan = workspace.state.autoPilotPlans?.find((item) =>
       item.draftId === key.draftId && item.candidateId === key.candidateId && item.candidateSignature === candidateSignature);
     // 保存済みの確定プロジェクトは、その計画案を再利用してSTAGE4の未完了工程から続ける。
     if (selection.decision === 'applied' && savedPlan) return json({ plan: savedPlan });
-    if (selection.decision !== 'pending') return json({ error: '施策案が変更されたため、部門戦略を再読み込みしてください。' }, 409);
+    if (selection.decision !== 'pending') {
+      if (selection.decision === 'applied') {
+        return conflict('applied_plan_missing', '施策案は確定済みですが、現在の施策案と一致する保存済み実行計画が見つかりません。');
+      }
+      return conflict('candidate_not_pending', '対象の施策案は保留、または不採用になっています。');
+    }
 
     const { data: row, error } = await admin.from('strategy_data').select('*')
       .eq('company_id', key.companyId).eq('id', key.strategyId).eq('revision', access.revision).maybeSingle();
