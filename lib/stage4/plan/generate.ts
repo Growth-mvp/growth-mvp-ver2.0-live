@@ -3,7 +3,7 @@ import { buildPlanContext, type PlanContext } from './context';
 import { estimateFinanceItem, type FinanceEstimate } from './finance';
 import { buildExecutionPlanPrompt, buildReferenceRepairPrompt } from './prompt';
 import { buildPlanSource, type RawPlanInput } from './source';
-import { PlanDraftSchema, type AssembledPlan, type PlanIssue } from './types';
+import { PlanDraftSchema, type AssembledPlan, type PlanFinanceItem, type PlanIssue } from './types';
 import { validatePlan } from './validate';
 import { canonicalizeRefs } from './refs';
 import { normalizeKnownDrift, type Normalization } from './normalize';
@@ -75,6 +75,59 @@ function alignWorkingKpiDueDates(plan: AssembledPlan, notes: PlanIssue[]): Assem
   return { ...plan, section3: { ...plan.section3, proposedKpis } };
 }
 
+/* AutoPilotの試算入力は、案件の確定済みKPIと照合できる値に限定する。
+ * 確定済みKPIも達成前は仮定として、資料値や利用者が確認済みの財務効果と区別する。 */
+function autoPilotFinanceItems(items: PlanFinanceItem[], ctx: PlanContext): PlanFinanceItem[] {
+  if (items.length === 0) {
+    return [{
+      key: 'F1',
+      label: '施策による売上・費用の増減を確認',
+      kind: 'NOT_FINANCIAL',
+      method: 'FREE',
+      inputs: [{
+        role: 'OTHER', label: '施策あり・なしの数量差と単価または回避可能原価',
+        value: null, unit: '未設定', basis: 'UNCONFIRMED', confirmState: 'UNCONFIRMED', sourceRefs: [],
+      }],
+      amountBasis: 'TOTAL',
+      startYm: ctx.startYm,
+      endYm: null,
+      sourceNote: 'この施策単体の効果を算定できる入力を確認する。',
+      freeNote: '対象期間の増分数量×単価、または削減数量×回避可能原価を事業部門に確認する。',
+      basedOnKpiKeys: [],
+    }];
+  }
+
+  const kpisByRef = new Map(ctx.stage3Kpis
+    .filter((kpi) => kpi.basis === 'USER_CONFIRMED' && kpi.target !== null && kpi.unit.trim())
+    .map((kpi) => [`S3-KPI-${kpi.id}`, kpi]));
+
+  return items.map((item): PlanFinanceItem => ({
+    ...item,
+    inputs: item.inputs.map((input) => {
+      const ref = input.sourceRefs.length === 1 ? input.sourceRefs[0] : undefined;
+      const kpi = ref ? kpisByRef.get(ref) : undefined;
+      const unit = input.unit.normalize('NFKC').trim().replace('／', '/');
+      const quantity = item.inputs.find((candidate) => candidate.role === 'QUANTITY');
+      const validUnit = input.role === 'WIN_RATE' ? unit === '%'
+        : input.role === 'AVG_DEAL' ? unit === '円/件'
+        : input.role === 'UNIT_PRICE' ? !!quantity && unit === `円/${quantity.unit.normalize('NFKC').trim()}`
+        : input.role === 'DIRECT_AMOUNT' ? unit === '円'
+        : input.role === 'QUANTITY' || input.role === 'MEETINGS' ? !/[円%]/.test(unit)
+        : true;
+      const needsIncrement = input.role === 'QUANTITY' || input.role === 'MEETINGS' || input.role === 'DIRECT_AMOUNT';
+      const isIncrement = !needsIncrement || /増分|追加|削減|減少|回避|差額|純増/.test(input.label);
+      const inPeriod = kpi?.due && kpi.due >= item.startYm && kpi.due <= (item.endYm ?? ctx.endYm ?? item.startYm);
+      if (
+        inPeriod && isIncrement && item.kind !== 'NOT_FINANCIAL' && validUnit && kpi && input.value !== null &&
+        kpi.target === input.value && kpi.unit.trim() === input.unit.trim() && kpi.label.trim() === input.label.trim()
+      ) {
+        return { ...input, basis: 'HYPOTHESIS', confirmState: 'AI_PROPOSED' };
+      }
+      return { ...input, value: null, basis: 'UNCONFIRMED', confirmState: 'UNCONFIRMED', sourceRefs: [] };
+    }),
+  }));
+}
+
 export async function runExecutionPlanEngine(args: {
   raw: RawPlanInput;
   callModel: (prompt: string) => Promise<string>;
@@ -95,7 +148,15 @@ export async function runExecutionPlanEngine(args: {
   const notes: PlanIssue[] = [];
 
   const firstStart = clock();
-  const firstText = await callModel(buildExecutionPlanPrompt(ctx0));
+  const prompt = buildExecutionPlanPrompt(ctx0);
+  const firstText = await callModel(args.autoPilotWorkingDraft ? `${prompt}
+
+## AutoPilotの財務効果案
+- 施策を実施しない同期間との差を対象とする。全社目標、既存事業の自然増、事業全体の平均値を施策へ配賦しない。
+- 増収なら増分数量と単価、削減なら回避できる費用に対応する数量と単価を示す。通常の売上目標や余った工数をそのまま金額にしない。
+- 数字を使えるのは、この案件に登録された確定済みKPIが必要な値を明示する場合。目標は仮定として扱い、入力の label、value、unit はKPIと一致させ、該当の S3-KPI 参照だけを付ける。
+- 不明な数量・価格・増分費用・投資見積は null。売上だけ算定可能なら売上のみ扱い、営業利益に必要な追加原価・追加費用は確認事項に残す。
+- 金額が出なくても財務効果案を最低1件残す。freeNote に試算の式と対象製品・顧客・期間、不足データと確認先を短く書く。投資支出と営業費用は区別する。` : prompt);
   const firstMs = clock() - firstStart;
   let core = evaluateOutput(firstText, ctx0, normalizations, args.autoPilotWorkingDraft);
 
@@ -210,6 +271,9 @@ function evaluateOutput(text: string, ctx0: PlanContext, normalizations: Normali
     ctx = { ...ctx0, endYm: draft.provisionalPeriod.endYm, periodBasis: 'AI_PROVISIONAL' };
   }
 
+  if (autoPilotWorkingDraft) {
+    draft.section4.financeItems = autoPilotFinanceItems(draft.section4.financeItems, ctx);
+  }
   const assembled = assemblePlan(draft, ctx);
   const plan = autoPilotWorkingDraft ? alignWorkingKpiDueDates(assembled, issues) : assembled;
   issues.push(...validatePlan(plan, ctx));
