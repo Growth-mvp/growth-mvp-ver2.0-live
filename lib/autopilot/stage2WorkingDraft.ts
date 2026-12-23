@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
 import { externalAnalysisFingerprintOf, issueAnalysisFingerprintOf, separateIssueIds } from '@/lib/stage2/issueAnalysis';
-import { isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
+import { hasSubstantiveChapterOne, isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 import { buildStage2FinancePayload } from '@/utils/finance/stage2FinancePayload';
 import type { StrategyState } from '@/store/strategyStore';
 import type { WinPatternCandidate } from '@/types/strategy';
@@ -51,16 +51,8 @@ function marketAnalysisReady(state: StrategyState) {
     (ot.opportunity?.length ?? 0) + (ot.threat?.length ?? 0) > 0);
 }
 
-const CHAPTER_ONE_MIN_LENGTH = 80;
-const labelOnlyLine = /^[^。、\n]{1,24}\s*[=＝:：]\s*(?:[….\-－―~〜]*|未[設定入力記載]*|なし)\s*$/u;
 function isSubstantiveChapterOne(story: unknown) {
-  if (!isValidFinalStoryDraft(story)) return false;
-  const content = story[0].body.split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line && !labelOnlyLine.test(line))
-    .join('')
-    .replace(/[\s…‥]/gu, '');
-  return content.length >= CHAPTER_ONE_MIN_LENGTH;
+  return isValidFinalStoryDraft(story) && hasSubstantiveChapterOne(story[0].body);
 }
 
 const chapterSchema = z.object({ title: z.string(), body: z.string() });
@@ -268,7 +260,7 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
   if (checkpoint().finalBasis !== basis || !isSubstantiveChapterOne(state.finalStoryDraft)) {
     detail?.('最終戦略案を作成中');
     const generateFinal = async () => nativeFinalSchema.parse(await ask('/api/stage2/generate-final', {
-      ...draftPayload, storyDraft: state.storyDraft, winPatternsCandidate: state.winPatternsCandidate, csvFinanceData: financeRows,
+      autoPilot: true, ...draftPayload, storyDraft: state.storyDraft, winPatternsCandidate: state.winPatternsCandidate, csvFinanceData: financeRows,
     }));
     let final = await generateFinal();
     if (isValidFinalStoryDraft(final.finalStory) && !isSubstantiveChapterOne(final.finalStory)) {
