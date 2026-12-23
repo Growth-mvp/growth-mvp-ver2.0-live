@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { hasSubstantiveChapterOne } from '@/lib/stage2/finalStoryDraft';
 import 'server-only';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -2283,6 +2284,28 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
         strategyDataId: requestedStrategyDataId?.slice(0, 8),
         ...executiveStoryQuality,
       });
+    }
+
+    if (body.autoPilot === true && sections[0] && !hasSubstantiveChapterOne(sections[0].body)) {
+      const actuals = [
+        finMini?.sales != null ? `売上高${finMini.sales.toLocaleString('ja-JP')}百万円` : '',
+        finMini?.operating_profit != null ? `営業利益${finMini.operating_profit.toLocaleString('ja-JP')}百万円` : '',
+      ].filter(Boolean);
+      const market = [swotSuggestions.opportunity, swotSuggestions.threat]
+        .flatMap((items) => Array.isArray(items) ? items : [])
+        .map((item) => asText(item, 240))
+        .filter(Boolean)
+        .slice(0, 2);
+      const portfolioNames = getUniqueSegmentNames(segmentsText).slice(0, 6);
+      const firstChapter = [
+        actuals.length ? `登録された直近の実績${finMini?.year ? `（${finMini.year}年度）` : ''}は、${actuals.join('、')}である。` : '',
+        portfolioNames.length ? `${portfolioNames.join('、')}について、既存事業の収益を維持する取り組みと、将来の成長につながる取り組みを整理する。` : '',
+        market.length ? `市場分析で挙がった論点は「${market.join('」「')}」である。顧客需要や競争の変化が自社の受注と採算にどの程度影響するかを検証する。` : '',
+        '今この判断が必要なのは、全社の売上・営業利益の目標に向け、各事業でどの収益を守り、どの用途に人員や投資を振り向けるかを早い段階で決めるためである。判断に必要な需要や採算が未確認の領域は、次章の戦略を検証するための論点として扱う。',
+      ].filter(Boolean).join('\n\n');
+      sections = sections.map((section, index) => index === 0 ? { ...section, body: firstChapter } : section);
+      finalStory = finalStory.map((chapter, index) => index === 0 ? { ...chapter, body: firstChapter } : chapter);
+      longform = sections.map((section) => `【${section.heading}】\n${section.body}`).join('\n\n');
     }
 
     /* ---------- ★STEP6: 中計設計（midtermStrategy）の第2パス生成 ----------
