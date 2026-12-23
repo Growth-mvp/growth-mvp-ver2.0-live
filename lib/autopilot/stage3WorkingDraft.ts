@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { confirmedDepartmentKeysOf } from '@/lib/cascade/stage3DepartmentScope';
 import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 import { buildDeptProposals, pickAdoptableProject, stripOkrIdentity } from '@/lib/cascade/stage3Candidates';
 import { draftDepartmentsFrom, keepRegeneratedCandidates, newProjectCandidatesFrom, projectSelectionsFrom, selectionsFrom } from '@/lib/cascade/stage3Draft';
@@ -6,7 +7,13 @@ import { MAX_DRAFTS, WorkspaceStateSchema, latestDraft, type WorkspaceState } fr
 import { isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 import type { WorkingRun } from './stage2WorkingDraft';
 
-const workspaceResponse = z.object({ state: WorkspaceStateSchema, version: z.number().int().min(0), revision: z.number().int() });
+const workspaceResponse = z.object({
+  state: WorkspaceStateSchema,
+  version: z.number().int().min(0),
+  revision: z.number().int(),
+  stage2Status: z.enum(['confirmed', 'not_confirmed', 'story_missing']).optional(),
+  stage2PendingChanges: z.boolean().optional(),
+});
 const cascadeResponse = z.object({
   departments: z.array(z.object({
     name: z.string(),
@@ -48,6 +55,9 @@ export async function runStage3WorkingDraft({ current, save, request, detail }: 
   const workspacePath = '/api/stage3/strategy-book';
   const readWorkspace = async () => workspaceResponse.parse(await request(`${workspacePath}?${query}`));
   let before = await readWorkspace();
+  if (handoff && (before.stage2Status !== 'confirmed' || before.stage2PendingChanges !== false)) {
+    throw new Error('保存済みの全社戦略に未確定の内容があります。STAGE2を確定してから再開してください。');
+  }
   if (revision !== before.revision) throw new Error('別の操作で戦略が更新されました。再読み込みしてからAutoPilotを再開してください。');
   const official = (saved.departments ?? []) as unknown as Record<string, unknown>[];
   const officialKeys = official.map(departmentKeyOf);
@@ -160,9 +170,10 @@ export async function verifyStage3Adoption(
   candidateIds: string[],
 ) {
   const workspace = workspaceResponse.parse(await request(`/api/stage3/strategy-book?${new URLSearchParams(scope)}`));
-  const confirmed = new Set(workspace.state.confirmedDepartmentKeys ?? []);
+  const departments = current().departments ?? [];
+  const confirmed = confirmedDepartmentKeysOf(workspace.state, departments);
   const decisions = new Map(workspace.state.projectSelections.map(({ candidateId, decision }) => [candidateId, decision]));
-  const unconfirmed = (current().departments ?? [])
+  const unconfirmed = departments
     .filter((dept) => !confirmed.has(departmentKeyOf(dept as unknown as Record<string, unknown>)))
     .map((dept) => dept.name);
   const unapplied = candidateIds.filter((id) => decisions.get(id) !== 'applied');
