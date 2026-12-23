@@ -2,6 +2,7 @@ import 'server-only';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { AutoPilotPlanSchema, CANDIDATE_PROJECT_ID, latestDraft } from '@/lib/cascade/stage3StrategyBook';
+import { isProjectActive } from '@/lib/cascade/projectLifecycle';
 import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { loadStrategyAccess } from '@/lib/server/stage3Adjustment';
@@ -57,17 +58,21 @@ export async function POST(req: Request) {
     const selection = workspace.state.projectSelections.find(({ candidateId }) => candidateId === key.candidateId);
     if (!department) return conflict('department_missing', '施策案に紐づく事業・部門が見つかりません。');
     if (!selection) return conflict('selection_missing', '対象の施策案の採否記録が見つかりません。');
+    if (selection.decision === 'applied') {
+      const linkedProjects = (department.projects ?? []).filter((project) =>
+        project.sourceCandidateId === candidate.candidateId && isProjectActive(project));
+      const projectId = linkedProjects.length === 1 ? linkedProjects[0].id : undefined;
+      if (projectId === undefined || projectId === null || !String(projectId).trim()) {
+        return conflict('applied_project_unresolved', '確定済み施策に紐づく正式プロジェクトを特定できませんでした。');
+      }
+      return json({ existingProjectId: String(projectId) });
+    }
+    if (selection.decision !== 'pending') {
+      return conflict('candidate_not_pending', '対象の施策案は保留、または不採用になっています。');
+    }
     const candidateSignature = JSON.stringify(candidate.project);
     const savedPlan = workspace.state.autoPilotPlans?.find((item) =>
       item.draftId === key.draftId && item.candidateId === key.candidateId && item.candidateSignature === candidateSignature);
-    // 保存済みの確定プロジェクトは、その計画案を再利用してSTAGE4の未完了工程から続ける。
-    if (selection.decision === 'applied' && savedPlan) return json({ plan: savedPlan });
-    if (selection.decision !== 'pending') {
-      if (selection.decision === 'applied') {
-        return conflict('applied_plan_missing', '施策案は確定済みですが、現在の施策案と一致する保存済み実行計画が見つかりません。');
-      }
-      return conflict('candidate_not_pending', '対象の施策案は保留、または不採用になっています。');
-    }
 
     const { data: row, error } = await admin.from('strategy_data').select('*')
       .eq('company_id', key.companyId).eq('id', key.strategyId).eq('revision', access.revision).maybeSingle();
