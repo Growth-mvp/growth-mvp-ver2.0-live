@@ -12,7 +12,8 @@ import { documentInputs } from '@/lib/autopilot/documentInputs';
 import { runDocumentFinance } from '@/lib/autofill/publicClient';
 import { AutoPilotPlanSchema } from '@/lib/cascade/stage3StrategyBook';
 import { plannedProjectIdOf } from '@/lib/cascade/stage3Confirm';
-import { isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
+import { hasSubstantiveChapterOne, isSameStoryChapters, isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
+import { buildConfirmedDocumentEdits, buildStrategicAssumptions, findUnconfirmedChanges, resolveStrategicAssumptions, withMidtermSnapshot } from '@/lib/stage2/finalDocument';
 import { useUserStore } from '@/store/userStore';
 import { useStrategyStore } from '@/store/strategyStore';
 import { supabase } from '@/utils/supabase/client';
@@ -242,36 +243,57 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       const handoff = await runStage2WorkingDraft(run, { ...checked, publicData: evidence }, inputsChanged);
       const stage2State = current();
       const confirmedStory = stage2State.finalStoryDraft;
-      if (!confirmedStory?.length || !handoff?.bridge) {
+      if (!isValidFinalStoryDraft(confirmedStory) || !hasSubstantiveChapterOne(confirmedStory[0].body) || !handoff?.bridge) {
         throw new Error('STAGE2の最終戦略案とSTAGE3への引き渡しを確認できませんでした。');
       }
-      const alreadyConfirmed = isValidFinalStoryDraft(stage2State.finalStoryFinal) &&
-        JSON.stringify(stage2State.finalStoryFinal) === JSON.stringify(confirmedStory) &&
-        JSON.stringify(stage2State.stage3_strategy_bridge) === JSON.stringify(handoff.bridge) &&
-        !!stage2State.stage2FinalDocumentEdits?.confirmed?.confirmedAt;
+      const hasConfirmedDocument = (
+        story: unknown,
+        edited: typeof stage2State.finalStoryEdited,
+        edits: typeof stage2State.stage2FinalDocumentEdits,
+        midtermStrategy: typeof stage2State.midtermStrategy,
+        aiGeneratedConclusion: typeof stage2State.stage2FinalGeneratedConclusion,
+      ) =>
+        isSameStoryChapters(story, confirmedStory) &&
+        !!edits?.confirmed?.confirmedAt && !!edits.confirmed.assumptions && !edits.draftChangedAt &&
+        !Object.values(findUnconfirmedChanges({
+          finalStoryFinal: confirmedStory, finalStoryEdited: edited, edits, midtermStrategy, aiGeneratedConclusion,
+        })).some(Boolean);
+      const alreadyConfirmed = hasConfirmedDocument(
+        stage2State.finalStoryFinal, stage2State.finalStoryEdited, stage2State.stage2FinalDocumentEdits,
+        stage2State.midtermStrategy, stage2State.stage2FinalGeneratedConclusion,
+      ) && JSON.stringify(stage2State.stage3_strategy_bridge) === JSON.stringify(handoff.bridge);
       if (!alreadyConfirmed) {
-        const confirmedAt = new Date().toISOString();
+        const edits = stage2State.stage2FinalDocumentEdits;
+        const confirmedDocumentEdits = buildConfirmedDocumentEdits({
+          edits,
+          aiGeneratedConclusion: stage2State.stage2FinalGeneratedConclusion,
+          assumptions: resolveStrategicAssumptions(edits?.assumptions, buildStrategicAssumptions({
+            swotSuggestions: stage2State.swotSuggestions,
+            swotData: {
+              strengths: [stage2State.strength], weaknesses: [stage2State.weakness],
+              opportunities: [stage2State.opportunity], threats: [stage2State.threat],
+            },
+            midtermStrategy: stage2State.midtermStrategy,
+          })),
+          confirmedAt: new Date().toISOString(),
+        });
         useStrategyStore.setState((state) => ({
           ...state,
           finalStoryFinal: confirmedStory,
           finalStoryEdited: confirmedStory,
           finalStory: confirmedStory,
           stage3_strategy_bridge: handoff.bridge,
-          stage2FinalDocumentEdits: {
-            ...(state.stage2FinalDocumentEdits ?? {}),
-            confirmed: {
-              conclusion: state.stage2FinalDocumentEdits?.conclusion,
-              assumptions: state.stage2FinalDocumentEdits?.assumptions,
-              confirmedAt,
-            },
-          },
+          stage2FinalDocumentEdits: withMidtermSnapshot(confirmedDocumentEdits, state.midtermStrategy),
           dirty: true,
           version: (state.version ?? 0) + 1,
         }));
-        await save('stage2:autopilot-confirm-and-bridge');
+        await save('stage2:confirmAndBridge');
       }
       const confirmedStage2 = current();
-      if (!confirmedStage2.finalStoryFinal?.length || !confirmedStage2.stage3_strategy_bridge) {
+      if (!hasConfirmedDocument(
+        confirmedStage2.finalStoryFinal, confirmedStage2.finalStoryEdited, confirmedStage2.stage2FinalDocumentEdits,
+        confirmedStage2.midtermStrategy, confirmedStage2.stage2FinalGeneratedConclusion,
+      ) || !confirmedStage2.stage3_strategy_bridge) {
         throw new Error('STAGE2の確定保存を確認できませんでした。STAGE3には進みません。');
       }
       setCompleted(2);
