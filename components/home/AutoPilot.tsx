@@ -314,6 +314,19 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
             : `「${project.title}」の実行開始を保存できませんでした。STAGE4の状態を確認して再開してください。`);
         }
       }
+      setDetail('通常画面に最新の計画を反映中');
+      if (current().dirty) {
+        throw new Error('実行は開始済みです。編集中の内容を保存し、画面を再読み込みしてください。');
+      }
+      await current().refetchFromServer();
+      const refreshed = current();
+      const visibleProjectIds = new Set(
+        (refreshed.departments ?? []).flatMap((department) =>
+          (department.projects ?? []).map((project) => String(project.id))),
+      );
+      if (!refreshed.restoreReady || departmentDraft.newProjects.some(({ candidateId }) => !visibleProjectIds.has(plannedProjectIdOf(candidateId)))) {
+        throw new Error('実行は開始済みですが、通常画面への反映を確認できませんでした。画面を再読み込みしてから再開してください。');
+      }
       setCompleted(4);
       setMessage('STAGE1〜4の通常画面に保存し、STAGE4の実行を開始しました。STAGE5で進捗を登録できます。');
     } catch (error) {
