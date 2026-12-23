@@ -45,6 +45,6 @@ export function stage2StatusOf(
       assumptions: confirmed.assumptions,
       story,
     }),
-    pendingChanges: edited.length > 0 && !sameChapters(edited, story),
+    pendingChanges: !!record?.draftChangedAt || (edited.length > 0 && !sameChapters(edited, story)),
   };
 }
