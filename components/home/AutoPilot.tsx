@@ -279,23 +279,44 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       const departmentDraft = await runStage3WorkingDraft(run);
 
       if (!departmentDraft?.newProjects.length) throw new Error('部門戦略案に、実行計画を作成できる未採用の施策案がありません。');
+      const projectIds = new Map<string, string>();
+      const pendingCandidateIds: string[] = [];
+      const loadPlan = async (projectId: string) => {
+        const query = new URLSearchParams({ ...scope, projectId });
+        return z.object({ status: z.literal('FOUND'), record: z.object({
+          version: z.number().int().positive(),
+          startInfo: z.unknown().nullable().optional(),
+        }) }).safeParse(await request(`/api/stage4/plan-documents?${query}`));
+      };
       advance(4, '実行計画案を作成中');
-      for (const [index, { candidateId }] of departmentDraft.newProjects.entries()) {
-        setDetail(`実行計画案を作成中（${index + 1}/${departmentDraft.newProjects.length}）`);
-        const plan = await request('/api/autopilot/execution', { method: 'POST', body: {
+      for (const [index, { candidateId, project }] of departmentDraft.newProjects.entries()) {
+        setDetail(`実行計画を確認中（${index + 1}/${departmentDraft.newProjects.length}）`);
+        const response = z.union([
+          z.object({ existingProjectId: z.string().min(1) }),
+          z.object({ plan: AutoPilotPlanSchema }),
+        ]).parse(await request('/api/autopilot/execution', { method: 'POST', body: {
           ...scope, draftId: departmentDraft.draftId, candidateId,
-        } });
-        z.object({ plan: AutoPilotPlanSchema }).parse(plan);
+        } }));
+        if ('existingProjectId' in response) {
+          const existing = await loadPlan(response.existingProjectId);
+          if (!existing.success) {
+            throw new Error(`「${project.title}」は確定済みですが、正式な実行計画書を確認できませんでした。`);
+          }
+          projectIds.set(candidateId, response.existingProjectId);
+        } else {
+          projectIds.set(candidateId, plannedProjectIdOf(candidateId));
+          pendingCandidateIds.push(candidateId);
+        }
       }
-      setDetail('部門戦略と実行計画を正式データに保存中');
-      const adoption = await request('/api/autopilot/adopt', { method: 'POST', body: {
-        ...scope,
-        draftId: departmentDraft.draftId,
-        candidateIds: departmentDraft.newProjects.map(({ candidateId }) => candidateId),
-      } });
-      const adoptedCount = z.object({ count: z.number().int().min(1) }).parse(adoption).count;
-      if (adoptedCount !== departmentDraft.newProjects.length) {
-        throw new Error('STAGE3の部門戦略・施策案がすべて確定されたことを確認できませんでした。');
+      if (pendingCandidateIds.length) {
+        setDetail('部門戦略と実行計画を正式データに保存中');
+        const adoption = await request('/api/autopilot/adopt', { method: 'POST', body: {
+          ...scope, draftId: departmentDraft.draftId, candidateIds: pendingCandidateIds,
+        } });
+        const adoptedCount = z.object({ count: z.number().int().min(1) }).parse(adoption).count;
+        if (adoptedCount !== pendingCandidateIds.length) {
+          throw new Error('STAGE3の部門戦略・施策案がすべて確定されたことを確認できませんでした。');
+        }
       }
       const readBack = await verifyStage3Adoption(run, scope, departmentDraft.newProjects.map(({ candidateId }) => candidateId));
       if (readBack.unconfirmed.length || readBack.unapplied.length) {
@@ -309,15 +330,13 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
 
       for (const [index, { candidateId, project }] of departmentDraft.newProjects.entries()) {
         setDetail(`実行計画を開始中（${index + 1}/${departmentDraft.newProjects.length}）`);
-        const projectId = plannedProjectIdOf(candidateId);
-        const query = new URLSearchParams({ ...scope, projectId });
-        const loadedPlan = z.object({ status: z.literal('FOUND'), record: z.object({
-          version: z.number().int().positive(), adopted: z.boolean().optional(),
-          adoption: z.unknown().nullable().optional(), startInfo: z.unknown().nullable().optional(),
-        }).passthrough() }).parse(await request(`/api/stage4/plan-documents?${query}`));
-        if (loadedPlan.record.startInfo) continue;
+        const projectId = projectIds.get(candidateId);
+        if (!projectId) throw new Error(`「${project.title}」のプロジェクトを確認できませんでした。`);
+        const loadedPlan = await loadPlan(projectId);
+        if (!loadedPlan.success) throw new Error(`「${project.title}」の実行計画書を確認できませんでした。`);
+        if (loadedPlan.data.record.startInfo) continue;
         const started = await request('/api/stage4/plan-documents/transition', { method: 'POST', body: {
-          ...scope, projectId, expectedVersion: loadedPlan.record.version, action: 'START',
+          ...scope, projectId, expectedVersion: loadedPlan.data.record.version, action: 'START',
         } });
         const result = z.object({ status: z.string(), record: z.object({ startInfo: z.unknown().nullable().optional() }).passthrough(), blockers: z.array(z.string()).optional() }).safeParse(started);
         if (!result.success || result.data.status !== 'OK' || !result.data.record.startInfo) {
@@ -337,7 +356,7 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
         (refreshed.departments ?? []).flatMap((department) =>
           (department.projects ?? []).map((project) => String(project.id))),
       );
-      if (!refreshed.restoreReady || departmentDraft.newProjects.some(({ candidateId }) => !visibleProjectIds.has(plannedProjectIdOf(candidateId)))) {
+      if (!refreshed.restoreReady || [...projectIds.values()].some((projectId) => !visibleProjectIds.has(projectId))) {
         throw new Error('実行は開始済みですが、通常画面への反映を確認できませんでした。画面を再読み込みしてから再開してください。');
       }
       setCompleted(4);
