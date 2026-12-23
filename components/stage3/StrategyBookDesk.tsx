@@ -1880,14 +1880,19 @@ export function StrategyBookDesk({
   const progressOf = (key: string) => {
     const initialVersion = latestGeneratedVersion(key, 'initial');
     const regenVersion = latestGeneratedVersion(key, 'regenerated');
-    const hasInitial = initialVersion > 0;
-    const hasRegen = hasInitial && regenVersion > initialVersion;
+    const latestForDept = [...state.drafts].reverse().find((draft) => draft.generatedDepartmentKeys?.includes(key));
+    const autoPilotDraft = latestForDept?.source === 'autopilot';
+    const hasInitial = initialVersion > 0 || autoPilotDraft;
+    const hasRegen = initialVersion > 0 && regenVersion > initialVersion;
     // 全社一括確定でも、再生成案のない部門を『PDF出力可』と誤表示しない。
     // 正式に確定済みの部門は、別の部門の作業を始めても確定表示・確定版の閲覧・PDFを保つ。修正の作業中（revisingDept）だけ編集に戻す
-    const latestForDept = [...state.drafts].reverse().find((draft) => draft.generatedDepartmentKeys?.includes(key));
-    const autoPilotConfirmed = confirmedInScope(key) && latestForDept?.source === 'autopilot' &&
-      latestForDept.newProjects.some((candidate) =>
-        candidate.departmentKey === key &&
+    const activeCandidates = (latestForDept?.newProjects ?? []).filter((candidate) => {
+      if (candidate.departmentKey !== key) return false;
+      const decision = state.projectSelections.find((selection) => selection.candidateId === candidate.candidateId)?.decision;
+      return decision === 'pending' || decision === 'applied';
+    });
+    const autoPilotConfirmed = autoPilotDraft && confirmedInScope(key) && activeCandidates.length > 0 &&
+      activeCandidates.every((candidate) =>
         state.projectSelections.some((selection) => selection.candidateId === candidate.candidateId && selection.decision === 'applied') &&
         !!linkedProjectOf(departments, candidate.candidateId));
     const deptConfirmed = hasInitial && (hasRegen || autoPilotConfirmed) && confirmedInScope(key) && !revisingDept[key];

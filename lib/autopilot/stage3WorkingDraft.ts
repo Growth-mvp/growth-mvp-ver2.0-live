@@ -145,5 +145,26 @@ export async function runStage3WorkingDraft({ current, save, request, detail }: 
       throw new Error('部門戦略案の保存を確認できませんでした。最新の内容で再開してください。');
     }
   }
-  return unadoptedDraftOf(before.state, latestDraft(before.state)?.source === 'autopilot');
+  const result = unadoptedDraftOf(before.state, latestDraft(before.state)?.source === 'autopilot');
+  const covered = new Set(result?.newProjects.map(({ departmentKey }) => departmentKey));
+  const missing = official.filter((dept) => !covered.has(departmentKeyOf(dept))).map((dept) => String(dept.name));
+  if (missing.length) {
+    throw new Error(`部門戦略案が未作成の事業・部門があります：${missing.join('、')}。STAGE4には進まず、不足分を作成してから再開してください。`);
+  }
+  return result;
+}
+
+export async function verifyStage3Adoption(
+  { current, request }: WorkingRun,
+  scope: { companyId: string; strategyId: string },
+  candidateIds: string[],
+) {
+  const workspace = workspaceResponse.parse(await request(`/api/stage3/strategy-book?${new URLSearchParams(scope)}`));
+  const confirmed = new Set(workspace.state.confirmedDepartmentKeys ?? []);
+  const decisions = new Map(workspace.state.projectSelections.map(({ candidateId, decision }) => [candidateId, decision]));
+  const unconfirmed = (current().departments ?? [])
+    .filter((dept) => !confirmed.has(departmentKeyOf(dept as unknown as Record<string, unknown>)))
+    .map((dept) => dept.name);
+  const unapplied = candidateIds.filter((id) => decisions.get(id) !== 'applied');
+  return { unconfirmed, unapplied };
 }

@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { applyStage1Inputs } from '@/lib/autopilot/applyStage1';
 import { officialUrlSchema, snapshotSchema, type Snapshot } from '@/lib/autopilot/schema';
 import { runStage2WorkingDraft, type StageRequest } from '@/lib/autopilot/stage2WorkingDraft';
-import { runStage3WorkingDraft } from '@/lib/autopilot/stage3WorkingDraft';
+import { runStage3WorkingDraft, verifyStage3Adoption } from '@/lib/autopilot/stage3WorkingDraft';
 import { applyGoals, goalFieldsSchema, initialGoalFields } from '@/lib/autopilot/goals';
 import { documentInputs } from '@/lib/autopilot/documentInputs';
 import { runDocumentFinance } from '@/lib/autofill/publicClient';
@@ -291,6 +291,14 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       const adoptedCount = z.object({ count: z.number().int().min(1) }).parse(adoption).count;
       if (adoptedCount !== departmentDraft.newProjects.length) {
         throw new Error('STAGE3の部門戦略・施策案がすべて確定されたことを確認できませんでした。');
+      }
+      const readBack = await verifyStage3Adoption(run, scope, departmentDraft.newProjects.map(({ candidateId }) => candidateId));
+      if (readBack.unconfirmed.length || readBack.unapplied.length) {
+        const parts = [
+          readBack.unconfirmed.length ? `確定を確認できない事業・部門：${readBack.unconfirmed.join('、')}` : '',
+          readBack.unapplied.length ? `採用を確認できない施策案：${readBack.unapplied.length}件` : '',
+        ].filter(Boolean);
+        throw new Error(`STAGE3の保存を戦略書で確認できませんでした。${parts.join('。')}。STAGE4は開始していません。`);
       }
       setCompleted(3);
 

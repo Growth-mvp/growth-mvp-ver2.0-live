@@ -23,7 +23,7 @@ jest.mock('@/store/strategyStore', () => {
 });
 
 const { runStage2WorkingDraft } = require('@/lib/autopilot/stage2WorkingDraft') as typeof import('@/lib/autopilot/stage2WorkingDraft');
-const { runStage3WorkingDraft } = require('@/lib/autopilot/stage3WorkingDraft') as typeof import('@/lib/autopilot/stage3WorkingDraft');
+const { runStage3WorkingDraft, verifyStage3Adoption } = require('@/lib/autopilot/stage3WorkingDraft') as typeof import('@/lib/autopilot/stage3WorkingDraft');
 const { useStrategyStore } = require('@/store/strategyStore') as typeof import('@/store/strategyStore');
 const AutoPilot = (require('./AutoPilot') as typeof import('./AutoPilot')).default;
 
@@ -60,6 +60,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED = 'true';
   jest.mocked(runStage3WorkingDraft).mockResolvedValue(null);
+  jest.mocked(verifyStage3Adoption).mockResolvedValue({ unconfirmed: [], unapplied: [] });
   globalThis.fetch = jest.fn().mockResolvedValue({
     ok: true, json: async () => ({ snapshot: { ...result.snapshot, stage1Blockers: [] } }),
   });
@@ -161,6 +162,41 @@ test('取得した財務を保存してから論点を登録し、登録結果�
   expect(jest.mocked(globalThis.fetch).mock.calls[3][0]).toBe('/api/autopilot/execution');
   expect(jest.mocked(globalThis.fetch).mock.calls[4][0]).toBe('/api/autopilot/adopt');
   expect(screen.getByRole('link', { name: 'STAGE4 実行計画' }).getAttribute('href')).toBe('/okr#autopilot-execution-plans');
+});
+
+test('STAGE3の戦略書で確定が確認できなければ、STAGE4の実行を開始しない', async () => {
+  const issue = {
+    title: 'エネルギー＆インダストリー事業の赤字の要因と改善余地を確認',
+    description: '2026年決算の営業損失1,322百万円。製品別採算や費用を確認する。',
+    scope: 'business' as const,
+    segmentName: 'エネルギー＆インダストリー事業',
+    linkedMetrics: ['operatingMargin'],
+  };
+  const chapters = [1, 2, 3, 4].map((n) => ({ title: `章${n}`, body: `本文${n}` }));
+  const bridge = { keyThemes: ['テーマ'], departmentIssues: [], kpiCriteria: [] };
+  Object.assign(useStrategyStore.getState() as unknown as Record<string, unknown>, {
+    finalStoryDraft: chapters, finalStoryFinal: chapters, stage3_strategy_bridge: bridge,
+    stage2FinalDocumentEdits: { confirmed: { confirmedAt: '2026-12-22T00:00:00.000Z' } },
+  });
+  jest.mocked(runStage2WorkingDraft).mockResolvedValue({ bridge } as never);
+  jest.mocked(runStage3WorkingDraft).mockResolvedValue({
+    draftId: 'draft-test', version: 1, kind: 'initial', createdAt: '', departments: [],
+    newProjects: [{ departmentKey: 'energy', candidateId: 'np-12345678', project: { title: '製品別採算の改善' } }],
+  });
+  jest.mocked(verifyStage3Adoption).mockResolvedValue({ unconfirmed: ['エネルギー事業'], unapplied: [] });
+  jest.mocked(globalThis.fetch)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ snapshot: result.snapshot }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ snapshot: { ...result.snapshot, stage1Blockers: ['財務分析に基づく論点の登録'], suggestedFinancialIssue: issue } }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ snapshot: { ...result.snapshot, stage1Blockers: [], registeredIssues: [issue] } }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ plan: {
+      draftId: 'draft-test', candidateId: 'np-12345678', candidateSignature: '{}', departmentName: 'エネルギー事業',
+      projectTitle: '製品別採算の改善', bundle: {},
+    } }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ count: 1, confirmedDepartments: 1 }) } as Response);
+  render(<AutoPilot />);
+  start();
+  expect(await screen.findByText(/STAGE3の保存を戦略書で確認できませんでした。確定を確認できない事業・部門：エネルギー事業/)).toBeTruthy();
+  expect(jest.mocked(globalThis.fetch).mock.calls.some(([path]) => String(path).startsWith('/api/stage4/'))).toBe(false);
 });
 
 test('公式サイトを指定でき、進行中に閉じて再表示しても処理は中断しない', async () => {

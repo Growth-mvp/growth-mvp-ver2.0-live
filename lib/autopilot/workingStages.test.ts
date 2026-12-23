@@ -4,12 +4,15 @@ import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 import { buildSavePayload } from '@/store/strategyStore';
 import { buildDbRowFromState, buildStateFromDbRow } from '@/utils/supabase/strategy';
 import { normalizeStrategyData } from '@/utils/supabase/normalize';
+import { externalAnalysisFingerprintOf } from '@/lib/stage2/issueAnalysis';
 import { applyStage2InputProposal, runStage2WorkingDraft, type WorkingRun } from './stage2WorkingDraft';
-import { runStage3WorkingDraft } from './stage3WorkingDraft';
+import { runStage3WorkingDraft, verifyStage3Adoption } from './stage3WorkingDraft';
 import type { Snapshot } from './schema';
 import type { StrategyState } from '@/store/strategyStore';
 
-const chapters = Array.from({ length: 4 }, () => ({ title: '戦略', body: '実績と事業構成を踏まえた戦略案' }));
+const chapterBody = '実績と事業構成を踏まえ、採算の高い既存事業を土台に顧客の課題へ応える成長シナリオを描く。重点領域へ資源を集中し、原価改善と新しい提供価値の両面で利益率を高める。その際は事業別の採算を毎期計測し、配分の効果を経営会議で確認する。';
+const chapters = Array.from({ length: 4 }, () => ({ title: '戦略', body: chapterBody }));
+const labelOnlyChapters = [{ title: '第1章', body: '業種=…\nM=' }, ...chapters.slice(1)];
 const proposal = {
   ceoIntent: '競争力を磨く', thought: '得意分野を伸ばす', mission: '顧客の課題を解く', vision: '継続的な成長',
   value: '品質重視', strength: '既存顧客', weakness: '採算性', opportunity: '新しい顧客層', threat: '購買変化',
@@ -90,7 +93,7 @@ test('STAGE2は中計が欠けた時に自動生成し、保存した最終案�
   const row = buildDbRowFromState(buildSavePayload(run.current()));
   expect(row.stage2_final_document_edits.autoPilot.handoff).toEqual(handoff);
   const fresh = setup();
-  Object.assign(fresh.state, normalizeStrategyData(buildStateFromDbRow(JSON.parse(JSON.stringify(row)))));
+  Object.assign(fresh.state, normalizeStrategyData(buildStateFromDbRow(JSON.parse(JSON.stringify(row)))), { companyId: 'company' });
   await expect(runStage2WorkingDraft(fresh.run, snapshot)).resolves.toEqual(handoff);
   expect(fresh.request).not.toHaveBeenCalled();
 });
@@ -138,7 +141,11 @@ test('旧版で保存済みのSTAGE2は、同じ目標なら戦略本文を生�
   const targets = [{ id: 'sales', label: '売上高', base: 720000, unit: '百万円', dueYear: 2029 }];
   Object.assign(state, {
     companyTargets: targets, storyDraft: chapters, finalStoryDraft: chapters, midtermStrategy: nativeMidterm,
-    swotSuggestions: { issueAnalysis: { inputFingerprint: JSON.stringify({ targets }) } },
+    swotSuggestions: {
+      generatedAt: '2026-12-22', opportunity: ['市場の変化'],
+      analysisScopeFingerprint: externalAnalysisFingerprintOf({ companyId: 'company' }),
+      issueAnalysis: { inputFingerprint: JSON.stringify({ targets }) },
+    },
   });
   request.mockResolvedValueOnce(bridge);
 
@@ -234,4 +241,63 @@ test('次の部門が停止しても、リロード後に保存済み部門を�
   expect(version).toBe(2);
   await expect(runStage3WorkingDraft(fresh.run)).resolves.toEqual(result);
   expect(generated).toHaveLength(3);
+});
+
+test('市場分析の機会・脅威が空の保存済み引き渡しは再利用せず、市場分析を再実行する', async () => {
+  const { state, run, request } = setup();
+  request
+    .mockResolvedValueOnce({ proposal })
+    .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
+    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
+    .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
+    .mockResolvedValueOnce({ finalStory: chapters, midtermStrategy: nativeMidterm })
+    .mockResolvedValueOnce(bridge);
+  await runStage2WorkingDraft(run, snapshot);
+
+  Object.assign(state, { swotSuggestions: { ...(state as { swotSuggestions?: object }).swotSuggestions, opportunity: [], threat: [] } });
+  request.mockClear()
+    .mockResolvedValueOnce({ opportunity: ['新しい市場'], threat: [] })
+    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-23' })
+    .mockResolvedValueOnce(bridge);
+  await runStage2WorkingDraft(run, snapshot);
+  expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/generate-ot', '/api/stage2/analyze-issues', '/api/stage3/generate-strategy-bridge']);
+});
+
+test('最終戦略案の第1章がラベルだけなら1回再生成し、なお不足ならSTAGE2を確定しない', async () => {
+  const { state, run, request, save } = setup();
+  request
+    .mockResolvedValueOnce({ proposal })
+    .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
+    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
+    .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
+    .mockResolvedValueOnce({ finalStory: labelOnlyChapters })
+    .mockResolvedValueOnce({ finalStory: labelOnlyChapters });
+
+  await expect(runStage2WorkingDraft(run, snapshot)).rejects.toThrow('第1章に実質的な内容がありません');
+  expect(request.mock.calls.filter(([path]) => path === '/api/stage2/generate-final')).toHaveLength(2);
+  expect(state.applyGeneratedDraft).not.toHaveBeenCalled();
+  expect(save).toHaveBeenLastCalledWith('stage2:autopilot-strategy-draft');
+});
+
+test('最終戦略案の第1章が不足しても、再生成で内容が揃えば引き渡しまで進む', async () => {
+  const { run, request } = setup();
+  request
+    .mockResolvedValueOnce({ proposal })
+    .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
+    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
+    .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
+    .mockResolvedValueOnce({ finalStory: labelOnlyChapters })
+    .mockResolvedValueOnce({ finalStory: chapters, midtermStrategy: nativeMidterm })
+    .mockResolvedValueOnce(bridge);
+
+  await expect(runStage2WorkingDraft(run, snapshot)).resolves.toMatchObject({ bridge });
+  expect(request.mock.calls.filter(([path]) => path === '/api/stage2/generate-final')).toHaveLength(2);
+});
+
+test('採用後は戦略書を読み戻し、確定記録と採用済み候補が無い部門・施策を示す', async () => {
+  const { state, run, request } = setup();
+  Object.assign(state, { departments: [{ id: 'dept-1', name: '第一事業', mission: '', projects: [], finalized: false }] });
+  request.mockResolvedValueOnce({ state: emptyWorkspaceState(), version: 1, revision: 3 });
+  await expect(verifyStage3Adoption(run, { companyId: 'company', strategyId: 'strategy' }, ['c1']))
+    .resolves.toEqual({ unconfirmed: ['第一事業'], unapplied: ['c1'] });
 });

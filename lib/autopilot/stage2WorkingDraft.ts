@@ -45,6 +45,24 @@ function analysesOf(stage: StrategyState) {
   return externalAnalysisFingerprintOf({ companyId, companyName, industry, location, customerSegment, businessContent, businessSegments, businessPortfolio });
 }
 
+function marketAnalysisReady(state: StrategyState) {
+  const ot = state.swotSuggestions;
+  return Boolean(ot?.generatedAt && ot.analysisScopeFingerprint === analysesOf(state) &&
+    (ot.opportunity?.length ?? 0) + (ot.threat?.length ?? 0) > 0);
+}
+
+const CHAPTER_ONE_MIN_LENGTH = 80;
+const labelOnlyLine = /^[^。、\n]{1,24}\s*[=＝:：]\s*(?:[….\-－―~〜]*|未[設定入力記載]*|なし)\s*$/u;
+function isSubstantiveChapterOne(story: unknown) {
+  if (!isValidFinalStoryDraft(story)) return false;
+  const content = story[0].body.split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !labelOnlyLine.test(line))
+    .join('')
+    .replace(/[\s…‥]/gu, '');
+  return content.length >= CHAPTER_ONE_MIN_LENGTH;
+}
+
 const chapterSchema = z.object({ title: z.string(), body: z.string() });
 const nativeDraftSchema = z.object({
   storyDraft: z.array(chapterSchema),
@@ -91,6 +109,7 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
   const first = current();
   if (!snapshot.targets.length) throw new Error('業績目標を保存してから全社戦略案を作成してください。');
   const basis = JSON.stringify({
+    external: analysesOf(first),
     targets: snapshot.targets.map(({ label, value, unit, year }) => [label, value, unit, year]),
     actuals: snapshot.actuals.map(({ year, revenueMJPY, operatingIncomeMJPY }) => [year, revenueMJPY, operatingIncomeMJPY]),
     issues: snapshot.registeredIssues.map(({ title, description }) => [title, description]),
@@ -100,7 +119,7 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
   });
   const checkpoint = () => current().stage2FinalDocumentEdits?.autoPilot ?? {};
   const existingHandoff = checkpoint().handoff;
-  if (existingHandoff?.basis === basis && isValidFinalStoryDraft(first.finalStoryDraft) &&
+  if (existingHandoff?.basis === basis && marketAnalysisReady(first) && isSubstantiveChapterOne(first.finalStoryDraft) &&
       checkpoint().midtermBasis === basis && midtermDraftSchema.safeParse(first.midtermStrategy).success) return existingHandoff;
   function record(patch: Partial<NonNullable<NonNullable<StrategyState['stage2FinalDocumentEdits']>['autoPilot']>>) {
     const state = current();
@@ -141,8 +160,8 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
   const savedMidterm = midtermDraftSchema.safeParse(first.midtermStrategy);
   if (!inputsChanged && !first.stage2FinalDocumentEdits?.autoPilot && !needInputs &&
       first.answers12?.some(({ answer }) => answer?.startsWith('【仮回答】')) &&
-      isValidFinalStoryDraft(first.storyDraft) && isValidFinalStoryDraft(first.finalStoryDraft) &&
-      savedMidterm.success && savedTargetsMatch(first)) {
+      isValidFinalStoryDraft(first.storyDraft) && isSubstantiveChapterOne(first.finalStoryDraft) &&
+      marketAnalysisReady(first) && savedMidterm.success && savedTargetsMatch(first)) {
     return saveHandoff(savedMidterm.data);
   }
 
@@ -166,7 +185,7 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
     requestCompanyId: companyId, storeCompanyId: companyId, financePL: start.financePL,
   });
   let ot = start.swotSuggestions;
-  if (!ot?.generatedAt || ot.analysisScopeFingerprint !== scopeKey) {
+  if (!ot || !marketAnalysisReady(start)) {
     detail?.('市場を分析中');
     const response = await ask('/api/generate-ot', {
       companyName: start.companyName, industry, location: start.location, employees: start.employees,
@@ -189,6 +208,9 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
     };
     current().setSwotSuggestions(ot);
     await save('stage2:autopilot-market-analysis');
+    if (current().swotSuggestions?.analysisScopeFingerprint !== scopeKey) {
+      throw new Error('市場分析の保存結果を現在の会社情報と照合できませんでした。STAGE2は確定していません。');
+    }
   }
 
   const issueInput = {
@@ -242,12 +264,20 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
   }
 
   const state = current();
-  if (checkpoint().finalBasis !== basis || !isValidFinalStoryDraft(state.finalStoryDraft)) {
+  if (checkpoint().finalBasis !== basis || !isSubstantiveChapterOne(state.finalStoryDraft)) {
     detail?.('最終戦略案を作成中');
-    const final = nativeFinalSchema.parse(await ask('/api/stage2/generate-final', {
+    const generateFinal = async () => nativeFinalSchema.parse(await ask('/api/stage2/generate-final', {
       ...draftPayload, storyDraft: state.storyDraft, winPatternsCandidate: state.winPatternsCandidate, csvFinanceData: financeRows,
     }));
+    let final = await generateFinal();
+    if (isValidFinalStoryDraft(final.finalStory) && !isSubstantiveChapterOne(final.finalStory)) {
+      detail?.('最終戦略案の第1章を再生成中');
+      final = await generateFinal();
+    }
     if (!isValidFinalStoryDraft(final.finalStory)) throw new Error('最終戦略案の4章を確認できませんでした。');
+    if (!isSubstantiveChapterOne(final.finalStory)) {
+      throw new Error('最終戦略案の第1章に実質的な内容がありません。STAGE2は確定していません。内容を確認して再開してください。');
+    }
     const after = current();
     after.applyGeneratedDraft(final.finalStory);
     after.setFinalStoryEdited(final.finalStory);
