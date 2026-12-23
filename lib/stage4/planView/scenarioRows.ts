@@ -1,6 +1,7 @@
 /* STAGE6の参考シナリオ：STAGE4の計画書（草案・採用・実行開始）から、案件ごとの参考試算を作る。
  * 案件はIDで1対1に対応づける（別の案件の金額は流用しない）。合計は作らない（STAGE6の正式な計画・経路A・経路Bには加算しない）。 */
 import { stableIdOf } from '@/lib/stage4/plan/projectResolver';
+import { isProjectStopped } from '@/lib/cascade/projectLifecycle';
 import { estimateProjectImpact, hypothesisOf, type ImpactEstimate } from './impactEstimate';
 import { toDisplayPlan } from './adapter';
 import type { SectionViews } from './types';
@@ -56,6 +57,7 @@ export function scenarioRowsOf(args: { departments: unknown; records: ScenarioRe
   for (const dept of departments) {
     const projects = Array.isArray(dept.projects) ? (dept.projects as Json[]) : [];
     for (const project of projects) {
+      if (isProjectStopped(project)) continue;
       const id = stableIdOf(project);
       const rec = id ? byProject.get(id) : undefined;
       if (!id || !rec) continue;

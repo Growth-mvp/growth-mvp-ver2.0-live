@@ -84,6 +84,7 @@ export async function runStage3WorkingDraft({ current, save, request, detail }: 
   const official = (saved.departments ?? []) as unknown as Record<string, unknown>[];
   const officialKeys = official.map(departmentKeyOf);
   const adoptedKeys = handoff ? autoPilotAdoptedDepartmentKeys(before.state, saved.departments ?? []) : new Set<string>();
+  const suppressedTitles = new Map<string, string>();
 
   function ensureStrategyUnchanged() {
     const now = current();
@@ -130,6 +131,7 @@ export async function runStage3WorkingDraft({ current, save, request, detail }: 
     ensureStrategyUnchanged();
     const priorProjects = previous?.newProjects ?? [];
     const next = newProjectCandidatesFrom([dept], candidates, priorProjects);
+    if (!next.some((entry) => entry.departmentKey === key)) suppressedTitles.set(key, String(project.title ?? ''));
     const newProjects = [
       ...(activeDraft?.newProjects.filter((entry) => entry.departmentKey !== key) ?? []),
       ...keepRegeneratedCandidates({
@@ -180,7 +182,12 @@ export async function runStage3WorkingDraft({ current, save, request, detail }: 
   }
   const result = unadoptedDraftOf(before.state, latestDraft(before.state)?.source === 'autopilot');
   const covered = new Set(result?.newProjects.map(({ departmentKey }) => departmentKey));
-  const missing = official.filter((dept) => !covered.has(departmentKeyOf(dept))).map((dept) => String(dept.name));
+  const missing = official
+    .filter((dept) => !covered.has(departmentKeyOf(dept)))
+    .map((dept) => {
+      const title = suppressedTitles.get(departmentKeyOf(dept));
+      return title === undefined ? String(dept.name) : `${String(dept.name)}（候補「${title}」は既存の計画と重なるため作成されませんでした）`;
+    });
   if (missing.length) {
     throw new Error(`部門戦略案が未作成の事業・部門があります：${missing.join('、')}。STAGE4には進まず、不足分を作成してから再開してください。`);
   }

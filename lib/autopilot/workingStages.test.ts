@@ -454,6 +454,6 @@ test('同名の通常プロジェクトがある事業部は、AutoPilotの候�
     { id: 'dept-b', name: '第二事業', mission: '', projects: [{ id: 'manual-b', title: '第二事業の採算改善 2' }], finalized: false },
   ];
   await expect(runStage3WorkingDraft(stage3Harness(departments, 'eaa27890-1956-4cd1-9d12-a6f44a9830a9', workspace, generated).run))
-    .rejects.toThrow('未作成の事業・部門があります：第二事業');
+    .rejects.toThrow('未作成の事業・部門があります：第二事業（候補「第二事業の採算改善 2」は既存の計画と重なるため作成されませんでした）');
   expect(departments[1].projects).toEqual([{ id: 'manual-b', title: '第二事業の採算改善 2' }]);
 });

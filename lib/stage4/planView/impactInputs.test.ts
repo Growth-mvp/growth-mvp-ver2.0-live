@@ -1,5 +1,6 @@
 import { estimateProjectImpact, hypothesisOf, IMPACT_EDIT_PREFIX, type EstimateRow, type ImpactEstimate } from './impactEstimate';
 import { scenarioRowsOf, type ScenarioRecord } from './scenarioRows';
+import { stage6PlanDepartments } from '@/lib/cascade/projectLifecycle';
 
 const stage3 = {
   role: 'COST',
@@ -159,5 +160,48 @@ describe('STAGE6の参考シナリオ（案件ごとに対応づけ、合計は�
     const r = rows[0].estimate;
     expect(r.status).toBe('CALCULATED');
     if (r.status === 'CALCULATED') expect(r.rows.find((x) => x.label.startsWith('売上'))?.valueMJPY).toBe(80);
+  });
+});
+
+describe('STAGE6の参考行は、中止（STOPPED）の計画だけを除く', () => {
+  const stopped = { status: 'STOPPED', changedAt: '2026-12-01T00:00:00.000Z', changedBy: 'u1', stoppedAt: '2026-12-01T00:00:00.000Z' };
+  const excluded = { status: 'EXCLUDED', changedAt: '2026-12-01T00:00:00.000Z', changedBy: 'u1' };
+  const draft = { section4: { financeItems: [] } };
+  const rec = (projectId: string, over: Partial<ScenarioRecord> = {}): ScenarioRecord => ({
+    key: { projectId },
+    status: 'DRAFT',
+    aiDraft: { rawOutput: JSON.stringify(draft), plan: draft },
+    userEdits: {},
+    adopted: false,
+    startInfo: null,
+    ...over,
+  });
+  const departments = [
+    {
+      name: '営業部',
+      projects: [
+        { id: 'p-stopped', title: '中止した案件', lifecycle: stopped },
+        { id: 'p-excluded', title: '計画から外した案件', lifecycle: excluded },
+        { id: 'p-plain', title: '通常の案件' },
+        { id: 'p-running', title: '実行中の案件' },
+      ],
+    },
+  ];
+  const records = [
+    rec('p-stopped', { adopted: true, startInfo: { at: 'x' } }),
+    rec('p-excluded', { adopted: true }),
+    rec('p-plain'),
+    rec('p-running', { adopted: true, startInfo: { at: 'x' } }),
+  ];
+
+  it('中止した案件の参考行は出さず、それ以外の案件は従来どおり出す', () => {
+    const rows = scenarioRowsOf({ departments, records });
+    expect(rows.map((r) => r.projectId)).toEqual(['p-excluded', 'p-plain', 'p-running']);
+  });
+
+  it('STAGE6へ渡す計画（stage6PlanDepartments）を通しても、中止の判定は残る', () => {
+    const rows = scenarioRowsOf({ departments: stage6PlanDepartments(departments), records });
+    expect(rows.map((r) => r.projectId)).not.toContain('p-stopped');
+    expect(rows.map((r) => r.projectId)).toContain('p-plain');
   });
 });
