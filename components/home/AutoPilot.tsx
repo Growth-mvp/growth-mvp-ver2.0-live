@@ -127,7 +127,12 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       current();
       if (!response.ok) {
         if (response.status === 429) throw new Error('呼び出し上限に達しました。時間をおいて再開してください。');
-        if (response.status === 409) throw new Error('処理中に保存内容が更新されました。再読み込みしてから再開してください。');
+        if (response.status === 409) {
+          if (path === '/api/autopilot/execution' && typeof result?.error === 'string') {
+            throw new Error(result.error);
+          }
+          throw new Error('処理中に保存内容が更新されました。再読み込みしてから再開してください。');
+        }
         if (result?.code === 'cascade_quality_review_failed' && typeof result.deptName === 'string') {
           const reasons = Array.isArray(result.issues) ? result.issues.filter((item: unknown): item is string =>
             typeof item === 'string' && /^(?:(?:theme_design|slot_\d+): )?[a-z0-9_]+(?::[a-z_]+)?(?:,[a-z0-9_]+)*$/u.test(item)).slice(0, 5) : [];
