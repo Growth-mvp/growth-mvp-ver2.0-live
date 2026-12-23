@@ -208,8 +208,9 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
     };
     current().setSwotSuggestions(ot);
     await save('stage2:autopilot-market-analysis');
-    if (current().swotSuggestions?.analysisScopeFingerprint !== scopeKey) {
-      throw new Error('市場分析の保存結果を現在の会社情報と照合できませんでした。STAGE2は確定していません。');
+    const savedAnalysis = current();
+    if (savedAnalysis.swotSuggestions?.analysisScopeFingerprint !== scopeKey || !marketAnalysisReady(savedAnalysis)) {
+      throw new Error('市場分析の保存結果を確認できませんでした（機会・脅威の欠落、または会社情報の不一致）。STAGE2は確定していません。再開してください。');
     }
   }
 

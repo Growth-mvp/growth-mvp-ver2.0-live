@@ -263,6 +263,23 @@ test('市場分析の機会・脅威が空の保存済み引き渡しは再利�
   expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/generate-ot', '/api/stage2/analyze-issues', '/api/stage3/generate-strategy-bridge']);
 });
 
+test('市場分析を保存した後に機会・脅威が欠けていたら、STAGE2を確定せず再開できるエラーにする', async () => {
+  const { state, run, request, save } = setup();
+  save.mockImplementation(async (reason: string) => {
+    if (reason === 'stage2:autopilot-market-analysis') {
+      Object.assign(state, { swotSuggestions: { ...(state as { swotSuggestions?: object }).swotSuggestions, opportunity: [], threat: [] } });
+    }
+  });
+  request
+    .mockResolvedValueOnce({ proposal })
+    .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] });
+
+  await expect(runStage2WorkingDraft(run, snapshot)).rejects.toThrow('市場分析の保存結果を確認できませんでした');
+  expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/autopilot', '/api/generate-ot']);
+  expect(state.applyGeneratedStoryDraft).not.toHaveBeenCalled();
+  expect((state as { stage2FinalDocumentEdits?: { autoPilot?: { handoff?: unknown } } }).stage2FinalDocumentEdits?.autoPilot?.handoff).toBeUndefined();
+});
+
 test('最終戦略案の第1章がラベルだけなら1回再生成し、なお不足ならSTAGE2を確定しない', async () => {
   const { state, run, request, save } = setup();
   request
