@@ -13,7 +13,7 @@ import { runDocumentFinance } from '@/lib/autofill/publicClient';
 import { AutoPilotPlanSchema } from '@/lib/cascade/stage3StrategyBook';
 import { plannedProjectIdOf } from '@/lib/cascade/stage3Confirm';
 import { hasSubstantiveChapterOne, isSameStoryChapters, isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
-import { buildConfirmedDocumentEdits, buildStrategicAssumptions, findUnconfirmedChanges, resolveStrategicAssumptions, withMidtermSnapshot } from '@/lib/stage2/finalDocument';
+import { buildConfirmedDocumentEdits, buildStrategicAssumptions, findUnconfirmedChanges, mergeMidtermStrategyIntoDocumentEdits, resolveStrategicAssumptions, withMidtermSnapshot } from '@/lib/stage2/finalDocument';
 import { useUserStore } from '@/store/userStore';
 import { useStrategyStore } from '@/store/strategyStore';
 import { supabase } from '@/utils/supabase/client';
@@ -284,6 +284,7 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
           finalStory: confirmedStory,
           stage3_strategy_bridge: handoff.bridge,
           stage2FinalDocumentEdits: withMidtermSnapshot(confirmedDocumentEdits, state.midtermStrategy),
+          midtermStrategy: mergeMidtermStrategyIntoDocumentEdits(confirmedDocumentEdits, state.midtermStrategy)?.midtermStrategy ?? state.midtermStrategy,
           dirty: true,
           version: (state.version ?? 0) + 1,
         }));
