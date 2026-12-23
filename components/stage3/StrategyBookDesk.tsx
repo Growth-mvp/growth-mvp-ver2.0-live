@@ -2980,7 +2980,7 @@ export function StrategyBookDesk({
         {isOpen(6) && (
         <section className={sectionClass}>
           <h4 className={summaryClass}>この部門の確定内容</h4>
-          {progress.autoPilotConfirmed && !progress.hasRegen && (
+          {progress.autoPilotConfirmed && (
             <div className="space-y-3 px-4 py-4">
               <p className="text-sm text-zinc-700">AutoPilotで確定した部門戦略です。</p>
               {currentDoc && <StrategyBookDocument {...currentDoc} />}

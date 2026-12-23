@@ -1,5 +1,5 @@
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
-import { emptyWorkspaceState, verifyWorkspaceState } from '@/lib/cascade/stage3StrategyBook';
+import { emptyWorkspaceState, verifyWorkspaceState, type WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 import { buildSavePayload } from '@/store/strategyStore';
 import { buildDbRowFromState, buildStateFromDbRow } from '@/utils/supabase/strategy';
@@ -317,4 +317,143 @@ test('採用後は戦略書を読み戻し、確定記録と採用済み候補�
   request.mockResolvedValueOnce({ state: emptyWorkspaceState(), version: 1, revision: 3 });
   await expect(verifyStage3Adoption(run, { companyId: 'company', strategyId: 'strategy' }, ['c1']))
     .resolves.toEqual({ unconfirmed: ['第一事業'], unapplied: ['c1'] });
+});
+
+type Stage3Workspace = { value: WorkspaceState; version: number };
+
+function stage3Harness(departments: Array<Record<string, unknown>>, handoffId: string, workspace: Stage3Workspace, generated: string[]) {
+  const { state, run, request } = setup();
+  Object.assign(state, {
+    finalStoryDraft: chapters,
+    stage2FinalDocumentEdits: { autoPilot: { handoff: { id: handoffId, bridge } } },
+    departments,
+  });
+  const puts: unknown[] = [];
+  request.mockImplementation(async (path, options) => {
+    if (path === '/api/generate-cascade') {
+      const { departments: [department] } = options?.body as { departments: Array<{ name: string }> };
+      generated.push(department.name);
+      return { departments: [{ name: department.name, missionDraft: '部門の役割', projects: [{ title: `${department.name}の採算改善 ${generated.length}` }] }] };
+    }
+    if (options?.method === 'PUT') {
+      const body = options.body as { state: WorkspaceState; expectedVersion: number };
+      puts.push(body);
+      expect(body.expectedVersion).toBe(workspace.version);
+      const verified = verifyWorkspaceState(body.state, departments as never);
+      if (!verified.ok) throw new Error(verified.error);
+      workspace.value = verified.state;
+      workspace.version += 1;
+    }
+    return JSON.parse(JSON.stringify({ state: workspace.value, version: workspace.version, revision: 3, stage2Status: 'confirmed', stage2PendingChanges: false }));
+  });
+  return { run, puts };
+}
+
+function latestCandidateIdOf(workspace: Stage3Workspace, key: string): string {
+  const latest = [...workspace.value.drafts].sort((a, b) => a.version - b.version).at(-1);
+  const candidate = latest?.newProjects.find((entry) => entry.departmentKey === key);
+  if (!candidate) throw new Error(`候補がありません: ${key}`);
+  return candidate.candidateId;
+}
+
+function adoptWithLink(workspace: Stage3Workspace, departments: Array<Record<string, unknown>>, dept: Record<string, unknown>, candidateId: string, linked: boolean) {
+  workspace.value = {
+    ...workspace.value,
+    projectSelections: workspace.value.projectSelections.map((selection) =>
+      selection.candidateId === candidateId ? { ...selection, decision: 'applied' as const } : selection),
+  };
+  if (linked) {
+    (departments.find((entry) => entry === dept) as { projects: unknown[] }).projects = [
+      { id: `p-${candidateId}`, sourceCandidateId: candidateId, title: '採用済みの計画' },
+    ];
+  }
+}
+
+test('採用済みのAutoPilot事業部は、新しいhandoffでも再生成せず、全件採用済みなら生成も保存もやり直さない', async () => {
+  const workspace: Stage3Workspace = { value: emptyWorkspaceState(), version: 0 };
+  const generated: string[] = [];
+  const departments = [
+    { id: 'dept-a', name: '第一事業', mission: '', projects: [], finalized: false },
+    { id: 'dept-b', name: '第二事業', mission: '', projects: [], finalized: false },
+  ];
+  await runStage3WorkingDraft(stage3Harness(departments, 'eaa27890-1956-4cd1-9d12-a6f44a9830a9', workspace, generated).run);
+  expect(generated).toHaveLength(2);
+  for (const dept of departments) {
+    const key = departmentKeyOf(dept);
+    adoptWithLink(workspace, departments, dept, latestCandidateIdOf(workspace, key), true);
+  }
+  const second = stage3Harness(departments, '0b1c2d3e-4f50-4a61-8b72-9c0d1e2f3a4b', workspace, generated);
+  const result = await runStage3WorkingDraft(second.run);
+  expect(generated).toHaveLength(2);
+  expect(second.puts).toHaveLength(0);
+  expect(result?.newProjects.map(({ candidateId }) => candidateId).sort()).toEqual(
+    departments.map((dept) => latestCandidateIdOf(workspace, departmentKeyOf(dept))).sort(),
+  );
+});
+
+test('一部の事業部だけ採用済みなら、新しいhandoffでは未採用の事業部だけを作り、採用済みの候補を重複させない', async () => {
+  const workspace: Stage3Workspace = { value: emptyWorkspaceState(), version: 0 };
+  const generated: string[] = [];
+  const departments = [
+    { id: 'dept-a', name: '第一事業', mission: '', projects: [], finalized: false },
+    { id: 'dept-b', name: '第二事業', mission: '', projects: [], finalized: false },
+  ];
+  const keyA = departmentKeyOf(departments[0]);
+  const keyB = departmentKeyOf(departments[1]);
+  await runStage3WorkingDraft(stage3Harness(departments, 'eaa27890-1956-4cd1-9d12-a6f44a9830a9', workspace, generated).run);
+  const adoptedA = latestCandidateIdOf(workspace, keyA);
+  const pendingB = latestCandidateIdOf(workspace, keyB);
+  adoptWithLink(workspace, departments, departments[0], adoptedA, true);
+
+  const result = await runStage3WorkingDraft(stage3Harness(departments, '0b1c2d3e-4f50-4a61-8b72-9c0d1e2f3a4b', workspace, generated).run);
+  expect(generated.slice(2)).toEqual(['第二事業']);
+  const candidatesOf = (key: string) => result?.newProjects.filter((entry) => entry.departmentKey === key).map(({ candidateId }) => candidateId) ?? [];
+  expect(candidatesOf(keyA)).toEqual([adoptedA]);
+  expect(candidatesOf(keyB)).toHaveLength(1);
+  expect(candidatesOf(keyB)[0]).not.toBe(pendingB);
+});
+
+test('同じ名称の正式プロジェクトがあっても、候補との紐づきが無ければ採用済みとみなさず、事業部を作り直す', async () => {
+  const workspace: Stage3Workspace = { value: emptyWorkspaceState(), version: 0 };
+  const generated: string[] = [];
+  const departments = [
+    { id: 'dept-a', name: '第一事業', mission: '', projects: [], finalized: false },
+    { id: 'dept-b', name: '第二事業', mission: '', projects: [], finalized: false },
+  ];
+  await runStage3WorkingDraft(stage3Harness(departments, 'eaa27890-1956-4cd1-9d12-a6f44a9830a9', workspace, generated).run);
+  adoptWithLink(workspace, departments, departments[0], latestCandidateIdOf(workspace, departmentKeyOf(departments[0])), false);
+  (departments[0] as { projects: unknown[] }).projects = [{ id: 'manual-1', title: '第一事業の採算改善 1' }];
+
+  await runStage3WorkingDraft(stage3Harness(departments, '0b1c2d3e-4f50-4a61-8b72-9c0d1e2f3a4b', workspace, generated).run);
+  expect(generated.slice(2)).toEqual(expect.arrayContaining(['第一事業', '第二事業']));
+});
+
+test('同じAutoPilot実行を再開したら、採用済みの候補を含めて新しい候補も正式プロジェクトも作らない', async () => {
+  const workspace: Stage3Workspace = { value: emptyWorkspaceState(), version: 0 };
+  const generated: string[] = [];
+  const departments = [
+    { id: 'dept-a', name: '第一事業', mission: '', projects: [], finalized: false },
+    { id: 'dept-b', name: '第二事業', mission: '', projects: [], finalized: false },
+  ];
+  await runStage3WorkingDraft(stage3Harness(departments, 'eaa27890-1956-4cd1-9d12-a6f44a9830a9', workspace, generated).run);
+  const candidateIds = departments.map((dept) => latestCandidateIdOf(workspace, departmentKeyOf(dept)));
+  for (const dept of departments) adoptWithLink(workspace, departments, dept, latestCandidateIdOf(workspace, departmentKeyOf(dept)), true);
+
+  const resumed = stage3Harness(departments, 'eaa27890-1956-4cd1-9d12-a6f44a9830a9', workspace, generated);
+  const result = await runStage3WorkingDraft(resumed.run);
+  expect(generated).toHaveLength(2);
+  expect(resumed.puts).toHaveLength(0);
+  expect(result?.newProjects.map(({ candidateId }) => candidateId).sort()).toEqual([...candidateIds].sort());
+});
+
+test('同名の通常プロジェクトがある事業部は、AutoPilotの候補を黙って落とさず、事業部名を示して停止する', async () => {
+  const workspace: Stage3Workspace = { value: emptyWorkspaceState(), version: 0 };
+  const generated: string[] = [];
+  const departments = [
+    { id: 'dept-a', name: '第一事業', mission: '', projects: [], finalized: false },
+    { id: 'dept-b', name: '第二事業', mission: '', projects: [{ id: 'manual-b', title: '第二事業の採算改善 2' }], finalized: false },
+  ];
+  await expect(runStage3WorkingDraft(stage3Harness(departments, 'eaa27890-1956-4cd1-9d12-a6f44a9830a9', workspace, generated).run))
+    .rejects.toThrow('未作成の事業・部門があります：第二事業');
+  expect(departments[1].projects).toEqual([{ id: 'manual-b', title: '第二事業の採算改善 2' }]);
 });

@@ -156,12 +156,58 @@ test('取得した財務を保存してから論点を登録し、登録結果�
   expect(state.setStage1Issues).toHaveBeenCalledWith([issue]);
   expect(state.saveStrategyData).toHaveBeenNthCalledWith(2, { reason: 'stage1:autopilot-public-input', conflictRetry: false });
   expect(state.saveStrategyData).toHaveBeenNthCalledWith(3, { reason: 'stage1:autopilot-financial-issue', conflictRetry: false });
-  expect(await screen.findByText(/STAGE4の実行を開始しました/)).toBeTruthy();
+  expect(await screen.findByText(/新規作成 1件、実行の新規開始 1件、開始済みの既存計画 0件です/)).toBeTruthy();
   expect(refresh).toHaveBeenCalledTimes(1);
   expect(globalThis.fetch).toHaveBeenCalledTimes(7);
   expect(jest.mocked(globalThis.fetch).mock.calls[3][0]).toBe('/api/autopilot/execution');
   expect(jest.mocked(globalThis.fetch).mock.calls[4][0]).toBe('/api/autopilot/adopt');
   expect(screen.getByRole('link', { name: 'STAGE4 実行計画' }).getAttribute('href')).toBe('/okr#autopilot-execution-plans');
+});
+
+test('実行開始済みの計画は開始APIを呼ばず、完了表示で新規開始と区別する', async () => {
+  const issue = {
+    title: 'エネルギー＆インダストリー事業の赤字の要因と改善余地を確認',
+    description: '2026年決算の営業損失1,322百万円。製品別採算や費用を確認する。',
+    scope: 'business' as const,
+    segmentName: 'エネルギー＆インダストリー事業',
+    linkedMetrics: ['operatingMargin'],
+  };
+  const afterInput = { ...result.snapshot, stage1Blockers: ['財務分析に基づく論点の登録'], suggestedFinancialIssue: issue };
+  const afterIssue = { ...result.snapshot, stage1Blockers: [], registeredIssues: [issue] };
+  const candidateId = 'np-12345678';
+  const refresh = jest.fn(async () => {
+    Object.assign(useStrategyStore.getState(), {
+      restoreReady: true,
+      departments: [{ name: 'エネルギー事業', projects: [{ id: `p-${candidateId}` }] }],
+    });
+  });
+  const chapters = [1, 2, 3, 4].map((n) => ({ title: `章${n}`, body: `第${n}章では、既存事業の実績と市場の変化を比較し、会社が資源を振り向ける事業を整理する。製品別の売上と採算を確認し、開発と販売が同じ重点用途に取り組めるよう、事業ごとの判断基準を定める。` }));
+  const bridge = { keyThemes: ['テーマ'], departmentIssues: [], kpiCriteria: [] };
+  Object.assign(useStrategyStore.getState() as unknown as Record<string, unknown>, {
+    refetchFromServer: refresh,
+    finalStoryDraft: chapters, finalStoryFinal: chapters, stage3_strategy_bridge: bridge,
+    stage2FinalDocumentEdits: { confirmed: { confirmedAt: '2026-12-22T00:00:00.000Z', assumptions: { external: [], internal: [], implications: [] } } },
+  });
+  jest.mocked(runStage2WorkingDraft).mockResolvedValue({ bridge } as never);
+  jest.mocked(runStage3WorkingDraft).mockResolvedValue({
+    draftId: 'draft-test', version: 1, kind: 'initial', createdAt: '', departments: [],
+    newProjects: [{ departmentKey: 'energy', candidateId, project: { title: '製品別採算の改善' } }],
+  });
+  jest.mocked(globalThis.fetch)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ snapshot: result.snapshot }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ snapshot: afterInput }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ snapshot: afterIssue }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ plan: {
+      draftId: 'draft-test', candidateId, candidateSignature: '{}', departmentName: 'エネルギー事業',
+      projectTitle: '製品別採算の改善', bundle: {},
+    } }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ count: 1, confirmedDepartments: 1 }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'FOUND', record: { version: 2, adopted: true, adoption: {}, startInfo: { at: '2026-12-23T02:18:18.027Z' } } }) } as Response);
+  render(<AutoPilot />);
+  start();
+  expect(await screen.findByText(/すでに開始済みの状態を確認しました。新規作成 0件、開始済みの既存計画 1件です。/)).toBeTruthy();
+  expect(globalThis.fetch).toHaveBeenCalledTimes(6);
+  expect(jest.mocked(globalThis.fetch).mock.calls.some(([path]) => path === '/api/stage4/plan-documents/transition')).toBe(false);
 });
 
 test('STAGE3の戦略書で確定が確認できなければ、STAGE4の実行を開始しない', async () => {

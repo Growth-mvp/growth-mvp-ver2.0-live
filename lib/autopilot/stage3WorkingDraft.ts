@@ -7,6 +7,8 @@ import { MAX_DRAFTS, WorkspaceStateSchema, latestDraft, type WorkspaceState } fr
 import { isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 import type { WorkingRun } from './stage2WorkingDraft';
 
+type AnyRecord = Record<string, unknown>;
+
 const workspaceResponse = z.object({
   state: WorkspaceStateSchema,
   version: z.number().int().min(0),
@@ -30,6 +32,25 @@ const unadoptedDraftOf = (state: WorkspaceState, includeApplied = false) => {
     .map(({ candidateId }) => candidateId));
   return { ...draft, newProjects: draft.newProjects.filter(({ candidateId }) => eligible.has(candidateId)) };
 };
+
+/* AutoPilotの候補が採用済みで、正式プロジェクトに sourceCandidateId で紐づいている事業・部門。名称の類似では判定しない。 */
+function autoPilotAdoptedDepartmentKeys(state: WorkspaceState, departments: unknown[]): Set<string> {
+  const linked = new Set<string>();
+  for (const dept of departments as AnyRecord[]) {
+    for (const project of Array.isArray(dept.projects) ? (dept.projects as AnyRecord[]) : []) {
+      if (typeof project.sourceCandidateId === 'string') linked.add(project.sourceCandidateId);
+    }
+  }
+  const applied = new Set(state.projectSelections.filter(({ decision }) => decision === 'applied').map(({ candidateId }) => candidateId));
+  const keys = new Set<string>();
+  for (const draft of state.drafts) {
+    if (draft.source !== 'autopilot') continue;
+    for (const candidate of draft.newProjects) {
+      if (applied.has(candidate.candidateId) && linked.has(candidate.candidateId)) keys.add(candidate.departmentKey);
+    }
+  }
+  return keys;
+}
 
 export async function runStage3WorkingDraft({ current, save, request, detail }: WorkingRun) {
   const initial = current();
@@ -62,6 +83,7 @@ export async function runStage3WorkingDraft({ current, save, request, detail }: 
   if (revision !== before.revision) throw new Error('別の操作で戦略が更新されました。再読み込みしてからAutoPilotを再開してください。');
   const official = (saved.departments ?? []) as unknown as Record<string, unknown>[];
   const officialKeys = official.map(departmentKeyOf);
+  const adoptedKeys = handoff ? autoPilotAdoptedDepartmentKeys(before.state, saved.departments ?? []) : new Set<string>();
 
   function ensureStrategyUnchanged() {
     const now = current();
@@ -78,7 +100,7 @@ export async function runStage3WorkingDraft({ current, save, request, detail }: 
     const completed = new Set(activeDraft?.generatedDepartmentKeys?.filter((key) => officialKeys.includes(key)));
     const dept = department as unknown as Record<string, unknown>;
     const key = departmentKeyOf(dept);
-    if (completed.has(key)) continue;
+    if (completed.has(key) || adoptedKeys.has(key)) continue;
     ensureStrategyUnchanged();
     detail?.(`${department.name}の部門戦略案を作成中（保存済み ${completed.size}/${official.length}部門）`);
     const response = cascadeResponse.parse(await request('/api/generate-cascade', { method: 'POST', body: {

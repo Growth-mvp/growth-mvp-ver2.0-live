@@ -351,13 +351,18 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       }
       setCompleted(3);
 
+      let alreadyStarted = 0;
+      let newlyStarted = 0;
       for (const [index, { candidateId, project }] of departmentDraft.newProjects.entries()) {
         setDetail(`実行計画を開始中（${index + 1}/${departmentDraft.newProjects.length}）`);
         const projectId = projectIds.get(candidateId);
         if (!projectId) throw new Error(`「${project.title}」のプロジェクトを確認できませんでした。`);
         const loadedPlan = await loadPlan(projectId);
         if (!loadedPlan.success) throw new Error(`「${project.title}」の実行計画書を確認できませんでした。`);
-        if (loadedPlan.data.record.startInfo) continue;
+        if (loadedPlan.data.record.startInfo) {
+          alreadyStarted += 1;
+          continue;
+        }
         const started = await request('/api/stage4/plan-documents/transition', { method: 'POST', body: {
           ...scope, projectId, expectedVersion: loadedPlan.data.record.version, action: 'START',
         } });
@@ -368,6 +373,7 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
             ? `「${project.title}」は実行開始条件を満たしていません：${blockers.join('、')}`
             : `「${project.title}」の実行開始を保存できませんでした。STAGE4の状態を確認して再開してください。`);
         }
+        newlyStarted += 1;
       }
       setDetail('通常画面に最新の計画を反映中');
       if (current().dirty) {
@@ -383,7 +389,9 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
         throw new Error('実行は開始済みですが、通常画面への反映を確認できませんでした。画面を再読み込みしてから再開してください。');
       }
       setCompleted(4);
-      setMessage('STAGE1〜4の通常画面に保存し、STAGE4の実行を開始しました。STAGE5で進捗を登録できます。');
+      setMessage(newlyStarted === 0
+        ? `すでに開始済みの状態を確認しました。新規作成 0件、開始済みの既存計画 ${alreadyStarted}件です。`
+        : `STAGE1〜4の通常画面に保存しました。新規作成 ${pendingCandidateIds.length}件、実行の新規開始 ${newlyStarted}件、開始済みの既存計画 ${alreadyStarted}件です。STAGE5で進捗を登録できます。`);
     } catch (error) {
       setStoppedAt(activeStage);
       setMessage(controller.signal.aborted ? '作成を中断しました。' :
