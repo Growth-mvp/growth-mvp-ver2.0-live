@@ -2,6 +2,8 @@
  * 案件はIDで1対1に対応づける（別の案件の金額は流用しない）。合計は作らない（STAGE6の正式な計画・経路A・経路Bには加算しない）。 */
 import { stableIdOf } from '@/lib/stage4/plan/projectResolver';
 import { estimateProjectImpact, hypothesisOf, type ImpactEstimate } from './impactEstimate';
+import { toDisplayPlan } from './adapter';
+import type { SectionViews } from './types';
 import { draftOfBundle } from './regenPreview';
 
 type Json = Record<string, unknown>;
@@ -24,6 +26,7 @@ export type ScenarioRow = {
   overlapNote: string | null;
   /** STAGE4で登録した投資・追加費用明細の合計（円）。明細が無ければ null */
   registeredInvestYen: number | null;
+  autoPilotFinance?: SectionViews[3]['blocks'][0]['effects'];
 };
 
 function registeredInvestYenOf(project: Json): number | null {
@@ -58,9 +61,13 @@ export function scenarioRowsOf(args: { departments: unknown; records: ScenarioRe
       if (!id || !rec) continue;
       const raw = draftOfBundle(rec.aiDraft);
       const section4 = (raw?.section4 ?? (rec.aiDraft.plan as Json | undefined)?.section4) as Json | undefined;
+      const hasAutoPilotFinance = rec.aiDraft.autoPilotFinanceVersion === 1;
+      const autoPilotFinance = hasAutoPilotFinance
+        ? (toDisplayPlan(rec.aiDraft, rec.userEdits).sections as SectionViews)[3].blocks[0].effects
+        : undefined;
       const estimate = estimateProjectImpact(project, {
         edits: rec.userEdits,
-        hypothesis: hypothesisOf(section4?.financeItems),
+        hypothesis: hasAutoPilotFinance ? undefined : hypothesisOf(section4?.financeItems),
       });
       const hasStage3Impact = project.impactRevenueMJPY !== undefined || project.impactOpIncomeMJPY !== undefined;
       rows.push({
@@ -71,6 +78,7 @@ export function scenarioRowsOf(args: { departments: unknown; records: ScenarioRe
         estimate,
         overlapNote: hasStage3Impact ? OVERLAP_NOTE : null,
         registeredInvestYen: registeredInvestYenOf(project),
+        ...(autoPilotFinance ? { autoPilotFinance } : {}),
       });
     }
   }
