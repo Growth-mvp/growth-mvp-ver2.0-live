@@ -124,9 +124,9 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
     !departments.length && '部門情報が未登録です。全社を仮の担当範囲とします。',
     !targets.length && '数値目標が未登録です。',
     !textOf(normalized.businessContent) && !segments.length && '事業内容が未登録です。',
-    segments.length > 0 && segments.some((segment) => {
-      const pl = normalized.segmentPL?.[textOf(segment.name, 180)]?.find(({ year }) => year === fiscalYear);
-      const bs = normalized.segmentBS?.[textOf(segment.name, 180)]?.find(({ year }) => year === fiscalYear);
+    segments.length > 0 && segments.some((name) => {
+      const pl = normalized.segmentPL?.[name]?.find(({ year }) => year === fiscalYear);
+      const bs = normalized.segmentBS?.[name]?.find(({ year }) => year === fiscalYear);
       return pl?.revenue == null || readOperatingIncome(pl) == null || bs?.totalAssets == null;
     }) && '事業別の売上高・営業利益・総資産の一部は未開示または未取得です。',
     !segments.length && '事業セグメントを確認できないため、全社単位で案を作成します。',

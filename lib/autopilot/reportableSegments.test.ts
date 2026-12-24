@@ -1,5 +1,5 @@
 import type { CsvRow } from '@/lib/autofill/edinetZip';
-import { reportableNames, segmentLabels, segmentValues } from './reportableSegments';
+import { reportableNames, reportableNamesFromFacts, segmentLabels, segmentValues } from './reportableSegments';
 
 const names = ['エンバイロメント事業', 'デジタルソサエティ事業', 'エネルギー＆インダストリー事業'];
 const code = 'jpcrp030000-asr_E01137-000_';
@@ -46,4 +46,35 @@ test('同じXBRLメンバーの名称と数値を照合し、CSVの順番や内�
   ]);
   expect(segmentValues([row()], 2026, names, new Map())).toEqual([]);
   expect(segmentValues([row(), row({ value: '90' })], 2026, names, segmentLabels(xml))).toEqual([]);
+});
+
+const steel = 'SteelCanManufacturerReportableSegmentsMember';
+const lease = 'RealEstateLeaseReportableSegmentsMember';
+const memberLabels = new Map([[steel, '金属缶製造販売事業'], [lease, '不動産賃貸事業']]);
+const memberRow = (member: string, fields: Partial<CsvRow>) => row({ contextId: `CurrentYearDuration_${code}${member}`, ...fields });
+
+test('説明文がなくても、当期の連結セグメント値があるXBRLメンバーの日本語ラベルを事業名にする', () => {
+  expect(reportableNamesFromFacts([memberRow(steel, { value: '11278329000' }), memberRow(lease, { value: '163917000' })], memberLabels))
+    .toEqual(['金属缶製造販売事業', '不動産賃貸事業']);
+  expect(reportableNamesFromFacts([
+    row({ contextId: `CurrentYearDuration_NonConsolidatedMember_${code}${lease}`, value: '1' }),
+    memberRow(lease, { scope: '個別', value: '1' }),
+    memberRow(steel, { unit: 'USD', value: '1' }),
+  ], memberLabels)).toEqual([]);
+  expect(reportableNamesFromFacts([memberRow(steel, { value: '1' })], new Map())).toEqual([]);
+});
+
+test('日本製罐型の事業別値を、符号と円単位を保ったまま年度別に読む', () => {
+  const rows = [
+    memberRow(steel, { value: '11278329000' }),
+    memberRow(steel, { elementId: 'jpcrp_cor:SegmentProfitLoss', label: 'セグメント利益又は損失', value: '-391504000' }),
+    row({ contextId: `CurrentYearInstant_${code}${steel}`, elementId: 'jpcrp_cor:SegmentAssets', label: 'セグメント資産', value: '8715360000' }),
+    memberRow(lease, { value: '163917000' }),
+    memberRow(lease, { elementId: 'jpcrp_cor:SegmentProfitLoss', label: 'セグメント利益又は損失', value: '83641000' }),
+    row({ contextId: `CurrentYearInstant_${code}${lease}`, elementId: 'jpcrp_cor:SegmentAssets', label: 'セグメント資産', value: '561675000' }),
+  ];
+  expect(segmentValues(rows, 2026, reportableNamesFromFacts(rows, memberLabels), memberLabels)).toEqual([
+    { name: '金属缶製造販売事業', rows: [{ year: 2026, revenue: 11_278_329_000, operatingIncome: -391_504_000, totalAssets: 8_715_360_000 }] },
+    { name: '不動産賃貸事業', rows: [{ year: 2026, revenue: 163_917_000, operatingIncome: 83_641_000, totalAssets: 561_675_000 }] },
+  ]);
 });
