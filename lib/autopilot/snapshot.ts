@@ -90,10 +90,9 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
 
   const segments = (normalized.businessSegments ?? []).map((segment) => textOf(segment.name, 180)).filter(Boolean);
   const fiscalYear = actuals[0]?.year;
+  // Missing disclosure data is carried as context, but must not stop one-click draft generation.
   const stage1Blockers: string[] = [];
   const registeredSegmentActuals: NonNullable<Snapshot['registeredSegmentActuals']> = [];
-  if (!segments.length) stage1Blockers.push('事業セグメントの登録');
-  if (!fiscalYear) stage1Blockers.push('全社の財務実績の登録');
   let needsSegmentData = !segments.length;
   for (const segment of (normalized.businessSegments ?? []).filter((item) => textOf(item.name, 180)).slice(0, 24)) {
     const name = textOf(segment.name, 180);
@@ -103,9 +102,6 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
     const revenueMJPY = toMillions(pl?.revenue);
     const operatingIncomeMJPY = toMillions(readOperatingIncome(pl));
     const totalAssetsMJPY = toMillions(bs?.totalAssets);
-    if (!summary) stage1Blockers.push(`${name}の事業概要`);
-    if (revenueMJPY === null || operatingIncomeMJPY === null) stage1Blockers.push(`${name}の事業別PL（売上高・営業利益）`);
-    if (totalAssetsMJPY === null || totalAssetsMJPY <= 0) stage1Blockers.push(`${name}の事業別BS（総資産）`);
     if (!summary || revenueMJPY === null || operatingIncomeMJPY === null || totalAssetsMJPY === null || totalAssetsMJPY <= 0) {
       needsSegmentData = true;
     }
@@ -128,6 +124,12 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
     !departments.length && '部門情報が未登録です。全社を仮の担当範囲とします。',
     !targets.length && '数値目標が未登録です。',
     !textOf(normalized.businessContent) && !segments.length && '事業内容が未登録です。',
+    segments.length > 0 && segments.some((segment) => {
+      const pl = normalized.segmentPL?.[textOf(segment.name, 180)]?.find(({ year }) => year === fiscalYear);
+      const bs = normalized.segmentBS?.[textOf(segment.name, 180)]?.find(({ year }) => year === fiscalYear);
+      return pl?.revenue == null || readOperatingIncome(pl) == null || bs?.totalAssets == null;
+    }) && '事業別の売上高・営業利益・総資産の一部は未開示または未取得です。',
+    !segments.length && '事業セグメントを確認できないため、全社単位で案を作成します。',
   ].filter((item): item is string => typeof item === 'string');
 
   const registeredIssues = (normalized.stage1Issues ?? []).flatMap((issue) => {
@@ -144,7 +146,6 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
   }).slice(0, 20);
   const suggestedFinancialIssue = !stage1Blockers.length && !registeredIssues.length
     ? financialIssue(registeredSegmentActuals) : undefined;
-  if (!registeredIssues.length) stage1Blockers.push('財務分析に基づく論点の登録');
   const snapshot = snapshotSchema.safeParse({
     baseRevision: finite(row.revision) ?? undefined,
     needsSegmentData,
