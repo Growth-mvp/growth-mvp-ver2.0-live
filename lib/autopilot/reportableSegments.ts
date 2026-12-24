@@ -82,6 +82,23 @@ export function segmentLabels(xml: string): Map<string, string> {
 
 type SegmentMetric = Exclude<keyof SegmentActuals['rows'][number], 'year'>;
 
+/** Derive missing segment names from validated XBRL member labels and current-year segment facts. */
+export function reportableNamesFromFacts(rows: CsvRow[], members: Map<string, string>): string[] {
+  const candidates: string[] = [];
+  for (const row of rows) {
+    const period = /^CurrentYear(?:Duration|Instant)_(.+)$/u.exec(row.contextId);
+    if (!period || row.unit !== '円' || !['連結', 'その他'].includes(row.scope) ||
+        /(?:^|[_:])NonConsolidatedMember(?:_|$)/u.test(period[1])) continue;
+    const member = REPORTABLE_MEMBER.exec(period[1])?.[1];
+    const label = member ? members.get(member) : undefined;
+    const metric = reading(row);
+    if (label && (metric === 'revenue' || metric === 'operatingIncome' || metric === 'totalAssets')) {
+      candidates.push(label);
+    }
+  }
+  return uniqueNames(candidates);
+}
+
 function reading(row: CsvRow): SegmentMetric | undefined {
   const element = row.elementId.split(':').pop();
   const label = plainText(row.label);

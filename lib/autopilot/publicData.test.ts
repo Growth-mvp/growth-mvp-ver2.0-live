@@ -2,7 +2,7 @@
 import { CodeListIndex, getCodeListIndex, type CodeListEntry } from '@/lib/autofill/edinetCodeList';
 import { findAnnualReportForPeriod } from '@/lib/autofill/edinetIdentify';
 import { downloadEdinetCsvZip, downloadEdinetFilingZip } from '@/lib/autofill/edinetDocuments';
-import { decodeEdinetText, parseEdinetCsv, readZipEntries } from '@/lib/autofill/edinetZip';
+import { decodeEdinetText, parseEdinetCsv, readZipEntries, type CsvRow } from '@/lib/autofill/edinetZip';
 import { extractFacts } from '@/lib/autofill/xbrlFacts';
 import { searchPublicCompanyProfile } from '@/lib/autofill/publicSearch';
 import { collectPublicData } from './publicData';
@@ -146,4 +146,42 @@ test('提出本文の日本語ラベルを使って、事業別の数値をSTAGE
   const result = await collectPublicData(snapshot, new AbortController().signal);
   expect(result?.stage1Inputs?.segmentActuals).toEqual([{ name: '環境事業', rows: [{ year: 2026, revenue: 399_469_000_000 }] }]);
   expect(result?.evidence.reportableSegments?.source.docId).toBe('S100TEST');
+});
+
+test('説明文がない報告セグメントも、XBRLラベルと当期の事業別数値から符号付きで補完する', async () => {
+  const prefix = 'jpcrp030000-asr_E00001-000_';
+  const steel = `${prefix}SteelCanManufacturerReportableSegmentsMember`;
+  const lease = `${prefix}RealEstateLeaseReportableSegmentsMember`;
+  const lab = '<link:loc xlink:href="fixture.xsd#' + steel + '" xlink:label="loc_s"/>' +
+    '<link:loc xlink:href="fixture.xsd#' + lease + '" xlink:label="loc_r"/>' +
+    '<link:label xml:lang="ja" xlink:role="http://www.xbrl.org/2003/role/label" xlink:label="label_s">金属缶製造販売事業</link:label>' +
+    '<link:label xml:lang="ja" xlink:role="http://www.xbrl.org/2003/role/label" xlink:label="label_r">不動産賃貸事業</link:label>' +
+    '<link:labelArc xlink:from="loc_s" xlink:to="label_s"/>' +
+    '<link:labelArc xlink:from="loc_r" xlink:to="label_r"/>';
+  const csvRow = (fields: Partial<CsvRow>): CsvRow => ({
+    elementId: 'jpcrp_cor:SalesToExternalCustomers', label: '外部顧客への売上高', contextId: '', relativePeriod: '当期',
+    scope: '連結', periodType: '期間', unitId: 'JPY', unit: '円', value: '0', ...fields,
+  });
+  jest.mocked(parseEdinetCsv).mockReturnValue([
+    csvRow({ contextId: `CurrentYearDuration_${steel}`, value: '11278329000' }),
+    csvRow({ contextId: `CurrentYearDuration_${steel}`, elementId: 'jpcrp_cor:SegmentProfitLoss', label: 'セグメント利益又は損失', value: '-391504000' }),
+    csvRow({ contextId: `CurrentYearInstant_${steel}`, elementId: 'jpcrp_cor:SegmentAssets', label: 'セグメント資産', value: '8715360000' }),
+    csvRow({ contextId: `CurrentYearDuration_${lease}`, value: '163917000' }),
+    csvRow({ contextId: `CurrentYearDuration_${lease}`, elementId: 'jpcrp_cor:SegmentProfitLoss', label: 'セグメント利益又は損失', value: '83641000' }),
+    csvRow({ contextId: `CurrentYearInstant_${lease}`, elementId: 'jpcrp_cor:SegmentAssets', label: 'セグメント資産', value: '561675000' }),
+  ]);
+  jest.mocked(downloadEdinetCsvZip).mockResolvedValue(Buffer.from('csv'));
+  jest.mocked(downloadEdinetFilingZip).mockResolvedValue(Buffer.from('lab'));
+  jest.mocked(readZipEntries).mockImplementation((zip) => zip.toString() === 'csv'
+    ? [{ name: 'jpcrp030000-asr-fixture.csv', data: Buffer.from('csv') }]
+    : [{ name: 'XBRL/PublicDoc/jpcrp030000-asr-fixture_lab.xml', data: Buffer.from(lab) }]);
+  jest.mocked(decodeEdinetText).mockImplementation((data) => data.toString('utf8'));
+  const result = await collectPublicData(snapshot, new AbortController().signal);
+  expect(result?.evidence.reportableSegments?.names).toEqual(['金属缶製造販売事業', '不動産賃貸事業']);
+  expect(result?.stage1Inputs?.segmentNames).toEqual(['金属缶製造販売事業', '不動産賃貸事業']);
+  expect(result?.stage1Inputs?.segmentActuals).toEqual([
+    { name: '金属缶製造販売事業', rows: [{ year: 2026, revenue: 11_278_329_000, operatingIncome: -391_504_000, totalAssets: 8_715_360_000 }] },
+    { name: '不動産賃貸事業', rows: [{ year: 2026, revenue: 163_917_000, operatingIncome: 83_641_000, totalAssets: 561_675_000 }] },
+  ]);
+  expect(result?.evidence.notices).not.toContain('報告セグメントの名称を確認できませんでした。');
 });
