@@ -69,7 +69,12 @@ async function edinetData(companyName: string, needSegments: boolean, signal: Ab
     needSegments ? readFilingPdf(doc.docId, signal).catch(() => '') : Promise.resolve(''),
   ]);
   // Some filings expose segment names only as XBRL member labels, not in the narrative disclosure text.
-  const names = (declaredNames.length ? declaredNames : reportableNamesFromFacts(rows, labels)).slice(0, 24);
+  const namesByKey = new Map<string, string>();
+  for (const name of [...declaredNames, ...reportableNamesFromFacts(rows, labels)]) {
+    const key = segmentNameKey(name);
+    if (!namesByKey.has(key)) namesByKey.set(key, name);
+  }
+  const names = [...namesByKey.values()].slice(0, 24);
   const taggedValues = segmentValues(rows, year, names, labels);
   const pdfValues = filingSegmentTable(pdfText, names, year);
   const summaries = filingOverview(facts.businessText ?? pdfText, names);
