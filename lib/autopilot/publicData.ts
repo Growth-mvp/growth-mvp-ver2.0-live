@@ -61,7 +61,7 @@ async function edinetData(companyName: string, needSegments: boolean, signal: Ab
       .then((zip) => {
         const found = new Map<string, string>();
         for (const entry of readZipEntries(zip)) {
-          if (!/(?:^|\\/)PublicDoc\\/.*[-_]lab\\.xml$/i.test(entry.name)) continue;
+          if (!/(?:^|\/)PublicDoc\/.*[-_]lab\.xml$/i.test(entry.name)) continue;
           for (const [member, label] of segmentLabels(decodeEdinetText(entry.data))) found.set(member, label);
         }
         return found;
