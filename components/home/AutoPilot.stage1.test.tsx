@@ -44,7 +44,7 @@ const result: Checkpoint = {
 };
 
 function fillForm(site?: string) {
-  fireEvent.click(screen.getByRole('button', { name: 'AutoPilot' }));
+  fireEvent.click(screen.getByRole('button', { name: 'AutoPilotで一括作成' }));
   fireEvent.change(screen.getByLabelText('目標年度'), { target: { value: '2029' } });
   fireEvent.change(screen.getByLabelText('売上高（百万円）'), { target: { value: '720000' } });
   fireEvent.change(screen.getByLabelText('営業利益（百万円）'), { target: { value: '100000' } });
@@ -54,6 +54,7 @@ function start(site?: string) {
   fillForm(site);
   expect(fetch).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '一括作成を開始' }));
+  fireEvent.click(screen.getByRole('button', { name: '理解して開始' }));
 }
 const featureFlag = process.env.NEXT_PUBLIC_AUTOPILOT_ENABLED;
 beforeEach(() => {
@@ -255,7 +256,7 @@ test('公式サイトを指定でき、進行中に閉じて再表示しても�
   expect(JSON.parse(String(init?.body))).toMatchObject({ officialUrl: 'https://example.com/' });
   fireEvent.click(screen.getByRole('button', { name: '閉じる' }));
   expect(screen.queryByRole('dialog')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'AutoPilot（実行中）' }));
+  fireEvent.click(screen.getByRole('button', { name: 'AutoPilotで一括作成（実行中）' }));
   expect(screen.getByRole('status').textContent).toContain('会社情報');
   expect(init?.signal?.aborted).toBe(false);
 });
@@ -273,4 +274,70 @@ test('会社の管理者（admin）以外には、AutoPilotの入口を表示し
   } finally {
     user.role = 'admin';
   }
+});
+
+const CONFIRM_TEXT = /STAGE1〜6まで手動で完了した会社では実行しないでください。/;
+
+test('入口を押しても入力画面を開くだけで、APIは呼ばない', () => {
+  render(<AutoPilot />);
+  fireEvent.click(screen.getByRole('button', { name: 'AutoPilotで一括作成' }));
+  expect(screen.getByRole('dialog', { name: 'AutoPilotで一括作成' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '一括作成を開始' })).toBeTruthy();
+  expect(screen.queryByText(CONFIRM_TEXT)).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('一括作成を開始では吹き出しで確認するだけで、戻るで閉じてAPIは呼ばない', () => {
+  render(<AutoPilot />);
+  fillForm();
+  fireEvent.click(screen.getByRole('button', { name: '一括作成を開始' }));
+  expect(screen.getByText(CONFIRM_TEXT)).toBeTruthy();
+  expect(screen.getByRole('button', { name: '理解して開始' })).toBeTruthy();
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '戻る' }));
+  expect(screen.queryByText(CONFIRM_TEXT)).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: '一括作成を開始' }));
+  expect(screen.getByRole('dialog', { name: 'AutoPilotで一括作成' })).toBeTruthy();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('Escは吹き出しだけを閉じ、入力画面は残してAPIは呼ばない', () => {
+  render(<AutoPilot />);
+  fillForm();
+  fireEvent.click(screen.getByRole('button', { name: '一括作成を開始' }));
+  fireEvent.keyDown(screen.getByText(CONFIRM_TEXT), { key: 'Escape' });
+  expect(screen.queryByText(CONFIRM_TEXT)).toBeNull();
+  expect(screen.getByRole('dialog', { name: 'AutoPilotで一括作成' })).toBeTruthy();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('ダイアログの閉じる要求（Esc）も、吹き出しが開いている間は吹き出しだけを閉じる', () => {
+  render(<AutoPilot />);
+  fillForm();
+  fireEvent.click(screen.getByRole('button', { name: '一括作成を開始' }));
+  const modal = screen.getByRole('dialog', { name: 'AutoPilotで一括作成' });
+  fireEvent(modal, new Event('cancel', { cancelable: true }));
+  expect(screen.queryByText(CONFIRM_TEXT)).toBeNull();
+  expect(screen.getByRole('button', { name: '一括作成を開始' })).toBeTruthy();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('理解して開始を押した時だけ、既存の実行処理（最初の段階のAPI）を呼ぶ', async () => {
+  render(<AutoPilot />);
+  fillForm();
+  fireEvent.click(screen.getByRole('button', { name: '一括作成を開始' }));
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '理解して開始' }));
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  expect(jest.mocked(fetch).mock.calls[0][0]).toBe('/api/autopilot');
+});
+
+test('入力に不備があれば、吹き出しを出さずにエラーだけを表示し、APIは呼ばない', () => {
+  render(<AutoPilot />);
+  fillForm();
+  fireEvent.change(screen.getByLabelText('目標年度'), { target: { value: '' } });
+  fireEvent.submit(screen.getByRole('button', { name: '一括作成を開始' }).closest('form') as HTMLFormElement);
+  expect(screen.getByRole('alert').textContent).toContain('目標年度・売上高・営業利益を入力してください。');
+  expect(screen.queryByText(CONFIRM_TEXT)).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
 });

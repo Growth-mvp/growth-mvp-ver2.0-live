@@ -58,8 +58,12 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
   const openedBefore = useRef(false);
   const launch = useRef<HTMLButtonElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
+  const [confirming, setConfirming] = useState(false);
+  const submitButton = useRef<HTMLButtonElement>(null);
+  const confirmBack = useRef<HTMLButtonElement>(null);
 
   useEffect(() => () => requestInFlight.current?.abort(), []);
+  useEffect(() => { if (confirming) confirmBack.current?.focus(); }, [confirming]);
   useEffect(() => {
     const element = dialog.current;
     if (!open || !element) return;
@@ -68,19 +72,42 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
     return () => launch.current?.focus();
   }, [open]);
 
+  function inputProblem(): string | null {
+    const name = (registeredName || companyName.trim());
+    if (!name || name.length > 180) return '会社名を入力してください。';
+    if (!goalFieldsSchema.safeParse(goals).success) return '目標年度・売上高・営業利益を入力してください。';
+    if (officialUrl.trim() && !officialUrlSchema.safeParse(officialUrl).success) return '会社の公式サイトをHTTPSのURLで入力してください。';
+    if (files.some((file) => file.size > 20 * 1024 * 1024)) return '1ファイル20MB以内の資料を選択してください。';
+    return null;
+  }
+
+  function requestStart(event: FormEvent) {
+    event.preventDefault();
+    if (requestInFlight.current) return;
+    const problem = inputProblem();
+    setMessage(problem ?? '');
+    if (!problem) setConfirming(true);
+  }
+
+  function closeConfirm() {
+    setConfirming(false);
+    submitButton.current?.focus();
+  }
+
+  function closePanel() {
+    setConfirming(false);
+    setOpen(false);
+  }
+
   async function start(event?: FormEvent) {
     event?.preventDefault();
     if (requestInFlight.current) return;
+    const problem = inputProblem();
+    if (problem) { setMessage(problem); return; }
     const yearAndGoals = goalFieldsSchema.safeParse(goals);
     const site = officialUrl.trim() ? officialUrlSchema.safeParse(officialUrl) : undefined;
+    if (!yearAndGoals.success || (site && !site.success)) return;
     const name = (registeredName || companyName.trim());
-    if (!name || name.length > 180) { setMessage('会社名を入力してください。'); return; }
-    if (!yearAndGoals.success) { setMessage('目標年度・売上高・営業利益を入力してください。'); return; }
-    if (site && !site.success) { setMessage('会社の公式サイトをHTTPSのURLで入力してください。'); return; }
-    if (files.some((file) => file.size > 20 * 1024 * 1024)) {
-      setMessage('1ファイル20MB以内の資料を選択してください。');
-      return;
-    }
     const controller = new AbortController();
     requestInFlight.current = controller;
     const scope = { companyId, strategyId };
@@ -418,17 +445,21 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
   return (
     <>
       <button type="button" ref={launch} className={primary} onClick={openPanel} aria-haspopup="dialog">
-        AutoPilot{progress ? '（実行中）' : ''}
+        AutoPilotで一括作成{progress ? '（実行中）' : ''}
       </button>
       {open && (
         <dialog ref={dialog} aria-labelledby="autopilot-title" className="m-auto max-h-[90dvh] w-[min(92vw,38rem)] overflow-y-auto rounded-2xl p-0 text-zinc-900 shadow-2xl backdrop:bg-zinc-950/45"
-          onCancel={(event) => { event.preventDefault(); setOpen(false); }}>
+          onCancel={(event) => {
+            event.preventDefault();
+            if (confirming) { closeConfirm(); return; }
+            closePanel();
+          }}>
           <div className="border-b border-zinc-200 px-6 py-4 flex items-center justify-between">
-            <h2 id="autopilot-title" className="text-lg font-semibold">AutoPilot</h2>
-            <button type="button" className="rounded px-2 py-1 text-sm text-zinc-600 hover:bg-zinc-100" onClick={() => setOpen(false)}>閉じる</button>
+            <h2 id="autopilot-title" className="text-lg font-semibold">AutoPilotで一括作成</h2>
+            <button type="button" className="rounded px-2 py-1 text-sm text-zinc-600 hover:bg-zinc-100" onClick={closePanel}>閉じる</button>
           </div>
           {showForm ? (
-            <form onSubmit={start} className="space-y-5 p-6">
+            <form onSubmit={requestStart} className="space-y-5 p-6">
               <label className="block text-sm font-medium">対象企業
                 <input className={field} value={registeredName || companyName} readOnly={!!registeredName} required maxLength={180}
                   onChange={(event) => setCompanyName(event.target.value)} />
@@ -464,7 +495,26 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
                 {files.length > 0 && <button type="button" className="mt-2 text-xs underline" onClick={() => { if (filePicker.current) filePicker.current.value = ''; setFiles([]); }}>添付を解除</button>}
               </details>
               {message && <p role="alert" className="text-sm text-red-700">{message}</p>}
-              <div className="flex justify-end"><button type="submit" className={primary}>一括作成を開始</button></div>
+              <div className="relative flex justify-end">
+                {confirming && (
+                  <div role="dialog" aria-labelledby="autopilot-confirm-title"
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Escape') return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      closeConfirm();
+                    }}
+                    className="absolute bottom-full right-0 z-10 mb-3 w-[min(20rem,calc(100vw-4rem))] rounded-xl border border-zinc-300 bg-white p-4 text-sm leading-6 text-zinc-800 shadow-xl">
+                    <p id="autopilot-confirm-title">手動で完了済みでも、STAGE2を再生成し、STAGE3・4に新しい計画を追加・開始する場合があります。STAGE1〜6まで手動で完了した会社では実行しないでください。</p>
+                    <div className="mt-3 flex justify-end gap-2">
+                      <button ref={confirmBack} type="button" className="rounded-lg border border-zinc-300 px-3 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-50" onClick={closeConfirm}>戻る</button>
+                      <button type="button" className={primary} onClick={() => { setConfirming(false); void start(); }}>理解して開始</button>
+                    </div>
+                    <span aria-hidden="true" className="absolute -bottom-1.5 right-6 h-3 w-3 rotate-45 border-b border-r border-zinc-300 bg-white" />
+                  </div>
+                )}
+                <button ref={submitButton} type="submit" className={primary}>一括作成を開始</button>
+              </div>
             </form>
           ) : (
             <div className="space-y-4 p-6">
