@@ -6,7 +6,7 @@ import { findAnnualReportForPeriod, normalizeCompanyName, recentPeriodEnds } fro
 import { decodeEdinetText, parseEdinetCsv, readZipEntries } from '@/lib/autofill/edinetZip';
 import { filingOverview, filingSegmentTable } from './filingSegmentTable';
 import { readFilingPdf } from './readFilingPdf';
-import { reportableNames, segmentLabels, segmentNameKey, segmentValues } from './reportableSegments';
+import { reportableNames, reportableNamesFromFacts, segmentLabels, segmentNameKey, segmentValues } from './reportableSegments';
 import { mapEdinetIndustry } from '@/lib/autofill/industryMap';
 import { extractFacts } from '@/lib/autofill/xbrlFacts';
 import { buildWebProfileCandidate } from '@/lib/autofill/publicCandidate';
@@ -54,20 +54,23 @@ async function edinetData(companyName: string, needSegments: boolean, signal: Ab
       year, revenueMJPY: revenue === undefined ? null : revenue / 1_000_000,
       operatingIncomeMJPY: operatingIncome === undefined ? null : operatingIncome / 1_000_000,
     })).sort((a, b) => b.year - a.year).slice(0, 5) : [];
-  const names = needSegments ? reportableNames(rows, facts.businessText).slice(0, 24) : [];
+  const declaredNames = needSegments ? reportableNames(rows, facts.businessText).slice(0, 24) : [];
   const year = Number(periodEnd.slice(0, 4));
-  const tagged = names.length ? downloadEdinetFilingZip(doc.docId, apiKey, fetchBounded)
-    .then((zip) => {
-      const labels = new Map<string, string>();
-      for (const entry of readZipEntries(zip)) {
-        if (!/(?:^|\/)PublicDoc\/.*[-_]lab\.xml$/i.test(entry.name)) continue;
-        for (const [member, label] of segmentLabels(decodeEdinetText(entry.data))) labels.set(member, label);
-      }
-      return segmentValues(rows, year, names, labels);
-    }).catch(() => []) : Promise.resolve([]);
-  const [taggedValues, pdfText] = await Promise.all([
-    tagged, names.length ? readFilingPdf(doc.docId, signal).catch(() => '') : Promise.resolve(''),
+  const [labels, pdfText] = await Promise.all([
+    needSegments ? downloadEdinetFilingZip(doc.docId, apiKey, fetchBounded)
+      .then((zip) => {
+        const found = new Map<string, string>();
+        for (const entry of readZipEntries(zip)) {
+          if (!/(?:^|\\/)PublicDoc\\/.*[-_]lab\\.xml$/i.test(entry.name)) continue;
+          for (const [member, label] of segmentLabels(decodeEdinetText(entry.data))) found.set(member, label);
+        }
+        return found;
+      }).catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
+    needSegments ? readFilingPdf(doc.docId, signal).catch(() => '') : Promise.resolve(''),
   ]);
+  // Some filings expose segment names only as XBRL member labels, not in the narrative disclosure text.
+  const names = (declaredNames.length ? declaredNames : reportableNamesFromFacts(rows, labels)).slice(0, 24);
+  const taggedValues = segmentValues(rows, year, names, labels);
   const pdfValues = filingSegmentTable(pdfText, names, year);
   const summaries = filingOverview(facts.businessText ?? pdfText, names);
   const pdfSummaries = filingOverview(pdfText, names);
