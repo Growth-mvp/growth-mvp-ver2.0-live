@@ -16,6 +16,10 @@ test.each(Object.keys(MODEL_CONFIGURATIONS) as ProcessKey[])('%s uses the shared
   });
 });
 
+test('stage4PlanDraft asks the API for a JSON object', () => {
+  expect(getOpenAIModelParamsForProcess('stage4PlanDraft')).toMatchObject({ response_format: { type: 'json_object' } });
+});
+
 test('intent classification runs without reasoning or sampling overrides', async () => {
   const create = jest.fn(async (_params: unknown) => ({ choices: [] }));
   await classifyLLM({ chat: { completions: { create } } }, '相談です');

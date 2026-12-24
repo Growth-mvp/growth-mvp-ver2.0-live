@@ -22,6 +22,7 @@ const nextConfig = {
 
   // PDF取込はpdf-parseとpdf.jsを動的に読み込む。pdf.jsはNodeでDOMMatrixを@napi-rs/canvasから補うため、それも含める
   outputFileTracingIncludes: {
+    '/api/autopilot': ['./node_modules/pdf-parse/**/*', './node_modules/pdfjs-dist/**/*', './node_modules/@napi-rs/**/*'],
     '/api/stage1/import': ['./node_modules/pdf-parse/**/*', './node_modules/pdfjs-dist/**/*', './node_modules/@napi-rs/**/*'],
   },
 

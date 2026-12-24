@@ -89,3 +89,14 @@ describe('本文に混じった引用記法を除く（出典は保持する）'
     expect(f.text).toBe('所在地: 大阪府大阪市');
   });
 });
+
+
+test('公式サイトが指定された場合は、そのドメインで確認できた項目を使う', async () => {
+  const { client, create } = clientReturning(responseWith([
+    { text: '会社名: 株式会社サンプル', url: 'https://www.sample.co.jp/company', title: '会社概要' },
+    { text: '事業内容: 別会社のサービス', url: 'https://sample.co.jp.example.com/', title: '別のウェブサイト' },
+  ]));
+  const result = await searchPublicCompanyProfile(client, '株式会社サンプル', NOW, 2000, 'https://sample.co.jp/');
+  expect(result.facts.map((fact) => fact.text)).toEqual(['会社名: 株式会社サンプル']);
+  expect(create.mock.calls[0][0]).toMatchObject({ input: expect.stringContaining('https://sample.co.jp/') });
+});

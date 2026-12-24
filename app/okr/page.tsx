@@ -5430,7 +5430,9 @@ const aggregateMilestones = (okrsV2: any[] | undefined) => {
       )}
 
       {/* header */}
-      <OKRHeader isHydrating={isHydrating} />
+      <div id="autopilot-execution-plans" className="scroll-mt-6">
+        <OKRHeader isHydrating={isHydrating} />
+      </div>
 
       {/* STAGE4 作業エリア：中央寄せ＆幅最適化 */}
       <div className="mx-auto max-w-6xl">
@@ -5612,7 +5614,9 @@ const aggregateMilestones = (okrsV2: any[] | undefined) => {
                 <>
                   <ReflectionCandidatesSection onDelete={handleDeleteOKRCandidate} />
                   {stageHandoffs}
-                  <OKRHeader isHydrating={isHydrating} />
+                  <div id="autopilot-execution-plans" className="scroll-mt-6">
+                    <OKRHeader isHydrating={isHydrating} />
+                  </div>
                 </>
               }
             />

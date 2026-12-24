@@ -1,0 +1,99 @@
+import { segmentNameKey, type SegmentActuals } from './reportableSegments';
+
+const TABLE = /報告セグメントごとの売上高[、,]利益又は損失[、,]資産その他の項目の金額に関する情報/u;
+const PERIOD = /^(前|当)連結会計年度[^\n]*?至\s*(\d{4})年[^\n]*$/gmu;
+const unitOf = { 円: 1, 千円: 1000, 百万円: 1_000_000 } as const;
+const METRICS = {
+  revenue: /^外部顧客へ(?:の)?売上高\s+(.+)$/mu,
+  operatingIncome: /^セグメント利益(?:又は損失)?(?:\(△\))?\s+(.+)$/mu,
+  totalAssets: /^セグメント資産\s+(.+)$/mu,
+  depreciation: /^減価償却費\s+(.+)$/mu,
+} as const;
+
+function orderedNames(header: string, names: string[]): string[] {
+  const key = segmentNameKey(header);
+  const positions = names.map((name) => ({ name, at: key.indexOf(segmentNameKey(name)) }));
+  return positions.some(({ at }) => at < 0) || new Set(positions.map(({ at }) => at)).size !== names.length
+    ? [] : positions.sort((a, b) => a.at - b.at).map(({ name }) => name);
+}
+
+function verifiedNumbers(cells: string, count: number, unit: number): number[] | null {
+  const tokens = cells.trim().split(/\s+/u);
+  if (tokens.length !== count + 3 && tokens.length !== count + 1) return null;
+  const numbers = tokens.map((token) => /^[△▲-]?\d[\d,]*$/u.test(token)
+    ? Number(token.replace(/^[△▲]/u, '-').replace(/,/gu, ''))
+    : /^[−－—―-]$/u.test(token) ? null : undefined);
+  if (numbers.some((n) => n === undefined || (n !== null && !Number.isSafeInteger(n * unit)))) return null;
+  const lines = numbers.slice(0, count);
+  const subtotal = numbers[count];
+  if (lines.some((n) => n == null) || subtotal == null) return null;
+  const sum = (lines as number[]).reduce((a, b) => a + b, 0);
+  if (Math.abs(sum - subtotal) > count) return null;
+  if (tokens.length === count + 3) {
+    const adjustment = numbers[count + 1] ?? 0;
+    const consolidated = numbers[count + 2];
+    if (consolidated == null || Math.abs(subtotal + adjustment - consolidated) > 1) return null;
+  }
+  return (lines as number[]).map((n) => n * unit);
+}
+
+export function filingSegmentTable(text: string, names: string[], fiscalYear: number): SegmentActuals[] {
+  if (!names.length || new Set(names.map(segmentNameKey)).size !== names.length) return [];
+  const normalized = text.normalize('NFKC');
+  const tableAt = normalized.search(TABLE);
+  if (tableAt < 0) return [];
+  const section = normalized.slice(tableAt).split(/【関連情報】|\(関連情報\)/u)[0].slice(0, 18_000);
+  const periods = [...section.matchAll(PERIOD)];
+  const entries = new Map<string, SegmentActuals['rows']>(names.map((name) => [name, []]));
+  for (const [index, period] of periods.entries()) {
+    const year = Number(period[2]);
+    if (year !== (period[1] === '当' ? fiscalYear : fiscalYear - 1)) continue;
+    const region = section.slice(period.index, periods[index + 1]?.index ?? section.length);
+    const unit = /\(単位\s*:\s*(百万円|千円|円)\)/u.exec(region)?.[1] as keyof typeof unitOf | undefined;
+    const sales = METRICS.revenue.exec(region);
+    if (!unit || !sales) continue;
+    const order = orderedNames(region.slice(0, sales.index), names);
+    if (!order.length) continue;
+    const revenue = verifiedNumbers(sales[1], names.length, unitOf[unit]);
+    const profit = verifiedNumbers(METRICS.operatingIncome.exec(region)?.[1] ?? '', names.length, unitOf[unit]);
+    const assets = verifiedNumbers(METRICS.totalAssets.exec(region)?.[1] ?? '', names.length, unitOf[unit]);
+    if (!revenue || !profit || !assets) continue;
+    const depreciation = verifiedNumbers(METRICS.depreciation.exec(region)?.[1] ?? '', names.length, unitOf[unit]);
+    order.forEach((name, pos) => entries.get(name)?.push({
+      year, revenue: revenue[pos], operatingIncome: profit[pos], totalAssets: assets[pos],
+      ...(depreciation && depreciation[pos] >= 0 ? { depreciation: depreciation[pos] } : {}),
+    }));
+  }
+  // A second table for the same period may use a different segment basis. Avoid a positional guess.
+  return Array.from(entries, ([name, rows]) => ({
+    name, rows: rows.filter(({ year }) => rows.filter((row) => row.year === year).length === 1),
+  })).filter(({ rows }) => rows.length > 0);
+}
+
+export function filingOverview(text: string, names: string[]): Map<string, string> {
+  const headings = [...text.matchAll(/[〔［【\[（(]\s*([^〕］】\]）)]{1,100}?事業)\s*[〕］】\]）)]/gu)];
+  const summaries = new Map<string, string>();
+  for (const [index, heading] of headings.entries()) {
+    const key = segmentNameKey(heading[1]);
+    if (!names.some((name) => segmentNameKey(name) === key) || summaries.has(key)) continue;
+    const start = (heading.index ?? 0) + heading[0].length;
+    const description = text.slice(start, headings[index + 1]?.index ?? start + 900)
+      .replace(/<[^>]*>/gu, ' ').replace(/\s+/gu, ' ').trim();
+    const sentence = description.match(/^.{8,230}?(?:。|製造・販売しています。)/u)?.[0];
+    if (sentence) summaries.set(key, sentence);
+  }
+  // The PDF note also discloses a separate principal-products table.
+  const section = text.split(/報告セグメント\s+主要な製品/u)[1]?.split(/報告セグメントごとの売上高/u)[0] ?? '';
+  const lines = section.split(/\n/u);
+  for (const name of names) {
+    const key = segmentNameKey(name);
+    if (summaries.has(key)) continue;
+    const index = lines.findIndex((line) => line.trim().startsWith(name));
+    if (index < 0) continue;
+    const next = lines.slice(index + 1).findIndex((line) => names.some((item) => line.trim().startsWith(item)));
+    const description = lines[index].trim().slice(name.length) + lines.slice(index + 1, next < 0 ? index + 3 : index + 1 + next).join('');
+    const clean = description.split(/[０-９0-9]+[．.]/u)[0].replace(/\s+/gu, '').slice(0, 160);
+    if (clean.length >= 8) summaries.set(key, `主な製品・サービスは${clean}。`);
+  }
+  return summaries;
+}

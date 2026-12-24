@@ -94,6 +94,7 @@ export type ResponsibleView = {
   note: string | null;
   suggestion: string | null;
   candidates: string[];
+  provisional: boolean;
 };
 
 export type RiskView = { risk: string; countermeasure: FieldView; confirmBy: string };

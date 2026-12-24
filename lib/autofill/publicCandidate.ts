@@ -133,6 +133,7 @@ export type DocumentInput = {
   candidates: ReadonlyArray<Stage1ImportCandidate>;
   profiles: ReadonlyArray<DocumentProfile>;
   fetchedAt: string;
+  autoPilotCompany?: string;
 };
 
 /** 項目の単位を円に換算する係数。単位表記が無い項目は円と仮定し（承認画面で確認させる）、対応していない単位は null */
@@ -155,6 +156,29 @@ function docSource(fileName: string, fetchedAt: string): SourceRef {
 /** 資料の読み取り結果から、基本情報・財務（PL・BS）・事業別財務の候補を作る。
  * 単位が確認できた金額は円に換算する。単位表記が無い金額は円と仮定し、承認画面で確認させる。対応していない単位は取り込まない */
 export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResult {
+  if (args.autoPilotCompany) {
+    const name = normalizeCompanyName(args.autoPilotCompany);
+    const names = args.profiles.flatMap((profile) => profile.companyName ? [normalizeCompanyName(String(profile.companyName.value))] : []);
+    if (names.some((company) => name !== company)) {
+      return { status: 'NOT_CONFIRMED', message: '添付資料に対象企業と異なる会社名が見つかりました。' };
+    }
+    const candidates = args.candidates.filter((candidate) => candidate.confidence >= LOW_CONFIDENCE).map((candidate) => ({
+      ...candidate,
+      fields: Object.fromEntries(Object.entries(candidate.fields).filter(([key]) => {
+        const unit = yenFactor(candidate, key);
+        return unit?.unit != null;
+      })),
+    }));
+    const scopes = new Set(candidates.filter((candidate) =>
+      (candidate.kind === 'companyPL' || candidate.kind === 'companyBS') && Object.keys(candidate.fields).length
+    ).map((candidate) => consolidationOfSource(candidate.source)));
+    args = {
+      ...args,
+      candidates: scopes.size > 1
+        ? candidates.filter((candidate) => candidate.kind !== 'companyPL' && candidate.kind !== 'companyBS')
+        : candidates,
+    };
+  }
   const issues: string[] = [];
   const unitsConverted = new Set<string>();
   const unitsUnsupported = new Set<string>();
@@ -236,10 +260,13 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
         const v = convertField(c, k, unitsConverted, unitsUnsupported, unitsUnconfirmed);
         if (v !== undefined) values[k] = v;
       }
-      if (Object.keys(values).length === 0) continue;
+      const totalAssets = args.autoPilotCompany
+        ? convertField(c, 'totalAssets', unitsConverted, unitsUnsupported, unitsUnconfirmed) : undefined;
+      const extracted = { ...values, ...(totalAssets !== undefined ? { totalAssets } : {}) };
+      if (Object.keys(extracted).length === 0) continue;
       const existing = byYear.find((y) => y.year === year);
-      if (existing) Object.assign(existing, values);
-      else byYear.push({ year, ...values });
+      if (existing) Object.assign(existing, extracted);
+      else byYear.push({ year, ...extracted });
       sources.push(docSource(c.source ?? '資料', args.fetchedAt));
     }
     if (byYear.length > 0) segmentBS.push({ name, byYear: byYear.sort((a, b) => a.year - b.year) });

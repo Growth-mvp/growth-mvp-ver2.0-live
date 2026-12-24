@@ -54,7 +54,7 @@ export type SegmentsCandidate = {
 /** 事業部別BSの項目（事業部への配賦に必要な項目。SegmentBSRowの項目と同じ） */
 export const SEGMENT_BS_KEYS = ['ar', 'inventory', 'ap', 'fixedAssets', 'interestBearingDebt', 'equity'] as const;
 export type SegmentBSKey = (typeof SEGMENT_BS_KEYS)[number];
-export type SegmentBSYearCandidate = { year: number } & Partial<Record<SegmentBSKey, number>>;
+export type SegmentBSYearCandidate = { year: number; totalAssets?: number } & Partial<Record<SegmentBSKey, number>>;
 export type SegmentBSCandidate = { name: string; byYear: SegmentBSYearCandidate[] };
 
 export type ReportRef = { docId: string; docTypeCode: string | null; periodEnd: string | null; amendedFromDocId: string | null };

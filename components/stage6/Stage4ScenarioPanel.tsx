@@ -61,7 +61,25 @@ export function Stage4ScenarioTable({ rows }: { rows: ScenarioRow[] }) {
                         : invest.text}
                     </td>
                     <td className="border px-2 py-1">{period.text}</td>
-                    <td className="border px-2 py-1 text-[12px] text-zinc-700">{row.overlapNote ?? '—'}</td>
+                    <td className="border px-2 py-1 text-[12px] text-zinc-700">
+                      {row.overlapNote}
+                      {!!row.autoPilotFinance?.length && (
+                        <details>
+                          <summary className="cursor-pointer font-medium">AutoPilotの財務効果案</summary>
+                          <ul className="mt-2 space-y-2">
+                            {row.autoPilotFinance.map((effect) => (
+                              <li key={effect.key}>
+                                <div className="font-medium">{effect.label}</div>
+                                <div>{effect.amountDisplay ?? '未算定'}{effect.amountDisplay && `（${effect.amountBasis}・${effect.status === 'CONFIRMED' ? '計画書で確認済み' : '未確認'}）`}</div>
+                                <div>{effect.period}</div>
+                                <div>{[effect.formula, effect.freeNote, effect.sourceNote, ...effect.reasons].filter(Boolean).join('。')}</div>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
+                      {!row.overlapNote && !row.autoPilotFinance?.length && '—'}
+                    </td>
                   </tr>
                 );
               })}

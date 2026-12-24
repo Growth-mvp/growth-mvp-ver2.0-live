@@ -2394,6 +2394,8 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
   );
 
   // ★ TASK A-2: Final タブの表示モード（auto / draft / edited / final）
+  const autoPilotHandoff = finalStoryFinalRaw?.length && isSameStoryChapters(finalStoryFinalRaw, finalStoryDraftRaw ?? [])
+    ? undefined : stage2FinalDocumentEdits?.autoPilot?.handoff;
   const [storyViewMode, setStoryViewMode] = useState<'auto' | 'draft' | 'edited' | 'final'>('auto');
 
   // 表示対象の章を決定する関数
@@ -2401,6 +2403,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
     if (storyViewMode === 'draft') return finalStoryDraftRaw || EMPTY_ARR;
     if (storyViewMode === 'edited') return finalStoryEditedRaw || EMPTY_ARR;
     if (storyViewMode === 'final') return finalStoryFinalRaw || EMPTY_ARR;
+    if (autoPilotHandoff && finalStoryDraftRaw?.length) return finalStoryEditedRaw?.length ? finalStoryEditedRaw : finalStoryDraftRaw;
 
     // auto：確定版を優先。確定後の未確定の本文編集があれば、それを表示し再確定の対象にする
     const auto = pickDisplayedStory(
@@ -3798,10 +3801,11 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
           }
           try {
             const storeState = useStrategyStore.getState() as any;
-            const documentEditsToSave = withStoredConfirmedRecord(
+            const generatedEdits = withStoredConfirmedRecord(
               withMidtermSnapshot(editingDocumentEdits, data?.midtermStrategy ?? midtermStrategy),
               storeState.stage2FinalDocumentEdits,
             );
+            const documentEditsToSave = generatedEdits ? { ...generatedEdits, autoPilot: undefined } : undefined;
             const savePayload = {
               ...storeState,
               finalStory: [], // 旧ストーリーは保存成功時のみ消去する
@@ -3838,6 +3842,9 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
           store.applyGeneratedDraft(chapters);
           store.setFinalStoryEdited?.(chapters); // 保存した現在の版と画面の版を一致させ、リロード後も同じ案を表示する
           store.setFinalStory([]);
+          if (store.stage2FinalDocumentEdits?.autoPilot) {
+            store.setStage2FinalDocumentEdits({ ...store.stage2FinalDocumentEdits, autoPilot: undefined });
+          }
 
           if (
             data?.midtermStrategy &&
@@ -4018,7 +4025,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
 
       const draftDocumentEdits = editingDocumentEdits ?? stage2FinalDocumentEdits;
       const confirmedDocumentEdits = buildConfirmedDocumentEdits({
-        edits: draftDocumentEdits,
+        edits: draftDocumentEdits ? { ...draftDocumentEdits, autoPilot: undefined } : undefined,
         aiGeneratedConclusion: stage2FinalGeneratedConclusion,
         assumptions: resolveStrategicAssumptions(
           draftDocumentEdits?.assumptions,
@@ -4312,7 +4319,9 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
   const canOpenDraft = issueBlocks.length > 0; // STAGE1論点は常に見せる
   const hasDraft = storyDraft.length > 0;
   const hasFinal = displayingStory.length > 0;
-  const nextActionLine = stage2NextActionLine({
+  const nextActionLine = autoPilotHandoff
+    ? 'AutoPilotで最終戦略案を保存しました。STAGE3はこのたたき台をもとに作成します。'
+    : stage2NextActionLine({
     hasDraft,
     hasFinal,
     committed: (finalStoryFinalRaw?.length ?? 0) > 0 && !hasUnconfirmedChanges,
@@ -4576,7 +4585,11 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                   <>
                     {/* ★ ステータスバッジ + 表示モード切替 */}
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      {finalStoryFinalRaw && finalStoryFinalRaw.length > 0 && hasUnconfirmedChanges ? (
+                      {autoPilotHandoff && storyViewMode !== 'final' ? (
+                        <div className="inline-block rounded-lg border border-accent/20 bg-accent-soft px-4 py-2">
+                          <p className="text-sm font-medium text-accent-ink">AutoPilot最終戦略案（検討用）</p>
+                        </div>
+                      ) : finalStoryFinalRaw && finalStoryFinalRaw.length > 0 && hasUnconfirmedChanges ? (
                         <div className="inline-block bg-amber-100 xl:dark:bg-amber-900/30 border border-amber-300 xl:dark:border-amber-700 rounded-lg px-4 py-2">
                           <p className="text-sm font-medium text-amber-700 xl:dark:text-amber-300">⚠️ 変更内容は未確定です（確定版は変更されていません。「確定」を押すと確定版に反映されます）</p>
                         </div>

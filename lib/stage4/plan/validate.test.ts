@@ -223,6 +223,35 @@ describe('validatePlan（期待出力と、違反の検出）', () => {
       expect(codes(p)).toContain('ACTION_CONTRACT_MISSING');
     });
 
+    it('段階を示さない案件（有償用途開発でない）は、段階が無くても成果物と判断条件があれば通る', () => {
+      const p = plan();
+      p.section2.actions.forEach((a) => { a.valueStage = null; });
+      expect(codes(p)).not.toContain('ACTION_CONTRACT_MISSING');
+      expect(codes(p)).not.toContain('VALUE_STAGE_MISSING');
+    });
+
+    it('段階を示す案件で、段階の無い実施事項があるとエラー（一部だけの段階は不可）', () => {
+      const p = plan();
+      p.section2.actions[0].valueStage = null;
+      expect(codes(p)).toContain('VALUE_STAGE_MISSING');
+    });
+
+    it('段階を示す案件で、段階に当たらない行動は OTHER と書けば通る', () => {
+      const p = plan();
+      p.section2.actions.forEach((a) => { a.valueStage = 'OTHER'; });
+      expect(codes(p)).not.toContain('VALUE_STAGE_MISSING');
+      expect(codes(p)).not.toContain('ACTION_CONTRACT_MISSING');
+    });
+
+    it('成果物の欠落は、不足した項目名（deliverable）を示す', () => {
+      const p = plan();
+      p.section2.actions[0].deliverable = null;
+      const issue = validatePlan(p, ctx).find((i) => i.code === 'ACTION_CONTRACT_MISSING');
+      expect(issue?.path).toBe(`section2.actions[${p.section2.actions[0].order}]`);
+      expect(issue?.message).toContain('deliverable');
+      expect(issue?.message).not.toContain('exitCondition');
+    });
+
     it('有償契約の段階の判断条件に、発注書・契約書などの根拠が無いとエラー（意思や条件の確認では到達としない）', () => {
       const p = plan();
       p.section2.actions[0].valueStage = 'PAID_CONTRACT';

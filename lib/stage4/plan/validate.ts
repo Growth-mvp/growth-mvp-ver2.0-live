@@ -233,12 +233,20 @@ export function validatePlan(plan: AssembledPlan, ctx: PlanContext): PlanIssue[]
   };
   let highestRank = 0;
   let highestOrder = 0;
+  const valueChainDeclared = actions.some((a) => a.valueStage != null);
   [...actions]
     .sort((x, y) => x.order - y.order)
     .forEach((a) => {
       const p = `section2.actions[${a.order}]`;
-      if (a.deliverable == null || a.exitCondition == null || a.valueStage == null) {
-        issues.push(err('ACTION_CONTRACT_MISSING', p, '実施事項に、成果物・次の工程への判断条件・収益化の段階のどれかが無い'));
+      const missing = [
+        a.deliverable == null ? 'deliverable（成果物）' : null,
+        a.exitCondition == null ? 'exitCondition（次の工程への判断条件）' : null,
+      ].filter((x): x is string => x !== null);
+      if (missing.length > 0) {
+        issues.push(err('ACTION_CONTRACT_MISSING', p, `実施事項に、${missing.join('・')}が無い`));
+      }
+      if (valueChainDeclared && a.valueStage == null) {
+        issues.push(err('VALUE_STAGE_MISSING', p, '収益化の段階を示す案件で、この実施事項に段階（valueStage）が無い。段階に当たらない行動は OTHER と書く'));
       }
       if (a.valueStage === 'PAID_CONTRACT' && a.exitCondition != null && !PAID_CONTRACT_EVIDENCE.test(a.exitCondition)) {
         issues.push(err('PAID_CONTRACT_EVIDENCE_MISSING', p, '有償契約の段階なのに、判断条件に発注書・契約書など正式な契約の根拠が無い（意思の確認や条件の確認だけでは到達としない）'));

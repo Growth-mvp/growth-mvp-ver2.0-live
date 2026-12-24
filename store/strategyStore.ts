@@ -1130,6 +1130,8 @@ export function buildSavePayload(s: StrategyState) {
   if (s.simulationResult !== undefined) base.simulationResult = s.simulationResult;
 
   const savedPayload = pruneUndefinedDeep(base);
+  // 文書編集では空欄も編集結果なので、空文字を省くスナップショットの整形後に載せる。
+  if (s.stage2FinalDocumentEdits !== undefined) savedPayload.stage2FinalDocumentEdits = s.stage2FinalDocumentEdits;
   for (const key of CLEARABLE_TEXT_KEYS) {
     if ((s.explicitlyClearedKeys ?? []).includes(key) && (base as Record<string, unknown>)[key] === '') {
       (savedPayload as Record<string, unknown>)[key] = '';

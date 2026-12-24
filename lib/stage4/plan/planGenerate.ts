@@ -55,6 +55,7 @@ const VALIDATION_GUIDANCE = '計画書の検証で不合格になりました。
 const AI_OUTPUT_GUIDANCE = 'AIの出力を計画書の形に整えられませんでした（システム側の問題です）。既存の計画は変わっていません。時間をおいて、もう一度生成してください。';
 const REFERENCE_GUIDANCE = 'AIが作成した計画書の整合性を確認できませんでした。もう一度生成してください。既存の計画書は変更されていません。';
 const RAW_OUTPUT_CODES = new Set(['JSON_NOT_FOUND', 'SCHEMA_INVALID']);
+const ACTION_FIELD_CODES = new Set(['ACTION_CONTRACT_MISSING', 'VALUE_STAGE_MISSING']);
 
 /* AI呼び出しの例外を、時間切れ・通信の失敗・モデルの応答の失敗に分ける（再試行の判断は呼び出し口で済んでいる） */
 function modelCauseOf(e: unknown): ModelFailureCause {
@@ -93,6 +94,11 @@ function validationMessagesOf(issues: PlanIssue[]): string[] {
     console.error('[stage4-generate] reference unresolved', issues.map((i) => `${i.severity} ${i.code} ${i.path} ${i.message}`).join(' / '));
     return [REFERENCE_GUIDANCE];
   }
+  console.error('[stage4-generate] validation', errors.map((i) => ({
+    code: i.code,
+    path: i.path,
+    ...(ACTION_FIELD_CODES.has(i.code) ? { message: i.message } : {}),
+  })));
   return [...errors.map((i) => i.message), VALIDATION_GUIDANCE];
 }
 // 関数の上限（300秒）より長く作成中のままの行は、打ち切られた生成の残りとみなす
@@ -196,19 +202,46 @@ async function targetOf(
   return { ok: true, target: { key, raw, departmentName } };
 }
 
-/* モデルを1回呼び、計画エンジンで検証する。モデルの応答が無ければ例外 */
-async function draftWithModel(raw: RawPlanInput, deps: GenerateDeps): Promise<{ result: Awaited<ReturnType<typeof runExecutionPlanEngine>>; reply: ModelReply }> {
+/* 計画エンジンで草案を作成・検証する。モデルの応答が無ければ例外 */
+async function draftWithModel(raw: RawPlanInput, deps: GenerateDeps, autoPilotWorkingDraft = false): Promise<{ result: Awaited<ReturnType<typeof runExecutionPlanEngine>>; reply: ModelReply }> {
   let reply: ModelReply | null = null;
   const callModel = await deps.modelFor(raw);
   const result = await runExecutionPlanEngine({
     raw,
+    autoPilotWorkingDraft,
     callModel: async (prompt) => {
       reply = await callModel(prompt);
       return reply.text;
     },
   });
   if (!reply) throw new Error('model returned no reply');
+  const replied = reply as ModelReply;
+  if (!result.ok) console.error('[stage4-generate] model reply', { finishReason: replied.finishReason ?? 'null', chars: replied.text.length });
   return { result, reply };
+}
+
+/** Create an editable-format plan for a working STAGE3 candidate without registering the candidate as a live project. */
+export async function generateWorkingPlan(
+  raw: RawPlanInput,
+  args: { companyName: string; departmentName: string },
+  deps: GenerateDeps,
+): Promise<{ ok: true; bundle: Record<string, unknown> } | { ok: false; message: string }> {
+  try {
+    const { result, reply } = await draftWithModel(raw, deps, true);
+    if (!result.ok || !result.plan) {
+      console.warn('[stage4-autopilot] invalid plan', result.issues.filter((issue) => issue.severity === 'error')
+        .map(({ code, path }) => ({ code, path })));
+      return { ok: false, message: validationMessagesOf(result.issues).join(' ') };
+    }
+    const bundle = toRunRecord({
+      result, raw, reply, createdAt: deps.now(),
+      caseId: `autopilot:${raw.requestedProjectId}`, ...args,
+    });
+    return { ok: true, bundle: { ...bundle, rawOutput: '', executionStartable: false, autoPilotFinanceVersion: 1, autoPilotOwnerProvisional: true } };
+  } catch (error) {
+    if (error instanceof ZodError) return { ok: false, message: inputMessages(error).join(' ') };
+    return { ok: false, message: MODEL_FAILED_BY_CAUSE[modelCauseOf(error)] };
+  }
 }
 
 export async function generatePlanDraft(

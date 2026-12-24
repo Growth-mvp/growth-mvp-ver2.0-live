@@ -386,6 +386,36 @@ describe('事業・部門の追加ボタン（課題8）', () => {
   });
 });
 
+function autoPilotConfirmedState(): WorkspaceState {
+  const autoPilotDraft = (version: number, kind: 'initial' | 'regenerated') => ({
+    draftId: `draft-ap${version}`,
+    kind,
+    version,
+    source: 'autopilot',
+    autoPilotHandoffId: 'handoff-1',
+    createdAt: `2026-01-0${version}T00:00:00.000Z`,
+    departments: [{ ...DEPT }],
+    newProjects: [
+      {
+        candidateId: 'np-1',
+        departmentKey: DEPT_KEY,
+        project: { title: '新規A', reason: '理由', hypothesis: '仮説', description: '内容' },
+      },
+    ],
+    generatedDepartmentKeys: [DEPT_KEY],
+  });
+  return {
+    ...emptyWorkspaceState(),
+    status: 'confirmed',
+    confirmed: { confirmedAt: '2026-01-03T00:00:00.000Z', appliedCount: 1 },
+    confirmedDepartmentKeys: [DEPT_KEY],
+    drafts: [autoPilotDraft(1, 'initial'), autoPilotDraft(2, 'regenerated')],
+    projectSelections: [
+      { departmentKey: DEPT_KEY, departmentName: '営業部', candidateId: 'np-1', title: '新規A', decision: 'applied' },
+    ],
+  } as unknown as WorkspaceState;
+}
+
 function confirmedState(): WorkspaceState {
   const base = stateWithRegeneratedDraft();
   return {
@@ -427,6 +457,21 @@ describe('確定後の表示', () => {
     fireEvent.click(screen.getByRole('button', { name: /^STEP3：/ }));
     expect(await screen.findByText(/版 2・確定版/)).toBeTruthy();
     expect(putBodies()).toHaveLength(0);
+  });
+
+  it('AutoPilotで再生成した草案でも、確定記録・採用済み候補・正式プロジェクトの紐づきが揃えば、AutoPilot確定の表示を出す', async () => {
+    mockServer(autoPilotConfirmedState());
+    renderDesk([{ ...DEPT, projects: [{ id: 'p-np-1', sourceCandidateId: 'np-1', title: '新規A' }] } as unknown as Department]);
+    fireEvent.click(await screen.findByRole('button', { name: '戦略書・PDFを見る' }));
+    expect(await screen.findByText('AutoPilotで確定した部門戦略です。')).toBeTruthy();
+  });
+
+  it('正式プロジェクトへの紐づきが無いAutoPilot草案は、AutoPilot確定の表示を出さない', async () => {
+    mockServer(autoPilotConfirmedState());
+    renderDesk([DEPT]);
+    fireEvent.click(await screen.findByRole('button', { name: '戦略書・PDFを見る' }));
+    await screen.findByText('この部門の確定内容');
+    expect(screen.queryByText('AutoPilotで確定した部門戦略です。')).toBeNull();
   });
 
   it('採否を変更する操作で採否画面を開き、既存の採否ボタンを使える', async () => {
