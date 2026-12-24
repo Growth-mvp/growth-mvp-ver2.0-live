@@ -56,13 +56,17 @@ export async function runStage3WorkingDraft({ current, save, request, detail }: 
   const initial = current();
   if (!initial.departments?.length) {
     const segments = initial.businessSegments?.filter((segment) => segment.name.trim()) ?? [];
-    if (!segments.length) throw new Error('STAGE1の事業セグメントを登録すると、部門戦略案を作成できます。');
-    initial.setDepartments(segments.map((segment) => ({
+    const units = segments.length ? segments : [{
+      name: '全社',
+      scope: initial.businessContent?.trim() || '全社の戦略を部門横断で実行する。',
+    }];
+    initial.setDepartments(units.map((segment) => ({
       id: crypto.randomUUID(), name: segment.name, mission: segment.scope ?? '', strategy: segment.scope ?? '',
-      segmentName: segment.name, projects: [], finalized: false, source: 'stage1',
+      ...(segments.length ? { segmentName: segment.name } : {}),
+      projects: [], finalized: false, source: 'stage1',
       answers2: [{ chapterIndex: 0, chapterTitle: segment.name, steps: [] }],
     })));
-    await save('stage3:autopilot-initialize-segments');
+    await save(segments.length ? 'stage3:autopilot-initialize-segments' : 'stage3:autopilot-initialize-company-wide');
   }
 
   const saved = current();
