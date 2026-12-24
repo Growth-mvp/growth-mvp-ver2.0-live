@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import AutoPilot from '@/components/home/AutoPilot';
 import PyramidNavigator from '@/components/home/PyramidNavigator';
 import ExecutionPanel from '@/components/home/ExecutionPanel';
 import { ExportPdfButton } from '@/components/export/ExportPdfButton';
@@ -74,6 +75,7 @@ export default function Home() {
                 <h3 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-900 xl:dark:text-white">
                   戦略をつくる
                 </h3>
+                <AutoPilot />
               </div>
 
               <div className="h-full rounded-2xl border border-zinc-200 bg-white xl:dark:bg-neutral-950">

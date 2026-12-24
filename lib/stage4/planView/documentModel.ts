@@ -66,7 +66,7 @@ export type DocModel = {
   department: string;
   period: string;
   company: string;
-  responsible: { text: string; raw: string; key: string; candidate: boolean };
+  responsible: { text: string; raw: string; key: string; candidate: boolean; provisional: boolean };
   purpose: {
     reason: { text: string; key: string };
     problem: { text: string; key: string };
@@ -241,6 +241,7 @@ export function buildDocModel(bundle: any, edits: Edits): DocModel {
       raw: resp.value ?? '',
       key: resp.key,
       candidate: !!resp.value && !resp.edited && resp.basis.label.includes('候補'),
+      provisional: !!resp.provisional,
     },
     purpose: {
       reason: { text: textOf(s1[5] as FieldView), key: (s1[5] as FieldView).key },

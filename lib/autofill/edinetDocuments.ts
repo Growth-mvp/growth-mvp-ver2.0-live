@@ -100,8 +100,17 @@ export const EDINET_DOCUMENT_URL = 'https://api.edinet-fsa.go.jp/api/v2/document
 
 /** 書類の構造化データ（CSVを含むzip）を1回だけ取得する。再試行はしない */
 export async function downloadEdinetCsvZip(docId: string, apiKey: string, fetchImpl: typeof fetch = fetch): Promise<Buffer> {
+  return downloadEdinetZip(docId, apiKey, 5, fetchImpl);
+}
+
+/** 提出本文のZIP。セグメントの正式名称をXBRLラベル定義から確認するために使う。 */
+export function downloadEdinetFilingZip(docId: string, apiKey: string, fetchImpl: typeof fetch = fetch): Promise<Buffer> {
+  return downloadEdinetZip(docId, apiKey, 1, fetchImpl);
+}
+
+async function downloadEdinetZip(docId: string, apiKey: string, type: 1 | 5, fetchImpl: typeof fetch): Promise<Buffer> {
   if (!/^S[0-9A-Z]{7}$/.test(docId)) throw new Error('invalid_doc_id');
-  const url = `${EDINET_DOCUMENT_URL}/${docId}?type=5&Subscription-Key=${encodeURIComponent(apiKey)}`;
+  const url = `${EDINET_DOCUMENT_URL}/${docId}?type=${type}&Subscription-Key=${encodeURIComponent(apiKey)}`;
   const res = await fetchImpl(url, { method: 'GET' });
   if (!res.ok) throw new EdinetHttpError(res.status);
   return Buffer.from(await res.arrayBuffer());

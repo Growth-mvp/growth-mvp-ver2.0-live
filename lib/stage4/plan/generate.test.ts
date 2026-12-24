@@ -135,6 +135,31 @@ describe('runExecutionPlanEngine', () => {
     expect(r.plan).toBeNull();
   });
 
+  it('フェンス付きのJSONは、同じ計画として通る', async () => {
+    const r = await runExecutionPlanEngine({
+      raw: COMMERCIAL_INPUT,
+      callModel: async () => '```json\n' + JSON.stringify(golden()) + '\n```',
+    });
+    expect(errorsOf(r)).toEqual([]);
+    expect(r.plan).not.toBeNull();
+  });
+
+  it('有償用途開発でない案件（段階を書かない応答）は、422にならず通る', async () => {
+    const d = golden();
+    d.section2.actions.forEach((a: { valueStage?: string | null }) => { a.valueStage = null; });
+    const r = await runExecutionPlanEngine({ raw: COMMERCIAL_INPUT, callModel: respond(d) });
+    expect(errorsOf(r)).toEqual([]);
+    expect(r.plan).not.toBeNull();
+  });
+
+  it('途中で切れたJSONは補わず、JSON_NOT_FOUND で失敗する', async () => {
+    const text = JSON.stringify(golden());
+    const r = await runExecutionPlanEngine({ raw: COMMERCIAL_INPUT, callModel: async () => text.slice(0, Math.floor(text.length * 0.8)) });
+    expect(r.ok).toBe(false);
+    expect(r.issues[0].code).toBe('JSON_NOT_FOUND');
+    expect(r.plan).toBeNull();
+  });
+
   it('スキーマに合わない応答は SCHEMA_INVALID で失敗する', async () => {
     const r = await runExecutionPlanEngine({ raw: COMMERCIAL_INPUT, callModel: respond({ ...golden(), unknownField: 1 }) });
     expect(r.ok).toBe(false);

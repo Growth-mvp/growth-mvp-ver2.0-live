@@ -429,7 +429,9 @@ export default function PlanDocument(props: PlanDocumentProps) {
                   ) : (
                     <>
                       {doc.responsible.text}
-                      {doc.responsible.candidate && <span className="plan-note"> （候補。実行開始前に確定します）</span>}
+                      {doc.responsible.provisional
+                        ? <span className="plan-note"> AutoPilotが担当候補を仮置きしています。STAGE5で実際の担当者を確認・設定してください。</span>
+                        : doc.responsible.candidate && <span className="plan-note"> （候補。実行開始前に確定します）</span>}
                     </>
                   )}
                 </td>
