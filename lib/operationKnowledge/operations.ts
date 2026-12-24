@@ -43,10 +43,10 @@ export const OPERATIONS: readonly OperationEntry[] = [
   {
     operationId: 'home.autopilot-draft',
     screenIds: ['home'],
-    label: 'AutoPilot',
-    source: { file: 'components/home/AutoPilot.tsx', line: 421 },
+    label: 'AutoPilotで一括作成',
+    source: { file: 'components/home/AutoPilot.tsx', line: 448 },
     purpose: '公開資料と登録実績を使い、STAGE1〜4の通常画面に検討用の入力と草案を作成する。',
-    steps: ['「戦略をつくる」の右側にある「AutoPilot」を押す', '目標年度・売上高・営業利益を入力する。公式サイトと資料は任意で追加する', '「一括作成を開始」を押す。モーダルで進行状況を見て、各STAGEのリンクを開く', '停止時は「再開する」を押す。ページを再読み込みした場合は、AutoPilotを開いて同じ目標で開始すると、保存済みの全社戦略案と部門案を利用する'],
+    steps: ['「戦略をつくる」カードの右上にある「AutoPilotで一括作成」を押す。入力画面が開くだけで、処理は始まらない', '目標年度・売上高・営業利益を入力する。公式サイトと資料は任意で追加する', '「一括作成を開始」を押すと、ボタン近くに確認の吹き出しが出る。内容を読み、「理解して開始」を押すと処理が始まる（「戻る」で取り消せる）', '停止時は「再開する」を押す。ページを再読み込みした場合は、AutoPilotを開いて同じ目標で開始すると、保存済みの全社戦略案と部門案を利用する'],
     conditions: 'AutoPilotが有効な会社の管理者（admin）だけが実行できる。目標を入力すると途中で承認せずにSTAGE4のたたき台まで進む',
     permission: { minRole: 'admin', enforcement: 'ui-and-api', apiRoute: 'app/api/autopilot/route.ts', mfaRequired: false },
     save: { kind: 'auto', target: '業績目標をSTAGE2へ保存し、財務論点・中計・最終戦略案・部門戦略案・未採用施策の実行計画案を作成する' },
