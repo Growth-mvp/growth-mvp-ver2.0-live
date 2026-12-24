@@ -26,6 +26,8 @@ const { runStage2WorkingDraft } = require('@/lib/autopilot/stage2WorkingDraft') 
 const { runStage3WorkingDraft, verifyStage3Adoption } = require('@/lib/autopilot/stage3WorkingDraft') as typeof import('@/lib/autopilot/stage3WorkingDraft');
 const { useStrategyStore } = require('@/store/strategyStore') as typeof import('@/store/strategyStore');
 const AutoPilot = (require('./AutoPilot') as typeof import('./AutoPilot')).default;
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const StrategyHeading = (require('./StrategyHeading') as typeof import('./StrategyHeading')).default;
 
 const result: Checkpoint = {
   snapshot: {
@@ -332,12 +334,40 @@ test('理解して開始を押した時だけ、既存の実行処理（最初�
   expect(jest.mocked(fetch).mock.calls[0][0]).toBe('/api/autopilot');
 });
 
-test('入力に不備があれば、吹き出しを出さずにエラーだけを表示し、APIは呼ばない', () => {
+test('必須項目が未入力でも、一括作成を開始では先に吹き出しを出し、APIは呼ばない', () => {
   render(<AutoPilot />);
-  fillForm();
-  fireEvent.change(screen.getByLabelText('目標年度'), { target: { value: '' } });
-  fireEvent.submit(screen.getByRole('button', { name: '一括作成を開始' }).closest('form') as HTMLFormElement);
+  fireEvent.click(screen.getByRole('button', { name: 'AutoPilotで一括作成' }));
+  fireEvent.click(screen.getByRole('button', { name: '一括作成を開始' }));
+  expect(screen.getByText(CONFIRM_TEXT)).toBeTruthy();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test('理解して開始を押した後に入力チェックし、不備があればエラーを表示して実行しない', () => {
+  render(<AutoPilot />);
+  fireEvent.click(screen.getByRole('button', { name: 'AutoPilotで一括作成' }));
+  fireEvent.click(screen.getByRole('button', { name: '一括作成を開始' }));
+  fireEvent.click(screen.getByRole('button', { name: '理解して開始' }));
   expect(screen.getByRole('alert').textContent).toContain('目標年度・売上高・営業利益を入力してください。');
   expect(screen.queryByText(CONFIRM_TEXT)).toBeNull();
   expect(fetch).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: '一括作成を開始' })).toBeTruthy();
+});
+
+test('入力がそろっていれば、理解して開始で初めて実行処理を呼ぶ', async () => {
+  render(<AutoPilot />);
+  fillForm();
+  fireEvent.click(screen.getByRole('button', { name: '一括作成を開始' }));
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '理解して開始' }));
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  expect(jest.mocked(fetch).mock.calls[0][0]).toBe('/api/autopilot');
+});
+
+test('入口ボタンは「戦略をつくる」の見出しの右横に、同じ行で並ぶ', () => {
+  render(<StrategyHeading />);
+  const heading = screen.getByRole('heading', { name: '戦略をつくる' });
+  const entry = screen.getByRole('button', { name: 'AutoPilotで一括作成' });
+  expect(heading.parentElement).toBe(entry.parentElement);
+  expect(heading.parentElement?.className).toContain('flex');
+  expect(heading.compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

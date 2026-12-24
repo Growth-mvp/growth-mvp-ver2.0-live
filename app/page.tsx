@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import AutoPilot from '@/components/home/AutoPilot';
+import StrategyHeading from '@/components/home/StrategyHeading';
 import PyramidNavigator from '@/components/home/PyramidNavigator';
 import ExecutionPanel from '@/components/home/ExecutionPanel';
 import { ExportPdfButton } from '@/components/export/ExportPdfButton';
@@ -71,20 +71,13 @@ export default function Home() {
           <div className="home-overview-grid">
             {/* LEFT: STRATEGY */}
             <div className="flex h-full min-w-0 flex-col">
-              <div className="mb-1.5 px-1">
-                <h3 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-900 xl:dark:text-white">
-                  戦略をつくる
-                </h3>
-              </div>
+              <StrategyHeading />
 
               <div className="h-full rounded-2xl border border-zinc-200 bg-white xl:dark:bg-neutral-950">
-                <div className="flex items-start justify-between gap-3 px-5 pt-3 pb-0">
-                  <p className="min-w-0 text-[13px] leading-5 text-zinc-600 dark:text-neutral-400">
+                <div className="px-5 pt-3 pb-0">
+                  <p className="text-[13px] leading-5 text-zinc-600 dark:text-neutral-400">
                     会社の現状を捉え、目指す方向を定め、各部門の役割と実行テーマまで一気通貫で設計します。
                   </p>
-                  <div className="shrink-0">
-                    <AutoPilot />
-                  </div>
                 </div>
                 <div className="px-4 pt-1 pb-3">
                   <PyramidNavigator />
