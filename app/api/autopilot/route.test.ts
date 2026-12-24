@@ -108,7 +108,7 @@ const supplement = {
   notices: [],
 };
 
-test('会社名だけでも公開資料を取得し、不足があっても止めずにSTAGE2の生成へ進む', async () => {
+test('会社名だけでも公開資料を取得し、論点が登録されるまではSTAGE2を開始しない', async () => {
   maybeSingle.mockResolvedValue({ data: emptyCompany, error: null });
   jest.mocked(collectPublicData).mockResolvedValue({
     evidence: supplement, stage1Inputs: { fiscalYearEnd: '3', pl: [{ year: 2026, revenue: 100_000_000 }] },
@@ -120,31 +120,36 @@ test('会社名だけでも公開資料を取得し、不足があっても止�
   expect(snapshot.actuals).toEqual([]);
   expect(snapshot.publicData).toEqual(supplement);
   expect(snapshot.stage1Inputs).toMatchObject({ fiscalYearEnd: '3', pl: [{ year: 2026, revenue: 100_000_000 }] });
-  expect(snapshot.stage1Blockers).toEqual([]);
+  expect(snapshot.stage1Blockers).not.toHaveLength(0);
   expect(collectPublicData).toHaveBeenCalledWith(expect.objectContaining({ companyName: 'ＮＧＫ株式会社' }), expect.anything());
 
   const response = await POST(request({ step: 'stage2', companyId, strategyId, revision: snapshot.revision,
     asOfMonth: snapshot.asOfMonth, publicData: snapshot.publicData }));
-  expect(response.status).toBe(200);
-  expect(generateStrategy).toHaveBeenCalledTimes(1);
+  expect(response.status).toBe(422);
+  expect(generateStrategy).not.toHaveBeenCalled();
   expect(collectPublicData).toHaveBeenCalledTimes(1);
 });
 
-test('事業別のBSや概要が空欄でも止めず、未開示の項目を欠落として示す', async () => {
+test('事業別のBSや概要が空欄でも、全社の実績から論点を選び、保存後にSTAGE2へ進める', async () => {
   maybeSingle.mockResolvedValue({ data: {
     ...row, business_segments: [{ id: 'one', name: '宅配' }],
-    csv_finance_data: { segmentPL: { 宅配: [{ year: 2025, revenue: 100, operatingIncome: 0 }] } },
+    csv_finance_data: { segmentPL: { 宅配: [{ year: 2025 }] } },
   }, error: null });
   const check = await POST(request({ step: 'stage1', companyId, strategyId, checkOnly: true }));
   const saved = (await check.json()).snapshot;
-  expect(saved.stage1Blockers).toEqual([]);
+  expect(saved.stage1Blockers).toEqual(['財務分析に基づく論点の登録']);
+  expect(saved.suggestedFinancialIssue).toMatchObject({ scope: 'company', description: expect.stringContaining('営業利益1.5百万円') });
   expect(saved.missing).toContain('事業別の売上高・営業利益・総資産の一部は未開示または未取得です。');
-  const response = await POST(request({ step: 'stage2', companyId, strategyId, revision: saved.revision, asOfMonth: saved.asOfMonth }));
+  maybeSingle.mockResolvedValue({ data: { ...row, stage1_issues: [saved.suggestedFinancialIssue] }, error: null });
+  const reread = await POST(request({ step: 'stage1', companyId, strategyId, checkOnly: true }));
+  const { snapshot } = await reread.json();
+  expect(snapshot.stage1Blockers).toEqual([]);
+  const response = await POST(request({ step: 'stage2', companyId, strategyId, revision: snapshot.revision, asOfMonth: snapshot.asOfMonth }));
   expect(response.status).toBe(200);
   expect(generateStrategy).toHaveBeenCalledTimes(1);
 });
 
-test('公開資料が未取得でも、STAGE1の取得状況と欠落を返し、止めない', async () => {
+test('公開資料も登録済み財務・論点もなければ、STAGE1で不足を返す', async () => {
   maybeSingle.mockResolvedValue({ data: emptyCompany, error: null });
   jest.mocked(collectPublicData).mockResolvedValue({
     evidence: { companyName: emptyCompany.company_name, business: null, financials: null, notices: ['EDINET APIは未設定です。'] },
@@ -152,7 +157,7 @@ test('公開資料が未取得でも、STAGE1の取得状況と欠落を返し�
   const response = await POST(request({ step: 'stage1', companyId, strategyId }));
   expect(response.status).toBe(200);
   const start = (await response.json()).snapshot;
-  expect(start.stage1Blockers).toEqual([]);
+  expect(start.stage1Blockers).toEqual(['財務実績を入力するか、STAGE1で論点を登録してください。']);
   expect(start.missing).toContain('事業セグメントを確認できないため、全社単位で案を作成します。');
   expect(start.publicData.notices).toContain('EDINET APIは未設定です。');
   expect(generateStrategy).not.toHaveBeenCalled();

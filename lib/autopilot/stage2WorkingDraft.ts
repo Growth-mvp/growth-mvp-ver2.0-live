@@ -172,7 +172,7 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
   const mvv = fields(start, ['thought', 'mission', 'vision', 'value']);
   const swot = fields(start, swotKeys);
   const scopeKey = analysesOf(start);
-  const issueBlocks = start.stage1Issues ?? snapshot.registeredIssues;
+  const issueBlocks = snapshot.registeredIssues;
   const financeRows = buildStage2FinancePayload({
     requestCompanyId: companyId, storeCompanyId: companyId, financePL: start.financePL,
   });

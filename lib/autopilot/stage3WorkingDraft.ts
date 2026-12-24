@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { confirmedDepartmentKeysOf } from '@/lib/cascade/stage3DepartmentScope';
+import { adoptedAutoPilotDraftOf, confirmedDepartmentKeysOf } from '@/lib/cascade/stage3DepartmentScope';
+import { isProjectActive } from '@/lib/cascade/projectLifecycle';
 import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 import { buildDeptProposals, pickAdoptableProject, stripOkrIdentity } from '@/lib/cascade/stage3Candidates';
 import { draftDepartmentsFrom, keepRegeneratedCandidates, newProjectCandidatesFrom, projectSelectionsFrom, selectionsFrom } from '@/lib/cascade/stage3Draft';
@@ -35,10 +36,10 @@ const unadoptedDraftOf = (state: WorkspaceState, includeApplied = false) => {
 
 /* AutoPilotの候補が採用済みで、正式プロジェクトに sourceCandidateId で紐づいている事業・部門。名称の類似では判定しない。 */
 function autoPilotAdoptedDepartmentKeys(state: WorkspaceState, departments: unknown[]): Set<string> {
-  const linked = new Set<string>();
+  const linked = new Map<string, string>();
   for (const dept of departments as AnyRecord[]) {
     for (const project of Array.isArray(dept.projects) ? (dept.projects as AnyRecord[]) : []) {
-      if (typeof project.sourceCandidateId === 'string') linked.add(project.sourceCandidateId);
+      if (typeof project.sourceCandidateId === 'string' && isProjectActive(project)) linked.set(project.sourceCandidateId, departmentKeyOf(dept));
     }
   }
   const applied = new Set(state.projectSelections.filter(({ decision }) => decision === 'applied').map(({ candidateId }) => candidateId));
@@ -46,7 +47,7 @@ function autoPilotAdoptedDepartmentKeys(state: WorkspaceState, departments: unkn
   for (const draft of state.drafts) {
     if (draft.source !== 'autopilot') continue;
     for (const candidate of draft.newProjects) {
-      if (applied.has(candidate.candidateId) && linked.has(candidate.candidateId)) keys.add(candidate.departmentKey);
+      if (applied.has(candidate.candidateId) && linked.get(candidate.candidateId) === candidate.departmentKey) keys.add(candidate.departmentKey);
     }
   }
   return keys;
@@ -208,9 +209,11 @@ export async function verifyStage3Adoption(
   const confirmed = confirmedDepartmentKeysOf(workspace.state, departments);
   const decisions = new Map(workspace.state.projectSelections.map((selection) => [selection.candidateId, selection]));
   const linked = new Map(workspace.linkedProjects?.map(({ candidateId, departmentKey }) => [candidateId, departmentKey]));
-  const unconfirmed = departments
-    .filter((dept) => !confirmed.has(departmentKeyOf(dept as unknown as Record<string, unknown>)))
-    .map((dept) => dept.name);
+  const unconfirmed = departments.flatMap((dept) => {
+    const key = departmentKeyOf(dept as unknown as Record<string, unknown>);
+    const ids = new Set(workspace.linkedProjects?.filter((item) => item.departmentKey === key).map((item) => item.candidateId));
+    return adoptedAutoPilotDraftOf(workspace.state, key, ids, confirmed.has(key)) ? [] : [dept.name];
+  });
   const unapplied = candidateIds.filter((id) => {
     const selection = decisions.get(id);
     return selection?.decision !== 'applied' || linked.get(id) !== selection.departmentKey;

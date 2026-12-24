@@ -1,6 +1,7 @@
 import 'server-only';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { confirmedDepartmentKeysOf } from '@/lib/cascade/stage3DepartmentScope';
 import { planConfirm } from '@/lib/cascade/stage3Confirm';
 import { judgmentItemsOf, mergeConfirmedJudgments } from '@/lib/cascade/stage3ConfirmedJudgments';
 import { AutoPilotPlanSchema, CANDIDATE_PROJECT_ID, latestDraft } from '@/lib/cascade/stage3StrategyBook';
@@ -92,7 +93,7 @@ export async function POST(req: Request) {
     draftVersion: draft.version,
     confirmedAt: now,
   });
-  const confirmedDepartmentKeys = [...new Set([...(state.confirmedDepartmentKeys ?? []), ...departmentKeys])];
+  const confirmedDepartmentKeys = [...new Set([...confirmedDepartmentKeysOf(state, access.departments), ...departmentKeys])];
   const { error: saveError } = await admin.rpc('autopilot_adopt_plans', {
     p_company_id: scope.companyId,
     p_strategy_id: scope.strategyId,

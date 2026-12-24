@@ -1,11 +1,11 @@
 import { segmentNameKey, type SegmentActuals } from './reportableSegments';
 
-const TABLE = /報告セグメントごとの売上高[、,]利益又は損失[、,]資産その他の項目の金額に関する情報/u;
+const TABLE = /報告セグメントごとの売上高[、,]利益又は損失[、,]資産[、,]?(?:負債)?その他の項目の金額に関する情報/u;
 const PERIOD = /^(前|当)連結会計年度[^\n]*?至\s*(\d{4})年[^\n]*$/gmu;
 const unitOf = { 円: 1, 千円: 1000, 百万円: 1_000_000 } as const;
 const METRICS = {
   revenue: /^外部顧客へ(?:の)?売上高\s+(.+)$/mu,
-  operatingIncome: /^セグメント利益(?:又は損失)?(?:\(△\))?\s+(.+)$/mu,
+  operatingIncome: /^セグメント利益(?:又は損\s*失)?(?:\(△\))?\s+(.+)$/mu,
   totalAssets: /^セグメント資産\s+(.+)$/mu,
   depreciation: /^減価償却費\s+(.+)$/mu,
 } as const;
@@ -44,11 +44,18 @@ export function filingSegmentTable(text: string, names: string[], fiscalYear: nu
   if (tableAt < 0) return [];
   const section = normalized.slice(tableAt).split(/【関連情報】|\(関連情報\)/u)[0].slice(0, 18_000);
   const periods = [...section.matchAll(PERIOD)];
+  // Some EDINET PDFs emit the table before its caption and place the first table before the section heading.
+  const preceding = normalized.slice(Math.max(0, tableAt - 4400), tableAt);
+  const lastPage = preceding.split(/-- \d+ of \d+ --/u).at(-1) ?? '';
+  const captionsFollowTables = METRICS.revenue.test(lastPage) && METRICS.totalAssets.test(lastPage);
+
   const entries = new Map<string, SegmentActuals['rows']>(names.map((name) => [name, []]));
   for (const [index, period] of periods.entries()) {
     const year = Number(period[2]);
     if (year !== (period[1] === '当' ? fiscalYear : fiscalYear - 1)) continue;
-    const region = section.slice(period.index, periods[index + 1]?.index ?? section.length);
+    const region = captionsFollowTables
+      ? index === 0 ? lastPage : section.slice(periods[index - 1].index + periods[index - 1][0].length, period.index)
+      : section.slice(period.index, periods[index + 1]?.index ?? section.length);
     const unit = /\(単位\s*:\s*(百万円|千円|円)\)/u.exec(region)?.[1] as keyof typeof unitOf | undefined;
     const sales = METRICS.revenue.exec(region);
     if (!unit || !sales) continue;
@@ -84,6 +91,23 @@ export function filingOverview(text: string, names: string[]): Map<string, strin
   }
   // The PDF note also discloses a separate principal-products table.
   const section = text.split(/報告セグメント\s+主要な製品/u)[1]?.split(/報告セグメントごとの売上高/u)[0] ?? '';
+  const outline = text.normalize('NFKC').replace(/\s+/gu, ' ')
+    .match(/(?:^|\s)([^。]+?(?:[一二三四五六七八九十0-9]+つ|[一二三四五六七八九十0-9]+事業)を報告セグメントとして[^。]*。)/u)?.[1];
+  if (outline) {
+    let remaining = outline.replace(/^.*?当社(?:グループ)?は、/u, '');
+    while (remaining) {
+      const next = names.map((name) => ({ name, at: remaining.indexOf(name) }))
+        .filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      const { name, at } = next;
+      const key = segmentNameKey(name);
+      const description = remaining.slice(0, at).replace(/^[、\s]+/u, '').replace(/\s+/gu, '');
+      if (description.length >= 4 && description.length <= 160 && !summaries.has(key)) {
+        summaries.set(key, `${description}事業。`);
+      }
+      remaining = remaining.slice(at + name.length);
+    }
+  }
   const lines = section.split(/\n/u);
   for (const name of names) {
     const key = segmentNameKey(name);

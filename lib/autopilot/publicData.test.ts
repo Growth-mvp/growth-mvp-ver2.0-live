@@ -5,6 +5,7 @@ import { downloadEdinetCsvZip, downloadEdinetFilingZip } from '@/lib/autofill/ed
 import { decodeEdinetText, parseEdinetCsv, readZipEntries, type CsvRow } from '@/lib/autofill/edinetZip';
 import { extractFacts } from '@/lib/autofill/xbrlFacts';
 import { searchPublicCompanyProfile } from '@/lib/autofill/publicSearch';
+import { readFilingPdf } from './readFilingPdf';
 import { collectPublicData } from './publicData';
 import { publicFinanceIndicators, type Snapshot } from './schema';
 
@@ -51,6 +52,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   process.env.EDINET_API_KEY = 'fixture';
   process.env.OPENAI_API_KEY = 'fixture';
+  jest.mocked(readFilingPdf).mockResolvedValue('');
   jest.mocked(getCodeListIndex).mockResolvedValue(new CodeListIndex([filer]));
   jest.mocked(findAnnualReportForPeriod).mockResolvedValue({ status: 'FOUND', annual: sourceDoc, amendments: [], scannedDays: 1 });
   jest.mocked(downloadEdinetCsvZip).mockResolvedValue(Buffer.from('fixture'));
@@ -184,4 +186,54 @@ test('説明文がない報告セグメントも、XBRLラベルと当期の事�
     { name: '不動産賃貸事業', rows: [{ year: 2026, revenue: 163_917_000, operatingIncome: 83_641_000, totalAssets: 561_675_000 }] },
   ]);
   expect(result?.evidence.notices).not.toContain('報告セグメントの名称を確認できませんでした。');
+});
+
+// S100YK2J, PDF text order reproduced with the relevant rows and captions only.
+test('日本製罐型のPDFからCSVが読めない場合も、両年度・両事業の開示値を円単位で取り込む', async () => {
+  jest.mocked(downloadEdinetCsvZip).mockRejectedValue(new Error('CSV unavailable'));
+  jest.mocked(readFilingPdf).mockResolvedValue(`
+３【事業の内容】
+金属缶製造販売事業、不動産賃貸事業を行う。
+４【関係会社の状況】
+-- 72 of 97 --
+（単位：千円）
+報告セグメント
+金属缶製造販売
+事業 不動産賃貸事業 計
+外部顧客への売上高 11,095,694 163,735 11,259,429 － 11,259,429
+セグメント利益又は損
+失（△） △624,312 83,578 △540,734 － △540,734
+セグメント資産 8,892,813 504,506 9,397,320 3,569,343 12,966,663
+【セグメント情報】
+当社グループは、缶を製造販売する金属缶製造販売事業、建物を賃貸する不動産賃貸事業の二つを報告セグメントとしております。
+３．報告セグメントごとの売上高、利益又は損失、資産、負債その他の項目の金額に関する情報及び収益の分解情報
+前連結会計年度（自2024年４月１日 至2025年３月31日）
+-- 73 of 97 --
+（単位：千円）
+報告セグメント
+金属缶製造販売
+事業 不動産賃貸事業 計
+外部顧客への売上高 11,278,329 163,917 11,442,246 － 11,442,246
+セグメント利益又は損
+失（△） △391,504 83,641 △307,863 － △307,863
+セグメント資産 8,715,360 561,675 9,277,035 3,698,839 12,975,874
+減価償却費 340,347 39,831 380,179 － 380,179
+当連結会計年度（自2025年４月１日 至2026年３月31日）
+【関連情報】
+`);
+  const result = await collectPublicData({
+    ...snapshot, segments: ['金属缶製造販売事業', '不動産賃貸事業'], needsSegmentData: true,
+    actuals: [{ year: 2026, revenueMJPY: 11_442.246, operatingIncomeMJPY: -307.863 }],
+  }, new AbortController().signal);
+  expect(result?.evidence.business).toMatchObject({ source: { kind: 'EDINET' }, text: '金属缶製造販売事業、不動産賃貸事業を行う。' });
+  expect(result?.stage1Inputs?.segmentActuals).toEqual([
+    { name: '金属缶製造販売事業', summary: '缶を製造販売する事業。', rows: [
+      { year: 2025, revenue: 11_095_694_000, operatingIncome: -624_312_000, totalAssets: 8_892_813_000 },
+      { year: 2026, revenue: 11_278_329_000, operatingIncome: -391_504_000, totalAssets: 8_715_360_000, depreciation: 340_347_000 },
+    ] },
+    { name: '不動産賃貸事業', summary: '建物を賃貸する事業。', rows: [
+      { year: 2025, revenue: 163_735_000, operatingIncome: 83_578_000, totalAssets: 504_506_000 },
+      { year: 2026, revenue: 163_917_000, operatingIncome: 83_641_000, totalAssets: 561_675_000, depreciation: 39_831_000 },
+    ] },
+  ]);
 });

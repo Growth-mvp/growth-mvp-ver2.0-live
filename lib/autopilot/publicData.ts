@@ -6,7 +6,7 @@ import { findAnnualReportForPeriod, normalizeCompanyName, recentPeriodEnds } fro
 import { decodeEdinetText, parseEdinetCsv, readZipEntries } from '@/lib/autofill/edinetZip';
 import { filingOverview, filingSegmentTable } from './filingSegmentTable';
 import { readFilingPdf } from './readFilingPdf';
-import { reportableNames, reportableNamesFromFacts, segmentLabels, segmentNameKey, segmentValues } from './reportableSegments';
+import { describedReportableNames, reportableNames, reportableNamesFromFacts, segmentLabels, segmentNameKey, segmentValues } from './reportableSegments';
 import { mapEdinetIndustry } from '@/lib/autofill/industryMap';
 import { extractFacts } from '@/lib/autofill/xbrlFacts';
 import { buildWebProfileCandidate } from '@/lib/autofill/publicCandidate';
@@ -16,7 +16,7 @@ import { publicDataSchema, stage1InputsSchema, type PublicData, type Snapshot, t
 const SOURCE_BUDGET_MS = 25_000;
 const UNAVAILABLE = 'EDINETから照合済みの財務実績を取得できませんでした。';
 
-async function edinetData(companyName: string, needSegments: boolean, signal: AbortSignal) {
+async function edinetData(companyName: string, needSegments: boolean, needBusiness: boolean, signal: AbortSignal) {
   const none = { business: null, financials: null, inputs: undefined, segmentSource: null };
   const apiKey = process.env.EDINET_API_KEY;
   if (!apiKey) return { ...none, notice: 'EDINET APIが未設定のため、公開財務を取得できませんでした。' };
@@ -38,25 +38,18 @@ async function edinetData(companyName: string, needSegments: boolean, signal: Ab
   });
   if (report.status !== 'FOUND') return { ...none, notice: UNAVAILABLE };
   const doc = report.amendments[0] ?? report.annual;
-  const entries = readZipEntries(await downloadEdinetCsvZip(doc.docId, apiKey, fetchBounded));
-  const csv = entries.find((entry) => /jpcrp.*asr.*\.csv$/i.test(entry.name))
-    ?? entries.find((entry) => entry.name.endsWith('.csv') && entry.name.includes(doc.docId));
-  if (!csv) return { ...none, notice: UNAVAILABLE };
-
-  const rows = parseEdinetCsv(decodeEdinetText(csv.data));
-  const facts = extractFacts(rows);
-  if (facts.periodEnd !== periodEnd) return { ...none, notice: UNAVAILABLE };
   const source = { kind: 'EDINET' as const, docId: doc.docId, periodEnd };
-  const text = facts.businessText?.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1600);
-  const actuals = facts.consolidationConfirmed ? facts.pl
-    .filter(({ revenue, operatingIncome }) => revenue !== undefined || operatingIncome !== undefined)
-    .map(({ year, revenue, operatingIncome }) => ({
-      year, revenueMJPY: revenue === undefined ? null : revenue / 1_000_000,
-      operatingIncomeMJPY: operatingIncome === undefined ? null : operatingIncome / 1_000_000,
-    })).sort((a, b) => b.year - a.year).slice(0, 5) : [];
-  const declaredNames = needSegments ? reportableNames(rows, facts.businessText).slice(0, 24) : [];
   const year = Number(periodEnd.slice(0, 4));
-  const [labels, pdfText] = await Promise.all([
+  const [structured, labels, pdfText] = await Promise.all([
+    downloadEdinetCsvZip(doc.docId, apiKey, fetchBounded).then((zip) => {
+      const entries = readZipEntries(zip);
+      const csv = entries.find((entry) => /jpcrp.*asr.*\.csv$/i.test(entry.name))
+        ?? entries.find((entry) => entry.name.endsWith('.csv') && entry.name.includes(doc.docId));
+      if (!csv) return null;
+      const rows = parseEdinetCsv(decodeEdinetText(csv.data));
+      const facts = extractFacts(rows);
+      return facts.periodEnd === periodEnd ? { rows, facts } : null;
+    }).catch(() => null),
     needSegments ? downloadEdinetFilingZip(doc.docId, apiKey, fetchBounded)
       .then((zip) => {
         const found = new Map<string, string>();
@@ -66,18 +59,27 @@ async function edinetData(companyName: string, needSegments: boolean, signal: Ab
         }
         return found;
       }).catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
-    needSegments ? readFilingPdf(doc.docId, signal).catch(() => '') : Promise.resolve(''),
+    needSegments || needBusiness ? readFilingPdf(doc.docId, signal).catch(() => '') : Promise.resolve(''),
   ]);
+  const rows = structured?.rows ?? [];
+  const facts = structured?.facts;
+  const actuals = facts?.consolidationConfirmed ? facts.pl
+    .filter(({ revenue, operatingIncome }) => revenue !== undefined || operatingIncome !== undefined)
+    .map(({ year, revenue, operatingIncome }) => ({
+      year, revenueMJPY: revenue === undefined ? null : revenue / 1_000_000,
+      operatingIncomeMJPY: operatingIncome === undefined ? null : operatingIncome / 1_000_000,
+    })).sort((a, b) => b.year - a.year).slice(0, 5) : [];
+  const declaredNames = needSegments ? reportableNames(rows, facts?.businessText ?? null).slice(0, 24) : [];
   // Some filings expose segment names only as XBRL member labels, not in the narrative disclosure text.
   const namesByKey = new Map<string, string>();
-  for (const name of [...declaredNames, ...reportableNamesFromFacts(rows, labels)]) {
+  for (const name of [...declaredNames, ...reportableNamesFromFacts(rows, labels), ...(needSegments ? describedReportableNames(pdfText) : [])]) {
     const key = segmentNameKey(name);
     if (!namesByKey.has(key)) namesByKey.set(key, name);
   }
   const names = [...namesByKey.values()].slice(0, 24);
   const taggedValues = segmentValues(rows, year, names, labels);
   const pdfValues = filingSegmentTable(pdfText, names, year);
-  const summaries = filingOverview(facts.businessText ?? pdfText, names);
+  const summaries = filingOverview(facts?.businessText ?? pdfText, names);
   const pdfSummaries = filingOverview(pdfText, names);
   const segmentActuals = names.map((name) => {
     const key = segmentNameKey(name);
@@ -88,18 +90,20 @@ async function edinetData(companyName: string, needSegments: boolean, signal: Ab
       rows: reported?.rows ?? structured?.rows ?? [],
     };
   });
+  const pdfBusiness = pdfText.match(/【事業の内容】\s*([\s\S]*?)(?=\n当社グループの事業に関する|\n[^\n]{0,4}【関係会社の状況】)/u)?.[1];
+  const text = (facts?.businessText || pdfBusiness)?.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1600);
   const industry = mapEdinetIndustry(filer.industryName);
   const inputs: Stage1Inputs = {
     ticker: filer.secCode ?? undefined,
     isListed: filer.listed ? true : undefined,
     fiscalYearEnd: String(filer.fiscalYearEndMonth),
     industry: industry.status === 'MAPPED' ? industry.value : undefined,
-    location: (facts.address ?? filer.address).trim().slice(0, 180) || undefined,
-    employees: facts.employees && Number.isSafeInteger(facts.employees) && facts.employees > 0 ? facts.employees : undefined,
+    location: (facts?.address ?? filer.address).trim().slice(0, 180) || undefined,
+    employees: facts?.employees && Number.isSafeInteger(facts.employees) && facts.employees > 0 ? facts.employees : undefined,
     segmentNames: names,
     segmentActuals,
-    pl: facts.consolidationConfirmed ? facts.pl.slice(-5) : undefined,
-    bs: facts.consolidationConfirmed ? facts.bs.slice(-5) : undefined,
+    pl: facts?.consolidationConfirmed ? facts.pl.slice(-5) : undefined,
+    bs: facts?.consolidationConfirmed ? facts.bs.slice(-5) : undefined,
   };
   return {
     inputs,
@@ -130,14 +134,14 @@ async function webProfile(companyName: string, officialUrl?: string): Promise<{ 
 }
 
 export async function collectPublicData(snapshot: Snapshot, requestSignal: AbortSignal, officialUrl?: string): Promise<{ evidence: PublicData; stage1Inputs?: Stage1Inputs } | undefined> {
-  const needBusiness = !snapshot.business && !snapshot.segments.length;
+  const needBusiness = !snapshot.business;
   const needFinance = !snapshot.actuals.length;
   const needSegments = snapshot.needsSegmentData ?? !snapshot.segments.length;
   if (!needBusiness && !needFinance && !needSegments && !officialUrl) return undefined;
 
   const lookupSignal = AbortSignal.any([requestSignal, AbortSignal.timeout(SOURCE_BUDGET_MS)]);
   const [filing, web] = await Promise.all([
-    (needFinance || needSegments) ? edinetData(snapshot.companyName, needSegments, lookupSignal).catch(() => ({
+    (needBusiness || needFinance || needSegments) ? edinetData(snapshot.companyName, needSegments, needBusiness, lookupSignal).catch(() => ({
       business: null, financials: null, inputs: undefined, segmentSource: null, notice: UNAVAILABLE,
     })) : Promise.resolve(null),
     (needBusiness || officialUrl) ? webProfile(snapshot.companyName, officialUrl).catch(() => null) : Promise.resolve(null),
