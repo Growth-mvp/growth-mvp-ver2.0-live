@@ -25,13 +25,34 @@ function toMillions(value: unknown): number | null {
 
 const amount = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 3 });
 
-function financialIssue(segments: NonNullable<Snapshot['registeredSegmentActuals']>) {
-  const losses = segments.filter(({ operatingIncomeMJPY }) => operatingIncomeMJPY !== null && operatingIncomeMJPY < 0)
+function financialIssue(segments: NonNullable<Snapshot['registeredSegmentActuals']>, actuals: Snapshot['actuals']) {
+  const complete = segments.filter(({ operatingIncomeMJPY, revenueMJPY }) => operatingIncomeMJPY !== null && revenueMJPY !== null);
+
+  const losses = complete.filter(({ operatingIncomeMJPY }) => operatingIncomeMJPY !== null && operatingIncomeMJPY < 0)
     .sort((a, b) => (a.operatingIncomeMJPY ?? 0) - (b.operatingIncomeMJPY ?? 0));
-  const largest = segments.filter(({ revenueMJPY }) => revenueMJPY !== null && revenueMJPY > 0)
+  const largest = complete.filter(({ revenueMJPY }) => revenueMJPY !== null && revenueMJPY > 0)
     .sort((a, b) => (b.revenueMJPY ?? 0) - (a.revenueMJPY ?? 0))[0];
   const segment = losses[0] ?? largest;
-  if (!segment || segment.operatingIncomeMJPY === null || segment.revenueMJPY === null) return undefined;
+  if (!segment || segment.operatingIncomeMJPY === null || segment.revenueMJPY === null) {
+    const actual = actuals.find(({ operatingIncomeMJPY, revenueMJPY }) => operatingIncomeMJPY !== null || revenueMJPY !== null);
+    if (!actual) return undefined;
+    const { year, revenueMJPY, operatingIncomeMJPY } = actual;
+    const loss = operatingIncomeMJPY !== null && operatingIncomeMJPY < 0;
+    const margin = revenueMJPY !== null && revenueMJPY > 0 && operatingIncomeMJPY !== null
+      ? `営業利益率${(operatingIncomeMJPY / revenueMJPY * 100).toFixed(1)}％` : '';
+    const facts = [
+      revenueMJPY !== null ? `売上高${amount.format(revenueMJPY)}百万円` : '',
+      operatingIncomeMJPY !== null ? `${loss ? '営業損失' : '営業利益'}${amount.format(Math.abs(operatingIncomeMJPY))}百万円` : '',
+      margin,
+    ].filter(Boolean).join('、');
+    const focus = loss ? '営業赤字の要因と改善余地' : operatingIncomeMJPY === null ? '売上を支える要因と採算' : '全社の収益性と改善余地';
+    return stage1IssueSchema.parse({
+      title: `${focus}を確認`,
+      description: `${year}年決算の全社登録実績は${facts}。事業別の売上と採算、価格・数量・費用の内訳を確認し、${focus}を見極める。`,
+      scope: 'company',
+      linkedMetrics: margin ? ['operatingMargin'] : [],
+    });
+  }
 
   const { name, year, operatingIncomeMJPY, revenueMJPY } = segment;
   const loss = operatingIncomeMJPY < 0;
@@ -90,8 +111,6 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
 
   const segments = (normalized.businessSegments ?? []).map((segment) => textOf(segment.name, 180)).filter(Boolean);
   const fiscalYear = actuals[0]?.year;
-  // Missing disclosure data is carried as context, but must not stop one-click draft generation.
-  const stage1Blockers: string[] = [];
   const registeredSegmentActuals: NonNullable<Snapshot['registeredSegmentActuals']> = [];
   let needsSegmentData = !segments.length;
   for (const segment of (normalized.businessSegments ?? []).filter((item) => textOf(item.name, 180)).slice(0, 24)) {
@@ -123,7 +142,8 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
     actuals.length > 0 && actuals[0].operatingIncomeMJPY === null && '直近年度の営業利益が未登録です。',
     !departments.length && '部門情報が未登録です。全社を仮の担当範囲とします。',
     !targets.length && '数値目標が未登録です。',
-    !textOf(normalized.businessContent) && !segments.length && '事業内容が未登録です。',
+    !textOf(normalized.businessContent) && '事業内容が未登録です。',
+    registeredSegmentActuals.some(({ summary }) => !summary) && '事業別の概要に未取得の項目があります。',
     segments.length > 0 && segments.some((name) => {
       const pl = normalized.segmentPL?.[name]?.find(({ year }) => year === fiscalYear);
       const bs = normalized.segmentBS?.[name]?.find(({ year }) => year === fiscalYear);
@@ -144,8 +164,10 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
     });
     return parsed.success ? [parsed.data] : [];
   }).slice(0, 20);
-  const suggestedFinancialIssue = !stage1Blockers.length && !registeredIssues.length
-    ? financialIssue(registeredSegmentActuals) : undefined;
+  const suggestedFinancialIssue = registeredIssues.length ? undefined : financialIssue(registeredSegmentActuals, actuals);
+  const stage1Blockers = registeredIssues.length ? [] : [
+    suggestedFinancialIssue ? '財務分析に基づく論点の登録' : '財務実績を入力するか、STAGE1で論点を登録してください。',
+  ];
   const snapshot = snapshotSchema.safeParse({
     baseRevision: finite(row.revision) ?? undefined,
     needsSegmentData,

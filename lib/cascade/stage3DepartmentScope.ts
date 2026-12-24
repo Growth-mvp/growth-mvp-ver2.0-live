@@ -1,4 +1,5 @@
 import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
+import { confirmedJudgmentOf } from '@/lib/cascade/stage3ConfirmedJudgments';
 import type { WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
 
 type AnyRecord = Record<string, unknown>;
@@ -55,6 +56,23 @@ export function confirmedDepartmentKeysOf(state: WorkspaceState, departments: un
   if (!scoped) return new Set(registered);
   const kept = new Set(scoped);
   return new Set(registered.filter((key) => kept.has(key)));
+}
+
+/** The adopted AutoPilot candidate identifies the document to render after a partial rerun. */
+export function adoptedAutoPilotDraftOf(
+  state: WorkspaceState,
+  departmentKey: string,
+  linkedCandidateIds: ReadonlySet<string>,
+  confirmedInScope: boolean,
+) {
+  return [...state.drafts].reverse().find((draft) => draft.source === 'autopilot' &&
+    draft.newProjects.some(({ departmentKey: key, candidateId }) => {
+      if (key !== departmentKey || !linkedCandidateIds.has(candidateId)) return false;
+      const judgment = confirmedJudgmentOf(state.confirmedJudgments, 'project', key, candidateId);
+      if (judgment?.decision === 'adopted') return true;
+      return confirmedInScope && state.projectSelections.some((item) =>
+        item.departmentKey === key && item.candidateId === candidateId && item.decision === 'applied');
+    }));
 }
 
 /** 対象外の事業・部門は、正式データの値をそのまま残す（確定の計画で変わらないようにする） */

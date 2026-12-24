@@ -28,6 +28,20 @@ function uniqueNames(values: string[]): string[] {
   return [...byName.values()];
 }
 
+/** Extract unquoted named operations only from a declaration with an explicit count. */
+export function describedReportableNames(text: string): string[] {
+  for (const sentence of plainText(text).replace(/\s+/gu, '').split('。')) {
+    const declaration = /^(.*?)(?:の)?([一二三四五六七八九十0-9０-９]+)つを報告セグメントと/u.exec(sentence);
+    if (!declaration) continue;
+    const countText = declaration[2].normalize('NFKC');
+    const count = Number(countText) || '一二三四五六七八九十'.indexOf(countText) + 1;
+    const names = uniqueNames([...declaration[1].matchAll(/(?:する|営む|行う)([\p{Script=Han}\p{Script=Katakana}ーA-Za-z0-9]{1,40}事業)(?=[、，,]|$)/gu)]
+      .map((match) => match[1]));
+    if (count > 0 && names.length === count) return names;
+  }
+  return [];
+}
+
 /** Uses a named declaration in the segment note, or the headings of a business description that explicitly uses those same divisions. */
 export function reportableNames(rows: CsvRow[], businessText: string | null): string[] {
   for (const row of rows) {
@@ -35,8 +49,7 @@ export function reportableNames(rows: CsvRow[], businessText: string | null): st
         !/^CurrentYearDuration(?:$|_)/.test(row.contextId)) continue;
     const note = plainText(row.value);
     const list = /((?:「[^」]{1,100}」[\s、，,]*(?:及び|および|並びに|と)?\s*)+)\s*(?:の\s*[0-9０-９一二三四五六七八九十]+\s*(?:つ|区分|事業|セグメント))?\s*を\s*報告セグメントと/u.exec(note);
-    if (!list) continue;
-    const names = uniqueNames([...list[1].matchAll(/「([^」]+)」/gu)].map((matched) => matched[1]));
+    const names = list ? uniqueNames([...list[1].matchAll(/「([^」]+)」/gu)].map((matched) => matched[1])) : describedReportableNames(note);
     if (names.length) return names;
   }
 

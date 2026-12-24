@@ -75,7 +75,7 @@ import {
   scopeEmptyBlockerOf,
   unwrittenStrategyBlockerOf,
 } from '@/lib/cascade/stage3Scope';
-import { confirmedDepartmentKeysOf, outsideScopeNamesOf, scopeKeySetOf, touchesScope } from '@/lib/cascade/stage3DepartmentScope';
+import { adoptedAutoPilotDraftOf, confirmedDepartmentKeysOf, outsideScopeNamesOf, scopeKeySetOf, touchesScope } from '@/lib/cascade/stage3DepartmentScope';
 import type { SettleCounts } from '@/lib/cascade/stage3Settle';
 import { projectTextOf } from '@/lib/cascade/stage3Confirm';
 import {
@@ -1882,23 +1882,16 @@ export function StrategyBookDesk({
     const regenVersion = latestGeneratedVersion(key, 'regenerated');
     const latestForDept = [...state.drafts].reverse().find((draft) => draft.generatedDepartmentKeys?.includes(key));
     const autoPilotDraft = latestForDept?.source === 'autopilot';
-    const hasInitial = initialVersion > 0 || autoPilotDraft;
     const hasRegen = initialVersion > 0 && regenVersion > initialVersion;
-    // 全社一括確定でも、再生成案のない部門を『PDF出力可』と誤表示しない。
-    // 正式に確定済みの部門は、別の部門の作業を始めても確定表示・確定版の閲覧・PDFを保つ。修正の作業中（revisingDept）だけ編集に戻す
     const official = departments.find((dept) => departmentKeyOf(dept as unknown as AnyRecord) === key);
-    const autoPilotConfirmed = autoPilotDraft && confirmedInScope(key) &&
-      state.drafts.some((draft) => draft.source === 'autopilot' && draft.newProjects.some((candidate) => {
-        if (candidate.departmentKey !== key) return false;
-        const linked = linkedProjectOf(official ? [official] : [], candidate.candidateId);
-        if (!linked || !isProjectActive(linked)) return false;
-        const decision = state.projectSelections.find((selection) => selection.candidateId === candidate.candidateId)?.decision;
-        const judgment = confirmedJudgmentOf(state.confirmedJudgments, 'project', key, candidate.candidateId);
-        return decision === 'applied' || judgment?.decision === 'adopted';
-      }));
-    const deptConfirmed = hasInitial && (hasRegen || autoPilotConfirmed) && confirmedInScope(key) && !revisingDept[key];
+    const links = new Set((official?.projects ?? []).flatMap((project) =>
+      typeof project.sourceCandidateId === 'string' && isProjectActive(project) ? [project.sourceCandidateId] : []));
+    const adoptedDraft = adoptedAutoPilotDraftOf(state, key, links, confirmedInScope(key));
+    const autoPilotConfirmed = !!adoptedDraft;
+    const hasInitial = initialVersion > 0 || autoPilotDraft || autoPilotConfirmed;
+    const deptConfirmed = (autoPilotConfirmed || (hasRegen && confirmedInScope(key))) && !revisingDept[key];
     const current: Phase = !hasInitial ? 1 : deptConfirmed ? 6 : !hasRegen ? 1 : 4;
-    return { hasInitial, hasRegen, autoPilotConfirmed, deptConfirmed, current, autoPilotDraft: autoPilotDraft ? latestForDept : undefined };
+    return { hasInitial, hasRegen, autoPilotConfirmed, deptConfirmed, current, autoPilotDraft: adoptedDraft ?? (autoPilotDraft ? latestForDept : undefined) };
   };
 
   /* 表示中の段階。閲覧できる段階だけを、利用者の選択として採る（それ以外は作業の進み具合の段階） */
@@ -2368,7 +2361,7 @@ export function StrategyBookDesk({
       };
       const candidateProjects = draft.newProjects.map((n) => n.project as AnyRecord);
       /* 確定後は正式データのプロジェクトを表示する（確定で外れた計画を残さないため）。確定前は草案の内容に、作業版の編集を重ねる。 */
-      const sourceProjects = (state.status === 'confirmed' ? officialProjects : (draftDept?.projects ?? [])) as unknown as DraftProjectInput[];
+      const sourceProjects = (progress.deptConfirmed ? officialProjects : (draftDept?.projects ?? [])) as unknown as DraftProjectInput[];
       const projects: DocProject[] = sourceProjects.map((p) => {
         const d = projectDetailOf(p, { official: officialProjects, candidates: candidateProjects });
         const id = stableIdText((p as unknown as AnyRecord).id);
@@ -2400,7 +2393,7 @@ export function StrategyBookDesk({
       return {
         departmentName: dept.name,
         versionLabel: progress.deptConfirmed
-          ? draft === latestRegen
+          ? draft === latestRegen || draft === progress.autoPilotDraft
             ? `版 ${draft.version}・確定版`
             : `版 ${draft.version}・過去の草案（確定版ではありません）`
           : '',

@@ -466,6 +466,18 @@ describe('確定後の表示', () => {
     expect(await screen.findByText('AutoPilotで確定した部門戦略です。')).toBeTruthy();
   });
 
+  it('別部門の保存後も採用したAutoPilot草案を確定版で表示する', async () => {
+    const state = autoPilotConfirmedState();
+    state.drafts = [{
+      ...state.drafts[1], generatedDepartmentKeys: [], kind: 'regenerated',
+    }];
+    mockServer(state);
+    renderDesk([{ ...DEPT, projects: [{ id: 'p-np-1', sourceCandidateId: 'np-1', title: '新規A' }] } as unknown as Department]);
+    fireEvent.click(await screen.findByRole('button', { name: '戦略書・PDFを見る' }));
+    expect(await screen.findByText('AutoPilotで確定した部門戦略です。')).toBeTruthy();
+    expect(screen.getByText('版 2・確定版')).toBeTruthy();
+  });
+
   it('正式プロジェクトへの紐づきが無いAutoPilot草案は、AutoPilot確定の表示を出さない', async () => {
     mockServer(autoPilotConfirmedState());
     renderDesk([DEPT]);

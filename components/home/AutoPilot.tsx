@@ -273,7 +273,13 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
         }
       }
       setSnapshot(checked);
-      if (checked.stage1Blockers?.length) throw new Error('STAGE1の入力と論点を確認してください。');
+      setNotices((existing) => [...new Set([
+        ...existing.filter((notice) => notice !== '報告セグメントの名称を確認できませんでした。' || !checked.segments.length),
+        ...checked.missing.filter((notice) => notice.startsWith('事業内容') || notice.startsWith('事業別の')),
+      ])]);
+      if (checked.stage1Blockers?.length || !checked.registeredIssues.length) {
+        throw new Error('STAGE1の論点が通常画面に保存されていません。財務実績と論点を確認してください。');
+      }
       setCompleted(1);
       advance(2, '保存済みの全社戦略案を確認中');
 
@@ -328,7 +334,16 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
         }));
         await save('stage2:confirmAndBridge');
       }
+      // Use a fresh read through the same store restore path as the regular STAGE screens.
+      await current().refetchFromServer();
       const confirmedStage2 = current();
+      const issueStillVisible = checked.registeredIssues.some((savedIssue) =>
+        confirmedStage2.stage1Issues?.some((issue) => issue.title === savedIssue.title && issue.description === savedIssue.description));
+      if (!confirmedStage2.restoreReady || !issueStillVisible) {
+        activeStage = 1;
+        setCompleted(0);
+        throw new Error('再読み込み後のSTAGE1で論点を確認できませんでした。');
+      }
       if (!hasConfirmedDocument(
         confirmedStage2.finalStoryFinal, confirmedStage2.finalStoryEdited, confirmedStage2.stage2FinalDocumentEdits,
         confirmedStage2.midtermStrategy, confirmedStage2.stage2FinalGeneratedConclusion,
@@ -381,6 +396,8 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       }
       const readBack = await verifyStage3Adoption(run, scope, departmentDraft.newProjects.map(({ candidateId }) => candidateId));
       if (readBack.unconfirmed.length || readBack.unapplied.length) {
+        activeStage = 3;
+        setDetail('部門戦略書の確定を確認中');
         const parts = [
           readBack.unconfirmed.length ? `確定を確認できない事業・部門：${readBack.unconfirmed.join('、')}` : '',
           readBack.unapplied.length ? `採用を確認できない施策案：${readBack.unapplied.length}件` : '',
@@ -427,7 +444,7 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
         throw new Error('実行は開始済みですが、通常画面への反映を確認できませんでした。画面を再読み込みしてから再開してください。');
       }
       setCompleted(4);
-      setMessage(newlyStarted === 0
+      setMessage(newlyStarted === 0 && pendingCandidateIds.length === 0
         ? `すでに開始済みの状態を確認しました。新規作成 0件、開始済みの既存計画 ${alreadyStarted}件です。`
         : `STAGE1〜4の通常画面に保存しました。新規作成 ${pendingCandidateIds.length}件、実行の新規開始 ${newlyStarted}件、開始済みの既存計画 ${alreadyStarted}件です。STAGE5で進捗を登録できます。`);
     } catch (error) {
