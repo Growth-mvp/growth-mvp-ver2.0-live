@@ -84,9 +84,19 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
   function requestStart(event: FormEvent) {
     event.preventDefault();
     if (requestInFlight.current) return;
+    setMessage('');
+    setConfirming(true);
+  }
+
+  function confirmStart() {
+    setConfirming(false);
     const problem = inputProblem();
-    setMessage(problem ?? '');
-    if (!problem) setConfirming(true);
+    if (problem) {
+      setMessage(problem);
+      submitButton.current?.focus();
+      return;
+    }
+    void start();
   }
 
   function closeConfirm() {
@@ -459,7 +469,7 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
             <button type="button" className="rounded px-2 py-1 text-sm text-zinc-600 hover:bg-zinc-100" onClick={closePanel}>閉じる</button>
           </div>
           {showForm ? (
-            <form onSubmit={requestStart} className="space-y-5 p-6">
+            <form onSubmit={requestStart} noValidate className="space-y-5 p-6">
               <label className="block text-sm font-medium">対象企業
                 <input className={field} value={registeredName || companyName} readOnly={!!registeredName} required maxLength={180}
                   onChange={(event) => setCompanyName(event.target.value)} />
@@ -505,10 +515,10 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
                       closeConfirm();
                     }}
                     className="absolute bottom-full right-0 z-10 mb-3 w-[min(20rem,calc(100vw-4rem))] rounded-xl border border-zinc-300 bg-white p-4 text-sm leading-6 text-zinc-800 shadow-xl">
-                    <p id="autopilot-confirm-title">手動で完了済みでも、STAGE2を再生成し、STAGE3・4に新しい計画を追加・開始する場合があります。STAGE1〜6まで手動で完了した会社では実行しないでください。</p>
+                    <p id="autopilot-confirm-title">手動で完了済みでも、戦略の再生成や新しい計画の追加・開始が起こる場合があります。STAGE1〜6まで手動で完了した会社では実行しないでください。</p>
                     <div className="mt-3 flex justify-end gap-2">
                       <button ref={confirmBack} type="button" className="rounded-lg border border-zinc-300 px-3 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-50" onClick={closeConfirm}>戻る</button>
-                      <button type="button" className={primary} onClick={() => { setConfirming(false); void start(); }}>理解して開始</button>
+                      <button type="button" className={primary} onClick={confirmStart}>理解して開始</button>
                     </div>
                     <span aria-hidden="true" className="absolute -bottom-1.5 right-6 h-3 w-3 rotate-45 border-b border-r border-zinc-300 bg-white" />
                   </div>
