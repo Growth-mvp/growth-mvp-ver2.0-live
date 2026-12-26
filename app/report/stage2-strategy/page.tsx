@@ -47,7 +47,7 @@ export default function Stage2StrategyPage() {
   const finalized = !!(finalStoryFinal && finalStoryFinal.length > 0);
   // 確定版の表示は確定時のスナップショットを使い、確定後の未確定の編集は含めない
   const documentEdits = finalized ? toConfirmedEdits(stage2FinalDocumentEdits) : stage2FinalDocumentEdits;
-  const aiGeneratedConclusion = stage2FinalDocumentEdits?.confirmed ? undefined : stage2FinalGeneratedConclusion;
+  const aiGeneratedConclusion = stage2FinalDocumentEdits?.confirmed || stage2FinalDocumentEdits?.generation ? undefined : stage2FinalGeneratedConclusion;
   const financialTargets = useMemo(() => pickFinancialTargets(companyTargets), [companyTargets]);
   const swotData = useMemo(
     () => ({

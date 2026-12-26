@@ -8,7 +8,7 @@ import { useRouter } from 'next/navigation';
 import { safeGetSession } from '@/utils/supabase/client';
 import { formatMillion, safeNumber, toMillionYen, inferScaleToMillion, safeRatio, formatPct } from '@/utils/unit';
 import { COMPANY_TARGET_UNIT_PRESETS as NS_UNIT_PRESETS, editableUnitOf, isPresetUnit } from '@/lib/stage2/companyTargetUnit';
-import { useStrategyStore, type StrategyState } from '@/store/strategyStore';
+import { buildSavePayload, useStrategyStore, type StrategyState } from '@/store/strategyStore';
 import { separateIssueIds, applyIssueEdits, effectiveIssueRows, externalAnalysisFingerprintOf, hasIssueEditDiff, isExternalAnalysisCurrent, isIssueAnalysisScopeCurrent, issueAnalysisFingerprintOf } from '@/lib/stage2/issueAnalysis';
 import { useConsultFocus } from '@/hooks/useConsultFocus';
 import type { ConsultFocus } from '@/lib/consult/consultFocus';
@@ -62,6 +62,8 @@ import { extendPlanOf, isSameScope, opportunityCandidatesOf, selectedEntryOf } f
 import type { OpportunityItem } from '@/lib/swot/opportunityAppend';
 import { StrategyStoryPreview } from '@/components/stage2/StrategyStoryPreview';
 import {
+  generatedDocument,
+  sameDocument,
   applyMidtermPatch,
   buildConfirmedDocumentEdits,
   buildStrategicAssumptions,
@@ -2249,8 +2251,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
   const midtermStrategy = useStrategyStore((s: StrategyState) => s.midtermStrategy);
 
   // ★ AI生成Conclusion取得（readonly、API生成値）
-  const stage2FinalGeneratedConclusion = useStrategyStore((s: StrategyState) => s.stage2FinalGeneratedConclusion);
-  const stage2FinalGeneratedConclusionFingerprint = useStrategyStore((s: StrategyState) => s.stage2FinalGeneratedConclusionFingerprint);
+  const stage2FinalGeneratedConclusion = useStrategyStore((s: StrategyState) => s.stage2FinalDocumentEdits?.generation ? undefined : s.stage2FinalGeneratedConclusion);
 
   // Local UI state
   const [loading, setLoading] = useState(true);
@@ -2361,7 +2362,8 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
     }),
     [strength, weakness, opportunity, threat],
   );
-  const documentEditsForView = editingDocumentEdits ?? stage2FinalDocumentEdits;
+  const documentEditsForView = storyEditMode ? editingDocumentEdits ?? stage2FinalDocumentEdits : stage2FinalDocumentEdits;
+  const pendingPlan = !!stage2FinalDocumentEdits?.generation?.pending;
   const midtermView = useMemo(
     () => mergeMidtermStrategyIntoDocumentEdits(documentEditsForView, midtermStrategy)?.midtermStrategy,
     [documentEditsForView, midtermStrategy],
@@ -2380,8 +2382,8 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
     hasUnconfirmedRegeneratedDraft(finalStoryFinalRaw, stage2FinalDocumentEdits);
   const stage3Bridge = useStrategyStore((s: any) => s.stage3_strategy_bridge);
   const midtermCandidates = useMemo(
-    () => buildMidtermCandidates(stage3Bridge, midtermView),
-    [stage3Bridge, midtermView],
+    () => buildMidtermCandidates(hasUnconfirmedChanges ? undefined : stage3Bridge, midtermView),
+    [hasUnconfirmedChanges, stage3Bridge, midtermView],
   );
   const documentIssues = useMemo(
     () =>
@@ -3654,8 +3656,8 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
 
   const hasPendingDeepDive = answers12.some(isDeepDiveApplicable);
 
-  const handleGenerateFinal = useCallback(async () => {
-    if (generatingFinal) return;
+  const handleGenerateFinal = useCallback(async (retryOnly = false) => {
+    if (generatingFinal || committingFinalStory || storyEditMode) return;
 
     // ★ ガード：strategyId と companyId が両方存在するか確認
     const current = useStrategyStore.getState();
@@ -3667,7 +3669,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
     const scopeAtStart = captureSaveScope();
 
     // ★ 未反映の深掘り回答を元回答へ反映してから生成する（元の回答が変更されたものは上書きせず確認する）
-    const allAnswers12 = current.answers12 ?? [];
+    const allAnswers12 = retryOnly ? [] : current.answers12 ?? [];
     const skippedDeepDives = allAnswers12.filter((a) => isDeepDiveUnreflected(a) && !isDeepDiveApplicable(a));
 
     if (skippedDeepDives.length > 0) {
@@ -3748,199 +3750,136 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       console.log('[Stage2] generate final story: payload size', JSON.stringify(payload).length);
       console.time('[Stage2] generate final story duration');
 
-      let data: any;
-      try {
-        const res = await aiFetchJson<any>({ kind: 'stage2.final', label: '経営戦略の最終ストーリーを作成しています…' }, '/api/stage2/generate-final', {
-          method: 'POST',
-          signal: controller.signal,
-          json: payload,
+      const generate = async (retry: boolean) => {
+        const source = useStrategyStore.getState();
+        const generation = source.stage2FinalDocumentEdits?.generation;
+        if (retry && !generation?.pending) return false;
+        const id = retry ? generation!.id : crypto.randomUUID();
+        let data: any;
+        try {
+          data = await aiFetchJson<any>({ kind: 'stage2.final', label: retry ? '保存済みの本文から結論と中計を作成しています…' : '経営戦略の最終ストーリーを作成しています…' }, '/api/stage2/generate-final', {
+            method: 'POST',
+            signal: controller.signal,
+            json: retry ? { ...payload, retryGenerationId: id, expectedRevision: stage2SaveRevision(source) } : payload,
+          });
+        } catch (e: any) {
+          done = true;
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          console.error('[Stage2] generate final story: fetch failed', e);
+
+          const msg = didTimeout
+            ? '生成処理がタイムアウトしました。入力データ量が多いか、処理に時間がかかっています。少し時間を置いて再度お試しください。'
+            : e instanceof AuthFetchError
+            ? e.status === 401
+              ? 'セッションが切れています。ログインし直してください。'
+              : e.status === 422
+              ? incompleteChapterMessage(e.bodyText) ?? FINAL_STORY_INVALID_MESSAGE
+              : e.bodyText || e.message
+            : e?.message || 'API error';
+          throw new Error(msg);
+        }
+        if (!scopeAtStart || !isSaveScopeCurrent(scopeAtStart) || runId !== finalGenRunRef.current) return false;
+        const storeState = useStrategyStore.getState();
+        if (storeState.version !== source.version || storeState.strategyId !== source.strategyId ||
+            (retry && !isSameStoryChapters(data?.finalStory, source.finalStoryEdited ?? []))) {
+          throw new Error('生成中に入力が変わりました。保存した内容を確認して再実行してください。');
+        }
+        if (retry && (!data?.midtermStrategy || !data?.conclusion)) {
+          throw new Error('本文は保存済みです。結論と中計を再生成してください。');
+        }
+        const edits = generatedDocument({
+          id, retry, confirmed: !!storeState.finalStoryFinal?.length,
+          previous: storeState.stage2FinalDocumentEdits, previousPlan: storeState.midtermStrategy,
+          previousConclusion: storeState.stage2FinalGeneratedConclusion, previousChapters: storeState.finalStoryEdited,
+          conclusion: data?.conclusion, plan: data?.midtermStrategy,
         });
-
-        console.log('[Stage2] generate final story: response received');
-        data = res;
-
-        done = true;
-        if (timer) {
-          clearTimeout(timer);
-          timer = null;
-        }
-      } catch (e: any) {
-        done = true;
-        if (timer) {
-          clearTimeout(timer);
-          timer = null;
-        }
-        console.error('[Stage2] generate final story: fetch failed', e);
-
-        const msg = didTimeout
-          ? '生成処理がタイムアウトしました。入力データ量が多いか、処理に時間がかかっています。少し時間を置いて再度お試しください。'
-          : e instanceof AuthFetchError
-          ? e.status === 401
-            ? 'セッションが切れています。ログインし直してください。'
-            : e.status === 422
-            ? incompleteChapterMessage(e.bodyText) ?? FINAL_STORY_INVALID_MESSAGE
-            : e.bodyText || e.message
-          : e?.message || 'API error';
-        throw new Error(msg);
-      }
-      const outcome = await commitFinalStoryDraft({
-        chapters: data?.finalStory,
-        runId,
-        latestRunId: () => finalGenRunRef.current,
-        isScopeCurrent: () => !scopeAtStart || isSaveScopeCurrent(scopeAtStart),
-        save: async () => {
-          if (!scopeAtStart) return null;
-          const GENERATION_SAVE_FLAG_KEY = '__generation_save_in_progress__';
-          try {
-            if (typeof localStorage !== 'undefined') {
-              localStorage.setItem(GENERATION_SAVE_FLAG_KEY, JSON.stringify({
-                expiresAt: Date.now() + 15000,
-                operationId: `gen_${Date.now()}`,
-              }));
-            }
-          } catch (e) {
-            console.warn('[Stage2] Failed to set generation save flag:', e);
-          }
-          try {
-            const storeState = useStrategyStore.getState() as any;
-            const generatedEdits = withStoredConfirmedRecord(
-              withMidtermSnapshot(editingDocumentEdits, data?.midtermStrategy ?? midtermStrategy),
-              storeState.stage2FinalDocumentEdits,
-            );
-            const documentEditsToSave = generatedEdits ? { ...generatedEdits, autoPilot: undefined } : undefined;
-            const savePayload = {
-              ...storeState,
-              finalStory: [], // 旧ストーリーは保存成功時のみ消去する
-              finalStoryEdited: data.finalStory, // 生成した未確定案を現在の版として保存し、リロード後も同じ案を表示する
-              finalStoryDraft: data.finalStory,
-              stage2FinalDocumentEdits: (storeState.finalStoryFinal?.length ?? 0) > 0
-                ? markDraftChanged(documentEditsToSave, new Date().toISOString())
-                : documentEditsToSave,
-            };
-            const result = await runInSaveScope(scopeAtStart, () =>
-              saveWithAudit(savePayload, scopeAtStart.userId, scopeAtStart.companyId, stage2SaveRevision(storeState), {}, 'stage2:generateFinal'),
-            );
-            if (result !== SAVE_SCOPE_CHANGED && !result.error) {
-              useStrategyStore.getState().markSavedPayload(savePayload, result.data?.revision);
-            }
-            return result === SAVE_SCOPE_CHANGED ? null : result;
-          } finally {
+        const patch = {
+          finalStoryDraft: retry ? storeState.finalStoryDraft : data?.finalStory,
+          finalStoryEdited: data?.finalStory,
+          stage2FinalDocumentEdits: edits,
+        };
+        const savePayload = buildSavePayload({ ...storeState, ...patch });
+        const outcome = await commitFinalStoryDraft({
+          chapters: patch.finalStoryDraft, runId,
+          latestRunId: () => finalGenRunRef.current,
+          isScopeCurrent: () => isSaveScopeCurrent(scopeAtStart),
+          save: async () => {
+            const key = '__generation_save_in_progress__';
             try {
-              if (typeof localStorage !== 'undefined') {
-                localStorage.removeItem(GENERATION_SAVE_FLAG_KEY);
-              }
-            } catch (e) {
-              console.warn('[Stage2] Failed to clear generation save flag:', e);
-            }
-          }
-        },
-        onSaved: (revision) => {
-          if (revision !== undefined) {
-            useStrategyStore.getState().setRevision(revision);
-          }
-        },
-        apply: (chapters) => {
-          const store = useStrategyStore.getState() as any;
-          store.applyGeneratedDraft(chapters);
-          store.setFinalStoryEdited?.(chapters); // 保存した現在の版と画面の版を一致させ、リロード後も同じ案を表示する
-          store.setFinalStory([]);
-          if (store.stage2FinalDocumentEdits?.autoPilot) {
-            store.setStage2FinalDocumentEdits({ ...store.stage2FinalDocumentEdits, autoPilot: undefined });
-          }
-
-          if (
-            data?.midtermStrategy &&
-            typeof data.midtermStrategy === 'object' &&
-            !Array.isArray(data.midtermStrategy)
-          ) {
-            try {
-              store.setMidtermStrategy?.(data.midtermStrategy);
+              localStorage.setItem(key, JSON.stringify({ expiresAt: Date.now() + 15000, operationId: id }));
             } catch {}
-          }
-          store.settleDirtyIfSaved?.();
-
-          // ★ TASK A-2: 再生成成功直後は draft を表示
-          setStoryViewMode('draft');
-          // Auto navigate to Final tab
-          setActiveTab('final');
-
-          const stage2State: Stage2State = {
-            ceoIntent,
-            mvv: { thought, mission, vision, value },
-            swot: { strength, weakness, opportunity, threat },
-            storyDraft,
-            winPatternsCandidate,
-            answers12: store.answers12,
-            finalStory: chapters, // ★ 後方互換性のため保持
-          };
-          // ★ Stage2State型の後方互換性を保ちつつ、復元用の本命フィールドもlocalStorageに保持
-          (stage2State as any).finalStoryDraft = chapters;
-          saveStage2SnapshotToLocalStorage(stage2State, scopeAtStart?.companyId ?? companyId ?? undefined);
-        },
-      });
-
-      if (outcome.status === 'invalid') {
-        throw new Error(FINAL_STORY_INVALID_MESSAGE);
-      }
-      if (outcome.status === 'save_failed' || outcome.status === 'not_persisted') {
-        setGenerateFinalError(
-          (outcome.status === 'save_failed' ? stage2ConflictMessage(outcome.error) : null) ??
-            FINAL_STORY_SAVE_FAILED_MESSAGE,
-        );
-        return;
-      }
-      if (outcome.status !== 'applied') {
-        console.warn('[Stage2] 最終ストーリーの生成結果を反映しませんでした（古い生成結果、または会社・戦略の切替）', outcome.status);
-        return;
-      }
-
-      // ★ 4章生成・保存成功後、generate-conclusion を別リクエストで呼び出し（非ブロッキング）
-      // AI呼び出しの数秒間に自動保存が走ると revision が進み、結論の保存が 409 になるため、この間は自動保存を止める
-      const CONCLUSION_SAVE_FLAG_KEY = '__generation_save_in_progress__';
-      try {
-        localStorage.setItem(CONCLUSION_SAVE_FLAG_KEY, JSON.stringify({
-          expiresAt: Date.now() + 90000,
-          operationId: `conclusion_${Date.now()}`,
-        }));
-      } catch (e) {
-        console.warn('[Stage2] Failed to set conclusion save flag:', e);
-      }
-      try {
-        const conclusionRes = await aiFetchJson<any>({ kind: 'stage2.final', label: '結論の文章を作成しています…' }, '/api/stage2/generate-conclusion', {
-          method: 'POST',
-          json: {
-            strategyDataId: strategyId,
-            expectedRevision: stage2SaveRevision(useStrategyStore.getState() as any),
+            try {
+              const result = await runInSaveScope(scopeAtStart, () =>
+                saveWithAudit(savePayload, scopeAtStart.userId, scopeAtStart.companyId, stage2SaveRevision(storeState), {}, 'stage2:generateFinal'),
+              );
+              if (result === SAVE_SCOPE_CHANGED) return null;
+              if (result.error) return result;
+              if (typeof result.data?.revision !== 'number' ||
+                  !isSameStoryChapters(result.data.finalStoryEdited, patch.finalStoryEdited) ||
+                  !sameDocument(result.data.stage2FinalDocumentEdits, edits)) return { data: null, error: null };
+              return result;
+            } finally {
+              try {
+                if (JSON.parse(localStorage.getItem(key) ?? 'null')?.operationId === id) localStorage.removeItem(key);
+              } catch {}
+            }
+          },
+          onSaved: (revision) => {
+            const latest = useStrategyStore.getState();
+            if ((latest.revision ?? 0) > (revision ?? 0)) {
+              throw new Error('保存中に新しい版が読み込まれたため、生成結果の反映を中止しました。');
+            }
+            if (runId === finalGenRunRef.current) latest.markSavedPayload(savePayload, revision);
+          },
+          apply: () => {
+            const latest = useStrategyStore.getState();
+            if (!sameDocument(latest.stage2FinalDocumentEdits, storeState.stage2FinalDocumentEdits) ||
+                !sameDocument(latest.finalStoryEdited, storeState.finalStoryEdited) ||
+                !sameDocument(latest.finalStoryDraft, storeState.finalStoryDraft)) {
+              throw new Error('保存中に戦略案が編集されました。画面の編集内容は保持しています。');
+            }
+            // Apply precisely the acknowledged patch, without side-effecting setters or a second timestamp.
+            useStrategyStore.setState((latest) => ({
+              ...patch, version: (latest.version ?? 0) + 1, dirty: true,
+            }));
+            useStrategyStore.getState().settleDirtyIfSaved();
+            setEditingDocumentEdits(edits);
+            setEditingStory(patch.finalStoryEdited);
+            setStoryViewMode(retry ? 'edited' : 'draft');
+            setCommitSuccessful(false);
+            setCommitStage3Failed(false);
+            setCommitFinalStoryError(null);
+            setActiveTab('final');
+            saveStage2SnapshotToLocalStorage({
+              ceoIntent, mvv: { thought, mission, vision, value }, swot: { strength, weakness, opportunity, threat },
+              storyDraft, winPatternsCandidate, answers12: storeState.answers12, finalStory: patch.finalStoryEdited,
+              finalStoryDraft: patch.finalStoryDraft,
+            } as Stage2State, scopeAtStart.companyId);
           },
         });
 
-        if (conclusionRes && typeof conclusionRes.conclusion === 'string') {
-          const store = useStrategyStore.getState() as any;
-          const conclusionInScope = !scopeAtStart || isSaveScopeCurrent(scopeAtStart);
-          if (conclusionInScope && typeof store.setStage2FinalGeneratedConclusion === 'function') {
-            store.setStage2FinalGeneratedConclusion?.(conclusionRes.conclusion);
-            if (typeof conclusionRes.revision === 'number') {
-              store.markSavedPayload?.(
-                {
-                  stage2FinalGeneratedConclusion: conclusionRes.conclusion,
-                  stage2FinalGeneratedConclusionAt: conclusionRes.generated_at,
-                },
-                conclusionRes.revision,
-              );
-            }
-          }
-        } else {
-          console.warn('[Stage2] generate-conclusion: unexpected response format', conclusionRes);
+        if (outcome.status === 'invalid') {
+          throw new Error(FINAL_STORY_INVALID_MESSAGE);
         }
-      } catch (conclusionErr) {
-        // ★ Conclusion生成失敗は非ブロッキング（4章は既に保存済み）
-        console.warn('[Stage2] generate-conclusion: FAILED (non-blocking)', conclusionErr);
-      } finally {
-        try {
-          localStorage.removeItem(CONCLUSION_SAVE_FLAG_KEY);
-        } catch (e) {
-          console.warn('[Stage2] Failed to clear conclusion save flag:', e);
+        if (outcome.status === 'save_failed' || outcome.status === 'not_persisted') {
+          setGenerateFinalError(
+            (outcome.status === 'save_failed' ? stage2ConflictMessage(outcome.error) : null) ??
+              FINAL_STORY_SAVE_FAILED_MESSAGE,
+          );
+          return;
         }
+        if (outcome.status !== 'applied') {
+          console.warn('[Stage2] 最終ストーリーの生成結果を反映しませんでした（古い生成結果、または会社・戦略の切替）', outcome.status);
+          return;
+        }
+
+        return edits.generation?.pending;
+      };
+      if (await generate(retryOnly) && !retryOnly && !useStrategyStore.getState().dirty) {
+        await generate(true);
       }
     } catch (e: any) {
       console.error('[Stage2] GenerateFinal error:', e);
@@ -3961,7 +3900,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       setGeneratingFinal(false);
     }
   }, [
-    generatingFinal,
+    generatingFinal, committingFinalStory, storyEditMode, strategyId, ceoIntent,
     issueBlocks,
     metricsSummary,
     thought,
@@ -3988,7 +3927,11 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
 
   /* ★ STAGE2確定＆STAGE3引き渡し処理 */
   const handleCommitAndBridge = useCallback(async () => {
-    if (committingFinalStory || !editingStory.length) return;
+    if (committingFinalStory || generatingFinal || !editingStory.length) return;
+    if (pendingPlan) {
+      setCommitFinalStoryError('今回の本文に対応する中計設計と結論が未生成です。');
+      return;
+    }
     const targetMismatches = documentIssues.filter((issue) => issue.kind === 'target_mismatch');
     if (targetMismatches.length > 0) {
       setCommitFinalStoryError(
@@ -4025,7 +3968,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       // Step 1: STAGE3へ引き渡し（戦略展開ブリッジ生成）
       setCommittingStatus('STAGE3へ引き渡しています...');
 
-      const draftDocumentEdits = editingDocumentEdits ?? stage2FinalDocumentEdits;
+      const draftDocumentEdits = documentEditsForView;
       const confirmedDocumentEdits = buildConfirmedDocumentEdits({
         edits: draftDocumentEdits ? { ...draftDocumentEdits, autoPilot: undefined } : undefined,
         aiGeneratedConclusion: stage2FinalGeneratedConclusion,
@@ -4047,7 +3990,10 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
           json: {
             finalStoryFinal: finalStoryToSave,
             companyId,
-            stage2FinalDocumentEdits: mergeMidtermStrategyIntoDocumentEdits(confirmedDocumentEdits, midtermStrategy),
+            stage2FinalDocumentEdits: {
+              ...mergeMidtermStrategyIntoDocumentEdits(confirmedDocumentEdits, midtermStrategy),
+              generation: undefined, // 前回の編集内容は送らない
+            },
           },
         });
 
@@ -4075,6 +4021,9 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
 
       // ★ 修正：strategyId を必須に
       const current = useStrategyStore.getState();
+      if (!sameDocument(current.stage2FinalDocumentEdits, stage2FinalDocumentEdits)) {
+        throw new Error('引き渡し中に戦略案が更新されたため、確定を中止しました。');
+      }
       const strategyDataId = current.strategyId;
 
       if (!companyId || !strategyDataId) {
@@ -4086,6 +4035,8 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       const beforeConfirm = useStrategyStore.getState() as any;
       const previousConfirmed = {
         finalStoryFinal: beforeConfirm.finalStoryFinal,
+        finalStory: beforeConfirm.finalStory,
+        finalStoryEdited: beforeConfirm.finalStoryEdited,
         stage3_strategy_bridge: beforeConfirm.stage3_strategy_bridge,
         stage2FinalDocumentEdits: beforeConfirm.stage2FinalDocumentEdits,
         midtermStrategy: beforeConfirm.midtermStrategy,
@@ -4159,7 +4110,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
 
         const { data: verifyResult, error: verifyError } = await supabase
           .from('strategy_data')
-          .select('final_story_final, final_story, stage3_strategy_bridge, updated_at, revision')
+          .select('final_story_final, final_story, stage3_strategy_bridge, stage2_final_document_edits, swot_suggestions, updated_at, revision')
           .eq('company_id', companyId)
           .eq('id', strategyDataId)
           .maybeSingle();
@@ -4182,8 +4133,12 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
           throw new Error('DB verification failed: final_story_final does not match the confirmed story.');
         }
 
-        if (!verifyResult.stage3_strategy_bridge) {
-          throw new Error('DB verification failed: stage3_strategy_bridge is empty.');
+        if (confirmedDocumentEdits.generation && (
+          !sameDocument(verifyResult.stage2_final_document_edits, confirmedDocumentEdits) ||
+          !sameDocument(verifyResult.swot_suggestions?.midtermStrategy, confirmedDocumentEdits.midtermStrategy)
+        )) throw new Error('本文と同じ生成世代の中計設計を確認できませんでした。');
+        if (!verifyResult.stage3_strategy_bridge || verifyResult.stage3_strategy_bridge.generatedAt !== bridgeResult.generatedAt) {
+          throw new Error('今回の戦略に対応する部門展開データを確認できませんでした。');
         }
 
         // ★ 修正：commitFinalStory() を削除（不要、すでに setState で final_story_final を設定）
@@ -4220,7 +4175,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
       setCommittingFinalStory(false);
     }
   }, [
-    committingFinalStory,
+    committingFinalStory, generatingFinal, pendingPlan, midtermView, documentEditsForView,
     editingStory,
     editingDocumentEdits,
     stage2FinalDocumentEdits,
@@ -4548,8 +4503,8 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
 
                   <div className="mt-6 flex justify-center">
                     <button
-                      onClick={handleGenerateFinal}
-                      disabled={disabled || !hasDraft || generatingFinal}
+                      onClick={() => handleGenerateFinal()}
+                      disabled={disabled || !hasDraft || generatingFinal || committingFinalStory || storyEditMode}
                       className="px-8 py-4 rounded-xl bg-accent-action text-base font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed hover:bg-accent-hover transition-colors shadow-lg"
                     >
                       {generatingFinal ? '生成中...' : hasPendingDeepDive ? '深掘り回答を反映して経営戦略を生成' : '経営戦略を生成'}
@@ -4609,6 +4564,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                       {!readOnly && (
                         <button
                           type="button"
+                          disabled={generatingFinal || committingFinalStory}
                           onClick={() => {
                             if (!storyEditMode) {
                               setEditingDocumentEdits(stage2FinalDocumentEdits);
@@ -4624,6 +4580,13 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                     </div>
 
                     <DocumentCheckNotice issues={documentIssues} />
+                    {pendingPlan && !generatingFinal && (
+                      <p role="status" className="text-sm text-amber-800">
+                        本文は保存済みです。今回の結論と中計設計がそろうまで確定できません。
+                        {!readOnly && <button type="button" className="ml-2 underline" disabled={storyEditMode || disabled}
+                          onClick={() => handleGenerateFinal(true)}>結論と中計のみ再生成</button>}
+                      </p>
+                    )}
 
                     {
                       /* ★ StrategyStoryPreview は表示・編集両モードで表示 */
@@ -4714,21 +4677,18 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                               withMidtermSnapshot(latestDocumentEdits, midtermStrategy),
                               useStrategyStore.getState().stage2FinalDocumentEdits,
                             );
+                            const userEdits = mergedDocumentEdits ? { ...mergedDocumentEdits, autoPilot: undefined } : undefined;
                             const savedDocumentEdits =
                               (finalStoryFinalRaw?.length ?? 0) > 0
-                                ? markDraftChanged(mergedDocumentEdits, new Date().toISOString())
-                                : mergedDocumentEdits;
+                                ? markDraftChanged(userEdits, new Date().toISOString())
+                                : userEdits;
 
                             setFinalStoryEdited(editingStory);
                             setStage2FinalDocumentEdits(savedDocumentEdits);
 
                             const storeState = useStrategyStore.getState() as any;
 
-                            const savePayload = {
-                              ...storeState,
-                              finalStoryEdited: editingStory,
-                              stage2FinalDocumentEdits: savedDocumentEdits,
-                            };
+                            const savePayload = buildSavePayload(storeState);
 
                             console.log('[Stage2][docEdits][manual-save-before]', {
                               latestDocumentEdits,
@@ -4745,7 +4705,14 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                             if (saveResult === SAVE_SCOPE_CHANGED || !isSaveScopeCurrent(saveScope)) return;
 
                             if (!saveResult.error) {
-                              useStrategyStore.getState().markSavedPayload(savePayload, saveResult.data?.revision);
+                              if (typeof saveResult.data?.revision !== 'number' ||
+                                  !sameDocument(saveResult.data.stage2FinalDocumentEdits, storeState.stage2FinalDocumentEdits) ||
+                                  !isSameStoryChapters(saveResult.data.finalStoryEdited, editingStory)) {
+                                setSaveWarning('編集内容の保存結果を確認できませんでした。');
+                                return;
+                              }
+                              useStrategyStore.getState().markSavedPayload(savePayload, saveResult.data.revision);
+                              useStrategyStore.getState().settleDirtyIfSaved();
                             }
                             if (saveResult.error) {
                               console.error('[Stage2][docEdits][manual-save-failed]', saveResult.error);
@@ -4806,7 +4773,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                           )}
                           <button
                             data-ai-target="stage2.commit"
-                            disabled={disabled || committingFinalStory || commitSuccessful}
+                            disabled={disabled || generatingFinal || pendingPlan || committingFinalStory || commitSuccessful}
                             onClick={handleCommitAndBridge}
                             className="px-6 py-3 rounded-xl bg-accent-action text-sm font-semibold text-white hover:bg-accent-hover transition-colors shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
                           >
@@ -4827,7 +4794,8 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                                 action: 'setEditingStory (reset to draft/final)',
                               });
                             }
-                            setEditingStory(finalStoryFinalRaw ?? finalStoryDraftRaw ?? []);
+                            setEditingStory(displayingStory);
+                            setEditingDocumentEdits(stage2FinalDocumentEdits);
                             setStoryViewMode('auto');
                           }}
                           className="px-6 py-3 rounded-lg bg-slate-400 text-white text-sm font-medium hover:bg-slate-500 transition-colors shadow-md disabled:opacity-50"
@@ -4840,8 +4808,8 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
                       {/* 再生成ボタン */}
                       <div className="flex justify-center mb-4">
                         <button
-                          disabled={disabled || !hasDraft || generatingFinal}
-                          onClick={handleGenerateFinal}
+                          disabled={disabled || !hasDraft || generatingFinal || committingFinalStory || storyEditMode}
+                          onClick={() => handleGenerateFinal()}
                           className="rounded-xl border border-accent-action/40 bg-white px-8 py-3 text-sm font-semibold text-accent-ink disabled:opacity-50 disabled:cursor-not-allowed hover:bg-accent-soft transition-colors"
                         >
                           {generatingFinal ? '生成中...' : hasPendingDeepDive ? '深掘り回答を反映して経営戦略を再生成' : '経営戦略を再生成'}

@@ -78,3 +78,36 @@ describe('保存後の未保存表示は、保存した内容と今の内容が�
     expect(get().dirty).toBe(true);
   });
 });
+
+import { generatedDocument, sameDocument } from '@/lib/stage2/finalDocument';
+import { buildDbRowFromState, buildStateFromDbRow } from '@/utils/supabase/strategy';
+import { normalizeStrategyData } from '@/utils/supabase/normalize';
+
+test.each([true, false])('生成一式の保存・再取得とdirty（中計未生成=%s）', pending => {
+  const oldPlan = { midtermConcept: '旧確定版', growthStrategy: '' };
+  useStrategyStore.setState({
+    finalStoryFinal: chapters('確定'), finalStoryEdited: chapters('旧編集'), midtermStrategy: oldPlan,
+    stage2FinalDocumentEdits: { confirmed: { conclusion: '旧結論', confirmedAt: 'old' } }, dirty: true,
+  });
+  const patch = {
+    finalStoryDraft: chapters('今回'), finalStoryEdited: chapters('今回'),
+    stage2FinalDocumentEdits: generatedDocument({
+      id: 'gen1', previous: get().stage2FinalDocumentEdits, confirmed: true, previousPlan: oldPlan,
+      plan: pending ? undefined : { midtermConcept: '新案' }, conclusion: pending ? undefined : '新しい結論',
+    }),
+  };
+  const payload = buildSavePayload({ ...get(), ...patch });
+  const row = buildDbRowFromState(payload);
+  const restored = normalizeStrategyData(buildStateFromDbRow(JSON.parse(JSON.stringify(row))));
+  expect(sameDocument(restored.stage2FinalDocumentEdits, patch.stage2FinalDocumentEdits)).toBe(true);
+  expect(restored.midtermStrategy).toEqual(oldPlan);
+  expect(restored.finalStoryFinal).toEqual(chapters('確定'));
+  expect(restored.finalStoryDraft).toEqual(chapters('今回'));
+  get().markSavedPayload(payload, 19);
+  useStrategyStore.setState(patch);
+  get().settleDirtyIfSaved();
+  expect(get()).toMatchObject({ revision: 19, dirty: false });
+  get().setStage2FinalDocumentEdits({ ...patch.stage2FinalDocumentEdits, conclusion: '保存後の入力' });
+  get().settleDirtyIfSaved();
+  expect(get().dirty).toBe(true);
+});

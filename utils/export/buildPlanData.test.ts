@@ -355,3 +355,18 @@ describe('STAGE2 中計の編集値（空欄を含む）を経営計画書へ反
     expect(planData.stage2?.growthStrategy).toBe('編集した成長戦略');
   });
 });
+
+it('再生成中も経営計画書には確定済みの結論と中計のみを出力する', () => {
+  const state: any = {
+    finalStoryFinal: [{ title: '第1章', body: '確定本文' }],
+    midtermStrategy: { midtermConcept: '確定中計' },
+    stage2FinalDocumentEdits: {
+      generation: { id: 'new', pending: false }, draftChangedAt: 'today',
+      confirmed: { conclusion: '確定結論', confirmedAt: 'yesterday' },
+      conclusion: '新結論', midtermStrategy: { midtermConcept: '新中計' },
+    },
+  };
+  expect(buildPlanData(state, 'bank').stage2).toMatchObject({
+    midtermConcept: '確定中計', confirmed: { conclusion: '確定結論' },
+  });
+});

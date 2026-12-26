@@ -73,3 +73,11 @@ describe('stage2StatusOf（STAGE2確定版の判定）', () => {
     expect(result).toMatchObject({ status: 'confirmed' });
   });
 });
+
+it('本文が偶然一致しても新しい世代の結論を以前の確定版に混ぜない', () => {
+  const status = stage2StatusOf({
+    conclusion: '未確定の新しい結論', draftChangedAt: 'today', generation: { id: 'new', pending: false },
+  }, story, story);
+  expect(status).toMatchObject({ status: 'confirmed', pendingChanges: true });
+  if (status.status === 'confirmed') expect(status.companyStrategy).not.toContain('未確定の新しい結論');
+});

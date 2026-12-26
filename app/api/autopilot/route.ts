@@ -89,7 +89,7 @@ export async function POST(request: NextRequest) {
         return respond({ error: '最終戦略案と業績目標を保存してから中計設計を作成してください。' }, 422);
       }
       const { human, ai } = splitStage2Answers(answers12);
-      const midtermStrategy = await generateMidtermDraft(snapshot, { finalStory, strength, weakness, opportunity, threat, humanAnswers: human, aiProposals: ai }, request.signal);
+      const { conclusion, ...midtermStrategy } = await generateMidtermDraft(snapshot, { finalStory, strength, weakness, opportunity, threat, humanAnswers: human, aiProposals: ai }, request.signal);
       console.info('[autopilot] stage2-midterm route completed', {
         durationMs: Date.now() - (activeStepStartedAt ?? Date.now()),
         hasTargetVision: Boolean(midtermStrategy.targetVisionForMidterm),
@@ -97,7 +97,7 @@ export async function POST(request: NextRequest) {
         decisionCriteriaCount: midtermStrategy.companyWideDecisionCriteria?.length ?? 0,
         deploymentPrincipleCount: midtermStrategy.deploymentPrinciplesForUnits?.length ?? 0,
       });
-      return respond({ midtermStrategy });
+      return respond({ midtermStrategy, conclusion });
     }
 
     if (input.revision !== snapshot.revision || input.asOfMonth !== snapshot.asOfMonth) {

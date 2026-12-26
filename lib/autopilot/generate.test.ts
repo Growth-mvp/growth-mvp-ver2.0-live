@@ -21,6 +21,7 @@ const midterm = {
   portfolioPolicy: '既存事業の採算回復を優先する',
   companyWideDecisionCriteria: ['投資回収と顧客価値'],
   deploymentPrinciplesForUnits: ['部門ごとに業績指標と担当を定める'],
+  conclusion: '選択と判断基準',
 };
 const answers = Object.fromEntries([...STAGE2_QUESTIONS_12].reverse().map(({ id }) => [id, `${id}の仮回答`]));
 const inputProposal = {

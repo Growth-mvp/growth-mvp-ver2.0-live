@@ -1,3 +1,4 @@
+import { generatedDocument } from '@/lib/stage2/finalDocument';
 import { resolvePortfolioForStrategy } from '@/lib/stage1/businessPortfolio';
 import { z } from 'zod';
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
@@ -67,6 +68,7 @@ const nativeDraftSchema = z.object({
 });
 const nativeFinalSchema = z.object({
   finalStory: z.array(chapterSchema),
+  conclusion: z.string().optional(),
   midtermStrategy: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -112,9 +114,11 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
       [name, summary, year, revenueMJPY, operatingIncomeMJPY, totalAssetsMJPY]),
   });
   const checkpoint = () => current().stage2FinalDocumentEdits?.autoPilot ?? {};
+  const plan = (state: StrategyState) => state.stage2FinalDocumentEdits?.generation
+    ? state.stage2FinalDocumentEdits.midtermStrategy : state.midtermStrategy;
   const existingHandoff = checkpoint().handoff;
-  if (existingHandoff?.basis === basis && marketAnalysisReady(first) && isSubstantiveChapterOne(first.finalStoryDraft) &&
-      checkpoint().midtermBasis === basis && midtermDraftSchema.safeParse(first.midtermStrategy).success) return existingHandoff;
+  if (!first.stage2FinalDocumentEdits?.generation?.pending && existingHandoff?.basis === basis && marketAnalysisReady(first) && isSubstantiveChapterOne(first.finalStoryDraft) &&
+      checkpoint().midtermBasis === basis && midtermDraftSchema.safeParse(plan(first)).success) return existingHandoff;
   function record(patch: Partial<NonNullable<NonNullable<StrategyState['stage2FinalDocumentEdits']>['autoPilot']>>) {
     const state = current();
     state.setStage2FinalDocumentEdits({ ...state.stage2FinalDocumentEdits, autoPilot: { ...checkpoint(), ...patch } });
@@ -136,10 +140,16 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
   async function saveHandoff(midterm: z.infer<typeof midtermDraftSchema>) {
     detail?.('部門戦略への引き渡しを準備中');
     const latest = current();
+    const edits = latest.stage2FinalDocumentEdits;
+    if (edits?.generation?.pending) throw new Error('中計設計が未生成です。');
+    if (runDocumentChecks({
+      chapters: latest.finalStoryDraft ?? [], conclusion: edits?.conclusion ?? '',
+      midtermStrategy: midterm, companyTargets: latest.companyTargets ?? [],
+    }).some(issue => issue.kind === 'target_mismatch')) throw new Error('戦略案が業績目標と一致しません。');
     const bridge = bridgeSchema.parse(await ask('/api/stage3/generate-strategy-bridge', {
       companyId: latest.companyId,
       finalStoryFinal: latest.finalStoryDraft,
-      stage2FinalDocumentEdits: { midtermStrategy: midterm },
+      stage2FinalDocumentEdits: { conclusion: edits?.conclusion, midtermStrategy: midterm },
     }));
     const handoff = {
       id: crypto.randomUUID(), basis, at: new Date().toISOString(),
@@ -151,8 +161,8 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
   }
 
   // 旧版は保存済みの本文と中計から引き渡しだけを復元する。
-  const savedMidterm = midtermDraftSchema.safeParse(first.midtermStrategy);
-  if (!inputsChanged && !first.stage2FinalDocumentEdits?.autoPilot && !needInputs &&
+  const savedMidterm = midtermDraftSchema.safeParse(plan(first));
+  if (!inputsChanged && !first.stage2FinalDocumentEdits?.generation && !first.stage2FinalDocumentEdits?.autoPilot && !needInputs &&
       first.answers12?.some(({ answer }) => answer?.startsWith('【仮回答】')) &&
       isValidFinalStoryDraft(first.storyDraft) && isSubstantiveChapterOne(first.finalStoryDraft) &&
       marketAnalysisReady(first) && savedMidterm.success && savedTargetsMatch(first)) {
@@ -259,6 +269,17 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
     await save('stage2:autopilot-strategy-draft');
   }
 
+  const storePlan = (id: string, conclusion?: string, midterm?: z.infer<typeof midtermDraftSchema>, retry = false) => {
+    const state = current();
+    const previous = state.stage2FinalDocumentEdits;
+    const edits = generatedDocument({
+      id, retry, previous, previousConclusion: state.stage2FinalGeneratedConclusion,
+      previousChapters: state.finalStoryEdited, previousPlan: state.midtermStrategy,
+      confirmed: !!state.finalStoryFinal?.length, conclusion, plan: midterm,
+    });
+    if (!state.finalStoryFinal?.length && midterm) state.setMidtermStrategy(midterm);
+    state.setStage2FinalDocumentEdits({ ...edits, autoPilot: previous?.autoPilot });
+  };
   const state = current();
   if (checkpoint().finalBasis !== basis || !isSubstantiveChapterOne(state.finalStoryDraft)) {
     detail?.('最終戦略案を作成中');
@@ -282,24 +303,32 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
       throw new Error('最終戦略案の売上・営業利益が、登録済みの業績目標と一致しません。STAGE2は確定していません。内容を確認して再開してください。');
     }
     const after = current();
+    const midterm = midtermDraftSchema.safeParse(final.midtermStrategy);
+    const ready = midterm.success && !!final.conclusion?.trim();
+    storePlan(crypto.randomUUID(), ready ? final.conclusion : undefined, ready ? midterm.data : undefined);
     after.applyGeneratedDraft(final.finalStory);
     after.setFinalStoryEdited(final.finalStory);
-    const midterm = midtermDraftSchema.safeParse(final.midtermStrategy);
-    after.setMidtermStrategy(midterm.success ? midterm.data : undefined);
-    record({ finalBasis: basis, midtermBasis: midterm.success ? basis : undefined, handoff: undefined });
+    record({ finalBasis: basis, midtermBasis: ready ? basis : undefined, handoff: undefined });
     await save('stage2:autopilot-final-draft');
   }
 
-  let midterm = midtermDraftSchema.safeParse(current().midtermStrategy);
-  if (!midterm.success || checkpoint().midtermBasis !== basis) {
+  let midterm = midtermDraftSchema.safeParse(plan(current()));
+  if (current().stage2FinalDocumentEdits?.generation?.pending || !midterm.success || checkpoint().midtermBasis !== basis) {
     detail?.('中期経営計画を作成中');
-    const result = z.object({ midtermStrategy: midtermDraftSchema }).parse(await ask('/api/autopilot', {
+    const result = z.object({ conclusion: z.string().trim().min(1), midtermStrategy: midtermDraftSchema }).parse(await ask('/api/autopilot', {
       step: 'stage2-midterm', companyId, strategyId, expectedRevision: current().revision,
     }));
-    current().setMidtermStrategy(result.midtermStrategy);
+    // 補完に失敗しても本文のチェックポイントを進めず、次回は中計だけ再試行する。
+    if (runDocumentChecks({
+      chapters: [], ...result, companyTargets: current().companyTargets ?? [],
+    }).some(issue => issue.kind === 'target_mismatch')) {
+      throw new Error('結論・中計設計が業績目標と一致しません。本文は保存済みです。');
+    }
+    const generation = current().stage2FinalDocumentEdits?.generation;
+    storePlan(generation?.id ?? crypto.randomUUID(), result.conclusion, result.midtermStrategy, !!generation?.pending);
     record({ midtermBasis: basis });
     await save('stage2:autopilot-midterm-draft');
-    midterm = midtermDraftSchema.safeParse(current().midtermStrategy);
+    midterm = midtermDraftSchema.safeParse(plan(current()));
   }
   if (!midterm.success) throw new Error('中計設計を保存できませんでした。');
   return saveHandoff(midterm.data);

@@ -3424,6 +3424,10 @@ useEffect(() => {
 
     try {
       const confirmedStory = isNonEmptyStoryPayload(s?.finalStoryFinal) ? s.finalStoryFinal : undefined;
+      if (s?.stage2FinalDocumentEdits?.generation && !confirmedStory) {
+        setNotice('STAGE2で本文と中計設計を確定してから部門戦略を生成してください。');
+        return;
+      }
       const generationStory = confirmedStory ?? rawStory;
       const payload: any = {
         thought: s?.thought ?? '',
@@ -3441,7 +3445,9 @@ useEffect(() => {
         story: generationStory,
         finalStory: generationStory,
         finalStoryFinal: confirmedStory,
-        finalStoryConclusion: s?.finalStoryConclusion ?? s?.final_story_conclusion,
+        finalStoryConclusion: s?.stage2FinalDocumentEdits?.generation
+          ? toConfirmedEdits(s.stage2FinalDocumentEdits)?.conclusion
+          : s?.finalStoryConclusion ?? s?.final_story_conclusion,
         stage3_strategy_bridge: s?.stage3_strategy_bridge,
         strategySummary: s?.strategySummary ?? '',
         departments: [

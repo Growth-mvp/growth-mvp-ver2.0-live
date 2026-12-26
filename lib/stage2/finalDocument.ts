@@ -41,6 +41,10 @@ function stableStringify(value: unknown): string {
   return JSON.stringify(value);
 }
 
+export function sameDocument(a: unknown, b: unknown) {
+  return stableStringify(a) === stableStringify(b);
+}
+
 export function sameChapters(a: StoryChapter[], b: StoryChapter[]): boolean {
   return a.length === b.length && a.every((ch, i) => ch.title === b[i]?.title && ch.body === b[i]?.body);
 }
@@ -54,6 +58,7 @@ export function resolveMidtermView(
   edits: Stage2FinalDocumentEdits | undefined | null,
   topLevel: unknown,
 ): MidtermStrategy {
+  if (edits?.generation) return edits.midtermStrategy ?? {};
   const top = isPlainObject(topLevel) ? (topLevel as MidtermStrategy) : ({} as MidtermStrategy);
   const stored = edits?.midtermStrategy;
   if (!isPlainObject(stored)) return top;
@@ -68,6 +73,7 @@ export function mergeMidtermStrategyIntoDocumentEdits(
   edits: Stage2FinalDocumentEdits | undefined | null,
   midtermStrategy: unknown,
 ): Stage2FinalDocumentEdits | undefined {
+  if (edits?.generation) return edits;
   if (!isPlainObject(midtermStrategy)) return edits ?? undefined;
   return { ...(edits ?? {}), midtermStrategy: resolveMidtermView(edits, midtermStrategy) };
 }
@@ -187,7 +193,7 @@ export function toConfirmedEdits(
 ): Stage2FinalDocumentEdits | undefined {
   if (!edits) return undefined;
   if (edits.confirmed) return { conclusion: edits.confirmed.conclusion, assumptions: edits.confirmed.assumptions };
-  if (edits.draftChangedAt) return {};
+  if (edits.draftChangedAt || edits.generation) return {};
   return edits;
 }
 
@@ -222,6 +228,7 @@ export function buildConfirmedDocumentEdits(input: {
   confirmedAt: string;
 }): Stage2FinalDocumentEdits {
   const rest: Stage2FinalDocumentEdits = { ...(input.edits ?? {}) };
+  if (rest.generation?.pending) throw new Error('今回の本文に対応する中計設計と結論が未生成です。');
   delete rest.draftChangedAt;
   return {
     ...rest,
@@ -270,12 +277,12 @@ export function findUnconfirmedChanges(input: {
 
   const snapshot = input.edits?.confirmed;
   const conclusionNow = resolveConclusion(input.edits?.conclusion, input.aiGeneratedConclusion);
-  const document = snapshot
+  const document = !!input.edits?.generation && !!input.edits.draftChangedAt || (snapshot
     ? (conclusionNow !== '' && conclusionNow !== (snapshot.conclusion ?? '')) ||
       (!!input.edits?.assumptions &&
         stableStringify(normalizeAssumptions(input.edits.assumptions)) !==
           stableStringify(normalizeAssumptions(snapshot.assumptions ?? {})))
-    : !!input.edits && (input.edits.conclusion !== undefined || input.edits.assumptions !== undefined);
+    : !!input.edits && (input.edits.conclusion !== undefined || input.edits.assumptions !== undefined));
 
   const topLevel = input.midtermStrategy ?? {};
   const midtermStrategy =
@@ -300,4 +307,42 @@ export function pickFinancialTargets(targets: CompanyTarget[] | null | undefined
     return hit ? { label: hit.label, base: hit.base, unit: hit.unit, dueYear: hit.dueYear } : undefined;
   };
   return { revenue: find('売上'), operatingProfit: find('営業利益') };
+}
+
+/** Keep the published plan at the top level until confirmation. Never merge across generations. */
+export function generatedDocument(input: {
+  id: string;
+  previous?: Stage2FinalDocumentEdits;
+  previousChapters?: StoryChapter[];
+  previousConclusion?: string;
+  previousPlan?: MidtermStrategy;
+  confirmed: boolean;
+  conclusion?: string;
+  plan?: MidtermStrategy;
+  retry?: boolean;
+}): Stage2FinalDocumentEdits {
+  const old = input.previous;
+  const ready = !!input.conclusion?.trim() && !!input.plan;
+  if (input.retry && (!old?.generation?.pending || old.generation.id !== input.id)) {
+    throw new Error('再生成中に戦略案が更新されました。');
+  }
+  const previous = input.retry ? old?.generation?.previous : {
+    chapters: input.previousChapters,
+    conclusion: resolveConclusion(old?.conclusion, old?.generation ? undefined : input.previousConclusion),
+    midtermStrategy: resolveMidtermView(old, input.previousPlan),
+    midtermEditedKeys: old?.midtermEditedKeys,
+    assumptions: old?.assumptions,
+    overview: old?.overview,
+  };
+  return {
+    confirmed: old?.confirmed,
+    draftChangedAt: input.confirmed ? new Date().toISOString() : undefined,
+    generation: { id: input.id, pending: !ready, previous },
+    conclusion: input.retry && old?.conclusion ? old.conclusion : input.conclusion,
+    midtermStrategy: input.retry && old?.midtermStrategy
+      ? { ...input.plan, ...old.midtermStrategy } : input.plan,
+    midtermEditedKeys: input.retry ? old?.midtermEditedKeys : [],
+    assumptions: input.retry ? old?.assumptions : undefined,
+    overview: input.retry ? old?.overview : undefined,
+  };
 }

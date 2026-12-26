@@ -1,5 +1,4 @@
 import { STRATEGY, FUTURE, MIDTERM } from '@/lib/stage2/strategyPrinciples';
-import { assessReview, REVIEW } from '@/lib/stage2/strategyReview';
 import { runDocumentChecks } from '@/lib/stage2/documentChecks';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { isStage2AiProposal, omitDraftRevenueShare, splitStage2Answers } from '@/lib/stage2/inputProvenance';
@@ -856,6 +855,7 @@ async function callOpenAIChat(args: ChatArgs): Promise<string> {
     allowFallback = false,
     processKey,
   } = args;
+  const started = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -898,6 +898,10 @@ async function callOpenAIChat(args: ChatArgs): Promise<string> {
       maxRetries: 0,
     });
     clearTimeout(timer);
+    console.info('[stage2/generate-final] model call', {
+      processKey, durationMs: Date.now() - started, inputTokens: resp.usage?.prompt_tokens,
+      outputTokens: resp.usage?.completion_tokens, finishReason: resp.choices?.[0]?.finish_reason,
+    });
     const choice = resp.choices?.[0];
     const content = choice?.message?.content?.trim() ?? '';
     args.onResponseMeta?.({
@@ -963,13 +967,11 @@ function getUniqueSegmentNames(segmentsText?: string): string[] {
 
 const FINAL_STORY_GUIDANCE = [
   STRATEGY, FUTURE,
-  '経営者と部門長と現場社員が判断を共有する文章として、自然で読みやすい「だ・である」調で書く。専門用語や長い一文を避け、経営の主語を明らかにし、各段落で一つの判断を前に進める。前の段落の事実や問いを次の段落で受け、事実を並べるだけで終わらせない。',
+  '本文は現場社員にも伝わる平易な言葉で、自然な「だ・である」調。各段落で一つの判断を前に進める。重要な選択は早く示す。',
   '読み手が本文だけを読んで「なぜ変えるのか」「会社は何を優先するのか」「自分の事業・部門は何から始めるのか」を説明できることを完成条件とする。章ごとにこの答えを重複させず、第1章で理由、第2章で全社の優先順位、第4章で部門の最初の判断・行動へつなぐ。',
   '第1章は、現状の延長で何が危ういかを軸に、象徴的な事実、その事実が示す経営上の意味、判断を遅らせたときに失い得るもの、今決めるべきことを因果でつなぐ。危機を誇張せず、次章の選択が必要な理由まで伝える。',
-  '第2章は、会社として最初に強化または立て直すもの、利益を守るもの、条件を満たせば伸ばすものを優先順位つきで示す。どの顧客・用途を優先し、どの強みで応え、資源をどこに振り向けるかを入力が支える範囲で選ぶ。「把握する」「確認する」「検討する」は手段として扱い、確認によって何を判断するのかを示す。',
-  '本文は現場社員にも伝わる平易な言葉にする。数値や分析用語を続けて並べず、数字が示す経営上の意味と、読み手の判断にどう関係するかを添える。条件付き試算は条件を先に明示し、予測や確定目標のように見せない。',
-  '別々の課題・回答・事業情報に出てきた製品、顧客、受注テーマを、同じ案件や事業の関係として結び付けない。関係が同じ入力項目内に明記されている場合だけ統合して書く。',
-  '数字は経営判断の根拠として文中に置く。比較する実績と目標の年度・単位・範囲を明示し、実績同士の差は同じ指標・範囲で比較する。別途提示された検算済みの条件付き試算は、その前提と経営上の意味を伴って第1章に反映する。確認済みの事実と見立ては区別する。未確認事項は判断が変わる箇所に絞り、内部ラベルや執筆指示は本文に入れない。',
+  '第2章は、誰のどんな課題に自社の強みで応え、他の選択肢より選ばれる理由をどう利益と成長に変えるか。優先する事業・用途と資源配分を示す。',
+  '検算済みの条件付き試算は前提と意味を添え第1章に集約。実績・目標は年度、単位、全社か事業別かを区別し、説明を繰り返さない。',
 ].join('\n');
 
 type ResponseMeta = { finishReason: string | null; completionTokens?: number; contentLength: number };
@@ -1098,6 +1100,27 @@ export async function POST(req: NextRequest) {
     }
 
     const requestedCompanyId = strategyCompanyId;
+    if (body.companyId && body.companyId !== strategyCompanyId) {
+      return NextResponse.json({ error: 'company_mismatch' }, { status: 409 });
+    }
+
+    // A supplement retry uses only the current saved chapters, never a client-supplied story.
+    const retryId = asText(body.retryGenerationId);
+    let savedSections: { heading: string; body: string }[] | undefined;
+    if (retryId) {
+      const { data: saved } = await admin.from('strategy_data')
+        .select('revision, final_story_edited, stage2_final_document_edits')
+        .eq('id', requestedStrategyDataId).eq('company_id', strategyCompanyId).maybeSingle();
+      const generation = asRecord(asRecord(saved?.stage2_final_document_edits).generation);
+      if (!saved || saved.revision !== body.expectedRevision || generation.id !== retryId ||
+          generation.pending !== true || !isValidFinalStoryDraft(saved.final_story_edited)) {
+        return NextResponse.json({ error: 'stale_generation' }, { status: 409 });
+      }
+      savedSections = SIMPLE_HEADS.map((heading, i) => ({ heading, body: saved.final_story_edited[i].body }));
+      if (findIncompleteChapters(savedSections).length) {
+        return NextResponse.json({ error: 'invalid_saved_story' }, { status: 422 });
+      }
+    }
 
     const mvv = asRecord(body.mvv);
     const swot = asRecord(body.swot);
@@ -1180,28 +1203,16 @@ export async function POST(req: NextRequest) {
     /* ---------- System ---------- */
     const systemPrompt = `
 ${FINAL_STORY_GUIDANCE}
-- 人が入力した12問回答と経営者の思いは経営意思の材料とする。AIの仮回答とAutoPilot仮案は検討材料として扱い、本人の発言・判断・採択済み方針にしない。MVVなどの入力に仮案の表示がある場合も同様。
-- 財務・事業の事実は登録実績を優先する。経営意思が確認できない場合は、優先課題の判断案、根拠、条件をつないで企業固有の戦略仮説を示す。経営意思と判断案に違いがある場合は、その理由や決めるべき点を明確にする。
 - 本文には「STAGE」「ステージ」などの社内の工程名を書かない。経営者の言葉（事業・部門・投資・KPI・経営会議）で書く。
 - 業績目標（売上・営業利益）の数値は【業績目標】に書かれた値をそのまま使う。売上・営業利益の実績と目標は年度、単位、全社か事業別かを明示して区別する。本文には判断に必要な数字を選び、目標表を繰り返さない。
 - 独立した入力項目に同じ会社・事業の語が出ても、それだけで事業・製品・顧客・受注機会の関係を推定しない。関係を述べる場合は、同じ入力項目または明示された回答内に結び付きが書かれていることを確認する。
-- たたき台の課題は1件ずつ別の判断単位として扱う。ある課題の根拠・対象・条件を別の課題へ移したり、複数課題を一つの市場・製品案件に統合したりしない。関係が明示されていない場合は、別の論点として書く。
 - 資源配分は「人材」「お金・投資」「経営や組織の時間」の3つを必ず確認する。入力に人材不足、人材配置、能力不足の記述がある場合は、全社戦略上の人材配分・確保・育成の方向性として1〜2文で必ず反映する。担当者配置などの詳細は事業別・部門別に残す。
-- 90日アクション、分析メモ、箇条書き素材、内部IDは本文に出さない。
-- 入力から推論した内容は提案である。
-- その内容は「考えられる方向」「戦略仮説」として書き、経営者自身の回答として断定しない。経営者の回答と企業データ由来の内容を区別する。
-
+- 推論は「考えられる方向」「戦略仮説」として書き、経営者自身の回答として断定しない。
 【複数事業の扱い】
 - 12問回答に「A事業：」「B事業：」など、具体的な事業名や区分が明示されている場合は、その区分を分析単位として優先する。
 - ユーザーが示した事業区分を、勝手に分割・統合・置換しない。
 - A事業とB事業の間で、人・お金・時間をどう配分するかの単位で整理する。
-- 各事業の役割・強み・顧客・課題の違いを識別し、事業別の要約で終わらせない。
-- 会社全体として「どの事業を伸ばすか」「どの事業を維持するか」「どの事業を見直すか」「人・お金・時間をどこへ重点配分するか」まで統合して書く。
-- 事業の区切りがない回答は、事業別に分けず全社の回答として扱う。
-
-【全社戦略と事業別戦略の境界】
-- 全社戦略で示すもの：どの事業を伸ばすか、維持するか、見直すか、どこへ人・お金・時間を重点配分するか、会社全体として何を優先するか。
-- 事業別・部門別の展開に残すもの（本文で過度に踏み込まない）：担当者別の役割、部門別の具体的行動、月次の運用方法、案件別の管理方法、詳細な実行手順。
+- 事業別・部門別の展開に残すものは詳細な手順や担当者。全社の判断に必要な役割はここで示す。
 
 【出力】
 JSONのみ。スキーマ：
@@ -1448,7 +1459,7 @@ ${proposalMaterial || '—'}
       const primaryTimeoutMs = autoPilot
         ? Math.min(42_000, remainingMs() - repairBudgetMs - 2_000)
         : 52_000;
-      if (primaryTimeoutMs >= 5_000) {
+      if (!savedSections && primaryTimeoutMs >= 5_000) {
         raw = await callOpenAIChat({
           model: AI_MODELS.reasoning,
           temperature:
@@ -1482,14 +1493,14 @@ ${proposalMaterial || '—'}
       });
     }
 
-    let sections = parseFinalStorySections(raw);
+    let sections = savedSections ?? parseFinalStorySections(raw);
     const headingsToRepair = findIncompleteChapters(sections);
 
     const repairIncompleteChapters = async (
       missing: string[],
       current: { heading: string; body: string }[],
       timeoutMs: number,
-      attempt: 'repair' | 'additional' | 'semantic',
+      attempt: 'repair' | 'additional' | 'numeric',
       feedback?: unknown,
     ) => {
       let meta: ResponseMeta | undefined;
@@ -1573,67 +1584,20 @@ ${proposalMaterial || '—'}
         }).filter(issue => issue.kind === 'target_mismatch').map(issue => ({ chapter: index + 1, issue })),
       );
 
-    type ReviewResult = NonNullable<ReturnType<typeof assessReview>>;
-    type ReviewOutcome = { ok: true; result: ReviewResult } | { ok: false; reason: string };
-    const reviewSections = async (current: { heading: string; body: string }[]): Promise<ReviewOutcome> => {
-      const timeoutMs = Math.min(16_000, remainingMs() - MIDTERM_RESERVE_MS - RESPONSE_MARGIN_MS);
-      if (timeoutMs < 12_000) return { ok: false, reason: 'skipped_time' };
-      let complete = true;
-      try {
-        const rawReview = await callOpenAIChat({
-          model: usedModel, processKey: 'stage2FinalRepair', temperature: 0,
-          onResponseMeta: ({ finishReason }) => { complete = !finishReason || finishReason === 'stop'; },
-          system: REVIEW, user: JSON.stringify({ source: userPrompt, sections: current }),
-          timeoutMs,
-        });
-        if (!complete) return { ok: false, reason: 'incomplete' };
-        const result = assessReview(tryParseJsonLocal(rawReview));
-        return result ? { ok: true, result } : { ok: false, reason: 'parse_failed' };
-      } catch (e: any) {
-        return { ok: false, reason: e?.status === 504 || e?.name === 'AbortError' ? 'timeout' : 'error' };
-      }
-    };
-
-    applyProfitScenarioProse();
-    const numericIssuesBefore = numericIssuesOf(sections);
-    const firstReview = await reviewSections(sections);
-    let review: ReviewResult | null = firstReview.ok ? firstReview.result : null;
-    const reviewStatus = firstReview.ok ? (firstReview.result.passed ? 'passed' : 'below_threshold') : firstReview.reason;
-
-    const chaptersToImprove = new Set([
-      ...(review && !review.passed ? review.chapters : []),
-      ...numericIssuesBefore.map(({ chapter }) => chapter),
-    ]);
+    if (!savedSections) applyProfitScenarioProse();
+    const mismatches = numericIssuesOf(sections);
     let repairOutcome = 'not_needed';
-    if (chaptersToImprove.size) {
-      const repairTimeoutMs = Math.min(16_000, remainingMs() - MIDTERM_RESERVE_MS - RESPONSE_MARGIN_MS);
-      if (repairTimeoutMs < 8_000) {
-        repairOutcome = 'skipped_time';
-      } else {
-        const previous = sections;
-        const targets = SIMPLE_HEADS.filter((_, i) => chaptersToImprove.has(i + 1));
-        const repaired = await repairIncompleteChapters(targets, previous, repairTimeoutMs, 'semantic',
-          { ...(review?.feedback ?? {}), mismatches: numericIssuesBefore });
-        const numericIssuesAfter = numericIssuesOf(repaired);
-        const changed = repaired.some((section, index) => section.body !== previous[index]?.body);
-        if (findIncompleteChapters(repaired).length || numericIssuesAfter.length > numericIssuesBefore.length) {
-          repairOutcome = 'reverted_invalid';
-        } else if (!changed) {
-          repairOutcome = 'reverted_no_change';
-        } else if (review) {
-          const again = await reviewSections(repaired);
-          if (again.ok && again.result.total >= review.total) {
-            sections = repaired;
-            review = again.result;
-            repairOutcome = 'applied';
-          } else {
-            repairOutcome = again.ok ? 'reverted_lower_score' : `reverted_unevaluated:${again.reason}`;
-          }
-        } else if (numericIssuesAfter.length < numericIssuesBefore.length) {
+    if (!savedSections && mismatches.length) {
+      const timeout = Math.min(16_000, remainingMs() - MIDTERM_RESERVE_MS - RESPONSE_MARGIN_MS);
+      repairOutcome = 'skipped_time';
+      if (timeout >= 8_000) {
+        const targets = [...new Set(mismatches.map(({ chapter }) => SIMPLE_HEADS[chapter - 1]))];
+        const repaired = await repairIncompleteChapters(targets, sections, timeout, 'numeric', { mismatches });
+        repairOutcome = 'reverted_invalid';
+        if (!findIncompleteChapters(repaired).length && !numericIssuesOf(repaired).length) {
           sections = repaired;
+          applyProfitScenarioProse();
           repairOutcome = 'applied_numeric';
-        } else {
-          repairOutcome = 'reverted_no_gain';
         }
       }
     }
@@ -1645,35 +1609,29 @@ ${proposalMaterial || '—'}
       });
     }
     console.info('[stage2/generate-final] quality', {
-      requestId, autoPilot, reviewStatus, reviewTotal: review?.total, repairOutcome,
+      requestId, autoPilot, repairOutcome,
       numericIssues: numericIssues.length, elapsedMs: elapsedMs(),
     });
     const longform = sections.map(({ heading, body }) => `【${heading}】\n${body}`).join('\n\n');
 
-    /* ---------- ★STEP6: 中計設計（midtermStrategy）の第2パス生成 ----------
-     * - 既存の4章ストーリー生成には一切手を入れない（プロンプト・トークン配分とも独立）
-     * - この呼び出しが失敗/タイムアウトしても catch で握り、midtermStrategy なしで
-     *   従来どおりのレスポンスを返す（既存STAGE2生成を壊さない） */
+    // Derive the conclusion and plan together from the final, repaired text.
+    let conclusion: string | undefined;
     let midtermStrategy: Record<string, unknown> | undefined;
     if (hasBudget(16_000)) {
       try {
         const midtermSystem = [
           MIDTERM,
-          '未承認の全社戦略ストーリーと入力情報をもとに、中計全体の設計サマリーをJSONのみで返します。',
-          '人が入力した12問回答は経営意思の材料です。AIの仮回答は検討案として扱い、本文に残る判断仮説と事実を区別してください。',
-          '入力にない数値・固有名詞は作らない。根拠が不足する項目はキーごと省略する（空文字・空配列は出力しない）。',
-          'targetVisionForMidterm、priorityStrategicThemes、companyWideDecisionCriteria、deploymentPrinciplesForUnits は、未承認のストーリーから読み取れる判断をまとめて必ず出力する。根拠が薄い詳細を作らず、判断方針を短く表現する。',
-          '上記4項目は必須。その他のキーは根拠がある場合だけ出力する。',
-          '出力スキーマ：',
+          '同じ四章から結論と中計をJSONで返す。冒頭7項目は必須。単一事業も配分の優先順位を示す。残りは根拠のある項目だけ。各リストは要点に絞る。',
           '{',
+          '  "conclusion": "経営戦略の結論。最優先の選択と理由、選ばれる価値、全社共通の判断軸を短い文章で示す。提案を決定扱いしない。",',
           '  "midtermConcept": "中計の基本コンセプト（1〜2文）",',
           '  "targetVisionForMidterm": "全社の目指す姿（1〜2文）",',
           '  "priorityStrategicThemes": ["重点戦略テーマ（2〜4個）"],',
-          '  "growthStrategy": "成長戦略（1〜2文）",',
-          '  "profitImprovementStrategy": "収益改善戦略（1〜2文）",',
           '  "portfolioPolicy": "事業ポートフォリオ方針（1〜2文）",',
           '  "companyWideDecisionCriteria": ["全社共通の判断基準（2〜4個）"],',
           '  "deploymentPrinciplesForUnits": ["事業・部門へ展開する際の基本軸（2〜4個）"],',
+          '  "growthStrategy": "成長戦略",',
+          '  "profitImprovementStrategy": "収益改善戦略",',
           '  "managementMeetingIssues": ["経営会議で確認すべき論点（2〜4個）"],',
           '  "strategicCore": {',
           '    "primaryShift": "何を維持し、何を変えるのか（1文）",',
@@ -1685,12 +1643,7 @@ ${proposalMaterial || '—'}
           '    "nonNegotiableThemes": ["事業別・部門別の展開で一般語に丸めず保持するテーマ（3〜8個）"]',
           '  }',
           '}',
-          'strategicCore は、12問回答・SWOT・未承認のストーリーに実際に含まれる具体語だけで作ること。',
-          '「成長領域」「新市場」「高付加価値」などの抽象語だけに丸めず、入力にある市場名・用途名・技術名・顧客価値を保持すること。',
-          'priorityStrategicThemes は「新技術の導入」「生産効率向上」などの汎用施策で終わらせず、入力にある重点市場・用途・顧客価値・中核能力に接続すること。',
-          '事業間の接点がなければ、各事業の役割と資源配分の優先順位を portfolioPolicy に記す。',
-          'ただし、入力にない固有市場名・技術名・製品名は絶対に追加しないこと。',
-          '未承認のストーリー内の各事業・製品・顧客・受注テーマの関係も、入力で明示されている場合だけ引き継ぐこと。別々の入力項目に登場した語を理由なく一つの案件として結び付けないこと。',
+          '本文が示す市場、用途、強み、事業間の関係を保ち、裏付けのない数値や関係を加えない。',
         ].join('\n');
 
         const midtermUser = [
@@ -1723,7 +1676,7 @@ ${proposalMaterial || '—'}
         const midtermRaw = await callOpenAIChat({
           model: AI_MODELS.reasoning,
           temperature: 0.4,
-          timeoutMs: 12_000,
+          timeoutMs: Math.min(22_000, remainingMs() - RESPONSE_MARGIN_MS),
           system: midtermSystem,
           user: midtermUser,
           processKey: 'stage2Midterm',
@@ -1739,7 +1692,7 @@ ${proposalMaterial || '—'}
           jsonParsed: Boolean(parsedMid),
           returnedKeys: parsedMid && typeof parsedMid === 'object' ? Object.keys(parsedMid).slice(0, 20) : [],
         });
-        if (parsedMid && typeof parsedMid === 'object' && !Array.isArray(parsedMid)) {
+        if ((!midtermMeta?.finishReason || midtermMeta.finishReason === 'stop') && parsedMid && typeof parsedMid === 'object' && !Array.isArray(parsedMid)) {
           const str = (v: unknown) => (typeof v === 'string' && v.trim() ? sanitize(v, 400) : undefined);
           const strArr = (v: unknown, max: number) => {
             const arr = Array.isArray(v)
@@ -1781,6 +1734,7 @@ ${proposalMaterial || '—'}
             Object.entries(candidate).filter(([, v]) => v !== undefined),
           );
           const handoffFieldsPresent = Boolean(
+            str(parsedMid.conclusion) && candidate.midtermConcept && candidate.portfolioPolicy &&
             candidate.targetVisionForMidterm && candidate.priorityStrategicThemes?.length &&
             candidate.companyWideDecisionCriteria?.length && candidate.deploymentPrinciplesForUnits?.length,
           );
@@ -1790,10 +1744,13 @@ ${proposalMaterial || '—'}
             handoffFieldsPresent,
           });
           const inconsistent = runDocumentChecks({
-            chapters: [], conclusion: JSON.stringify(compact),
+            chapters: [], conclusion: str(parsedMid.conclusion) ?? '', midtermStrategy: candidate,
             companyTargets: Array.isArray(companyTargets) ? companyTargets : [],
           }).some(issue => issue.kind === 'target_mismatch');
-          if (handoffFieldsPresent && !inconsistent) midtermStrategy = compact;
+          if (handoffFieldsPresent && !inconsistent) {
+            midtermStrategy = compact;
+            conclusion = str(parsedMid.conclusion);
+          }
         }
       } catch (e: any) {
         console.warn('⚠️ 中計設計（midtermStrategy）の生成をスキップ（続行）:', e?.message || e);
@@ -1847,7 +1804,7 @@ ${proposalMaterial || '—'}
         longform,
         sections,
         // ★STEP6: 中計設計（生成できた場合のみ含める。既存クライアントは未参照でも無害）
-        ...(midtermStrategy ? { midtermStrategy } : {}),
+        ...(midtermStrategy ? { midtermStrategy, conclusion } : {}),
         _debug: {
           model: usedModel,
           patterns: patternsArr,
@@ -1858,7 +1815,7 @@ ${proposalMaterial || '—'}
           answers12Count: Array.isArray(answers12) ? answers12.length : 0,
           answersRichLength: answersRich.length,
           hasStrategicIntentDigest: !!strategicIntentDigest,
-          quality: { review: reviewStatus, reviewTotal: review?.total ?? null, repair: repairOutcome, numericIssues: numericIssues.length },
+          quality: { review: 'disabled', repair: repairOutcome, numericIssues: numericIssues.length },
         },
       }),
       {
