@@ -978,13 +978,17 @@ function logChapterAttempt(attempt: string, meta: ResponseMeta | undefined, extr
   });
 }
 
+function headingKey(value: string): string {
+  return value.replace(/\s+/g, '').replace(/^第[1-4１-４一二三四]章[:：、．.・\-]?/u, '');
+}
+
 function parseFinalStorySections(raw: string): { heading: string; body: string }[] {
   const parsed = extractJsonLoose<{ sections?: SectionLike[] }>(raw);
   const chapters = Array.isArray(parsed?.sections) ? parsed.sections : [];
   return SIMPLE_HEADS.map((heading, index) => {
     const matches = chapters.filter((chapter) => {
       const title = asText(chapter?.heading);
-      return title === heading || title === TITLE_TEMPLATES[index];
+      return title === heading || title === TITLE_TEMPLATES[index] || headingKey(title) === heading;
     });
     const body = matches.length === 1 && typeof matches[0].body === 'string'
       ? cleanFinalStoryArtifacts(asText(matches[0].body))
@@ -1523,13 +1527,20 @@ ${proposalMaterial || '—'}
         return current.map((section, index) =>
           missing.includes(section.heading) && repaired[index]?.body ? repaired[index] : section,
         );
-      } catch {
-        console.warn('[stage2/generate-final] chapter repair failed', { requestId, autoPilot, attempt, chapters: missing });
+      } catch (repairError: any) {
+        console.warn('[stage2/generate-final] chapter repair failed', {
+          requestId, autoPilot, attempt, chapters: missing,
+          durationMs: Date.now() - startedAt, finishReason: meta?.finishReason ?? null,
+          reason: repairError?.status ?? repairError?.message ?? String(repairError),
+        });
         return current;
       }
     };
 
-    const firstRepairTimeoutMs = Math.min(firstRepairBudgetMs, remainingMs() - 2_000);
+    const allChaptersMissing = headingsToRepair.length === SIMPLE_HEADS.length;
+    const firstRepairTimeoutMs = allChaptersMissing
+      ? Math.min(40_000, remainingMs() - 3_000)
+      : Math.min(firstRepairBudgetMs, remainingMs() - 2_000);
     let firstRepairRan = false;
     if (headingsToRepair.length && firstRepairTimeoutMs >= 8_000) {
       firstRepairRan = true;

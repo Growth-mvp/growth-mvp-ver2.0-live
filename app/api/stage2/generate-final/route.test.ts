@@ -204,6 +204,24 @@ describe('POST /api/stage2/generate-final: 人材配分・事業区分・STAGE2�
     expect(user).not.toContain('外販OEMと自動車部品向け新規受注を組み合わせる');
   });
 
+  it('章の見出しに「第1章 なぜ今」のような空白区切りがあっても、本文を章として取り込む', async () => {
+    const bodies = [
+      '2026年度の業績を踏まえ、金属缶の採算を立て直すことが今の判断の中心になります。売上を増やすだけでは利益は残らず、受注ごとの採算と顧客に届く価値を同時に見直す必要があります。現状の延長では、目標に向けた投資余力そのものが細っていきます。',
+      '既存の製造力を、顧客の供給条件に合わせて受注ごとに利益が残る仕事へ組み替えます。',
+      '顧客は価格だけでなく供給の確かさで当社を選び、社員は自分の仕事の利益への影響を説明できます。',
+      '経営は受注の採算基準を変え、部門は故障や受注の情報を共有して次の判断に活かします。',
+    ];
+    const content = JSON.stringify({ sections: [
+      { heading: '第1章 なぜ今', body: bodies[0] },
+      { heading: '第2章 どう戦う', body: bodies[1] },
+      { heading: '第3章 どんな未来', body: bodies[2] },
+      { heading: '第4章 どう実行する', body: bodies[3] },
+    ] });
+    (openai.chat.completions.create as jest.Mock).mockResolvedValueOnce({ choices: [{ message: { content } }] });
+    const res = await POST(req({ answers12: [{ id: 'ch1-q1', answer: '本人入力' }] }));
+    const body = await res.json();
+    expect(body.finalStory.map((c: { body: string }) => c.body)).toEqual(bodies);
+  });
   it('出力の人材配分の文は残し、入力に根拠のある研修も残す', async () => {
     const content = JSON.stringify({
       sections: [

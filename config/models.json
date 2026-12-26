@@ -18,9 +18,9 @@
     },
     "stage2Final": {
       "modelRole": "reasoning",
-      "maxCompletionTokens": 5200,
+      "maxCompletionTokens": 8000,
       "jsonMode": true,
-      "effort": "high"
+      "effort": "medium"
     },
     "stage2FinalAutoPilot": {
       "modelRole": "reasoning",
@@ -30,7 +30,7 @@
     },
     "stage2FinalRepair": {
       "modelRole": "reasoning",
-      "maxCompletionTokens": 3600,
+      "maxCompletionTokens": 6000,
       "jsonMode": false,
       "effort": "low"
     },
@@ -42,7 +42,7 @@
     },
     "stage2Midterm": {
       "modelRole": "reasoning",
-      "maxCompletionTokens": 2400,
+      "maxCompletionTokens": 4000,
       "jsonMode": true,
       "effort": "low"
     },

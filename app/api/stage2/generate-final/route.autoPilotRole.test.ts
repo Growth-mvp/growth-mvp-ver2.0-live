@@ -211,7 +211,7 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
     expect(output.finalStory[0].body).toContain('他事業の営業利益が横ばい');
     expect(output.finalStory[0].body).toContain('約1.16億円');
     expect(output.longform).toContain('約1.16億円');
-    expect(model.mock.calls[0][0].reasoning_effort).toBe(autoPilot ? 'low' : 'high');
+    expect(model.mock.calls[0][0].reasoning_effort).toBe(autoPilot ? 'low' : 'medium');
   });
 
   const completePlan = {
@@ -252,7 +252,7 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
     });
     const midtermCall = model.mock.calls.find(([args]: [{ messages: { role: string; content: string }[] }]) =>
       args.messages.some(({ content }) => content.includes('中期経営計画の設計を支援')));
-    expect(midtermCall?.[0]).toMatchObject({ max_completion_tokens: 2400, response_format: { type: 'json_object' } });
+    expect(midtermCall?.[0]).toMatchObject({ max_completion_tokens: 4000, response_format: { type: 'json_object' } });
   });
 
   test('中計のみの再開では保存済みの同世代・同revisionの本文を使う', async () => {
@@ -281,7 +281,7 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
       expect((await result.json()).finalStory).toHaveLength(4);
       expect(model.mock.calls[0][0]).toMatchObject({ reasoning_effort: 'low', max_completion_tokens: 6000 });
       expect(model.mock.calls[0][1].timeout).toBe(42_000);
-      expect(model.mock.calls[1][1].timeout).toBe(19_000);
+      expect(model.mock.calls[1][1].timeout).toBe(18_000);
     } finally {
       clock.mockRestore();
     }
