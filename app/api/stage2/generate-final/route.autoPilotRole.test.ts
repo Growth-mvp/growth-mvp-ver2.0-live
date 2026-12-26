@@ -90,7 +90,7 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
   const modelResponse = (payload: object) => ({
     choices: [{ message: { content: JSON.stringify(payload) } }],
   });
-  const run = () => POST(req({
+  const run = (fixture: object = {}) => POST(req({
     strategyDataId: STRATEGY_ID,
     ...(autoPilot ? { autoPilot: true } : {}),
     companyTargets: [{ label: '営業利益', base: 200, unit: '百万円', dueYear: 2029 }],
@@ -108,8 +108,56 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
       { id: 'profit', title: '赤字回復を優先', priority: 1, content: '金属缶をまず立て直す',
         evidence: '営業損失391.504百万円', impact: '既存利益横ばいなら増分営業利益率91.1％', unknowns: '黒字化後も116.359百万円の上積みが必要' },
     ] } },
-
+    ...fixture,
   }));
+
+  test('確認済みの利益試算をAIが省いた場合は、前提とともに第1章へ反映する', async () => {
+    model.mockResolvedValue(modelResponse({ sections }));
+    const result = await run({
+      confirmedYenYears: [2026],
+      csvFinanceData: [{ year: 2026, '売上高(円)': 11442246000, '営業利益(円)': -307863000 }],
+      companyTargets: [
+        { label: '売上高', base: 12000, unit: '百万円', dueYear: 2029 },
+        { label: '営業利益', base: 200, unit: '百万円', dueYear: 2029 },
+      ],
+      businessPortfolio: {
+        unitType: 'business', periodLabel: 'FY2026', currency: 'JPY',
+        threshold: { growthBaseline: 0, profitBaseline: 0 },
+        units: [
+          { id: '金属缶', name: '金属缶', revenueShare: 98.57, revenueShareYear: 2026, revenueYen: 11278329000, operatingIncomeYen: -391504000 },
+          { id: '不動産賃貸', name: '不動産賃貸', revenueShare: 1.43, revenueShareYear: 2026, revenueYen: 163917000, operatingIncomeYen: 83641000 },
+        ],
+      },
+    });
+    expect(result.status).toBe(200);
+    const output = await result.json();
+    expect(output.finalStory[0].body).toContain('既存事業の営業利益が横ばい');
+    expect(output.finalStory[0].body).toContain('91.1％');
+    expect(output.finalStory[0].body).toContain('他事業の営業利益が横ばい');
+    expect(output.finalStory[0].body).toContain('約1.16億円');
+    expect(output.longform).toContain('約1.16億円');
+    expect(model.mock.calls[0][0].reasoning_effort).toBe(autoPilot ? 'low' : 'high');
+  });
+
+  if (autoPilot) test('出力枠で止まっても、残り時間を使って最終案を再生成する', async () => {
+    const start = Date.now();
+    let millis = start;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => millis);
+    try {
+      model.mockImplementationOnce(async () => {
+        millis = start + 67_000;
+        return { choices: [{ finish_reason: 'length', message: { content: null } }] };
+      }).mockResolvedValueOnce(modelResponse({ sections })).mockResolvedValueOnce(modelResponse({}));
+      const result = await run();
+      expect(result.status).toBe(200);
+      expect((await result.json()).finalStory).toHaveLength(4);
+      expect(model.mock.calls[0][0]).toMatchObject({ reasoning_effort: 'low', max_completion_tokens: 6000 });
+      expect(model.mock.calls[0][1].timeout).toBe(42_000);
+      expect(model.mock.calls[1][1].timeout).toBe(19_000);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 
   test('欠けた章と執筆指示が入った章だけを再生成し、他の章の本文を維持する', async () => {
     model

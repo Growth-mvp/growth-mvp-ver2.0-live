@@ -3734,6 +3734,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
         businessPortfolio: resolvePortfolioForStrategy(useStrategyStore.getState()),
         // ★ ceoIntent：経営者の意思・原点・譲れない価値観（最終ストーリーに反映）
         ceoIntent,
+        confirmedYenYears: useStrategyStore.getState().financeUnitConfirmed?.pl,
         csvFinanceData: buildStage2FinancePayload({
           requestCompanyId: companyId,
           storeCompanyId: useStrategyStore.getState().companyId,

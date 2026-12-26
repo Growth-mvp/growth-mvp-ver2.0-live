@@ -22,6 +22,12 @@
       "jsonMode": true,
       "effort": "high"
     },
+    "stage2FinalAutoPilot": {
+      "modelRole": "reasoning",
+      "maxCompletionTokens": 6000,
+      "jsonMode": true,
+      "effort": "low"
+    },
     "stage2FinalRepair": {
       "modelRole": "reasoning",
       "maxCompletionTokens": 3600,

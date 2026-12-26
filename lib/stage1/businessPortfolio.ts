@@ -53,7 +53,11 @@ export function buildBusinessPortfolio(input: PortfolioInput): BusinessPortfolio
       profitMargin:
         typeof va?.operatingMarginPctLatest === 'number' ? va.operatingMarginPctLatest : va ? 0 : (old?.profitMargin ?? 0),
       revenueShare: share ?? 0,
-      ...(share !== undefined ? { revenueShareYear: year } : {}),
+      ...(share !== undefined ? {
+        revenueShareYear: year,
+        revenueYen: sales,
+        ...(Number.isSafeInteger(actual?.operatingIncome) ? { operatingIncomeYen: actual?.operatingIncome } : {}),
+      } : {}),
     };
   });
 
@@ -82,10 +86,12 @@ export function portfolioForStrategy(portfolio: unknown): unknown {
       !isGeneratedPortfolio(stored, units.map(({ name }) => name))) return portfolio;
   return {
     ...metadata,
-    units: units.map(({ name, revenueShare, revenueShareYear }) => ({
+    units: units.map(({ name, revenueShare, revenueShareYear, operatingIncomeYen, revenueYen }) => ({
       name,
       ...(Number.isInteger(revenueShareYear) && Number.isFinite(revenueShare) && periodLabel === `FY${revenueShareYear}`
-        ? { revenueShare, fiscalYear: revenueShareYear, basis: '同年度の事業別売上高÷全社売上高' }
+        ? { revenueShare, fiscalYear: revenueShareYear, basis: '同年度の事業別売上高÷全社売上高',
+            ...(Number.isSafeInteger(operatingIncomeYen) ? { operatingIncomeYen } : {}),
+            ...(Number.isSafeInteger(revenueYen) ? { revenueYen } : {}) }
         : {}),
     })),
   };

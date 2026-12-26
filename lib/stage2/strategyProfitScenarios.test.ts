@@ -1,0 +1,28 @@
+import { buildStrategyProfitScenarios, missingProfitScenarioProse } from './strategyProfitScenarios';
+
+const actual = { year: 2026, sales: 11442.246, operatingProfit: -307.863 };
+const goals = [
+  { label: '売上高', base: 12000, unit: '百万円', dueYear: 2029 },
+  { label: '営業利益', base: 2, unit: '億円', dueYear: 2029 },
+];
+const segments = [
+  { name: '金属缶', fiscalYear: 2026, revenueYen: 11278329000, operatingIncomeYen: -391504000 },
+  { name: '不動産賃貸', fiscalYear: 2026, revenueYen: 163917000, operatingIncomeYen: 83641000 },
+];
+
+test('同じ年度と範囲のPLで検算し、確認済みの試算を重複させない', () => {
+  const result = buildStrategyProfitScenarios(actual, [2026], goals, segments);
+  expect(result).toMatchObject({ incrementalMargin: 91.1, breakEven: { name: '金属缶', remainingGapMillionYen: 116.359 } });
+  const prose = missingProfitScenarioProse('', result);
+  expect(prose).toContain('91.1％');
+  expect(prose).toContain('1.16億円');
+  expect(missingProfitScenarioProse(prose, result)).toBe('');
+});
+
+test('全社実績と事業別の算定範囲が一致しなければ、事業別の黒字化試算は作らない', () => {
+  const incomplete = [{ ...segments[0], revenueYen: 10000000000 }, segments[1]];
+  const result = buildStrategyProfitScenarios(actual, [2026], goals, incomplete);
+  expect(result?.incrementalMargin).toBe(91.1);
+  expect(result?.breakEven).toBeUndefined();
+  expect(buildStrategyProfitScenarios(actual, [], goals, segments)).toBeUndefined();
+});

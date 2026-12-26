@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { isStage2AiProposal, omitDraftRevenueShare, splitStage2Answers } from '@/lib/stage2/inputProvenance';
+import { buildStrategyProfitScenarios, missingProfitScenarioProse } from '@/lib/stage2/strategyProfitScenarios';
 import { portfolioForStrategy } from '@/lib/stage1/businessPortfolio';
 import { hasSubstantiveChapterOne } from '@/lib/stage2/finalStoryDraft';
 import 'server-only';
@@ -1009,7 +1010,7 @@ function containsTypo(text: string): { hasTypo: boolean; found: string[] } {
 type ChatArgs = {
   model: string;
   temperature: number;
-  max_tokens: number;
+  max_tokens?: number;
   timeoutMs?: number;
   presence_penalty?: number;
   frequency_penalty?: number;
@@ -1055,7 +1056,7 @@ async function callOpenAIChat(args: ChatArgs): Promise<string> {
     // 既存ロジック（互換性のため）
     base = {
       model,
-      ...getTokenLimitParam(model, max_tokens),
+      ...(max_tokens === undefined ? {} : getTokenLimitParam(model, max_tokens)),
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: user },
@@ -1070,12 +1071,13 @@ async function callOpenAIChat(args: ChatArgs): Promise<string> {
   try {
     const resp = await openai.chat.completions.create(base, {
       signal: controller.signal,
+      timeout: timeoutMs,
       maxRetries: 0,
     });
     clearTimeout(timer);
     const choice = resp.choices?.[0];
     const content = choice?.message?.content?.trim() ?? '';
-    if ((processKey === 'stage2Final' || processKey === 'stage2FinalRepair') &&
+    if ((processKey === 'stage2Final' || processKey === 'stage2FinalAutoPilot' || processKey === 'stage2FinalRepair') &&
         (!content || choice?.finish_reason === 'length' || choice?.finish_reason === 'content_filter')) {
       console.warn('[stage2/generate-final] incomplete model response', {
         process: processKey, finishReason: choice?.finish_reason, completionTokens: resp.usage?.completion_tokens,
@@ -1315,7 +1317,7 @@ const FINAL_STORY_GUIDANCE = [
   '第2章は、どの顧客・用途を優先し、どの強みで応え、資源をどこに振り向けるかを、入力が支える範囲で選ぶ。「把握する」「確認する」「検討する」は手段として扱い、確認によって何を判断するのかを示す。',
   '第3章では第2章の選択によって顧客や事業の何が変わるかを描き、第4章ではその変化を起こすために経営と部門が最初に何を決めるかを示す。前章の数字や施策を繰り返さない。',
   '資料が揃う章は、事実の意味と選択の理由を読み手が追える3〜5段落を目安に書く。特に第1・第2章は内容が伴う場合に700字前後まで掘り下げる。字数のために一般論で埋めない。',
-  '数字は経営判断の根拠として文中に置く。比較する実績と目標の年度・単位・範囲を明示し、差額は同じ指標・範囲で計算できる場合だけ示す。確認済みの事実と見立ては区別する。未確認事項は判断が変わる箇所に絞り、内部ラベルや執筆指示は本文に入れない。',
+  '数字は経営判断の根拠として文中に置く。比較する実績と目標の年度・単位・範囲を明示し、実績同士の差は同じ指標・範囲で比較する。別途提示された検算済みの条件付き試算は、その前提と経営上の意味を伴って第1章に反映する。確認済みの事実と見立ては区別する。未確認事項は判断が変わる箇所に絞り、内部ラベルや執筆指示は本文に入れない。',
 ].join('\n');
 
 function parseFinalStorySections(raw: string): { heading: string; body: string }[] {
@@ -1356,7 +1358,8 @@ function findIncompleteChapters(sections: { heading: string; body: string }[]) {
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
   const elapsedMs = () => Date.now() - startedAt;
-  const hasBudget = (reserveMs: number) => elapsedMs() < 88_000 - reserveMs;
+  const remainingMs = () => 88_000 - elapsedMs();
+  const hasBudget = (reserveMs: number) => remainingMs() >= reserveMs;
 
   try {
     if (!process.env.OPENAI_API_KEY) {
@@ -1489,6 +1492,16 @@ export async function POST(req: NextRequest) {
             trend: fin.trend,
           }
         : null;
+
+    const profitScenarios = buildStrategyProfitScenarios(
+      finMini && typeof finMini.year === 'number'
+        ? { year: finMini.year, sales: finMini.sales, operatingProfit: finMini.operating_profit }
+        : undefined,
+      body.confirmedYenYears,
+      companyTargets,
+      asArray(asRecord(businessPortfolio).units),
+    );
+    const checkedProfitScenario = missingProfitScenarioProse('', profitScenarios);
 
     const patternsArr: string[] = Array.isArray(patterns)
       ? (patterns as Array<string | WinningPatternKey>).map((p) => String(p))
@@ -1737,6 +1750,9 @@ ${companyTargetsText}
 【fin_json】
 ${JSON.stringify(finMini)}
 
+【検算済みの利益試算（実績や予測ではなく、明記した前提での試算）】
+${checkedProfitScenario || '—'}
+
 【metricsSummary】
 ${metricsSummaryText}
 
@@ -1778,6 +1794,8 @@ ${proposalMaterial || '—'}
     /* ---------- OpenAI 呼び出し or ヒューリスティック ---------- */
     let raw = '';
     const usedModel = AI_MODELS.reasoning;
+    const primaryProcess = autoPilot ? 'stage2FinalAutoPilot' : 'stage2Final';
+    const repairBudgetMs = 25_000;
 
     // ★ ログ記録（データ混入デバッグ用）
     console.log('[stage2/generate-final] OpenAI call info', {
@@ -1835,20 +1853,25 @@ ${proposalMaterial || '—'}
       if (process.env.NODE_ENV === 'development' || process.env.DEBUG_AI_MODELS === '1') {
         console.log(`[AI] stage2-final-strategy → ${AI_MODELS.reasoning}`);
       }
-      raw = await callOpenAIChat({
-        model: AI_MODELS.reasoning,
-        temperature:
-          typeof temperature === 'number' && Number.isFinite(temperature)
-            ? (temperature as number)
-            : 0.4,
-        max_tokens: 5200,
-        timeoutMs: 52_000,
-        presence_penalty: 0.2,
-        frequency_penalty: 0.2,
-        system: `${systemPrompt}\n\n【本文の仕上げ】\n${FINAL_STORY_GUIDANCE}`,
-        user: userPrompt,
-        processKey: 'stage2Final',
-      });
+      const primaryTimeoutMs = autoPilot
+        ? Math.min(42_000, remainingMs() - repairBudgetMs - 2_000)
+        : 52_000;
+      if (primaryTimeoutMs >= 5_000) {
+        raw = await callOpenAIChat({
+          model: AI_MODELS.reasoning,
+          temperature:
+            typeof temperature === 'number' && Number.isFinite(temperature)
+              ? (temperature as number)
+              : 0.4,
+          timeoutMs: primaryTimeoutMs,
+          presence_penalty: 0.2,
+          frequency_penalty: 0.2,
+          system: `${systemPrompt}\n\n【本文の仕上げ】\n${FINAL_STORY_GUIDANCE}` +
+              (autoPilot ? '\n四章を一度で返す。各章は論点を絞った2〜3段落を目安にし、未確認事項を列挙しない。' : ''),
+          user: userPrompt,
+          processKey: primaryProcess,
+        });
+      }
 
       // ★ 診断：Luna raw response の確認
       console.log('[stage2-final] ★LUNA RAW RESPONSE DIAGNOSTIC★', {
@@ -1867,17 +1890,17 @@ ${proposalMaterial || '—'}
 
     let sections = parseFinalStorySections(raw);
     const headingsToRepair = findIncompleteChapters(sections);
-    const repairTimeoutMs = 25_000;
-    if (headingsToRepair.length && hasBudget(repairTimeoutMs)) {
+    const repairTimeoutMs = Math.min(repairBudgetMs, remainingMs() - 2_000);
+    if (headingsToRepair.length && repairTimeoutMs >= 8_000) {
       try {
         const repaired = parseFinalStorySections(await callOpenAIChat({
           model: AI_MODELS.reasoning,
           temperature: 0.35,
-          max_tokens: MODEL_CONFIGURATIONS.stage2FinalRepair.maxCompletionTokens,
           timeoutMs: repairTimeoutMs,
           system: [
             'あなたは経営会議資料の編集者です。指定された章だけを作成してください。',
             FINAL_STORY_GUIDANCE,
+            '四章をまとめて再生成する場合は、各章を論点を絞った2〜3段落で返す。',
             'JSONのみを返す。sections配列の各要素はheadingとbodyを持ち、headingは指定された表記のまま返す。',
           ].join('\n'),
           user: [
@@ -2011,6 +2034,12 @@ ${proposalMaterial || '—'}
         strategyDataId: requestedStrategyDataId?.slice(0, 8),
         ...executiveStoryQuality,
       });
+    }
+
+    const missingScenarioProse = missingProfitScenarioProse(sections[0].body, profitScenarios);
+    if (missingScenarioProse) {
+      sections[0] = { ...sections[0], body: `${sections[0].body}\n\n${missingScenarioProse}` };
+      longform = sections.map(({ heading, body }) => `【${heading}】\n${body}`).join('\n\n');
     }
 
     /* ---------- ★STEP6: 中計設計（midtermStrategy）の第2パス生成 ----------

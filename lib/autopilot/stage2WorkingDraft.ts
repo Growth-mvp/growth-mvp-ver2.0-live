@@ -263,6 +263,7 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
     detail?.('最終戦略案を作成中');
     const generateFinal = async () => nativeFinalSchema.parse(await ask('/api/stage2/generate-final', {
       autoPilot: true, ...draftPayload, storyDraft: state.storyDraft, winPatternsCandidate: state.winPatternsCandidate, csvFinanceData: financeRows,
+      confirmedYenYears: state.financeUnitConfirmed?.pl,
     }));
     let final = await generateFinal();
     if (isValidFinalStoryDraft(final.finalStory) && !isSubstantiveChapterOne(final.finalStory)) {

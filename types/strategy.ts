@@ -984,6 +984,8 @@ export type BusinessUnit = {
   profitMargin: number; // 利益率（%、例：20.0 = 20%）
   revenueShare: number; // 売上シェア（%、例：30.0 = 30%）
   revenueShareYear?: number; // 同じ年度の全社PLと事業別PLから算出できた年度
+  operatingIncomeYen?: number; // 同年度の単位確認済み事業別PL
+  revenueYen?: number; // 同年度の単位確認済み事業別売上高
 };
 
 export type BusinessPortfolio = {
