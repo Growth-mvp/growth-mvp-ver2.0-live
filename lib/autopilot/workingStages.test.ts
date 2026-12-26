@@ -64,10 +64,18 @@ test('経営者の入力と既存回答を保ち、MVV・SWOTと空欄の回答�
 
 test('STAGE2は中計が欠けた時に自動生成し、保存した最終案を承認操作なしで引き渡す', async () => {
   const { state, run, request, save } = setup();
+  const databaseSnapshots = new Map<string, ReturnType<typeof buildDbRowFromState>>();
+  save.mockImplementation(async (reason: string) => {
+    databaseSnapshots.set(reason, buildDbRowFromState(buildSavePayload(run.current())));
+  });
+  const prioritizedIssue = {
+    id: 'issue-1', title: '採算の改善', priority: 1,
+    evidence: '金属缶の損失を登録実績で確認', unknowns: '追加投資は利益と需要の確認後に判断',
+  };
   request
     .mockResolvedValueOnce({ proposal })
     .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
-    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
+    .mockResolvedValueOnce({ issues: [prioritizedIssue], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
     .mockResolvedValueOnce({ finalStory: chapters })
     .mockResolvedValueOnce({ midtermStrategy: {
@@ -81,17 +89,30 @@ test('STAGE2は中計が欠けた時に自動生成し、保存した最終案�
     '/api/autopilot', '/api/generate-ot', '/api/stage2/analyze-issues', '/api/stage2/generate-draft', '/api/stage2/generate-final',
     '/api/autopilot', '/api/stage3/generate-strategy-bridge',
   ]);
+  expect(request.mock.calls[4][1]?.body).toMatchObject({
+    autoPilot: true, storyDraft: chapters,
+    swotSuggestions: { issueAnalysis: { issues: [prioritizedIssue] } },
+    answers12: expect.arrayContaining([
+      expect.objectContaining({ answer: '入力済み回答' }),
+      expect.objectContaining({ answer: '【仮回答】公開情報からの回答案' }),
+    ]),
+  });
   expect(state.applyGeneratedStoryDraft).toHaveBeenCalledWith(chapters);
   expect(state.setFinalStoryEdited).toHaveBeenCalledWith(chapters);
   expect(state.setFinalStoryFinal).not.toHaveBeenCalled();
   expect(request.mock.calls[5][1]?.body).toMatchObject({ step: 'stage2-midterm', expectedRevision: 3 });
   expect(save).toHaveBeenLastCalledWith('stage2:autopilot-handoff');
+  expect(databaseSnapshots.get('stage2:autopilot-midterm-draft')?.swot_suggestions).toMatchObject({ midtermStrategy: expect.objectContaining(nativeMidterm) });
+  expect(databaseSnapshots.get('stage2:autopilot-handoff')?.stage2_final_document_edits).toMatchObject({
+    autoPilot: { handoff: expect.objectContaining({ bridge }) },
+  });
   expect(handoff.bridge.keyThemes).toEqual(['採算改善']);
   await expect(runStage2WorkingDraft(run, snapshot)).resolves.toEqual(handoff);
   expect(request).toHaveBeenCalledTimes(7);
 
-  const row = buildDbRowFromState(buildSavePayload(run.current()));
-  expect(row.stage2_final_document_edits.autoPilot.handoff).toEqual(handoff);
+  const row = databaseSnapshots.get('stage2:autopilot-handoff');
+  expect(row?.stage2_final_document_edits).toMatchObject({ autoPilot: { handoff } });
+  expect(row?.swot_suggestions).toMatchObject({ midtermStrategy: expect.objectContaining(nativeMidterm) });
   const fresh = setup();
   Object.assign(fresh.state, normalizeStrategyData(buildStateFromDbRow(JSON.parse(JSON.stringify(row)))), { companyId: 'company' });
   await expect(runStage2WorkingDraft(fresh.run, snapshot)).resolves.toEqual(handoff);

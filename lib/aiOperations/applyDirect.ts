@@ -291,6 +291,8 @@ function writeOp(op: StageOp): Written {
           segments: nextSegments,
           segmentValueAnalysis: (st as unknown as { segmentValueAnalysis?: Record<string, ValueAnalysis> }).segmentValueAnalysis,
           segmentPL: st.segmentPL as Record<string, FinancePLRow[]> | undefined,
+          financePL: st.financePL,
+          financeUnitConfirmed: st.financeUnitConfirmed,
           fallback: st.businessPortfolio,
         });
         st.setProfile({ businessPortfolio: portfolio ?? undefined } as never);

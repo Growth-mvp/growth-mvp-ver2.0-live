@@ -30,24 +30,36 @@ const inputProposal = {
 
 const reply = (value: unknown) => ({
   choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(value) } }],
+  usage: { completion_tokens: 128 },
 });
 
 beforeEach(() => mockCreate.mockReset());
 
 test('中計設計の応答が出力上限で途中終了したら、同じ必須項目で1回だけ再生成する', async () => {
+  const info = jest.spyOn(console, 'info').mockImplementation();
   mockCreate
     .mockResolvedValueOnce({ choices: [{ finish_reason: 'length', message: { content: '{"midtermConcept":' } }] })
     .mockResolvedValueOnce(reply(midterm));
 
-  await expect(generateMidtermDraft(snapshot, { finalStory: [] }, new AbortController().signal)).resolves.toEqual(midterm);
-  expect(mockCreate).toHaveBeenCalledTimes(2);
-  const [first, retry] = mockCreate.mock.calls.map(([request]) => request);
-  expect(first.response_format).toMatchObject({
-    type: 'json_schema', json_schema: { name: 'autopilot_midterm', strict: true, schema: { required: Object.keys(midterm) } },
-  });
-  expect(first.max_completion_tokens).toBeGreaterThan(1100);
-  expect(retry.max_completion_tokens).toBeGreaterThan(first.max_completion_tokens);
-  expect(retry.response_format).toEqual(first.response_format);
+  try {
+    await expect(generateMidtermDraft(snapshot, { finalStory: [] }, new AbortController().signal)).resolves.toEqual(midterm);
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+    const [first, retry] = mockCreate.mock.calls.map(([request]) => request);
+    expect(first.response_format).toMatchObject({
+      type: 'json_schema', json_schema: { name: 'autopilot_midterm', strict: true, schema: { required: Object.keys(midterm) } },
+    });
+    expect(first.max_completion_tokens).toBeGreaterThan(1100);
+    expect(retry.max_completion_tokens).toBeGreaterThan(first.max_completion_tokens);
+    expect(retry.response_format).toEqual(first.response_format);
+    expect(info).toHaveBeenCalledWith('[autopilot] Stage 2 model response', expect.objectContaining({
+      name: 'autopilot_midterm', attempt: 'initial', finishReason: 'length', contentLength: 18, validation: 'incomplete',
+    }));
+    expect(info).toHaveBeenCalledWith('[autopilot] Stage 2 model response', expect.objectContaining({
+      name: 'autopilot_midterm', attempt: 'repair', finishReason: 'stop', completionTokens: 128, validation: 'valid',
+    }));
+  } finally {
+    info.mockRestore();
+  }
 });
 
 test('入力案の回答が欠けたら再生成し、受信順に関係なく12問の正規順で保存できる形にする', async () => {

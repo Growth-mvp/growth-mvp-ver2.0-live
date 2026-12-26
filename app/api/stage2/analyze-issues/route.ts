@@ -1,3 +1,4 @@
+import { portfolioForStrategy } from '@/lib/stage1/businessPortfolio';
 import 'server-only';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -66,7 +67,7 @@ gapScenarioがある場合は、既存事業の利益が横ばいで増収分だ
 2. 事業ごとに顧客、購買基準、PESTと5フォースを検討する。誰が価格・契約条件を決めるか、代替手段や参入障壁が粗利・顧客維持にどう影響するかを具体化する。地域や自社に当てはまる根拠のない業界動向は仮説とする。
 3. 全社で共有する人材・設備・資金の制約、事業間での資源配分、未活用の強みから得られる新しい収益機会を比較する。個別の施策や調査は独立した経営課題にせず、上位課題に統合する。現行事業の延長と異なる顧客・用途への展開を比較し、強み、支払主体、収益の仕組みが説明できる仮説だけを残す。特定の情報提供やアンケートなど単独の検証施策はunknownsに置く。
 4. titleは約25字の短い見出し。contentは経営者が決めるべきことと構造的な原因を平易な日本語で2文、100字以内を目安にする。importanceには優先順位の理由、impactには目標との差と利益への作用、evidenceには具体的な実績・出典、crossSwotには自社と外部環境のつながり、unknownsには判断を左右する未確認事項を簡潔に書く。同じ説明の反復は避ける。優先順に並べる。` },
-        { role: 'user' as const, content: JSON.stringify({ ...independentInput, otAnalysis, gapScenario: calculateGapScenario(input) }) },
+        { role: 'user' as const, content: JSON.stringify({ ...independentInput, portfolio: portfolioForStrategy(independentInput.portfolio), otAnalysis, gapScenario: calculateGapScenario(input) }) },
       ],
     };
     const deadline = Date.now() + 45_000;

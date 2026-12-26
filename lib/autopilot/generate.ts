@@ -82,18 +82,41 @@ async function generateStage2<T>(
   const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, maxRetries: 0 });
   const deadline = Date.now() + DRAFT_TOTAL_BUDGET_MS;
   const format = zodResponseFormat(schema, name);
+  const callAndRead = async (attempt: 'initial' | 'repair', currentProcess: ProcessKey, currentInstructions: string, timeout: number) => {
+    const startedAt = Date.now();
+    let completion: Awaited<ReturnType<typeof callDraft>> | undefined;
+    try {
+      completion = await callDraft(client, currentProcess, currentInstructions, input, signal, timeout, format);
+      const result = readOutput(completion, schema);
+      console.info('[autopilot] Stage 2 model response', {
+        name, attempt, finishReason: completion.choices[0]?.finish_reason ?? 'missing',
+        completionTokens: completion.usage?.completion_tokens,
+        contentLength: completion.choices[0]?.message.content?.length ?? 0,
+        durationMs: Date.now() - startedAt, validation: 'valid',
+      });
+      return result;
+    } catch (error) {
+      console.info('[autopilot] Stage 2 model response', {
+        name, attempt, finishReason: completion?.choices[0]?.finish_reason ?? 'no_response',
+        completionTokens: completion?.usage?.completion_tokens,
+        contentLength: completion?.choices[0]?.message.content?.length ?? 0,
+        durationMs: Date.now() - startedAt,
+        validation: error instanceof InvalidDraftError ? error.reason : 'request_failed',
+      });
+      throw error;
+    }
+  };
   try {
-    return readOutput(await callDraft(client, processKey, instructions, input, signal, initialAttemptTimeoutMs(DRAFT_TOTAL_BUDGET_MS), format), schema);
+    return await callAndRead('initial', processKey, instructions, initialAttemptTimeoutMs(DRAFT_TOTAL_BUDGET_MS));
   } catch (error) {
     const timeout = repairTimeoutMs(deadline - Date.now());
     if (!(error instanceof InvalidDraftError) || error.reason === 'refused' || timeout === null || signal.aborted) throw error;
     console.warn('[autopilot] Retrying Stage 2 output', { name, reason: error.reason });
-    const repaired = await callDraft(
-      client, 'autopilotStage2Repair',
+    return callAndRead(
+      'repair', 'autopilotStage2Repair',
       `${instructions}\n前回の応答を保存できませんでした。必須項目を優先し、各項目を短くして指定形式の応答を完成させてください。`,
-      input, signal, timeout, format,
+      timeout,
     );
-    return readOutput(repaired, schema);
   }
 }
 
@@ -105,7 +128,7 @@ const autoPilotMidtermSchema = midtermDraftSchema.pick({
 export function generateMidtermDraft(snapshot: Snapshot, inputs: object, signal: AbortSignal) {
   return generateStage2(autoPilotMidtermSchema, 'autopilot_midterm', 'autopilotMidterm', `保存済みの全社戦略案から中期経営計画の設計案を作成する。
 snapshot.targetsが利用者の設定した業績目標。年度、金額、単位の解釈を変えず、金額を勝手に追加しない。
-登録情報と仮説を区別し、事業ごとの注力・収益改善・資源配分の判断を表現する。
+登録情報と仮説を区別し、事業ごとの注力・収益改善・資源配分の判断を表現する。inputs.aiProposalsはAIが作成した仮回答で、経営者の意思や決定として扱わない。
 テキストの各項目は1〜2文とし、配列は2〜4項目まで、各項目を短くまとめる。`,
   { snapshot, inputs }, signal);
 }

@@ -1,4 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { isStage2AiProposal, omitDraftRevenueShare, splitStage2Answers } from '@/lib/stage2/inputProvenance';
+import { buildStrategyProfitScenarios, missingProfitScenarioProse } from '@/lib/stage2/strategyProfitScenarios';
+import { portfolioForStrategy } from '@/lib/stage1/businessPortfolio';
 import { hasSubstantiveChapterOne } from '@/lib/stage2/finalStoryDraft';
 import 'server-only';
 export const runtime = 'nodejs';
@@ -325,7 +328,7 @@ function maxStepsForChapter(chapterIndex: number): number {
  * - 12問回答は経営層の意思決定材料なので、要点が落ちないよう長めに保持
  * - 質問文が無い場合も耐える
  */
-function buildAnswersRich(a2: ChapterAnswers[] = []): string {
+function buildAnswersRich(a2: ChapterAnswers[] = [], proposals = false): string {
   const blocks: string[] = [];
   const by = [...a2]
     .sort((a, b) => (a.chapterIndex ?? 0) - (b.chapterIndex ?? 0))
@@ -340,7 +343,7 @@ function buildAnswersRich(a2: ChapterAnswers[] = []): string {
       .map((s) => {
         const q = sanitize(s.question, 140).trim();
         const a = sanitize((s.answer || s.reason || '').trim(), 1200).trim();
-        if (!q && !a) return '';
+        if ((!q && !a) || isStage2AiProposal(a) !== proposals) return '';
         return `  - Q${s.stepNumber ?? ''}${q ? `: ${q}` : ''}\n    A: 「${a || '—'}」`;
       })
       .filter(Boolean);
@@ -421,6 +424,7 @@ type NormalizedBusiness = {
   revenueShare?: number;
   growth?: number;
   margin?: number;
+  fiscalYear?: number;
 };
 type NormalizedPortfolio = {
   businesses?: NormalizedBusiness[];
@@ -466,8 +470,10 @@ function normalizePortfolioInput(
   }
 
   // ② 新形式 businessPortfolio: BusinessPortfolioItem[] 想定
-  if (Array.isArray(businessPortfolio) && businessPortfolio.length) {
-    const businesses: NormalizedBusiness[] = (businessPortfolio as any[]).map((b) => ({
+  const units = Array.isArray(businessPortfolio) ? businessPortfolio : asArray(asRecord(businessPortfolio).units);
+  if (units.length) {
+    const businesses: NormalizedBusiness[] = units.map((b: any) => ({
+      fiscalYear: typeof b?.fiscalYear === 'number' ? b.fiscalYear : undefined,
       name:
         b?.name ??
         b?.businessName ??
@@ -780,11 +786,12 @@ function formatSelectedWinPattern(candidates: unknown, selectedId: unknown): str
   const material = explicit ? [explicit] : arr.slice(0, 5);
   return material.map((hit, index) => {
     const name = pickFirstText(hit.title, hit.name, hit.label, hit.patternName) || `候補${index + 1}`;
-    const desc = pickFirstText(hit.description, hit.summary, hit.reason, hit.body).slice(0, 700);
+    const desc = omitDraftRevenueShare(pickFirstText(hit.rationale, hit.description, hit.summary, hit.reason, hit.body)).slice(0, 900);
+    const tradeoffs = omitDraftRevenueShare(pickFirstText(hit.tradeoffs, hit.tradeoff)).slice(0, 900);
     const kpi = asArray(hit.valueDriverKPIs ?? hit.kpis ?? hit.metrics)
       .map((x) => (typeof x === 'string' ? x : pickFirstText((x as any)?.name, (x as any)?.title, (x as any)?.label)))
       .filter(Boolean).join('、');
-    return [`${explicit ? '選択済み' : `議論候補${index + 1}`}：${name}`, desc ? `狙い=${desc}` : '', kpi ? `価値指標=${kpi}` : ''].filter(Boolean).join('\n');
+    return [`${explicit ? '選択済み' : `議論候補${index + 1}`}：${name}`, desc ? `戦略の方向性・根拠・判断=${desc}` : '', tradeoffs ? `判断条件・留意点=${tradeoffs}` : '', kpi ? `価値指標=${kpi}` : ''].filter(Boolean).join('\n');
   }).join('\n\n');
 }
 
@@ -821,7 +828,7 @@ function stripPeopleRelatedNoise(text: string, keywords: RegExp = PEOPLE_TOPIC_K
 }
 
 function compactStrategicDraftForPrompt(storyDraft: unknown): string {
-  const raw = formatStoryDraft(storyDraft);
+  const raw = omitDraftRevenueShare(formatStoryDraft(storyDraft));
   if (raw === '—') return raw;
   return stripPeopleRelatedNoise(raw).slice(0, 2600) || '—';
 }
@@ -1003,7 +1010,7 @@ function containsTypo(text: string): { hasTypo: boolean; found: string[] } {
 type ChatArgs = {
   model: string;
   temperature: number;
-  max_tokens: number;
+  max_tokens?: number;
   timeoutMs?: number;
   presence_penalty?: number;
   frequency_penalty?: number;
@@ -1011,6 +1018,7 @@ type ChatArgs = {
   user: string;
   allowFallback?: boolean;
   processKey?: keyof typeof MODEL_CONFIGURATIONS;
+  onResponseMeta?: (meta: { finishReason: string | null; completionTokens?: number; contentLength: number }) => void;
 };
 
 async function callOpenAIChat(args: ChatArgs): Promise<string> {
@@ -1049,7 +1057,7 @@ async function callOpenAIChat(args: ChatArgs): Promise<string> {
     // 既存ロジック（互換性のため）
     base = {
       model,
-      ...getTokenLimitParam(model, max_tokens),
+      ...(max_tokens === undefined ? {} : getTokenLimitParam(model, max_tokens)),
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: user },
@@ -1064,12 +1072,18 @@ async function callOpenAIChat(args: ChatArgs): Promise<string> {
   try {
     const resp = await openai.chat.completions.create(base, {
       signal: controller.signal,
+      timeout: timeoutMs,
       maxRetries: 0,
     });
     clearTimeout(timer);
     const choice = resp.choices?.[0];
     const content = choice?.message?.content?.trim() ?? '';
-    if ((processKey === 'stage2Final' || processKey === 'stage2FinalRepair') &&
+    args.onResponseMeta?.({
+      finishReason: choice?.finish_reason ?? null,
+      completionTokens: resp.usage?.completion_tokens,
+      contentLength: content.length,
+    });
+    if ((processKey === 'stage2Final' || processKey === 'stage2FinalAutoPilot' || processKey === 'stage2FinalRepair') &&
         (!content || choice?.finish_reason === 'length' || choice?.finish_reason === 'content_filter')) {
       console.warn('[stage2/generate-final] incomplete model response', {
         process: processKey, finishReason: choice?.finish_reason, completionTokens: resp.usage?.completion_tokens,
@@ -1241,7 +1255,8 @@ async function repairExecutiveStoryIfNeeded(args: {
       '- 入力された自社の強みを、次の市場で選ばれる理由として再定義する',
       '- 入力された「やめること」「見直すこと」を、資源配分の判断基準として明確にする',
       '- 経営層がスローガンではなく、人・予算・投資・評価基準・KPIをどう変えるかを書く',
-      '- 部門・現場が日々の業務で何を判断基準にすべきかを、入力回答に沿って具体化する',
+      '- 部門・現場の読み手が「自分の事業・部門は何から始めるか」を分かるよう、入力で確認できる範囲の最初の判断または成果物へ全社優先事項をつなぐ',
+      '- 部門情報がない場合は、全社で先に決めることと部門別の役割を定めるために必要な情報を示し、部門名や行動を作らない',
       '- 重要語は企業固有の経営意思として扱い、同義の一般語へ丸めすぎない',
       '- 重要語を、単なる装飾語ではなく「何者へ転換するのか」を示す戦略の主語として使う',
       '- 複数事業がある場合、全社の資源配分と各事業の役割がどうつながるかを示す。顧客価値の相乗効果は入力から説明できる場合に扱う',
@@ -1304,12 +1319,15 @@ async function repairExecutiveStoryIfNeeded(args: {
 }
 
 const FINAL_STORY_GUIDANCE = [
-  '経営者が部門長に自社の方針を伝える文章として、自然な「だ・である」調で書く。経営の主語を明らかにし、各段落で一つの判断を前に進める。前の段落の事実や問いを次の段落で受け、事実を並べるだけで終わらせない。',
+  '経営者が部門長と現場社員に自社の方針を伝える文章として、自然で読みやすい「だ・である」調で書く。専門用語や長い一文を避け、経営の主語を明らかにし、各段落で一つの判断を前に進める。前の段落の事実や問いを次の段落で受け、事実を並べるだけで終わらせない。',
+  '読み手が本文だけを読んで「なぜ変えるのか」「会社は何を優先するのか」「自分の事業・部門は何から始めるのか」を説明できることを完成条件とする。章ごとにこの答えを重複させず、第1章で理由、第2章で全社の優先順位、第4章で部門の最初の判断・行動へつなぐ。',
   '第1章は、現状の延長で何が危ういかを軸に、象徴的な事実、その事実が示す経営上の意味、判断を遅らせたときに失い得るもの、今決めるべきことを因果でつなぐ。危機を誇張せず、次章の選択が必要な理由まで伝える。',
-  '第2章は、どの顧客・用途を優先し、どの強みで応え、資源をどこに振り向けるかを、入力が支える範囲で選ぶ。「把握する」「確認する」「検討する」は手段として扱い、確認によって何を判断するのかを示す。',
-  '第3章では第2章の選択によって顧客や事業の何が変わるかを描き、第4章ではその変化を起こすために経営と部門が最初に何を決めるかを示す。前章の数字や施策を繰り返さない。',
+  '第2章は、会社として最初に立て直すもの、利益を守るもの、条件を満たせば伸ばすものを優先順位つきで示す。どの顧客・用途を優先し、どの強みで応え、資源をどこに振り向けるかを入力が支える範囲で選ぶ。「把握する」「確認する」「検討する」は手段として扱い、確認によって何を判断するのかを示す。',
+  '第3章では第2章の選択によって顧客や事業の何が変わるかを描く。第4章では全社方針を、入力で確認できる事業・部門ごとの最初の判断または成果物につなぐ。部門情報がない場合は、全社で先に決めることと、部門別の役割を決めるために必要な情報を示す。存在しない部門名、担当者、決定済みの行動は作らない。前章の数字や施策を繰り返さない。',
+  '本文は現場社員にも伝わる平易な言葉にする。数値や分析用語を続けて並べず、数字が示す経営上の意味と、読み手の判断にどう関係するかを添える。条件付き試算は条件を先に明示し、予測や確定目標のように見せない。',
+  '別々の課題・回答・事業情報に出てきた製品、顧客、受注テーマを、同じ案件や事業の関係として結び付けない。関係が同じ入力項目内に明記されている場合だけ統合して書く。',
   '資料が揃う章は、事実の意味と選択の理由を読み手が追える3〜5段落を目安に書く。特に第1・第2章は内容が伴う場合に700字前後まで掘り下げる。字数のために一般論で埋めない。',
-  '数字は経営判断の根拠として文中に置く。比較する実績と目標の年度・単位・範囲を明示し、差額は同じ指標・範囲で計算できる場合だけ示す。確認済みの事実と見立ては区別する。未確認事項は判断が変わる箇所に絞り、内部ラベルや執筆指示は本文に入れない。',
+  '数字は経営判断の根拠として文中に置く。比較する実績と目標の年度・単位・範囲を明示し、実績同士の差は同じ指標・範囲で比較する。別途提示された検算済みの条件付き試算は、その前提と経営上の意味を伴って第1章に反映する。確認済みの事実と見立ては区別する。未確認事項は判断が変わる箇所に絞り、内部ラベルや執筆指示は本文に入れない。',
 ].join('\n');
 
 function parseFinalStorySections(raw: string): { heading: string; body: string }[] {
@@ -1350,7 +1368,8 @@ function findIncompleteChapters(sections: { heading: string; body: string }[]) {
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
   const elapsedMs = () => Date.now() - startedAt;
-  const hasBudget = (reserveMs: number) => elapsedMs() < 88_000 - reserveMs;
+  const remainingMs = () => 88_000 - elapsedMs();
+  const hasBudget = (reserveMs: number) => remainingMs() >= reserveMs;
 
   try {
     if (!process.env.OPENAI_API_KEY) {
@@ -1458,9 +1477,11 @@ export async function POST(req: NextRequest) {
     const budgets = body.budgets; // 互換のため残置
     const patterns = body.patterns; // string[] | WinningPatternKey[]
     const portfolio = body.portfolio; // 旧形式 { businesses: [...], focus?: string }
-    const businessPortfolio = body.businessPortfolio; // 新形式 BusinessPortfolioItem[]（任意）
+    const businessPortfolio = portfolioForStrategy(body.businessPortfolio); // 新形式 BusinessPortfolioItem[]（任意）
     const enhanceEmotion = body.enhanceEmotion; // true/false（未指定はtrue）
-    const ceoIntent = asText(body.ceoIntent, 2000); // 経営者の意思・原点・譲れない価値観
+    const ceoInput = asText(body.ceoIntent, 2000);
+    const ceoProposal = isStage2AiProposal(ceoInput) ? ceoInput : '';
+    const ceoIntent = ceoProposal ? '' : ceoInput;
 
     const fin = buildFinanceSummary(csvFinanceData);
     const industryJp = safeGetIndustryLabel(
@@ -1482,6 +1503,16 @@ export async function POST(req: NextRequest) {
           }
         : null;
 
+    const profitScenarios = buildStrategyProfitScenarios(
+      finMini && typeof finMini.year === 'number'
+        ? { year: finMini.year, sales: finMini.sales, operatingProfit: finMini.operating_profit }
+        : undefined,
+      body.confirmedYenYears,
+      companyTargets,
+      asArray(asRecord(businessPortfolio).units),
+    );
+    const checkedProfitScenario = missingProfitScenarioProse('', profitScenarios);
+
     const patternsArr: string[] = Array.isArray(patterns)
       ? (patterns as Array<string | WinningPatternKey>).map((p) => String(p))
       : [];
@@ -1501,8 +1532,8 @@ export async function POST(req: NextRequest) {
 - 本文は、経営層・部門長・現場管理職が同じ判断基準を持つための戦略文書として書く。
 - 十分な材料がある章は3〜5段落を目安に、段落ごとに論旨を進める。章ごとに同じ型を当てはめず、4章で一つの経営判断の流れをつくる。
 - 第1章で切迫した経営課題を立て、第2章で選択と理由を示し、第3章でその選択がもたらす変化を描き、第4章で最初の意思決定と実行の順序を示す。
-- 12問回答は、経営層が何を危機と見て、何を選び、何をやめ、どのように会社を変えたいかを示す最優先の経営意思である。
-- たたき台、SWOT、MVV、CEO意図、財務情報は補助素材である。12問回答と補助素材がずれる場合は、12問回答の危機認識・重点市場・価値提供・資源配分・やめることを優先する。
+- 人が入力した12問回答と経営者の思いは経営意思の材料とする。AIの仮回答とAutoPilot仮案は検討材料として扱い、本人の発言・判断・採択済み方針にしない。MVVなどの入力に仮案の表示がある場合も同様。
+- 財務・事業の事実は登録実績を優先する。経営意思が確認できない場合は、優先課題の判断案、根拠、条件をつないで企業固有の戦略仮説を示す。経営意思と判断案に違いがある場合は、その理由や決めるべき点を明確にする。
 - ただし、12問回答の文言をそのまま貼り付けるのではなく、経営会議資料に載せられる戦略本文として再構成する。
 - 本文には「STAGE」「ステージ」などの社内の工程名を書かない。経営者の言葉（事業・部門・投資・KPI・経営会議）で書く。
 - 業績目標（売上・営業利益）の数値は【業績目標】に書かれた値をそのまま使う。売上・営業利益の実績と目標は年度、単位、全社か事業別かを明示して区別する。本文には判断に必要な数字を選び、目標表を繰り返さない。
@@ -1512,6 +1543,9 @@ export async function POST(req: NextRequest) {
 - 「改善力がない」「実行力がない」と断定しない。入力上、実行管理・改善力がある企業では、課題を「成長市場への事業化・統合価値化・資源配分の不足」として表現する。
 - 入力にない業種・市場・技術・製品名を追加しない。固有語は12問回答、経営意思ダイジェスト、事業ポートフォリオ、SWOT、業績目標に含まれるものだけを使う。
 - 特定市場への依存、特定技術への転換など、入力にない前提を作らない。
+- 独立した入力項目に同じ会社・事業の語が出ても、それだけで事業・製品・顧客・受注機会の関係を推定しない。関係を述べる場合は、同じ入力項目または明示された回答内に結び付きが書かれていることを確認する。
+- たたき台の課題は1件ずつ別の判断単位として扱う。ある課題の根拠・対象・条件を別の課題へ移したり、複数課題を一つの市場・製品案件に統合したりしない。関係が明示されていない場合は、別の論点として書く。
+- 設備、投資、受注条件は、それが明記された課題にだけ適用する。外販OEMのための既存設備活用や先行投資の条件を、自動車部品向け新規受注など別の事業・受注テーマの根拠として流用しない。事業ごとの段落では、同じ課題項目にある事業名・受注テーマ・根拠・判断条件を対応させる。
 - 採用、育成、能力開発、社員教育、研修、モチベーション、職場環境を主要戦略として書かない。
 - 資源配分は「人材」「お金・投資」「経営や組織の時間」の3つを必ず確認する。入力に人材不足、人材配置、能力不足の記述がある場合は、全社戦略上の人材配分・確保・育成の方向性として1〜2文で必ず反映する。担当者配置などの詳細は事業別・部門別に残す。
 - 90日アクション、分析メモ、箇条書き素材、内部IDは本文に出さない。
@@ -1608,30 +1642,39 @@ JSONのみ。スキーマ：
 
     /* ---------- User（素材） ---------- */
     // ★ prompt.txt指示：strategicIntentDigest を12問回答から抽出（最優先素材として渡す）
-    const strategicIntentDigest = extractStrategicIntentDigest(answers12);
+    const { human: humanAnswers, ai: proposalAnswers } = splitStage2Answers(answers12);
+    const strategicIntentDigest = extractStrategicIntentDigest(humanAnswers);
 
     const answersRichFromAnswers2 = buildAnswersRich(
       Array.isArray(answers2) ? (answers2 as ChapterAnswers[]) : []
     );
-    const answersRichFromAnswers12 = formatAnswers12(answers12);
+    const answersRichFromAnswers12 = formatAnswers12(humanAnswers);
     const answersRich = [
       answersRichFromAnswers2,
       answersRichFromAnswers12 !== '—' ? answersRichFromAnswers12 : '',
     ]
       .filter(Boolean)
       .join('\n');
-    const mustKeepTerms = extractMustKeepTerms(answers12);
+    const proposalMaterial = [
+      ceoProposal,
+      buildAnswersRich(Array.isArray(answers2) ? answers2 as ChapterAnswers[] : [], true),
+      proposalAnswers.length ? formatAnswers12(proposalAnswers) : '',
+    ].filter(Boolean).join('\n');
+    const mustKeepTerms = extractMustKeepTerms(humanAnswers);
     const strategicSpineText = formatStrategicSpineForPrompt(mustKeepTerms);
 
     const companyTargetsText = formatCompanyTargets(companyTargets);
     const selectedWinPatternText = formatSelectedWinPattern(winPatternsCandidate, selectedWinPatternId);
     const issueAnalysis = asRecord(swotSuggestions.issueAnalysis);
-    const latestIssueRows = asArray<Record<string, unknown>>(issueAnalysis.issues).slice(0, 5).map((issue) => {
+    const latestIssueRows = asArray<Record<string, unknown>>(issueAnalysis.issues)
+      .filter((issue) => issue && typeof issue === 'object')
+      .sort((a, b) => (Number(a.priority) || 5) - (Number(b.priority) || 5))
+      .slice(0, 5).map((issue) => {
       const edits = asRecord(asRecord(swotSuggestions.issueEdits)[String(issue.id ?? '')]);
       const baseValue = asRecord(swotSuggestions.issueEditBases)[String(issue.id ?? '')];
       const base = baseValue ? asRecord(baseValue) : undefined;
       const field = (key: string, max: number) => asText(issueEditMatchesLatest(base as any, issue as any) ? edits[key] ?? issue[key] : issue[key], max);
-      return { id: asText(issue.id, 100), origin: '最新AI分析（ユーザー編集フィールドを反映）', title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(issue.priority) || 5 };
+      return { id: asText(issue.id, 100), origin: '最新AI分析（ユーザー編集フィールドを反映）', scope: field('scope', 60), business: pickFirstText(field('businessName', 100), field('segmentName', 100), field('businessUnit', 100)), title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(issue.priority) || 5 };
     });
     const latestIssueIds = new Set(latestIssueRows.map((issue) => issue.id));
     const retainedEditedRows = Object.entries(asRecord(swotSuggestions.issueEditBases)).filter(([id, baseValue]) => {
@@ -1643,10 +1686,14 @@ JSONのみ。スキーマ：
       const base = asRecord(baseValue);
       const edits = asRecord(asRecord(swotSuggestions.issueEdits)[id]);
       const field = (key: string, max: number) => asText(edits[key] ?? base[key], max);
-      return { id: asText(id, 100), origin: '前回分析から保持した経営者編集（最新AI案とは別）', title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(base.priority) || 5 };
+      return { id: asText(id, 100), origin: '前回分析から保持した経営者編集（最新AI案とは別）', scope: field('scope', 60), business: pickFirstText(field('businessName', 100), field('segmentName', 100), field('businessUnit', 100)), title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(base.priority) || 5 };
     });
     const issueRows = [...latestIssueRows, ...retainedEditedRows];
-    const managementIssuesText = issueRows.length ? JSON.stringify(issueRows) : '—';
+    const managementIssuesText = issueRows.length ? JSON.stringify(issueRows.map((issue, index) => ({
+      issueNumber: index + 1, origin: issue.origin, scope: issue.scope || '未指定', business: issue.business || '未指定', priority: issue.priority, title: issue.title,
+      decision: issue.content, reason: issue.importance, evidence: issue.evidence,
+      financialImpact: issue.impact, strategicImplication: issue.crossSwot, decisionConditions: issue.unknowns,
+    }))) : '—';
     const evidence = asRecord(swotSuggestions.evidence);
     const findings = asArray<Record<string, unknown>>(evidence.findings).slice(0, 10).map((f) => ({ sourceIndex: Number(f.sourceIndex), theme: asText(f.theme, 100), statement: asText(f.statement, 450) }));
     const referenced = new Set(findings.map((f) => f.sourceIndex).filter(Number.isFinite));
@@ -1671,7 +1718,7 @@ JSONのみ。スキーマ：
           const name = b?.name ?? '（名称未設定の事業）';
           const bits: string[] = [];
           if (typeof b?.revenueShare === 'number')
-            bits.push(`売上比${b.revenueShare}%`);
+            bits.push(`${b.fiscalYear ? `${b.fiscalYear}年度の全社` : ''}売上比${b.revenueShare}%`);
           if (typeof b?.growth === 'number')
             bits.push(`成長${b.growth}%`);
           if (typeof b?.margin === 'number')
@@ -1700,19 +1747,25 @@ JSONのみ。スキーマ：
 【勝ちパターン】${patternsLine}
 【勝ち筋候補（明示選択がある場合のみ選択済みとして扱う）】
 ${selectedWinPatternText}
-【重要課題・成長機会（編集内容優先）】
+【たたき台の優先判断・根拠・判断条件（編集内容を反映）】
 ${managementIssuesText}
+各項目は別々の判断単位である。1つの項目に書かれた根拠・対象・条件だけを、その項目の判断に結び付ける。別項目の事業名・製品名・顧客名・市場機会を借りて、入力にない関係を作らない。設備・既存能力・先行投資の条件も、記載された同一課題に限定する。外販OEMと自動車部品向け新規受注は別項目のため、外販OEMの設備活用を自動車部品向け受注の根拠にしない。第1章では最優先判断を支える事実と業績への影響を保ち、試算は前提とともに扱う。第2章では何を優先し、何を条件付きとするかを示す。条件は第4章の判断・実行に接続する。根拠のある比較を単なる確認事項に置き換えない。
 【外部環境分析の根拠・出典（未採用O/Tは仮説）】
 ${externalEvidenceText}
 【事業ポートフォリオ】${portfolioSummary}
+売上構成比は、年度と分母を確認できる登録財務に基づくものだけを実績として扱う。たたき台やAI分析にある比率のみを根拠にしない。
 【事業統合・成長シフト仮説】
 ${portfolioIntegrationGuide}
+この欄の提案を実行済み事実や、個別の受注案件の顧客・製品対応関係として扱わない。複数事業・事業課題を結び付けるのは、その関係が入力に明記されている場合だけとする。
 【業績目標（最優先。年度・数値・単位を改変禁止）】
 ${companyTargetsText}
 【経営者の思い(断片)】${sanitize(thought, 1000) || '—'}
 
 【fin_json】
 ${JSON.stringify(finMini)}
+
+【検算済みの利益試算（実績や予測ではなく、明記した前提での試算）】
+${checkedProfitScenario || '—'}
 
 【metricsSummary】
 ${metricsSummaryText}
@@ -1723,7 +1776,7 @@ ${issueBlocksText}
 【たたき台ストーリー】
 ${storyDraftText}
 
-【経営意思ダイジェスト（12問回答から抽出：最優先）】
+【経営意思ダイジェスト（人が入力した12問回答から抽出）】
 ${strategicIntentDigest ? JSON.stringify(strategicIntentDigest, null, 2) : '—'}
 
 【重要語（12問回答から自動抽出：一般語に丸めず保持）】
@@ -1736,22 +1789,27 @@ ${strategicSpineText}
 ${ceoIntent ? sanitize(ceoIntent, 2000) : '—'}
 ${ceoIntent ? `
 使用方針：
-- 12問回答を主構造とする（戦略の具体的事実のSource of Truth）
+- 人が入力した12問回答は本人の経営意思を理解する材料とする
 - ceoIntentは「なぜこの戦略か」「譲れない価値観」「実現したい未来」を深める補足情報
 - ceoIntentの内容をそのまま繰り返さない
 - 12問回答と同じ内容は重複させない
 - ceoIntentから市場・数値・KPI等の新しい事実を作らない
-- 原点・価値観はceoIntentを優先、具体的な戦略事実は12問回答を優先
+- 原点・価値観はceoIntentを優先し、事業や業績の事実は登録資料で裏付ける
 - 「なぜ今」「どんな未来」「社員に何を求めるか」など、意味のある箇所にだけ反映` : ''}
 
-【経営意思（12問回答：最優先で反映する質問＋回答）】
+【経営意思（人が入力した質問＋回答）】
 ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
+
+【AIが作成した未確認の仮回答・方針案（経営者の意思ではない）】
+${proposalMaterial || '—'}
 
 【出力仕様】上記の制約・形式を厳守。`.trim();
 
     /* ---------- OpenAI 呼び出し or ヒューリスティック ---------- */
     let raw = '';
     const usedModel = AI_MODELS.reasoning;
+    const primaryProcess = autoPilot ? 'stage2FinalAutoPilot' : 'stage2Final';
+    const repairBudgetMs = 25_000;
 
     // ★ ログ記録（データ混入デバッグ用）
     console.log('[stage2/generate-final] OpenAI call info', {
@@ -1809,20 +1867,25 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
       if (process.env.NODE_ENV === 'development' || process.env.DEBUG_AI_MODELS === '1') {
         console.log(`[AI] stage2-final-strategy → ${AI_MODELS.reasoning}`);
       }
-      raw = await callOpenAIChat({
-        model: AI_MODELS.reasoning,
-        temperature:
-          typeof temperature === 'number' && Number.isFinite(temperature)
-            ? (temperature as number)
-            : 0.4,
-        max_tokens: 5200,
-        timeoutMs: 52_000,
-        presence_penalty: 0.2,
-        frequency_penalty: 0.2,
-        system: `${systemPrompt}\n\n【本文の仕上げ】\n${FINAL_STORY_GUIDANCE}`,
-        user: userPrompt,
-        processKey: 'stage2Final',
-      });
+      const primaryTimeoutMs = autoPilot
+        ? Math.min(42_000, remainingMs() - repairBudgetMs - 2_000)
+        : 52_000;
+      if (primaryTimeoutMs >= 5_000) {
+        raw = await callOpenAIChat({
+          model: AI_MODELS.reasoning,
+          temperature:
+            typeof temperature === 'number' && Number.isFinite(temperature)
+              ? (temperature as number)
+              : 0.4,
+          timeoutMs: primaryTimeoutMs,
+          presence_penalty: 0.2,
+          frequency_penalty: 0.2,
+          system: `${systemPrompt}\n\n【本文の仕上げ】\n${FINAL_STORY_GUIDANCE}` +
+              (autoPilot ? '\n四章を一度で返す。各章は論点を絞った2〜3段落を目安にし、未確認事項を列挙しない。' : ''),
+          user: userPrompt,
+          processKey: primaryProcess,
+        });
+      }
 
       // ★ 診断：Luna raw response の確認
       console.log('[stage2-final] ★LUNA RAW RESPONSE DIAGNOSTIC★', {
@@ -1841,17 +1904,17 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
 
     let sections = parseFinalStorySections(raw);
     const headingsToRepair = findIncompleteChapters(sections);
-    const repairTimeoutMs = 25_000;
-    if (headingsToRepair.length && hasBudget(repairTimeoutMs)) {
+    const repairTimeoutMs = Math.min(repairBudgetMs, remainingMs() - 2_000);
+    if (headingsToRepair.length && repairTimeoutMs >= 8_000) {
       try {
         const repaired = parseFinalStorySections(await callOpenAIChat({
           model: AI_MODELS.reasoning,
           temperature: 0.35,
-          max_tokens: MODEL_CONFIGURATIONS.stage2FinalRepair.maxCompletionTokens,
           timeoutMs: repairTimeoutMs,
           system: [
             'あなたは経営会議資料の編集者です。指定された章だけを作成してください。',
             FINAL_STORY_GUIDANCE,
+            '四章をまとめて再生成する場合は、各章を論点を絞った2〜3段落で返す。',
             'JSONのみを返す。sections配列の各要素はheadingとbodyを持ち、headingは指定された表記のまま返す。',
           ].join('\n'),
           user: [
@@ -1987,6 +2050,12 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
       });
     }
 
+    const missingScenarioProse = missingProfitScenarioProse(sections[0].body, profitScenarios);
+    if (missingScenarioProse) {
+      sections[0] = { ...sections[0], body: `${sections[0].body}\n\n${missingScenarioProse}` };
+      longform = sections.map(({ heading, body }) => `【${heading}】\n${body}`).join('\n\n');
+    }
+
     /* ---------- ★STEP6: 中計設計（midtermStrategy）の第2パス生成 ----------
      * - 既存の4章ストーリー生成には一切手を入れない（プロンプト・トークン配分とも独立）
      * - この呼び出しが失敗/タイムアウトしても catch で握り、midtermStrategy なしで
@@ -1997,9 +2066,11 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
         const midtermSystem = [
           'あなたは中期経営計画の設計を支援する経営戦略コンサルタントです。',
           '確定済みの全社戦略ストーリーと入力情報をもとに、中計全体の設計サマリーをJSONのみで返します。',
-          '12問回答は経営層の意思を示す最優先入力です。確定済みストーリーと12問回答に差がある場合は、12問回答の危機認識、重点市場、価値提供、資源配分、やめることを優先して中計設計に反映してください。',
+          '人が入力した12問回答は経営意思の材料です。AIの仮回答は検討案として扱い、本文に残る判断仮説と事実を区別してください。',
           '入力にない数値・固有名詞は作らない。根拠が不足する項目はキーごと省略する（空文字・空配列は出力しない）。',
-          '出力スキーマ（すべて任意キー）：',
+          'targetVisionForMidterm、priorityStrategicThemes、companyWideDecisionCriteria、deploymentPrinciplesForUnits は、確定済みストーリーから読み取れる判断をまとめて必ず出力する。根拠が薄い詳細を作らず、判断方針を短く表現する。',
+          '上記4項目は必須。その他のキーは根拠がある場合だけ出力する。',
+          '出力スキーマ：',
           '{',
           '  "midtermConcept": "中計の基本コンセプト（1〜2文）",',
           '  "targetVisionForMidterm": "全社の目指す姿（1〜2文）",',
@@ -2029,6 +2100,8 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
           '事業ポートフォリオが複数ある場合、事業別方針を並べるだけでなく、各事業の技術・顧客接点・開発/生産能力をどう組み合わせて統合価値を作るかを portfolioPolicy または strategicCore.portfolioShift に必ず含めること。',
           '第4章へ接続する中計設計では、意識改革ではなく、重点顧客、開発テーマ、投資回収KPI、撤退基準、経営会議で見る指標へ落とし込める表現にすること。',
           'ただし、入力にない固有市場名・技術名・製品名は絶対に追加しないこと。',
+          '確定済みストーリー内の各事業・製品・顧客・受注テーマの関係も、入力で明示されている場合だけ引き継ぐこと。別々の入力項目に登場した語を理由なく一つの案件として結び付けないこと。',
+          '設備活用・先行投資・受注条件は、その条件が記載された同じ事業・課題にだけ適用すること。外販OEMの既存設備活用を、自動車部品向け新規受注の条件として転用しないこと。',
         ].join('\n');
 
         const midtermUser = [
@@ -2048,7 +2121,7 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
           '【戦略の背骨（重要語をどう使うか）】',
           strategicSpineText,
           '',
-          '【経営意思（12問回答：最優先）】',
+          '【経営意思（人が入力した12問回答）】',
           sanitize(stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS), 6000) || '—',
           '',
           '上記と矛盾しない範囲で、スキーマどおりのJSONのみを返してください。',
@@ -2057,17 +2130,26 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
         if (process.env.NODE_ENV === 'development' || process.env.DEBUG_AI_MODELS === '1') {
           console.log(`[AI] stage2-midterm-design → ${AI_MODELS.reasoning}`);
         }
+        let midtermMeta: { finishReason: string | null; completionTokens?: number; contentLength: number } | undefined;
         const midtermRaw = await callOpenAIChat({
           model: AI_MODELS.reasoning,
           temperature: 0.4,
-          max_tokens: 1100,
           timeoutMs: 12_000,
           system: midtermSystem,
           user: midtermUser,
           processKey: 'stage2Midterm',
+          onResponseMeta: (meta) => { midtermMeta = meta; },
         });
 
         const parsedMid = extractJsonLoose<Record<string, any>>(midtermRaw);
+        console.info('[stage2/generate-final] midterm response parsed', {
+          requestId,
+          finishReason: midtermMeta?.finishReason ?? 'call_failed_before_response',
+          completionTokens: midtermMeta?.completionTokens,
+          contentLength: midtermMeta?.contentLength ?? midtermRaw.length,
+          jsonParsed: Boolean(parsedMid),
+          returnedKeys: parsedMid && typeof parsedMid === 'object' ? Object.keys(parsedMid).slice(0, 20) : [],
+        });
         if (parsedMid && typeof parsedMid === 'object' && !Array.isArray(parsedMid)) {
           const str = (v: unknown) => (typeof v === 'string' && v.trim() ? sanitize(v, 400) : undefined);
           const mergeTerms = (base: string[] | undefined, terms: string[], max: number) => {
@@ -2120,7 +2202,16 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
           const compact = Object.fromEntries(
             Object.entries(candidate).filter(([, v]) => v !== undefined),
           );
-          if (Object.keys(compact).length > 0) midtermStrategy = compact;
+          const handoffFieldsPresent = Boolean(
+            candidate.targetVisionForMidterm && candidate.priorityStrategicThemes?.length &&
+            candidate.companyWideDecisionCriteria?.length && candidate.deploymentPrinciplesForUnits?.length,
+          );
+          console.info('[stage2/generate-final] midterm handoff fields', {
+            requestId,
+            compactKeys: Object.keys(compact),
+            handoffFieldsPresent,
+          });
+          if (handoffFieldsPresent) midtermStrategy = compact;
         }
       } catch (e: any) {
         console.warn('⚠️ 中計設計（midtermStrategy）の生成をスキップ（続行）:', e?.message || e);

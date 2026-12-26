@@ -180,6 +180,46 @@ test('中計設計が出力途中で止まった場合は、工程名と理由�
   });
 });
 
+test('中計補完ルートは登録済み最終案から生成し、必須4項目を返して完了を記録する', async () => {
+  const finalStory = Array.from({ length: 4 }, (_, index) => ({ title: `第${index + 1}章`, body: `保存済みの戦略本文${index + 1}` }));
+  const midtermStrategy = {
+    targetVisionForMidterm: '品質と安定供給を保ち、採算を確保する。',
+    priorityStrategicThemes: ['金属缶の採算回復'],
+    companyWideDecisionCriteria: ['需要と追加利益を確認する'],
+    deploymentPrinciplesForUnits: ['製品別採算に応じて継続や見直しを決める'],
+  };
+  maybeSingle.mockResolvedValue({ data: {
+    ...row, revision: 12,
+    company_targets: [{ label: '営業利益', base: 200, unit: '百万円', dueYear: 2029 }],
+    final_story_draft: finalStory,
+    answers12: [
+      { id: 'q-human', answer: '人が入力した判断' },
+      { id: 'q-ai', answer: '【仮回答】未確認の案' },
+    ],
+  }, error: null });
+  jest.mocked(generateMidtermDraft).mockResolvedValue(midtermStrategy as never);
+  const info = jest.spyOn(console, 'info').mockImplementation();
+  try {
+    const response = await POST(request({ step: 'stage2-midterm', companyId, strategyId, expectedRevision: 12 }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ midtermStrategy });
+    expect(generateMidtermDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ targets: [expect.objectContaining({ label: '営業利益', year: 2029 })] }),
+      expect.objectContaining({
+        finalStory,
+        humanAnswers: [{ id: 'q-human', answer: '人が入力した判断' }],
+        aiProposals: [{ id: 'q-ai', answer: '【仮回答】未確認の案' }],
+      }),
+      expect.any(AbortSignal),
+    );
+    expect(info).toHaveBeenCalledWith('[autopilot] stage2-midterm route completed', expect.objectContaining({
+      hasTargetVision: true, priorityThemeCount: 1, decisionCriteriaCount: 1, deploymentPrincipleCount: 1,
+    }));
+  } finally {
+    info.mockRestore();
+  }
+});
+
 test('会社の管理者（admin）は、AutoPilotの段階を実行できる', async () => {
   const response = await POST(request({ step: 'stage1', companyId, strategyId }));
   expect(response.status).toBe(200);

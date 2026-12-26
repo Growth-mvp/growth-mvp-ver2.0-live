@@ -8,6 +8,8 @@
 // - normalizeChapterBody：AIが第2章をobject/arrayで返しても固定書式に確実に文字列化
 // - Repair(2nd pass)：固定書式と短い根拠キーワードの追記を最小修正で強制
 
+import { isStage2AiProposal, splitStage2Answers } from '@/lib/stage2/inputProvenance';
+import { portfolioForStrategy } from '@/lib/stage1/businessPortfolio';
 import 'server-only';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -891,7 +893,7 @@ function buildUserPrompt(
       : '（論点未入力：STAGE1の論点が未生成/未保存のため、一般化してドラフトを作成する）';
 
   const businessSegmentsPreamble = buildBusinessSegmentsPreamble(businessSegments);
-  const portfolioText = buildBusinessPortfolioText(businessPortfolio);
+  const portfolioText = buildBusinessPortfolioText(portfolioForStrategy(businessPortfolio));
 
   const metricsText = metricsSummary
     ? [
@@ -921,6 +923,7 @@ function buildUserPrompt(
   const segmentsText = segments?.length ? `【事業セグメント（名称のみ）】${segments.join(', ')}` : '';
 
   const ceoIntentText = ceoIntent?.trim() ? sanitize(ceoIntent, 600) : '';
+  const ceoProposal = isStage2AiProposal(ceoIntentText);
 
   const suggestionList = (items: string[] | undefined) => {
     const list = (items ?? []).filter(Boolean);
@@ -962,7 +965,12 @@ function buildUserPrompt(
   const sourceRows = (swotSuggestions?.sources ?? []).filter((source: any) => referencedIndexes.has(source.index)).slice(0, 8).map((source: any) => ({ index: source.index, title: sanitize(source.title, 160), url: sanitize(source.url, 500), verified: source.contentVerified === true }));
   const findingRows = (swotSuggestions?.evidence?.findings ?? []).filter((finding: any) => referencedIndexes.has(finding.sourceIndex)).slice(0, 12).map((finding: any) => ({ sourceIndex: finding.sourceIndex, theme: sanitize(finding.theme, 100), statement: sanitize(finding.statement, 500) }));
   const evidenceBlock = sourceRows.length || findingRows.length ? `\n【外部分析根拠（出典付き・事実と未確認を区別）】\n${JSON.stringify({ findings: findingRows, sources: sourceRows })}` : '';
-  const answeredTopics = (answers12 ?? []).filter((answer: any) => typeof answer?.answer === 'string' && answer.answer.trim()).map((answer: any) => `${String(answer.question ?? answer.title ?? answer.id ?? '問い').slice(0, 200)}: ${answer.answer.slice(0, 1200)}`).join('\n').slice(0, 8000);
+  const { human, ai } = splitStage2Answers(answers12);
+  const formatTopics = (rows: Record<string, unknown>[]) => rows
+    .filter((answer) => typeof answer.answer === 'string' && answer.answer.trim())
+    .map((answer) => `${String(answer.question ?? answer.title ?? answer.id ?? '問い').slice(0, 200)}: ${String(answer.answer).slice(0, 1200)}`)
+    .join('\n').slice(0, 8000);
+
 
   // ★North Star Metricsブロック
   const northStarBlock =
@@ -1065,7 +1073,7 @@ ${metricsText}
 ${metricsSummary?.overallNote ? `所感: ${metricsSummary.overallNote}` : ''}
 
 【CEO意図・経営者の思い】
-${ceoIntentText ? `"${ceoIntentText}"` : '（未入力）'}
+${!ceoProposal && ceoIntentText ? `"${ceoIntentText}"` : '（未入力）'}
 
 【MVV（ミッション・ビジョン・バリュー）】
 - Mission: ${sanitize(mvv.mission, 300) || '（未入力）'}
@@ -1081,8 +1089,11 @@ ${mvv.thought ? `- 経営者の思い: ${sanitize(mvv.thought, 500)}` : ''}
 
 ${northStarBlock}
 
-【12の議論テーマへの回答（入力済みのみ、未回答は任意）】
-${answeredTopics || '未回答'}
+【人が入力した12の議論テーマへの回答】
+${formatTopics(human) || '未回答'}
+
+【AIが作成した未確認の仮回答・方針案（本人の意思や決定として扱わない）】
+${[ceoProposal ? ceoIntentText : '', formatTopics(ai)].filter(Boolean).join('\n') || '—'}
 
 ${industry ? `【業種】${industry}` : ''}
 

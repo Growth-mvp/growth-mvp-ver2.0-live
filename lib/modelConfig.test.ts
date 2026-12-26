@@ -20,6 +20,13 @@ test('stage4PlanDraft asks the API for a JSON object', () => {
   expect(getOpenAIModelParamsForProcess('stage4PlanDraft')).toMatchObject({ response_format: { type: 'json_object' } });
 });
 
+test('stage2Midterm has enough completion budget for the required handoff fields', () => {
+  expect(getOpenAIModelParamsForProcess('stage2Midterm')).toMatchObject({
+    max_completion_tokens: 2400,
+    response_format: { type: 'json_object' },
+  });
+});
+
 test('intent classification runs without reasoning or sampling overrides', async () => {
   const create = jest.fn(async (_params: unknown) => ({ choices: [] }));
   await classifyLLM({ chat: { completions: { create } } }, '相談です');
