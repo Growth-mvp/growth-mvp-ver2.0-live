@@ -162,6 +162,9 @@ describe('POST /api/stage2/generate-conclusion', () => {
     const system = request.messages[0].content;
     expect(system).toContain('本文と同じ自然な「だ・である」調');
     expect(system).toContain('その選択が今必要な理由と、顧客が当社を選ぶ理由をつなげ');
+    expect(system).toContain('なぜ変えるのか');
+    expect(system).toContain('会社は何を優先するのか');
+    expect(system).toContain('部門の最初の行動は4章に入力が示す場合だけ');
 
     expect((await res.json()).revision).toBe(REVISION + 1);
     expect(requireMembership).toHaveBeenCalledWith(admin, USER, MEMBER_COMPANY);
