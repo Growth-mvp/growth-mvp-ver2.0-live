@@ -8,6 +8,7 @@ import { useUserStore } from '@/store/userStore';
 import { safeGetSession } from '@/utils/supabase/client';
 
 const items = [
+  { href: '/admin/autopilot', label: 'AutoPilot' },
   { href: '/admin/members', label: 'メンバー管理' },
   { href: '/admin/invites', label: '招待' },
   { href: '/admin/data-management', label: 'データ管理' },
