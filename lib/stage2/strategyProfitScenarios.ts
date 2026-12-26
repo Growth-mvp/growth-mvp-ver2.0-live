@@ -67,12 +67,42 @@ export function missingProfitScenarioProse(body: string, scenarios: ReturnType<t
     const amount = breakEven.remainingGapMillionYen;
     const oku = amount >= 100 ? Number((amount / 100).toFixed(2)) : undefined;
     const roundedMillion = Number(amount.toFixed(2));
-    const hasAmount = normalized.includes(`${amount}百万円`) || normalized.includes(`${roundedMillion}百万円`) ||
-      (oku !== undefined && normalized.includes(`${oku}億円`));
-    if (!(hasAmount && /収支均衡|損益均衡|赤字を解消|損失を解消/.test(normalized))) {
+    const hasAmount = moneyAmountsMatch(normalized, amount);
+    const describesBreakEven = /(?:収支均衡|損益均衡|赤字を解消|損失を解消)/u.test(normalized);
+    const describesOtherBusiness = /(?:他事業|その他の事業)[\s\S]{0,60}(?:横ばい|同水準|維持)/u.test(normalized);
+    if (!(hasAmount && describesBreakEven && describesOtherBusiness)) {
       const displayAmount = oku !== undefined ? `${oku}億円` : `${roundedMillion}百万円`;
       prose.push(`${breakEven.name}を収支均衡まで改善し、他事業の営業利益が横ばいと仮定しても、${targetYear}年度の目標には約${displayAmount}の利益の上積みが必要である。黒字化の先に、その利益をどこから確保するかを決める必要がある。`);
     }
   }
   return prose.join('');
+}
+
+function moneyAmountsMatch(text: string, expectedMillionYen: number): boolean {
+  const normalized = text.normalize('NFKC').replaceAll(',', '');
+  const candidates: number[] = [];
+  const covered: Array<[number, number]> = [];
+
+  // 1億1,600万円のような複合表記は、億円と万円の両方を加算する。
+  const compound = /(\d+(?:\.\d+)?)億\s*(\d+(?:\.\d+)?)万円/g;
+  for (const match of normalized.matchAll(compound)) {
+    candidates.push(Number(match[1]) * 100 + Number(match[2]) * 0.01);
+    covered.push([match.index ?? 0, (match.index ?? 0) + match[0].length]);
+  }
+
+  const token = /(\d+(?:\.\d+)?)(百万円|億円|億|万円|千円|円)/g;
+  for (const match of normalized.matchAll(token)) {
+    const index = match.index ?? 0;
+    if (covered.some(([start, end]) => index >= start && index < end)) continue;
+    const value = Number(match[1]);
+    const multiplier = match[2] === '百万円' ? 1
+      : match[2] === '億円' || match[2] === '億' ? 100
+      : match[2] === '万円' ? 0.01
+      : match[2] === '千円' ? 0.001
+      : 1 / 1_000_000;
+    candidates.push(value * multiplier);
+  }
+
+  const roundingToleranceMillionYen = Math.max(0.3, Math.abs(expectedMillionYen) * 0.005);
+  return candidates.some((value) => Math.abs(value - expectedMillionYen) <= roundingToleranceMillionYen);
 }

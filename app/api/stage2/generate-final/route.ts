@@ -1018,6 +1018,7 @@ type ChatArgs = {
   user: string;
   allowFallback?: boolean;
   processKey?: keyof typeof MODEL_CONFIGURATIONS;
+  onResponseMeta?: (meta: { finishReason: string | null; completionTokens?: number; contentLength: number }) => void;
 };
 
 async function callOpenAIChat(args: ChatArgs): Promise<string> {
@@ -1077,6 +1078,11 @@ async function callOpenAIChat(args: ChatArgs): Promise<string> {
     clearTimeout(timer);
     const choice = resp.choices?.[0];
     const content = choice?.message?.content?.trim() ?? '';
+    args.onResponseMeta?.({
+      finishReason: choice?.finish_reason ?? null,
+      completionTokens: resp.usage?.completion_tokens,
+      contentLength: content.length,
+    });
     if ((processKey === 'stage2Final' || processKey === 'stage2FinalAutoPilot' || processKey === 'stage2FinalRepair') &&
         (!content || choice?.finish_reason === 'length' || choice?.finish_reason === 'content_filter')) {
       console.warn('[stage2/generate-final] incomplete model response', {
@@ -2057,7 +2063,9 @@ ${proposalMaterial || '—'}
           '確定済みの全社戦略ストーリーと入力情報をもとに、中計全体の設計サマリーをJSONのみで返します。',
           '人が入力した12問回答は経営意思の材料です。AIの仮回答は検討案として扱い、本文に残る判断仮説と事実を区別してください。',
           '入力にない数値・固有名詞は作らない。根拠が不足する項目はキーごと省略する（空文字・空配列は出力しない）。',
-          '出力スキーマ（すべて任意キー）：',
+          'targetVisionForMidterm、priorityStrategicThemes、companyWideDecisionCriteria、deploymentPrinciplesForUnits は、確定済みストーリーから読み取れる判断をまとめて必ず出力する。根拠が薄い詳細を作らず、判断方針を短く表現する。',
+          '上記4項目は必須。その他のキーは根拠がある場合だけ出力する。',
+          '出力スキーマ：',
           '{',
           '  "midtermConcept": "中計の基本コンセプト（1〜2文）",',
           '  "targetVisionForMidterm": "全社の目指す姿（1〜2文）",',
@@ -2115,17 +2123,26 @@ ${proposalMaterial || '—'}
         if (process.env.NODE_ENV === 'development' || process.env.DEBUG_AI_MODELS === '1') {
           console.log(`[AI] stage2-midterm-design → ${AI_MODELS.reasoning}`);
         }
+        let midtermMeta: { finishReason: string | null; completionTokens?: number; contentLength: number } | undefined;
         const midtermRaw = await callOpenAIChat({
           model: AI_MODELS.reasoning,
           temperature: 0.4,
-          max_tokens: 1100,
           timeoutMs: 12_000,
           system: midtermSystem,
           user: midtermUser,
           processKey: 'stage2Midterm',
+          onResponseMeta: (meta) => { midtermMeta = meta; },
         });
 
         const parsedMid = extractJsonLoose<Record<string, any>>(midtermRaw);
+        console.info('[stage2/generate-final] midterm response parsed', {
+          requestId,
+          finishReason: midtermMeta?.finishReason ?? 'call_failed_before_response',
+          completionTokens: midtermMeta?.completionTokens,
+          contentLength: midtermMeta?.contentLength ?? midtermRaw.length,
+          jsonParsed: Boolean(parsedMid),
+          returnedKeys: parsedMid && typeof parsedMid === 'object' ? Object.keys(parsedMid).slice(0, 20) : [],
+        });
         if (parsedMid && typeof parsedMid === 'object' && !Array.isArray(parsedMid)) {
           const str = (v: unknown) => (typeof v === 'string' && v.trim() ? sanitize(v, 400) : undefined);
           const mergeTerms = (base: string[] | undefined, terms: string[], max: number) => {
@@ -2178,7 +2195,16 @@ ${proposalMaterial || '—'}
           const compact = Object.fromEntries(
             Object.entries(candidate).filter(([, v]) => v !== undefined),
           );
-          if (Object.keys(compact).length > 0) midtermStrategy = compact;
+          const handoffFieldsPresent = Boolean(
+            candidate.targetVisionForMidterm && candidate.priorityStrategicThemes?.length &&
+            candidate.companyWideDecisionCriteria?.length && candidate.deploymentPrinciplesForUnits?.length,
+          );
+          console.info('[stage2/generate-final] midterm handoff fields', {
+            requestId,
+            compactKeys: Object.keys(compact),
+            handoffFieldsPresent,
+          });
+          if (handoffFieldsPresent) midtermStrategy = compact;
         }
       } catch (e: any) {
         console.warn('⚠️ 中計設計（midtermStrategy）の生成をスキップ（続行）:', e?.message || e);

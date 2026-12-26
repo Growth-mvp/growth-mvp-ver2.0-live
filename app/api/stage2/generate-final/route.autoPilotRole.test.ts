@@ -139,6 +139,32 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
     expect(model.mock.calls[0][0].reasoning_effort).toBe(autoPilot ? 'low' : 'high');
   });
 
+  test('中計第2パスの完了したJSONを保持し、引き渡しに必要な項目を返す', async () => {
+    const midterm = {
+        targetVisionForMidterm: '品質と安定供給を保ち、採算を確保する。',
+        priorityStrategicThemes: ['金属缶の採算回復'],
+        companyWideDecisionCriteria: ['顧客需要と追加利益を確認する'],
+        deploymentPrinciplesForUnits: ['事業別採算を見て継続や見直しを判断する'],
+    };
+    model.mockImplementation(async (args: { messages: { role: string; content: string }[] }) => {
+      const system = args.messages.find(({ role }) => role === 'system')?.content ?? '';
+      return modelResponse(system.includes('中期経営計画の設計を支援') ? midterm : { sections });
+    });
+
+    const response = await run();
+    expect(response.status).toBe(200);
+    const output = await response.json();
+    expect(output.midtermStrategy).toMatchObject({
+      targetVisionForMidterm: '品質と安定供給を保ち、採算を確保する。',
+      priorityStrategicThemes: ['金属缶の採算回復'],
+      companyWideDecisionCriteria: ['顧客需要と追加利益を確認する'],
+      deploymentPrinciplesForUnits: ['事業別採算を見て継続や見直しを判断する'],
+    });
+    const midtermCall = model.mock.calls.find(([args]: [{ messages: { role: string; content: string }[] }]) =>
+      args.messages.some(({ content }) => content.includes('中期経営計画の設計を支援')));
+    expect(midtermCall?.[0]).toMatchObject({ max_completion_tokens: 2400, response_format: { type: 'json_object' } });
+  });
+
   if (autoPilot) test('出力枠で止まっても、残り時間を使って最終案を再生成する', async () => {
     const start = Date.now();
     let millis = start;

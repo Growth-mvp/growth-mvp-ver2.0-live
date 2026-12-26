@@ -42,7 +42,7 @@
     },
     "stage2Midterm": {
       "modelRole": "reasoning",
-      "maxCompletionTokens": 1100,
+      "maxCompletionTokens": 2400,
       "jsonMode": true,
       "effort": "low"
     },

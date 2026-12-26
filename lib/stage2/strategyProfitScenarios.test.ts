@@ -26,3 +26,16 @@ test('全社実績と事業別の算定範囲が一致しなければ、事業�
   expect(result?.breakEven).toBeUndefined();
   expect(buildStrategyProfitScenarios(actual, [], goals, segments)).toBeUndefined();
 });
+
+test.each(['約1億1,600万円', '約1.16億円', '約116.359百万円', '約116,359,000円'])(
+  '第1章に同じ条件付き試算が別の金額表記（%s）であれば重複追記しない', (amount) => {
+    const result = buildStrategyProfitScenarios(actual, [2026], goals, segments);
+    const body = `金属缶を収支均衡まで改善し、他事業の営業利益が横ばいでも、目標には${amount}の利益の上積みが必要である。`;
+    expect(missingProfitScenarioProse(body, result)).not.toContain('金属缶を収支均衡まで改善');
+  },
+);
+
+test('金額だけが一致しても、前提の違う文章には条件付き試算を補う', () => {
+  const result = buildStrategyProfitScenarios(actual, [2026], goals, segments);
+  expect(missingProfitScenarioProse('約1億1,600万円の利益改善を検討する。', result)).toContain('金属缶を収支均衡まで改善');
+});
