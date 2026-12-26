@@ -1,5 +1,6 @@
 // /app/stage2/page.tsx
 'use client';
+import { resolvePortfolioForStrategy } from '@/lib/stage1/businessPortfolio';
 import StrategyGuard from '@/app/StrategyGuard';
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
@@ -3412,7 +3413,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
           industry,
           segments: segmentNames,
           businessSegments,
-          businessPortfolio,
+          businessPortfolio: resolvePortfolioForStrategy(useStrategyStore.getState()),
           strategyDataId: strategyId,
         };
 
@@ -3730,7 +3731,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
         industry,
         segments: segmentNames,
         businessSegments,
-        businessPortfolio,
+        businessPortfolio: resolvePortfolioForStrategy(useStrategyStore.getState()),
         // ★ ceoIntent：経営者の意思・原点・譲れない価値観（最終ストーリーに反映）
         ceoIntent,
         csvFinanceData: buildStage2FinancePayload({

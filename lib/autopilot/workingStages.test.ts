@@ -64,10 +64,14 @@ test('経営者の入力と既存回答を保ち、MVV・SWOTと空欄の回答�
 
 test('STAGE2は中計が欠けた時に自動生成し、保存した最終案を承認操作なしで引き渡す', async () => {
   const { state, run, request, save } = setup();
+  const prioritizedIssue = {
+    id: 'issue-1', title: '採算の改善', priority: 1,
+    evidence: '金属缶の損失を登録実績で確認', unknowns: '追加投資は利益と需要の確認後に判断',
+  };
   request
     .mockResolvedValueOnce({ proposal })
     .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
-    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
+    .mockResolvedValueOnce({ issues: [prioritizedIssue], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
     .mockResolvedValueOnce({ finalStory: chapters })
     .mockResolvedValueOnce({ midtermStrategy: {
@@ -81,6 +85,14 @@ test('STAGE2は中計が欠けた時に自動生成し、保存した最終案�
     '/api/autopilot', '/api/generate-ot', '/api/stage2/analyze-issues', '/api/stage2/generate-draft', '/api/stage2/generate-final',
     '/api/autopilot', '/api/stage3/generate-strategy-bridge',
   ]);
+  expect(request.mock.calls[4][1]?.body).toMatchObject({
+    autoPilot: true, storyDraft: chapters,
+    swotSuggestions: { issueAnalysis: { issues: [prioritizedIssue] } },
+    answers12: expect.arrayContaining([
+      expect.objectContaining({ answer: '入力済み回答' }),
+      expect.objectContaining({ answer: '【仮回答】公開情報からの回答案' }),
+    ]),
+  });
   expect(state.applyGeneratedStoryDraft).toHaveBeenCalledWith(chapters);
   expect(state.setFinalStoryEdited).toHaveBeenCalledWith(chapters);
   expect(state.setFinalStoryFinal).not.toHaveBeenCalled();

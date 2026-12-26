@@ -1,3 +1,4 @@
+import { resolvePortfolioForStrategy } from '@/lib/stage1/businessPortfolio';
 import { z } from 'zod';
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
 import { externalAnalysisFingerprintOf, issueAnalysisFingerprintOf, separateIssueIds } from '@/lib/stage2/issueAnalysis';
@@ -242,7 +243,8 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
   const draftPayload = {
     strategyDataId: strategyId, companyId, issueBlocks, metricsSummary: start.valueAnalysis,
     companyTargets: start.companyTargets, ceoIntent: start.ceoIntent, mvv, swot, answers12: start.answers12,
-    swotSuggestions, industry, businessSegments, segments: businessSegments?.map(({ name }) => name) ?? [], businessPortfolio,
+    swotSuggestions, industry, businessSegments, segments: businessSegments?.map(({ name }) => name) ?? [],
+    businessPortfolio: resolvePortfolioForStrategy(start),
   };
   const existing = current();
   if (checkpoint().draftBasis !== basis || !isValidFinalStoryDraft(existing.storyDraft)) {

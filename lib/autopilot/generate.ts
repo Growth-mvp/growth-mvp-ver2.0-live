@@ -105,7 +105,7 @@ const autoPilotMidtermSchema = midtermDraftSchema.pick({
 export function generateMidtermDraft(snapshot: Snapshot, inputs: object, signal: AbortSignal) {
   return generateStage2(autoPilotMidtermSchema, 'autopilot_midterm', 'autopilotMidterm', `保存済みの全社戦略案から中期経営計画の設計案を作成する。
 snapshot.targetsが利用者の設定した業績目標。年度、金額、単位の解釈を変えず、金額を勝手に追加しない。
-登録情報と仮説を区別し、事業ごとの注力・収益改善・資源配分の判断を表現する。
+登録情報と仮説を区別し、事業ごとの注力・収益改善・資源配分の判断を表現する。inputs.aiProposalsはAIが作成した仮回答で、経営者の意思や決定として扱わない。
 テキストの各項目は1〜2文とし、配列は2〜4項目まで、各項目を短くまとめる。`,
   { snapshot, inputs }, signal);
 }

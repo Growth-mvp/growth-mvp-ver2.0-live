@@ -983,6 +983,7 @@ export type BusinessUnit = {
   growthRate: number;   // 成長率（%、例：5.0 = 5%）
   profitMargin: number; // 利益率（%、例：20.0 = 20%）
   revenueShare: number; // 売上シェア（%、例：30.0 = 30%）
+  revenueShareYear?: number; // 同じ年度の全社PLと事業別PLから算出できた年度
 };
 
 export type BusinessPortfolio = {

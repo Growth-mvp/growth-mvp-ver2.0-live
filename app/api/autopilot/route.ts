@@ -1,3 +1,4 @@
+import { splitStage2Answers } from '@/lib/stage2/inputProvenance';
 import 'server-only';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
@@ -85,7 +86,8 @@ export async function POST(request: NextRequest) {
       if (!isValidFinalStoryDraft(finalStory) || !snapshot.targets.length) {
         return respond({ error: '最終戦略案と業績目標を保存してから中計設計を作成してください。' }, 422);
       }
-      return respond({ midtermStrategy: await generateMidtermDraft(snapshot, { finalStory, strength, weakness, opportunity, threat, answers12 }, request.signal) });
+      const { human, ai } = splitStage2Answers(answers12);
+      return respond({ midtermStrategy: await generateMidtermDraft(snapshot, { finalStory, strength, weakness, opportunity, threat, humanAnswers: human, aiProposals: ai }, request.signal) });
     }
 
     if (input.revision !== snapshot.revision || input.asOfMonth !== snapshot.asOfMonth) {

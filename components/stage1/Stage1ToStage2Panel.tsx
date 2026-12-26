@@ -21,6 +21,8 @@ export default function Stage1ToStage2Panel({ readOnly, disabled }: { readOnly?:
   // MetricsPanel から businessPortfolio 構築に必要なデータ取得
   const segmentValueAnalysisRaw = useStrategyStore((s: StrategyState) => (s as any).segmentValueAnalysis as Record<string, ValueAnalysis> | undefined);
   const segmentPL = useStrategyStore((s: StrategyState) => ((s as any).segmentPL ?? {}) as Record<string, FinancePLRow[]>);
+  const financePL = useStrategyStore((s) => s.financePL);
+  const financeUnitConfirmed = useStrategyStore((s) => s.financeUnitConfirmed);
   const businessSegments = useStrategyStore((s: StrategyState) => (((s as any).businessSegments ?? []) as BusinessSegment[]));
 
   // 論点が未選択の場合、遷移ボタン disabled
@@ -34,8 +36,8 @@ export default function Stage1ToStage2Panel({ readOnly, disabled }: { readOnly?:
    * - units が存在すれば businessPortfolio として store に保存
    */
   const computedBusinessPortfolio = useMemo<BusinessPortfolio | null>(
-    () => buildBusinessPortfolio({ segments: businessSegments, segmentValueAnalysis: segmentValueAnalysisRaw, segmentPL }),
-    [businessSegments, segmentValueAnalysisRaw, segmentPL],
+    () => buildBusinessPortfolio({ segments: businessSegments, segmentValueAnalysis: segmentValueAnalysisRaw, segmentPL, financePL, financeUnitConfirmed }),
+    [businessSegments, segmentValueAnalysisRaw, segmentPL, financePL, financeUnitConfirmed],
   );
 
   /**

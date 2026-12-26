@@ -95,6 +95,20 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
     ...(autoPilot ? { autoPilot: true } : {}),
     companyTargets: [{ label: '営業利益', base: 200, unit: '百万円', dueYear: 2029 }],
     businessSegments: [{ name: '金属缶' }, { name: '不動産賃貸' }],
+    ceoIntent: '【AutoPilot仮案】CEO仮説マーカー',
+    answers12: [{ id: 'ch0-q1', answer: '本人入力マーカー' }, { id: 'ch1-q1', answer: '【仮回答】AI回答マーカー' }],
+    storyDraft: [{ title: '第2章', body: '不動産賃貸はFY2025売上構成比50％。' }],
+    businessPortfolio: {
+      unitType: 'business', periodLabel: 'FY2025', currency: 'JPY', threshold: { growthBaseline: 0, profitBaseline: 0 },
+      units: [{ id: '金属缶', name: '金属缶', revenueShare: 50 }, { id: '不動産賃貸', name: '不動産賃貸', revenueShare: 50 }],
+    },
+    winPatternsCandidate: [{ id: 'oem', name: '外販OEM', rationale: '既存設備を使う', tradeoffs: '需要と追加利益が確認できるまで専用投資を保留' }],
+    swotSuggestions: { issueAnalysis: { issues: [
+      { id: 'oem', title: '外販OEM', priority: 3 },
+      { id: 'profit', title: '赤字回復を優先', priority: 1, content: '金属缶をまず立て直す',
+        evidence: '営業損失391.504百万円', impact: '既存利益横ばいなら増分営業利益率91.1％', unknowns: '黒字化後も116.359百万円の上積みが必要' },
+    ] } },
+
   }));
 
   test('欠けた章と執筆指示が入った章だけを再生成し、他の章の本文を維持する', async () => {
@@ -119,6 +133,22 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
     expect(initialPrompt).toContain('接点が確認できない事業は、収益基盤や資源配分上の役割を示す');
     expect(initialPrompt).not.toContain('少なくとも1段落で「複数事業を組み合わせて顧客価値を高める戦い方」');
     expect(repairPrompt).toContain('各段落で一つの判断を前に進める');
+    for (const call of model.mock.calls.slice(0, 2)) {
+      const user = call[0].messages.find(({ role }: { role: string }) => role === 'user').content as string;
+      const handoff = user.split('【たたき台の優先判断・根拠・判断条件（編集内容を反映）】')[1].split('【外部環境分析')[0];
+      expect(handoff.indexOf('赤字回復を優先')).toBeLessThan(handoff.indexOf('外販OEM'));
+      expect(handoff).toContain('91.1％');
+      expect(handoff).toContain('116.359百万円');
+      expect(user).toContain('需要と追加利益が確認できるまで専用投資を保留');
+      expect(user).not.toContain('売上構成比50％');
+      expect(user).not.toContain('売上比50%');
+      const [human, hypotheses] = user.split('【AIが作成した未確認の仮回答・方針案（経営者の意思ではない）】');
+      expect(human).toContain('本人入力マーカー');
+      expect(human).not.toMatch(/AI回答マーカー|CEO仮説マーカー/);
+      expect(hypotheses).toContain('AI回答マーカー');
+      expect(hypotheses).toContain('CEO仮説マーカー');
+    }
+
     expect(repairPrompt).toContain('判断を遅らせたときに失い得るもの、今決めるべきことを因果でつなぐ');
   });
 
