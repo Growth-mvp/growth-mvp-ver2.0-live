@@ -22,7 +22,7 @@ test('stage4PlanDraft asks the API for a JSON object', () => {
 
 test('stage2Midterm has enough completion budget for the required handoff fields', () => {
   expect(getOpenAIModelParamsForProcess('stage2Midterm')).toMatchObject({
-    max_completion_tokens: 2400,
+    max_completion_tokens: 4000,
     response_format: { type: 'json_object' },
   });
 });
