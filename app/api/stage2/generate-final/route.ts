@@ -1325,6 +1325,7 @@ const FINAL_STORY_GUIDANCE = [
   '第2章は、会社として最初に立て直すもの、利益を守るもの、条件を満たせば伸ばすものを優先順位つきで示す。どの顧客・用途を優先し、どの強みで応え、資源をどこに振り向けるかを入力が支える範囲で選ぶ。「把握する」「確認する」「検討する」は手段として扱い、確認によって何を判断するのかを示す。',
   '第3章では第2章の選択によって顧客や事業の何が変わるかを描く。第4章では全社方針を、入力で確認できる事業・部門ごとの最初の判断または成果物につなぐ。部門情報がない場合は、全社で先に決めることと、部門別の役割を決めるために必要な情報を示す。存在しない部門名、担当者、決定済みの行動は作らない。前章の数字や施策を繰り返さない。',
   '本文は現場社員にも伝わる平易な言葉にする。数値や分析用語を続けて並べず、数字が示す経営上の意味と、読み手の判断にどう関係するかを添える。条件付き試算は条件を先に明示し、予測や確定目標のように見せない。',
+  '別々の課題・回答・事業情報に出てきた製品、顧客、受注テーマを、同じ案件や事業の関係として結び付けない。関係が同じ入力項目内に明記されている場合だけ統合して書く。',
   '資料が揃う章は、事実の意味と選択の理由を読み手が追える3〜5段落を目安に書く。特に第1・第2章は内容が伴う場合に700字前後まで掘り下げる。字数のために一般論で埋めない。',
   '数字は経営判断の根拠として文中に置く。比較する実績と目標の年度・単位・範囲を明示し、実績同士の差は同じ指標・範囲で比較する。別途提示された検算済みの条件付き試算は、その前提と経営上の意味を伴って第1章に反映する。確認済みの事実と見立ては区別する。未確認事項は判断が変わる箇所に絞り、内部ラベルや執筆指示は本文に入れない。',
 ].join('\n');
@@ -1542,6 +1543,8 @@ export async function POST(req: NextRequest) {
 - 「改善力がない」「実行力がない」と断定しない。入力上、実行管理・改善力がある企業では、課題を「成長市場への事業化・統合価値化・資源配分の不足」として表現する。
 - 入力にない業種・市場・技術・製品名を追加しない。固有語は12問回答、経営意思ダイジェスト、事業ポートフォリオ、SWOT、業績目標に含まれるものだけを使う。
 - 特定市場への依存、特定技術への転換など、入力にない前提を作らない。
+- 独立した入力項目に同じ会社・事業の語が出ても、それだけで事業・製品・顧客・受注機会の関係を推定しない。関係を述べる場合は、同じ入力項目または明示された回答内に結び付きが書かれていることを確認する。
+- たたき台の課題は1件ずつ別の判断単位として扱う。ある課題の根拠・対象・条件を別の課題へ移したり、複数課題を一つの市場・製品案件に統合したりしない。関係が明示されていない場合は、別の論点として書く。
 - 採用、育成、能力開発、社員教育、研修、モチベーション、職場環境を主要戦略として書かない。
 - 資源配分は「人材」「お金・投資」「経営や組織の時間」の3つを必ず確認する。入力に人材不足、人材配置、能力不足の記述がある場合は、全社戦略上の人材配分・確保・育成の方向性として1〜2文で必ず反映する。担当者配置などの詳細は事業別・部門別に残す。
 - 90日アクション、分析メモ、箇条書き素材、内部IDは本文に出さない。
@@ -1670,7 +1673,7 @@ JSONのみ。スキーマ：
       const baseValue = asRecord(swotSuggestions.issueEditBases)[String(issue.id ?? '')];
       const base = baseValue ? asRecord(baseValue) : undefined;
       const field = (key: string, max: number) => asText(issueEditMatchesLatest(base as any, issue as any) ? edits[key] ?? issue[key] : issue[key], max);
-      return { id: asText(issue.id, 100), origin: '最新AI分析（ユーザー編集フィールドを反映）', title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(issue.priority) || 5 };
+      return { id: asText(issue.id, 100), origin: '最新AI分析（ユーザー編集フィールドを反映）', scope: field('scope', 60), business: pickFirstText(field('businessName', 100), field('segmentName', 100), field('businessUnit', 100)), title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(issue.priority) || 5 };
     });
     const latestIssueIds = new Set(latestIssueRows.map((issue) => issue.id));
     const retainedEditedRows = Object.entries(asRecord(swotSuggestions.issueEditBases)).filter(([id, baseValue]) => {
@@ -1682,11 +1685,11 @@ JSONのみ。スキーマ：
       const base = asRecord(baseValue);
       const edits = asRecord(asRecord(swotSuggestions.issueEdits)[id]);
       const field = (key: string, max: number) => asText(edits[key] ?? base[key], max);
-      return { id: asText(id, 100), origin: '前回分析から保持した経営者編集（最新AI案とは別）', title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(base.priority) || 5 };
+      return { id: asText(id, 100), origin: '前回分析から保持した経営者編集（最新AI案とは別）', scope: field('scope', 60), business: pickFirstText(field('businessName', 100), field('segmentName', 100), field('businessUnit', 100)), title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(base.priority) || 5 };
     });
     const issueRows = [...latestIssueRows, ...retainedEditedRows];
-    const managementIssuesText = issueRows.length ? JSON.stringify(issueRows.map((issue) => ({
-      id: issue.id, origin: issue.origin, priority: issue.priority, title: issue.title,
+    const managementIssuesText = issueRows.length ? JSON.stringify(issueRows.map((issue, index) => ({
+      issueNumber: index + 1, origin: issue.origin, scope: issue.scope || '未指定', business: issue.business || '未指定', priority: issue.priority, title: issue.title,
       decision: issue.content, reason: issue.importance, evidence: issue.evidence,
       financialImpact: issue.impact, strategicImplication: issue.crossSwot, decisionConditions: issue.unknowns,
     }))) : '—';
@@ -1745,13 +1748,14 @@ JSONのみ。スキーマ：
 ${selectedWinPatternText}
 【たたき台の優先判断・根拠・判断条件（編集内容を反映）】
 ${managementIssuesText}
-第1章では最優先判断を支える事実と業績への影響を保ち、試算は前提とともに扱う。第2章では何を優先し、何を条件付きとするかを示す。条件は第4章の判断・実行に接続する。根拠のある比較を単なる確認事項に置き換えない。
+各項目は別々の判断単位である。1つの項目に書かれた根拠・対象・条件だけを、その項目の判断に結び付ける。別項目の事業名・製品名・顧客名・市場機会を借りて、入力にない関係を作らない。第1章では最優先判断を支える事実と業績への影響を保ち、試算は前提とともに扱う。第2章では何を優先し、何を条件付きとするかを示す。条件は第4章の判断・実行に接続する。根拠のある比較を単なる確認事項に置き換えない。
 【外部環境分析の根拠・出典（未採用O/Tは仮説）】
 ${externalEvidenceText}
 【事業ポートフォリオ】${portfolioSummary}
 売上構成比は、年度と分母を確認できる登録財務に基づくものだけを実績として扱う。たたき台やAI分析にある比率のみを根拠にしない。
 【事業統合・成長シフト仮説】
 ${portfolioIntegrationGuide}
+この欄の提案を実行済み事実や、個別の受注案件の顧客・製品対応関係として扱わない。複数事業・事業課題を結び付けるのは、その関係が入力に明記されている場合だけとする。
 【業績目標（最優先。年度・数値・単位を改変禁止）】
 ${companyTargetsText}
 【経営者の思い(断片)】${sanitize(thought, 1000) || '—'}
@@ -2095,6 +2099,7 @@ ${proposalMaterial || '—'}
           '事業ポートフォリオが複数ある場合、事業別方針を並べるだけでなく、各事業の技術・顧客接点・開発/生産能力をどう組み合わせて統合価値を作るかを portfolioPolicy または strategicCore.portfolioShift に必ず含めること。',
           '第4章へ接続する中計設計では、意識改革ではなく、重点顧客、開発テーマ、投資回収KPI、撤退基準、経営会議で見る指標へ落とし込める表現にすること。',
           'ただし、入力にない固有市場名・技術名・製品名は絶対に追加しないこと。',
+          '確定済みストーリー内の各事業・製品・顧客・受注テーマの関係も、入力で明示されている場合だけ引き継ぐこと。別々の入力項目に登場した語を理由なく一つの案件として結び付けないこと。',
         ].join('\n');
 
         const midtermUser = [

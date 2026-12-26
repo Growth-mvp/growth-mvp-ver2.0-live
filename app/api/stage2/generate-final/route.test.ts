@@ -182,6 +182,26 @@ describe('POST /api/stage2/generate-final: 人材配分・事業区分・STAGE2�
     expect(messages).toContain('前回分析から保持した経営者編集（最新AI案とは別）');
   });
 
+  it('別々の課題にある受注テーマと事業名を結び付けないよう、入力の境界を示す', async () => {
+    (openai.chat.completions.create as jest.Mock).mockResolvedValue({ choices: [{ message: { content: '{}' } }] });
+    await POST(req({
+      businessSegments: [{ name: '金属缶' }, { name: '自動車部品' }],
+      swotSuggestions: { issueAnalysis: { issues: [
+        { id: 'issue-oem', title: '外販OEMの需要と採算を確認', scope: 'company', content: '引き合いと追加利益は未確認', priority: 1 },
+        { id: 'issue-auto-parts', title: '自動車部品向け新規受注を見直す', scope: 'business', businessName: '自動車部品', content: '同事業の顧客構成を確認', priority: 2 },
+      ] } },
+    }));
+
+    const messages = (openai.chat.completions.create as jest.Mock).mock.calls[0][0].messages;
+    const system = messages.find((message: { role: string }) => message.role === 'system').content as string;
+    const user = messages.find((message: { role: string }) => message.role === 'user').content as string;
+    expect(system).toContain('独立した入力項目に同じ会社・事業の語が出ても、それだけで事業・製品・顧客・受注機会の関係を推定しない');
+    expect(user).toContain('\"scope\":\"company\"');
+    expect(user).toContain('\"business\":\"自動車部品\"');
+    expect(user).toContain('各項目は別々の判断単位');
+    expect(user).not.toContain('外販OEMと自動車部品向け新規受注を組み合わせる');
+  });
+
   it('出力の人材配分の文は残し、研修・育成の計画文だけを除く', async () => {
     const content = JSON.stringify({
       sections: [

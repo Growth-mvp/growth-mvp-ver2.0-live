@@ -82,18 +82,41 @@ async function generateStage2<T>(
   const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, maxRetries: 0 });
   const deadline = Date.now() + DRAFT_TOTAL_BUDGET_MS;
   const format = zodResponseFormat(schema, name);
+  const callAndRead = async (attempt: 'initial' | 'repair', currentProcess: ProcessKey, currentInstructions: string, timeout: number) => {
+    const startedAt = Date.now();
+    let completion: Awaited<ReturnType<typeof callDraft>> | undefined;
+    try {
+      completion = await callDraft(client, currentProcess, currentInstructions, input, signal, timeout, format);
+      const result = readOutput(completion, schema);
+      console.info('[autopilot] Stage 2 model response', {
+        name, attempt, finishReason: completion.choices[0]?.finish_reason ?? 'missing',
+        completionTokens: completion.usage?.completion_tokens,
+        contentLength: completion.choices[0]?.message.content?.length ?? 0,
+        durationMs: Date.now() - startedAt, validation: 'valid',
+      });
+      return result;
+    } catch (error) {
+      console.info('[autopilot] Stage 2 model response', {
+        name, attempt, finishReason: completion?.choices[0]?.finish_reason ?? 'no_response',
+        completionTokens: completion?.usage?.completion_tokens,
+        contentLength: completion?.choices[0]?.message.content?.length ?? 0,
+        durationMs: Date.now() - startedAt,
+        validation: error instanceof InvalidDraftError ? error.reason : 'request_failed',
+      });
+      throw error;
+    }
+  };
   try {
-    return readOutput(await callDraft(client, processKey, instructions, input, signal, initialAttemptTimeoutMs(DRAFT_TOTAL_BUDGET_MS), format), schema);
+    return await callAndRead('initial', processKey, instructions, initialAttemptTimeoutMs(DRAFT_TOTAL_BUDGET_MS));
   } catch (error) {
     const timeout = repairTimeoutMs(deadline - Date.now());
     if (!(error instanceof InvalidDraftError) || error.reason === 'refused' || timeout === null || signal.aborted) throw error;
     console.warn('[autopilot] Retrying Stage 2 output', { name, reason: error.reason });
-    const repaired = await callDraft(
-      client, 'autopilotStage2Repair',
+    return callAndRead(
+      'repair', 'autopilotStage2Repair',
       `${instructions}\n前回の応答を保存できませんでした。必須項目を優先し、各項目を短くして指定形式の応答を完成させてください。`,
-      input, signal, timeout, format,
+      timeout,
     );
-    return readOutput(repaired, schema);
   }
 }
 

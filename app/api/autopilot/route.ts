@@ -32,6 +32,7 @@ export async function POST(request: NextRequest) {
   }
 
   let activeStep: string | undefined;
+  let activeStepStartedAt: number | undefined;
   try {
     const admin = getSupabaseAdmin();
     const userId = await getAuthUserIdFromBearer(admin, request);
@@ -50,6 +51,7 @@ export async function POST(request: NextRequest) {
     const input = parsed.data;
     const { companyId, strategyId, step } = input;
     activeStep = step;
+    activeStepStartedAt = Date.now();
     const membership = await requireMembership(admin, userId, companyId);
     if (!canRunAutoPilot(membership?.role)) {
       return respond({ error: 'この会社のAutoPilotは、会社の管理者（admin）だけが実行できます。' }, 403);
@@ -87,7 +89,15 @@ export async function POST(request: NextRequest) {
         return respond({ error: '最終戦略案と業績目標を保存してから中計設計を作成してください。' }, 422);
       }
       const { human, ai } = splitStage2Answers(answers12);
-      return respond({ midtermStrategy: await generateMidtermDraft(snapshot, { finalStory, strength, weakness, opportunity, threat, humanAnswers: human, aiProposals: ai }, request.signal) });
+      const midtermStrategy = await generateMidtermDraft(snapshot, { finalStory, strength, weakness, opportunity, threat, humanAnswers: human, aiProposals: ai }, request.signal);
+      console.info('[autopilot] stage2-midterm route completed', {
+        durationMs: Date.now() - (activeStepStartedAt ?? Date.now()),
+        hasTargetVision: Boolean(midtermStrategy.targetVisionForMidterm),
+        priorityThemeCount: midtermStrategy.priorityStrategicThemes?.length ?? 0,
+        decisionCriteriaCount: midtermStrategy.companyWideDecisionCriteria?.length ?? 0,
+        deploymentPrincipleCount: midtermStrategy.deploymentPrinciplesForUnits?.length ?? 0,
+      });
+      return respond({ midtermStrategy });
     }
 
     if (input.revision !== snapshot.revision || input.asOfMonth !== snapshot.asOfMonth) {
@@ -119,7 +129,8 @@ export async function POST(request: NextRequest) {
     return respond({ projectId: projectId(department.departmentId), plan });
   } catch (error) {
     if (error instanceof InvalidDraftError) {
-      console.warn('[autopilot] Invalid draft', { step: activeStep, reason: error.reason });
+      console.warn('[autopilot] Invalid draft', { step: activeStep, reason: error.reason,
+        durationMs: activeStepStartedAt ? Date.now() - activeStepStartedAt : undefined });
       const phase = activeStep === 'stage2-midterm' ? '中計設計' : activeStep === 'stage2-inputs' ? '経営者の思い・MVV・SWOTの入力案' : 'たたき台';
       const reason = error.reason === 'incomplete'
         ? 'AIの応答が途中で終わりました。'
@@ -130,7 +141,8 @@ export async function POST(request: NextRequest) {
         code: 'INVALID_DRAFT', step: activeStep, reason: error.reason }, 502);
     }
     const kind = error instanceof Error ? error.name : 'UnknownError';
-    console.error('[autopilot] Draft step failed', { kind, step: activeStep });
+    console.error('[autopilot] Draft step failed', { kind, step: activeStep,
+      durationMs: activeStepStartedAt ? Date.now() - activeStepStartedAt : undefined });
     return respond({ error: 'たたき台の作成を続けられませんでした。時間をおいて再開してください。' }, 502);
   }
 }
