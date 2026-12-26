@@ -1067,7 +1067,15 @@ async function callOpenAIChat(args: ChatArgs): Promise<string> {
       maxRetries: 0,
     });
     clearTimeout(timer);
-    return resp.choices?.[0]?.message?.content?.trim() ?? '';
+    const choice = resp.choices?.[0];
+    const content = choice?.message?.content?.trim() ?? '';
+    if ((processKey === 'stage2Final' || processKey === 'stage2FinalRepair') &&
+        (!content || choice?.finish_reason === 'length' || choice?.finish_reason === 'content_filter')) {
+      console.warn('[stage2/generate-final] incomplete model response', {
+        process: processKey, finishReason: choice?.finish_reason, completionTokens: resp.usage?.completion_tokens,
+      });
+    }
+    return content;
   } catch (e: any) {
     clearTimeout(timer);
     const isAbort = e?.name === 'AbortError';
@@ -1101,35 +1109,6 @@ async function callOpenAIChat(args: ChatArgs): Promise<string> {
  * =======================*/
 type SectionLike = { heading?: string; body?: string };
 
-function coerceToSimpleHeads(
-  sections: SectionLike[],
-): { heading: string; body: string }[] {
-  const arr = Array.isArray(sections) ? sections : [];
-  const out: { heading: string; body: string }[] = [];
-  for (let i = 0; i < 4; i++) {
-    const src = arr[i] || {};
-    out.push({
-      heading: SIMPLE_HEADS[i],
-      body: sanitize(src.body || '', 4000) || '（この章は未生成です）',
-    });
-  }
-  return out;
-}
-
-const ENABLE_BRIDGES = false; // 将来 true にすれば復活できる
-
-function ensureBridges(
-  sections: { heading: string; body: string }[],
-): { heading: string; body: string }[] {
-  // 章間ブリッジを差し込まないバージョン
-  return sections;
-}
-
-
-function containsPeopleStrategyNoise(text: string): boolean {
-  return /(採用|育成|人材|人員|人財|能力開発|社員教育|教育訓練|研修|OJT|リスキリング|スキルアップ|能力を最大限|能力向上|優秀な人材|人的資本)/.test(text || '');
-}
-
 function getUniqueSegmentNames(segmentsText?: string): string[] {
   const raw = asText(segmentsText, 800);
   if (!raw || raw === '—') return [];
@@ -1144,238 +1123,6 @@ function getUniqueSegmentNames(segmentsText?: string): string[] {
       return true;
     })
     .slice(0, 6);
-}
-
-function containsChapter2MaterialLeak(text: string): boolean {
-  const t = normalizeNewlines(text || '');
-  if (!t.trim()) return true;
-  const prohibited = [
-    /自社の勝ち筋[:：]/,
-    /当社の勝ち筋は、?\s*\d+\./,
-    /\n\s*\d+\.\s*(圧倒的|高い研究|特定事業)/,
-    /ガイシ（?碍子）?/,
-    /特定製品領域\s*[:：]/,
-    /特定インフラ領域\s*[:：]/,
-    /根拠（SWOT）/,
-    /強み\(S\)|弱み\(W\)|機会\(O\)|脅威\(T\)/,
-    /90日アクション/,
-    /トレードオフ/,
-    /関連論点\s*=/,
-    /issue-[\w\-ぁ-んァ-ヶ一-龠（）()]+/i,
-    /目標値\s*=/,
-    /目標年\s*=/,
-    /-\s*売上[／/]/,
-    /-\s*営業利益[／/]/,
-    /North\s*Star未入力/,
-    /論点ID/,
-    /SWOT/,
-    /\*\*[^\n]+\*\*/,
-  ];
-  if (prohibited.some((re) => re.test(t))) return true;
-
-  const names = ['エンバイロメント事業', 'デジタルソサエティ事業', 'エネルギー＆インダストリー事業'];
-  for (const name of names) {
-    const count = (t.match(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length;
-    if (count > 2) return true;
-  }
-
-  // 箇条書き素材が本文として流入している場合の検出
-  const bulletLikeLines = t.split('\n').filter((line) => /^\s*[-・]\s+/.test(line)).length;
-  return bulletLikeLines >= 3;
-}
-
-function buildStrategicChapter2Body(args: {
-  segmentsText?: string;
-  portfolio?: NormalizedPortfolio | null;
-  companyTargetsText?: string;
-  answersText?: string;
-}): string {
-  const segmentNames = getUniqueSegmentNames(args.segmentsText);
-  const portfolioNames = (args.portfolio?.businesses || [])
-    .map((b) => asText(b.name, 80))
-    .filter(Boolean);
-  const names = Array.from(new Set([...portfolioNames, ...segmentNames])).slice(0, 6);
-  const guide = buildPortfolioIntegrationGuide({
-    portfolio: args.portfolio,
-    segmentsText: args.segmentsText,
-    mustKeepTerms: extractMustKeepTerms(args.answersText || ''),
-  });
-
-  const hasNames = names.length > 0;
-  const namesText = hasNames ? names.join('、') : '各事業';
-  const roleText = hasNames
-    ? `${namesText}を、成長牽引、収益改善、基盤技術、高付加価値化、選別対象のいずれかに位置づける。`
-    : '各事業を、成長牽引、収益改善、基盤技術、高付加価値化、選別対象のいずれかに位置づける。';
-
-  return [
-    '当社が選ぶべき戦い方は、既存事業を個別に改善し続けることではない。入力された強みを束ね、顧客が次に必要とする用途・機能・提供価値へ組み替えることで、成長市場に入り込む理由をつくることである。',
-    `${roleText}ただし、分類そのものが目的ではない。各事業に分散している技術、顧客接点、開発・生産能力を組み合わせ、単品提供から統合価値の提供へ移すことが戦略の中心になる。`,
-    '成長領域には、重点顧客、開発テーマ、投資配分、投資回収KPIを明確にして資源を寄せる。一方で、成長領域との接続が弱い商品、目的が曖昧な投資、収益性の低い活動は見直す。財務余力は、将来の収益基盤につながる用途開発、市場開拓、顧客価値向上に優先配分する。',
-    'この戦い方では、既存の売上構成や部門別実績だけで判断しない。どの事業がどの成長市場で顧客価値を生み、どの技術を組み合わせれば競争条件を変えられるかを判断基準にする。これにより、既存事業を守る計画ではなく、成長シフトを実現する計画に変える。',
-    `事業統合の前提は次の通りである。${guide.replace(/\n-/g, ' ').replace(/^-\s*/, '')}`,
-    'この方針に基づき、事業別・部門別ではの役割を定義し、投資・KPIでは重点顧客、開発テーマ、投資基準、KPI、撤退基準に落とし込む。第2章の役割は、何を伸ばすかだけでなく、何を組み合わせ、何を見直し、どこに資源を集中するかを全社の判断基準として明確にすることである。',
-  ].join('\n\n');
-}
-
-function buildStoryLikeChapter1Body(args: {
-  finMini?: { opm?: number | null } | null;
-  strategySignalDigest?: string;
-}): string {
-  return [
-    '当社が直面している課題は、足元の業績だけでは捉えきれない。これまで収益を支えてきた市場、顧客、競争環境、提供価値の前提が変わり始めている。既存の延長で事業を積み上げるだけでは、次の成長機会を十分に取り切れない局面に入っている。',
-    '財務面では、ROICがWACCを上回り、一定の価値創造力と再投資余地は残されている。さらに財務余力もあるため、成長領域へ踏み出す余地はある。しかし、PBRが低位にとどまっていることは、市場が将来成長、資本効率、事業構造転換の実現性にまだ十分な確信を持てていないことを示している。',
-    'つまり、問題は「投資できないこと」ではなく、「どこに投資し、何を伸ばし、何を見直すのか」がまだ経営ストーリーとして明確に示し切れていないことにある。成長率が鈍化している事業、収益性を高めるべき事業、将来の成長を担う事業を分けて捉え、資源配分の考え方を再設計する必要がある。',
-    'したがって本計画では、従来の前提に依存した成長モデルを見直し、市場、顧客、提供価値の観点から資源配分を再設計することを経営上の主要論点とする。第1章の結論は、危機を強調することではなく、財務余力がある今こそ、次の成長に向けた選択と集中を明確にする必要があるということである。',
-  ].join('\n\n');
-}
-
-function buildStoryLikeChapter3Body(): string {
-  return [
-    '目指す未来は、売上・利益目標を達成するだけの姿ではない。顧客が事業環境の変化に向き合う中で、当社が重要な課題を任せられる存在として選ばれる状態をつくることである。ここで重要なのは、製品やサービス単体の強さではなく、顧客の変化に合わせて用途、品質、提供体制、継続的な支援価値を明確にすることである。',
-    'この未来が実現すれば、成長は一時的な売上増ではなく、収益構造の転換として現れる。重点顧客・重点用途での採用が広がり、開発テーマと市場開拓が結びつき、営業利益率や資本効率の改善につながる。結果として、売上高や営業利益の目標は、単なる数値目標ではなく、顧客価値を起点にした成長の到達点として意味を持つ。',
-    'また、市場評価を高めるためには、将来成長の説明可能性が必要である。どの顧客課題を解決し、どの用途で競争優位を築き、どのKPIで成長を測るのかが明確になれば、資本市場に対しても、既存依存から次の収益基盤へ移行する道筋を示すことができる。',
-    'したがって第3章では、目指す未来を「顧客から選ばれる理由」「競争優位の源泉」「成長を測るKPI」として具体化する。この未来像を明確にすることで、次の事業別・部門別では各事業・部門が担うべき役割を定義し、投資・KPIでは顧客価値と成果を結ぶ実行指標に落とし込む。',
-  ].join('\n\n');
-}
-
-function buildStoryLikeChapter4Body(): string {
-  return [
-    '全社戦略は、方針として示すだけでは成果につながらない。第2章で定めた重点領域と資源配分方針を、事業別・部門別での役割と重点テーマへ展開する必要がある。各部門は、成長領域への貢献、既存依存の見直し、顧客価値向上に対して何を担うのかを明確にする。',
-    'その際、部門戦略は単なる活動一覧ではなく、全社戦略との接続が分かる形で設計する。たとえば、既存収益を守る領域、新用途を開拓する領域、収益性を改善する領域を分け、それぞれに重点顧客、重点用途、見直す活動を設定する。これにより、部門ごとの判断が全社の成長ストーリーとずれないようにする。',
-    '投資・KPIでは、重点テーマをKPI、投資、期限、担当、実行計画に落とし込む。売上成長率、営業利益率、重点顧客・重点用途の開拓、投資回収基準など、戦略の進捗を測る指標を設計し、成長投資と収益改善の両面から実行計画を具体化する。',
-    '経営会議では、経営会議や部門レビューを通じて進捗を確認し、戦略と実行のズレを修正する。これにより、全社戦略を方針文書で終わらせず、部門の判断基準、KPI、実行管理へ接続し、経営が継続的に成果への道筋を確認できる状態をつくる。',
-  ].join('\n\n');
-}
-
-function normalizeStrategicStorySections(
-  sections: { heading: string; body: string }[],
-  args: {
-    segmentsText?: string;
-    portfolio?: NormalizedPortfolio | null;
-    companyTargetsText?: string;
-    answersText?: string;
-  },
-): { heading: string; body: string }[] {
-  const out = [...sections];
-
-  // AI生成本文を固定文で上書きしない。空章だけ、業種非依存の汎用文で補完する。
-  if (!asText(out[0]?.body)) out[0] = { heading: 'なぜ今', body: buildStoryLikeChapter1Body({}) };
-  if (!asText(out[1]?.body)) out[1] = { heading: 'どう戦う', body: buildStrategicChapter2Body(args) };
-  if (!asText(out[2]?.body)) out[2] = { heading: 'どんな未来', body: buildStoryLikeChapter3Body() };
-  if (!asText(out[3]?.body)) out[3] = { heading: 'どう実行する', body: buildStoryLikeChapter4Body() };
-
-  return out.map((s) => ({ ...s, body: cleanFinalStoryArtifacts(s.body) }));
-}
-
-/* =========================
- * 429/5xx 時のヒューリスティック最終ストーリー生成
- * =======================*/
-/* =========================
- * 429/5xx 時のヒューリスティック最終ストーリー生成
- * =======================*/
-function heuristicFinal(
-  args: {
-    industryJp: string;
-    revenue?: unknown;
-    employees?: unknown;
-    mission?: unknown;
-    vision?: unknown;
-    value?: unknown;
-    strength?: unknown;
-    weakness?: unknown;
-    opportunity?: unknown;
-    threat?: unknown;
-    finMini: {
-      year?: number;
-      sales?: number;
-      opm?: number | null;
-      rev_cagr?: number | null;
-      trend?: Trend | null;
-    } | null;
-    patterns: string[];
-    thought?: unknown;
-    portfolio?: {
-      businesses?: Array<{ name: string; revenueShare?: number; margin?: number; growth?: number }>;
-      focus?: string;
-    } | null;
-  },
-) {
-  const {
-    industryJp,
-    revenue,
-    employees,
-    mission,
-    vision,
-    value,
-    strength,
-    weakness,
-    opportunity,
-    threat,
-    finMini,
-    patterns,
-    thought,
-    portfolio,
-  } = args;
-
-  const header = `業種=${industryJp || '—'}／売上=${revenue ? `${revenue}百万円` : '—'}／人数=${employees ? `${employees}人` : '—'}`;
-  const finLine =
-    finMini
-      ? `（財務）最新年度=${finMini.year ?? '—'}／売上=${finMini.sales == null ? '—' : `${finMini.sales}百万円`}／営業利益率=${finMini.opm ?? '—'}％／CAGR=${finMini.rev_cagr == null ? '—' : `${(finMini.rev_cagr as number).toFixed(1)}％`}／トレンド=${finMini.trend ?? '—'}`
-      : '（財務）—';
-
-  const pat = patterns.length ? `【勝ちパターン】${patterns.join(', ')}` : '【勝ちパターン】—';
-
-  const portfolioLine = (() => {
-    const pf = portfolio as any;
-    if (!pf?.businesses?.length) return '';
-    const focus = pf?.focus ? `／注力=${pf.focus}` : '';
-    const list = (pf.businesses as any[])
-      .slice(0, 6)
-      .map((b) => b?.name)
-      .filter(Boolean)
-      .join('・');
-    return `\n【事業ポートフォリオ】${list || '—'}${focus}`;
-  })();
-
-  const s1 = [
-    header,
-    `M=${sanitize(mission, 200) || '—'}／V=${sanitize(vision, 200) || '—'}／Val=${sanitize(value, 200) || '—'}`,
-    `S=${swotBullets(strength, 3000).text || '—'}／W=${swotBullets(weakness, 3000).text || '—'}／O=${swotBullets(opportunity, 3000).text || '—'}／T=${swotBullets(threat, 3000).text || '—'}`,
-    finLine,
-    pat + portfolioLine,
-  ].join('\n');
-
-  void patterns;
-
-  const s2 = buildStrategicChapter2Body({
-    segmentsText: portfolio?.businesses?.map((b) => b.name).filter(Boolean).join('、') || '',
-    portfolio: portfolio as NormalizedPortfolio | null,
-  });
-
-  const s3 = buildStoryLikeChapter3Body();
-  const s4 = buildStoryLikeChapter4Body();
-
-  let sections = [
-    { heading: 'なぜ今', body: s1 },
-    { heading: 'どう戦う', body: s2 },
-    { heading: 'どんな未来', body: s3 },
-    { heading: 'どう実行する', body: s4 },
-  ];
-
-  sections = ensureBridges(sections);
-  sections = sections.map((s) => ({ ...s, body: cleanFinalStoryArtifacts(s.body) }));
-
-  const longform = sections
-    .map((s) => `【${s.heading}】\n${sanitize(normalizeNewlines(s.body), 4000)}`)
-    .join('\n\n');
-
-  const bodies = sections.map((s) => s.body);
-  const finalStory = TITLE_TEMPLATES.map((title, i) => ({
-    title,
-    body: bodies[i] || '（この章は未生成です）',
-  }));
-
-  return { finalStory, longform, sections };
 }
 
 /* =========================
@@ -1440,14 +1187,7 @@ async function enhanceEmotionIfNeeded(
     }
 
     const r = await openai.chat.completions.create(base, { timeout: 20_000, maxRetries: 0 });
-    const raw = r.choices?.[0]?.message?.content?.trim() || '';
-    const parsed = extractJsonLoose<{ sections?: { heading?: string; body?: string }[] }>(raw);
-    const enhanced = Array.isArray(parsed?.sections) ? parsed!.sections! : null;
-    if (!enhanced || enhanced.length < 4) return sections;
-
-    let fixed = coerceToSimpleHeads(enhanced);
-    fixed = ensureBridges(fixed).map((s) => ({ ...s, body: cleanFinalStoryArtifacts(s.body) }));
-    return fixed;
+    return parseFinalStorySections(r.choices?.[0]?.message?.content?.trim() || '');
   } catch {
     return sections;
   }
@@ -1456,6 +1196,7 @@ async function enhanceEmotionIfNeeded(
 async function repairExecutiveStoryIfNeeded(args: {
   sections: { heading: string; body: string }[];
   answersRich: string;
+  sourcePrompt: string;
   model: string;
   timeoutMs?: number;
   maxTokens?: number;
@@ -1479,11 +1220,14 @@ async function repairExecutiveStoryIfNeeded(args: {
     const system = [
       'あなたは中期経営計画の戦略ストーリーを、役員会議でそのまま議論できる水準に引き上げる経営戦略エディターです。',
       '出力はJSONのみ。{"sections":[{"heading":"なぜ今","body":"..."},...]} の形式で返す。',
-      '既存の4章構成は維持し、各章を3〜5段落、最低700字、できれば900〜1200字程度の厚みで書き直す。',
-      '特定の業種・市場・技術名を固定で追加しない。入力された12問回答に含まれる固有語だけを使い、その会社固有の戦略に引き上げる。',
+      '既存の4章構成を維持し、材料に応じて経営判断の背景と影響を掘り下げる。',
+      FINAL_STORY_GUIDANCE,
+      '事業名・顧客・市場・技術などは入力資料にあるものを用い、その会社固有の戦略に引き上げる。',
     ].join('\n');
 
     const user = [
+      args.sourcePrompt,
+      '',
       '【補正理由】',
       `- 反映不足: ${args.coverage.missing.join('、') || 'なし'}`,
       `- 重要語の欠落: ${args.coverage.missingMustKeepTerms.join('、') || 'なし'}`,
@@ -1553,27 +1297,20 @@ async function repairExecutiveStoryIfNeeded(args: {
       user,
       processKey: args.processKey,
     });
-    const parsed = extractJsonLoose<{ sections?: { heading?: string; body?: string }[] }>(raw);
-    const repaired = Array.isArray(parsed?.sections) ? parsed!.sections! : null;
-    if (!repaired || repaired.length < 4) return args.sections;
-
-    return coerceToSimpleHeads(repaired).map((section) => ({
-      ...section,
-      body: cleanFinalStoryArtifacts(section.body),
-    }));
+    return parseFinalStorySections(raw);
   } catch {
     return args.sections;
   }
 }
 
-const AUTO_PILOT_STORY_GUIDANCE = [
+const FINAL_STORY_GUIDANCE = [
   '経営会議で読める「だ・である」調で、短い文と段落で書く。材料が少ない場合は各章を簡潔にし、字数を満たすために一般論を足さない。',
   '第1章の冒頭で、現状の延長で何が危ういかと、今決めるべきことを示す。確認できる業績・事業の課題を根拠に、放置した場合に失う利益や機会へつなげる。',
   '比較できる同じ指標・単位の実績と目標があれば、それぞれの年度を示して差を伝える。未確認の原因・市場動向・仮回答は仮説として扱い、数字や根拠を作らない。',
   '第2章以降は各章の役割に沿って、事業の優先順位、実現したい変化、部門に渡す判断基準を順に述べる。本文に執筆指示や入力状態を入れない。',
 ].join('\n');
 
-function parseAutoPilotSections(raw: string): { heading: string; body: string }[] {
+function parseFinalStorySections(raw: string): { heading: string; body: string }[] {
   const parsed = extractJsonLoose<{ sections?: SectionLike[] }>(raw);
   const chapters = Array.isArray(parsed?.sections) ? parsed.sections : [];
   return SIMPLE_HEADS.map((heading, index) => {
@@ -1588,11 +1325,20 @@ function parseAutoPilotSections(raw: string): { heading: string; body: string }[
   });
 }
 
-function autoPilotChaptersToRepair(sections: { heading: string; body: string }[]) {
+function findIncompleteChapters(sections: { heading: string; body: string }[]) {
+  const internalLabel = /^\s*(?:業種|売上高?|人数|[MVSWOT]|Val)\s*[=＝]/imu;
+  const writingInstruction = /事業セグメントが未入力の場合|第[1-4１-４一二三四]章では[^。\n]*必ず[^。\n]*(?:書く|明示する)/u;
+  const legacyPhrases = [
+    '当社が選ぶべき戦い方は、既存事業を個別に改善し続けることではない。',
+    '事業別・部門別ではの役割',
+    'したがって第3章では、目指す未来を「顧客から選ばれる理由」',
+    '経営会議では、経営会議や部門レビュー',
+  ];
   return sections.filter(({ heading, body }) => (
     !body.includes('。') ||
     (heading === SIMPLE_HEADS[0] && !hasSubstantiveChapterOne(body)) ||
-    /事業セグメントが未入力の場合|事業別・部門別ではの役割|第[1-4１-４一二三四]章では[^。\n]*必ず[^。\n]*(?:書く|明示する)|経営会議では、経営会議や部門レビュー/u.test(body)
+    internalLabel.test(body) || writingInstruction.test(body) ||
+    legacyPhrases.some((phrase) => body.includes(phrase))
   )).map(({ heading }) => heading);
 }
 
@@ -1752,7 +1498,7 @@ export async function POST(req: NextRequest) {
 【最優先】
 - 本文は、経営層・部門長・現場管理職が同じ判断基準を持つための戦略文書として書く。
 - 各章は、状況 → 解釈 → 戦略上の意味 → 経営判断 → 次工程への接続、の流れで、経営層が読み応えを感じる3〜5段落の戦略本文にする。
-- 各章の本文は最低700字、できれば900〜1200字程度を目安にする。短い要約、1段落だけの本文、抽象的なスローガンで終わらせない。
+- 会社固有の事実と選択の理由が伝わる分量にする。短い要約や抽象的なスローガンで終わらせない。
 - 各章には、必ず「なぜその判断が必要か」「何を選び、何を見直すか」「部門や社員の判断基準がどう変わるか」を含める。
 - 12問回答は、経営層が何を危機と見て、何を選び、何をやめ、どのように会社を変えたいかを示す最優先の経営意思である。
 - たたき台、SWOT、MVV、CEO意図、財務情報は補助素材である。12問回答と補助素材がずれる場合は、12問回答の危機認識・重点市場・価値提供・資源配分・やめることを優先する。
@@ -2004,8 +1750,7 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
 
     /* ---------- OpenAI 呼び出し or ヒューリスティック ---------- */
     let raw = '';
-    let usedModel = AI_MODELS.reasoning;
-    let usedHeuristic = false;
+    const usedModel = AI_MODELS.reasoning;
 
     // ★ ログ記録（データ混入デバッグ用）
     console.log('[stage2/generate-final] OpenAI call info', {
@@ -2073,7 +1818,7 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
         timeoutMs: 52_000,
         presence_penalty: 0.2,
         frequency_penalty: 0.2,
-        system: autoPilot ? `${systemPrompt}\n\n【AutoPilotの本文要件（字数・段落の目安より優先）】\n${AUTO_PILOT_STORY_GUIDANCE}` : systemPrompt,
+        system: `${systemPrompt}\n\n【本文の仕上げ】\n${FINAL_STORY_GUIDANCE}`,
         user: userPrompt,
         processKey: 'stage2Final',
       });
@@ -2083,173 +1828,63 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
         rawLength: raw?.length ?? 0,
       });
     } catch (_detail: any) {
-      // ★ 診断：なぜ heuristic fallback に落ちたか
       console.error('[stage2-final] initial OpenAI call failed', {
+        requestId,
         autoPilot,
         errorName: _detail?.name,
         errorMessage: _detail?.message || String(_detail),
         errorStatus: _detail?.status,
         errorCode: _detail?.code,
       });
-      if (!autoPilot) {
-        usedHeuristic = true;
-        usedModel = 'heuristic-fallback';
+    }
+
+    let sections = parseFinalStorySections(raw);
+    const headingsToRepair = findIncompleteChapters(sections);
+    const repairTimeoutMs = 25_000;
+    if (headingsToRepair.length && hasBudget(repairTimeoutMs)) {
+      try {
+        const repaired = parseFinalStorySections(await callOpenAIChat({
+          model: AI_MODELS.reasoning,
+          temperature: 0.35,
+          max_tokens: MODEL_CONFIGURATIONS.stage2FinalRepair.maxCompletionTokens,
+          timeoutMs: repairTimeoutMs,
+          system: [
+            'あなたは経営会議資料の編集者です。指定された章だけを作成してください。',
+            FINAL_STORY_GUIDANCE,
+            'JSONのみを返す。sections配列の各要素はheadingとbodyを持ち、headingは指定された表記のまま返す。',
+          ].join('\n'),
+          user: [
+            userPrompt,
+            `【作成する章】${headingsToRepair.join('、')}`,
+            `【維持する章（本文の重複を避けるための参考）】${JSON.stringify(sections.filter(({ heading }) => !headingsToRepair.includes(heading)))}`,
+          ].join('\n\n'),
+          processKey: 'stage2FinalRepair',
+        }));
+        sections = sections.map((section, index) =>
+          headingsToRepair.includes(section.heading) ? repaired[index] : section,
+        );
+      } catch {
+        console.warn('[stage2/generate-final] chapter repair failed', { requestId, autoPilot, headingsToRepair });
       }
     }
 
-    let finalStory: { title: string; body: string }[], longform: string, sections: { heading: string; body: string }[];
+    const unresolved = findIncompleteChapters(sections);
+    if (unresolved.length) {
+      console.warn('[stage2/generate-final] chapters remain incomplete', { requestId, autoPilot, chapters: unresolved });
+      return NextResponse.json({
+        code: autoPilot ? 'autopilot_stage2_story_incomplete' : 'stage2_story_incomplete',
+        error: `最終戦略案の「${unresolved.join('」「')}」を作成できませんでした。保存済みのたたき台から再開できます。`,
+      }, { status: 422 });
+    }
 
-    if (autoPilot) {
-      sections = parseAutoPilotSections(raw);
-      const headingsToRepair = autoPilotChaptersToRepair(sections);
-      const repairTimeoutMs = 25_000;
-      if (headingsToRepair.length && hasBudget(repairTimeoutMs)) {
-        try {
-          const repaired = parseAutoPilotSections(await callOpenAIChat({
-            model: AI_MODELS.reasoning,
-            temperature: 0.35,
-            max_tokens: MODEL_CONFIGURATIONS.stage2FinalRepair.maxCompletionTokens,
-            timeoutMs: repairTimeoutMs,
-            system: [
-              'あなたは経営会議資料の編集者です。指定された章だけを作成してください。',
-              AUTO_PILOT_STORY_GUIDANCE,
-              'JSONのみを返す。sections配列の各要素はheadingとbodyを持ち、headingは指定された表記のまま返す。',
-            ].join('\n'),
-            user: [
-              userPrompt,
-              `【作成する章】${headingsToRepair.join('、')}`,
-              `【維持する章（本文の重複を避けるための参考）】${JSON.stringify(sections.filter(({ heading }) => !headingsToRepair.includes(heading)))}`,
-            ].join('\n\n'),
-            processKey: 'stage2FinalRepair',
-          }));
-          sections = sections.map((section, index) =>
-            headingsToRepair.includes(section.heading) ? repaired[index] : section,
-          );
-        } catch {
-          console.warn('[stage2/generate-final] AutoPilot chapter repair failed', { requestId, headingsToRepair });
-        }
-      }
-
-      const unresolved = autoPilotChaptersToRepair(sections);
-      if (unresolved.length) {
-        console.warn('[stage2/generate-final] AutoPilot chapters remain incomplete', { requestId, chapters: unresolved });
-        return NextResponse.json({
-          code: 'autopilot_stage2_story_incomplete',
-          error: `最終戦略案の「${unresolved.join('」「')}」を作成できませんでした。保存済みのたたき台から再開できます。`,
-        }, { status: 422 });
-      }
-    } else if (!usedHeuristic && raw) {
-      type GenOut = { sections?: Array<{ heading?: string; body?: string }> };
-      const parsed = extractJsonLoose<GenOut>(raw);
-
-      // ★ 診断：parse後の sections を確認
-      console.log('[stage2-final] ★PARSED SECTIONS DIAGNOSTIC★', {
-        hasSections: Array.isArray(parsed?.sections),
-        sectionsCount: Array.isArray(parsed?.sections) ? parsed.sections.length : 0,
-        section0_heading: parsed?.sections?.[0]?.heading?.slice(0, 50) ?? 'null',
-        section0_bodyStart: parsed?.sections?.[0]?.body?.slice(0, 150) ?? 'null',
-      });
-
-      sections =
-        Array.isArray(parsed?.sections) && parsed!.sections!.length >= 4
-          ? coerceToSimpleHeads(parsed!.sections!)
-          : coerceToSimpleHeads(parsed?.sections || []);
-
-      // 二段階目のエモーショナル補正は、熱量過多・ラベル混入を避けるため既定OFF。
-      const doEnhance = enhanceEmotion === true;
-      if (doEnhance && (process.env.NODE_ENV === 'development' || process.env.DEBUG_AI_MODELS === '1')) {
-        console.log(`[AI] stage2-emotion-edit → ${AI_MODELS.lightweight}`);
-      }
-      sections = await enhanceEmotionIfNeeded(
-        sections,
-        thought,
-        patternsLine,
-        typeof temperature === 'number' ? Math.min(0.45, Math.max(0.25, temperature)) : 0.4,
-        AI_MODELS.lightweight,
-        doEnhance,
-        'stage2Emotion',
+    if (!autoPilot && enhanceEmotion === true && !headingsToRepair.length && hasBudget(20_000)) {
+      const enhanced = await enhanceEmotionIfNeeded(
+        sections, thought, patternsLine, temperature, AI_MODELS.lightweight, true, 'stage2Emotion',
       );
-
-      console.log('[stage2-final] ★AFTER ENHANCE EMOTION★', {
-        sectionsCount: sections?.length ?? 0,
-      });
-
-      sections = ensureBridges(sections);
-      sections = sections.map((s) => ({ ...s, body: cleanFinalStoryArtifacts(s.body) }));
-
-      console.log('[stage2-final] ★BEFORE NORMALIZE STRATEGIC★', {
-        sectionsCount: sections?.length ?? 0,
-      });
-
-      sections = normalizeStrategicStorySections(sections, {
-        segmentsText,
-        portfolio: normalizedPortfolio,
-        companyTargetsText,
-        answersText: answersRich,
-      });
-
-      console.log('[stage2-final] ★AFTER NORMALIZE STRATEGIC★', {
-        sectionsCount: sections?.length ?? 0,
-      });
-
-      longform = sections
-        .map((s) => `【${s.heading}】\n${sanitize(normalizeNewlines(s.body), 4000)}`)
-        .join('\n\n');
-
-      const bodies = sections.map((s) => s.body);
-      finalStory = TITLE_TEMPLATES.map((title, i) => ({
-        title,
-        body: bodies[i] || '（この章は未生成です）',
-      }));
-    } else {
-      console.log('[stage2-final] ★USING HEURISTIC FINAL (NO OPENAI)★', {
-        usedHeuristic,
-        rawLength: raw?.length ?? 0,
-        reason: usedHeuristic ? 'openai-error' : 'raw-empty',
-      });
-      const h = heuristicFinal({
-        industryJp,
-        revenue,
-        employees,
-        mission,
-        vision,
-        value,
-        strength,
-        weakness,
-        opportunity,
-        threat,
-        finMini,
-        patterns: patternsArr,
-        thought,
-        portfolio: (normalizedPortfolio as any) ?? null,
-      });
-      finalStory = h.finalStory;
-      longform = h.longform;
-      sections = h.sections;
-      console.log('[stage2-final] ★HEURISTIC FINAL OUTPUT★', {
-        finalStoryCount: finalStory?.length ?? 0,
-      });
+      if (!findIncompleteChapters(enhanced).length) sections = enhanced;
     }
 
-    // 最終品質ガード：内部メモ・誤生成・不自然表現を本文から除去
-    sections = sections.map((s) => ({ ...s, body: cleanFinalStoryArtifacts(s.body) }));
-    if (!autoPilot) {
-      sections = normalizeStrategicStorySections(sections, {
-        segmentsText,
-        portfolio: normalizedPortfolio,
-        companyTargetsText,
-        answersText: answersRich,
-      });
-    }
-    sections = sections.map((s) => ({ ...s, body: cleanFinalStoryArtifacts(s.body) }));
-    longform = sections
-      .map((s) => `【${s.heading}】\n${sanitize(normalizeNewlines(s.body), 4000)}`)
-      .join('\n\n');
-    finalStory = TITLE_TEMPLATES.map((title, i) => ({
-      title,
-      body: sections[i]?.body || '（この章は未生成です）',
-    }));
-
+    let longform = sections.map(({ heading, body }) => `【${heading}】\n${body}`).join('\n\n');
     let strategicIntentCoverage = evaluateStrategicIntentCoverage(longform, mustKeepTerms);
     let executiveStoryQuality = evaluateExecutiveStoryQuality(sections);
 
@@ -2283,7 +1918,7 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
       (ceoIntent && !isCeoIntentReflected(longform, ceoIntent));
 
     let repairRound = 0;
-    while (!autoPilot && repairRound < MAX_REPAIR_ROUNDS && !usedHeuristic && hasBudget(18_000) && hasSignificantIssues(strategicIntentCoverage, executiveStoryQuality)) {
+    while (!autoPilot && !headingsToRepair.length && repairRound < MAX_REPAIR_ROUNDS && hasBudget(18_000) && hasSignificantIssues(strategicIntentCoverage, executiveStoryQuality)) {
       repairRound++;
       if (process.env.NODE_ENV === 'development' || process.env.DEBUG_AI_MODELS === '1') {
         console.log(`[AI] stage2-repair round ${repairRound}/${MAX_REPAIR_ROUNDS} → ${AI_MODELS.reasoning}`);
@@ -2291,6 +1926,7 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
       const repairedSections = await repairExecutiveStoryIfNeeded({
         sections,
         answersRich,
+        sourcePrompt: userPrompt,
         model: AI_MODELS.reasoning,
         timeoutMs: 18_000,
         maxTokens: 3600,
@@ -2301,36 +1937,20 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
         ceoIntent,
         processKey: 'stage2FinalRepair',
       });
-      if (repairedSections !== sections) {
-        sections = repairedSections.map((s) => ({ ...s, body: cleanFinalStoryArtifacts(s.body) }));
-        sections = normalizeStrategicStorySections(sections, {
-          segmentsText,
-          portfolio: normalizedPortfolio,
-          companyTargetsText,
-          answersText: answersRich,
-        });
-        sections = sections.map((s) => ({ ...s, body: cleanFinalStoryArtifacts(s.body) }));
-        longform = sections
-          .map((s) => `【${s.heading}】\n${sanitize(normalizeNewlines(s.body), 4000)}`)
-          .join('\n\n');
-        finalStory = TITLE_TEMPLATES.map((title, i) => ({
-          title,
-          body: sections[i]?.body || '（この章は未生成です）',
-        }));
-        strategicIntentCoverage = evaluateStrategicIntentCoverage(longform, mustKeepTerms);
-        executiveStoryQuality = evaluateExecutiveStoryQuality(sections);
-      } else {
-        break;
-      }
+      if (repairedSections === sections || findIncompleteChapters(repairedSections).length) break;
+      sections = repairedSections;
+      longform = sections.map(({ heading, body }) => `【${heading}】\n${body}`).join('\n\n');
+      strategicIntentCoverage = evaluateStrategicIntentCoverage(longform, mustKeepTerms);
+      executiveStoryQuality = evaluateExecutiveStoryQuality(sections);
     }
-    if (!autoPilot && !usedHeuristic && repairRound >= MAX_REPAIR_ROUNDS && hasSignificantIssues(strategicIntentCoverage, executiveStoryQuality)) {
+    if (!autoPilot && repairRound >= MAX_REPAIR_ROUNDS && hasSignificantIssues(strategicIntentCoverage, executiveStoryQuality)) {
       console.warn('[stage2/generate-final] max repair rounds reached with remaining issues:', {
         requestId,
         rounds: repairRound,
         coverage: strategicIntentCoverage,
         quality: executiveStoryQuality,
       });
-    } else if (!autoPilot && !usedHeuristic && !hasBudget(18_000)) {
+    } else if (!autoPilot && !hasBudget(18_000)) {
       console.warn('[stage2/generate-final] repair loop stopped due to time/token budget:', {
         requestId,
         rounds: repairRound,
@@ -2369,10 +1989,9 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
     /* ---------- ★STEP6: 中計設計（midtermStrategy）の第2パス生成 ----------
      * - 既存の4章ストーリー生成には一切手を入れない（プロンプト・トークン配分とも独立）
      * - この呼び出しが失敗/タイムアウトしても catch で握り、midtermStrategy なしで
-     *   従来どおりのレスポンスを返す（既存STAGE2生成を壊さない）
-     * - ヒューリスティックフォールバック時はスキップ（素材の信頼度が低いため） */
+     *   従来どおりのレスポンスを返す（既存STAGE2生成を壊さない） */
     let midtermStrategy: Record<string, unknown> | undefined;
-    if (!usedHeuristic && hasBudget(16_000)) {
+    if (hasBudget(16_000)) {
       try {
         const midtermSystem = [
           'あなたは中期経営計画の設計を支援する経営戦略コンサルタントです。',
@@ -2505,13 +2124,14 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
       } catch (e: any) {
         console.warn('⚠️ 中計設計（midtermStrategy）の生成をスキップ（続行）:', e?.message || e);
       }
-    } else if (!usedHeuristic) {
+    } else {
       console.warn('[stage2/generate-final] midtermStrategy skipped due to time budget:', {
         requestId,
         elapsedMs: elapsedMs(),
       });
     }
 
+    const finalStory = TITLE_TEMPLATES.map((title, index) => ({ title, body: sections[index]?.body }));
     if (!isValidFinalStoryDraft(finalStory)) {
       console.warn('[stage2/generate-final] 不正な最終ストーリーを拒否しました', { requestId });
       return NextResponse.json({ error: 'invalid_final_story' }, { status: 422 });
@@ -2557,7 +2177,7 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
         _debug: {
           model: usedModel,
           patterns: patternsArr,
-          heuristic: usedHeuristic,
+          heuristic: false,
           enhanced: enhanceEmotion === true,
           hasCompanyTargets: companyTargetsText !== '—',
           hasNorthStar: Boolean(asText(northStar)),
@@ -2575,7 +2195,7 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
         headers: {
           'cache-control': 'no-store',
           'content-type': 'application/json; charset=utf-8',
-          'x-fallback-used': String(usedHeuristic),
+          'x-fallback-used': 'false',
         },
         status: 200,
       },
