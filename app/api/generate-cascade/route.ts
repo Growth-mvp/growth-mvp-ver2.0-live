@@ -1,3 +1,4 @@
+import { CASCADE } from '@/lib/stage2/strategyPrinciples';
 // /app/api/generate-cascade/route.ts
 // fix10: KPI固定上書きを廃止。確定戦略とPJ目的に基づく不足指標の再生成。
 import { TEXT_MODEL } from '@/lib/modelConfig';
@@ -1212,7 +1213,7 @@ ${typeSpecificContent}
       messages: [
         {
           role: 'system',
-          content: `あなたは入力された企業・業種・プロジェクトの目的に沿って測定可能なKPIを設計する経営戦略コンサルタント。製造や量産は入力に根拠がある場合のみ使う。JSON形式のみで回答し、前後の説明は禁止。`,
+          content: `${CASCADE}\nあなたは入力された企業・業種・プロジェクトの目的に沿って測定可能なKPIを設計する経営戦略コンサルタント。製造や量産は入力に根拠がある場合のみ使う。JSON形式のみで回答し、前後の説明は禁止。`,
         },
         { role: 'user', content: prompt },
       ],
@@ -3125,7 +3126,7 @@ async function generateCascadeBySlot(params: any, diagnosticAttempts?: any[]): P
       const completion = await openai.chat.completions.create({
         model: CASCADE_MODEL, reasoning_effort: 'high', max_completion_tokens: budget,
         response_format: { type: 'json_object' },
-        messages: [{ role: 'system', content: phaseSystem }, { role: 'user', content: JSON.stringify(payload) }],
+        messages: [{ role: 'system', content: CASCADE + '\n' + phaseSystem }, { role: 'user', content: JSON.stringify(payload) }],
       });
       const finishReason = completion.choices?.[0]?.finish_reason;
       logAiCall(`cascade-${phase}`, { ok: true, attempts: completionAttempt + 1, ms: Date.now() - startedAt });
@@ -3236,7 +3237,7 @@ async function reviewCascadeDepartment(dept: any, partners: string[], context: {
         model: CASCADE_MODEL,
         response_format: { type: 'json_object' },
         messages: [
-          { role: 'system', content: `あなたは企業の全社戦略を事業戦略へ具体化するレビュー担当です。JSONだけを返す。${context.primaryOnly ? '\n生成する施策はrequiredSlotsに指定されたものだけ。以降の条件は、該当するスロットが指定された場合に適用する。' : ''}
+          { role: 'system', content: `${CASCADE}\nあなたは企業の全社戦略を事業戦略へ具体化するレビュー担当です。JSONだけを返す。${context.primaryOnly ? '\n生成する施策はrequiredSlotsに指定されたものだけ。以降の条件は、該当するスロットが指定された場合に適用する。' : ''}
 入力の全社戦略を最上位に置く。部門の役割（成長牽引・収益改善・再構築等）をミッション、位置づけ、中計上の役割で一貫させる。
 現状の事実と目指す役割を区別し、部門数値・導入実績・組織・能力を創作しない。未確認の能力は検証する仮説として書く。
 転換前の状態・否定・選別対象を、推進する仕事やKPIへ反転させない。単なる語句の一致や全社戦略の要約で済ませない。
@@ -3947,7 +3948,7 @@ ${okrSeed || '  - （なし）'}${factPackBlock}${uniquenessRule}
       .join('\n\n');
 
     const prompt = `
-あなたは世界最高の経営戦略コンサルタントです。以下の情報をもとに、部門ごとの提案を「既存進化（Existing）」「新規探索（New）」「事業部内連携（IntraCollab）」${hasRegisteredPartners ? '「事業部間連携（InterCollab）」' : ''}のレーンで返してください。
+${CASCADE}\nあなたは世界最高の経営戦略コンサルタントです。以下の情報をもとに、部門ごとの提案を「既存進化（Existing）」「新規探索（New）」「事業部内連携（IntraCollab）」${hasRegisteredPartners ? '「事業部間連携（InterCollab）」' : ''}のレーンで返してください。
 
 【★最重要：プロジェクト数と命名規則（STAGE3正式版）】
 - 各部門の提案は、複数のプロジェクト + OKR（必須）で構成される。

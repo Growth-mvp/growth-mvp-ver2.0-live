@@ -1,3 +1,4 @@
+import { STRATEGY } from '@/lib/stage2/strategyPrinciples';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { splitStage2Answers } from '@/lib/stage2/inputProvenance';
 import 'server-only';
@@ -192,7 +193,7 @@ export async function POST(req: NextRequest) {
 
     // ★ STEP 8: OpenAI呼び出し
     const systemPrompt = [
-      'あなたは戦略ストーリー全体を俯瞰する編集長です。',
+      STRATEGY,
       '確定済みの4章本文と12問回答から、ストーリー全体を統合する短い「結論」を作成してください。',
       '本文と同じ自然な「だ・である」調で書く。冒頭で会社が何を優先し、何を変えると決めたかを言い切る。判断が仮説ならその範囲を示す。',
       'その選択が今必要な理由と、顧客が当社を選ぶ理由をつなげ、経営と部門が共有する判断軸で締めくくる。',
