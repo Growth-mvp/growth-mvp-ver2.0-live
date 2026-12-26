@@ -26,8 +26,6 @@ const { runStage2WorkingDraft } = require('@/lib/autopilot/stage2WorkingDraft') 
 const { runStage3WorkingDraft, verifyStage3Adoption } = require('@/lib/autopilot/stage3WorkingDraft') as typeof import('@/lib/autopilot/stage3WorkingDraft');
 const { useStrategyStore } = require('@/store/strategyStore') as typeof import('@/store/strategyStore');
 const AutoPilot = (require('./AutoPilot') as typeof import('./AutoPilot')).default;
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const StrategyHeading = (require('./StrategyHeading') as typeof import('./StrategyHeading')).default;
 
 const result: Checkpoint = {
   snapshot: {
@@ -364,11 +362,11 @@ test('入力がそろっていれば、理解して開始で初めて実行処�
   expect(jest.mocked(fetch).mock.calls[0][0]).toBe('/api/autopilot');
 });
 
-test('入口ボタンは「戦略をつくる」の見出しの右横に、同じ行で並ぶ', () => {
-  render(<StrategyHeading />);
-  const heading = screen.getByRole('heading', { name: '戦略をつくる' });
-  const entry = screen.getByRole('button', { name: 'AutoPilotで一括作成' });
-  expect(heading.parentElement).toBe(entry.parentElement);
-  expect(heading.parentElement?.className).toContain('flex');
-  expect(heading.compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+test('管理コンソールのAutoPilotページに、説明と一括作成の入口が表示される', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const AdminAutoPilotPage = (require('@/app/admin/autopilot/page') as typeof import('@/app/admin/autopilot/page')).default;
+  render(<AdminAutoPilotPage />);
+  expect(screen.getByRole('heading', { name: 'AutoPilot' })).toBeTruthy();
+  expect(screen.getByText('経営戦略・実行計画の一括作成')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'AutoPilotで一括作成' })).toBeTruthy();
 });

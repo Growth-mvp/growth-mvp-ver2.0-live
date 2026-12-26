@@ -31,8 +31,8 @@ const sidebarHrefs = Array.from(
 ).sort();
 
 describe('画面レジストリの属性', () => {
-  it('登録画面は48件（個人プロフィール画面の追加後）', () => {
-    expect(SCREENS).toHaveLength(49);
+  it('登録画面は50件（管理コンソールのAutoPilot画面の追加後）', () => {
+    expect(SCREENS).toHaveLength(50);
   });
 
   it('lifecycle は active / legacy / undetermined のいずれかで、用途未確定の画面は指定の5件だけ', () => {
@@ -52,10 +52,11 @@ describe('画面レジストリの属性', () => {
     );
   });
 
-  it('helpEnabled は主要画面（トップ、STAGE0〜6、組織変革、経営計画書、招待と権限）だけが有効', () => {
+  it('helpEnabled は主要画面（トップ、STAGE0〜6、組織変革、経営計画書、AutoPilot、招待と権限）だけが有効', () => {
     const enabled = SCREENS.filter((s) => s.helpEnabled === true).map((s) => s.id).sort();
     expect(enabled).toEqual(
       [
+        'admin-autopilot',
         'admin-invites',
         'admin-members',
         'home',
@@ -86,7 +87,7 @@ describe('画面レジストリの属性', () => {
     const withRole = SCREENS.filter((s) => s.requiredRole !== undefined);
     expect(withRole.every((s) => s.requiredRole === 'admin')).toBe(true);
     expect(withRole.map((s) => s.pathname).sort()).toEqual(
-      ['/admin', '/admin/company-knowledge', '/admin/data-management', '/admin/invites', '/admin/members', '/admin/org-insights']
+      ['/admin', '/admin/autopilot', '/admin/company-knowledge', '/admin/data-management', '/admin/invites', '/admin/members', '/admin/org-insights']
     );
   });
 
