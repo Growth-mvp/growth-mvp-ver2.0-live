@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- DB・OpenAI モックの型は意図的に緩く定義している */
+import { passingReview } from './reviewFixture';
 jest.mock('server-only', () => ({}));
 jest.mock('@/lib/supabaseAdmin', () => ({ getSupabaseAdmin: jest.fn() }));
 jest.mock('@/lib/server/rbacGuard', () => ({
@@ -110,9 +111,76 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
     ] } },
     ...fixture,
   }));
+  test.each([
+    ['日本製罐相当', '金属缶の赤字と不動産賃貸の安定収益', '品質と供給を守る'],
+    ['TRYFUT相当', '紙媒体の縮小と新規配信の採算', '継続契約を優先する'],
+    ['NGK相当', '素材事業と蓄電事業の資源配分', '資本効率を重視する'],
+    ['意思あり', '訪問介護の移動負担', '遠隔地への拡大を見送る'],
+    ['意思なし', '宿泊予約の直販比率低下', ''],
+    ['技術継承', '熟練者の退職', '人材育成と技術継承にOJTを使う'],
+    ['非製造業', '法律相談の初回回答の遅れ', '相談受付を一本化する'],
+    ['部門未登録', '顧客対応の引き継ぎ漏れ', ''],
+  ])('%s の資料が審査まで届き、審査不能時には返さない', async (_, issue, intent) => {
+    model.mockReset().mockResolvedValueOnce(modelResponse({ sections })).mockResolvedValueOnce(modelResponse({}));
+    const response = await run({
+      businessSegments: [], businessPortfolio: undefined, storyDraft: [], winPatternsCandidate: [],
+      swotSuggestions: {}, weakness: issue, ceoIntent: '', answers12: intent ? [{ id: 'ch0-q1', answer: intent }] : [],
+    });
+    expect(response.status).toBe(422);
+    expect((await response.json()).finalStory).toBeUndefined();
+    const source = JSON.parse(model.mock.calls[1][0].messages[1].content).source;
+    expect(source).toContain(issue);
+    if (intent) expect(source).toContain(intent);
+    expect(source).not.toContain('外販OEM');
+  });
+
+  test('目標の相違はAI満点でも不合格で、修正失敗時に元の案を通さない', async () => {
+    const wrong = sections.map((s, i) => i === 2
+      ? { ...s, body: '2029年度の営業利益目標は999百万円とする。' } : s);
+    model.mockReset()
+      .mockResolvedValueOnce(modelResponse({ sections: wrong }))
+      .mockResolvedValueOnce(modelResponse(passingReview))
+      .mockResolvedValueOnce(modelResponse({ sections: wrong }));
+    expect((await run()).status).toBe(422);
+    expect(model).toHaveBeenCalledTimes(3);
+    expect(model.mock.calls[2][0].messages[1].content).toContain('【作成する章】どんな未来');
+  });
+
+  test('審査時間が残らなければ未確認の本文を返さない', async () => {
+    let now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      model.mockReset().mockImplementationOnce(async () => {
+        now += 83_000;
+        return modelResponse({ sections });
+      });
+      expect((await run()).status).toBe(422);
+      expect(model).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test('重大な不合格は満点でも対象章だけ修正し再審査する', async () => {
+    const critical = [{ chapter: 2, problem: '調査のみ', fix: '選択を示す' }];
+    model.mockReset()
+      .mockResolvedValueOnce(modelResponse({ sections }))
+      .mockResolvedValueOnce(modelResponse({ ...passingReview, critical }))
+      .mockResolvedValueOnce(modelResponse({ sections: [
+        { heading: headings[0], body: '採用してはいけない別の文章。' },
+        { heading: headings[1], body: '安定供給を維持できる範囲で低採算品の価格改定を優先する。' },
+      ] }))
+      .mockResolvedValueOnce(modelResponse(passingReview))
+      .mockResolvedValueOnce(modelResponse({}));
+    const result = await (await run()).json();
+    expect(result.finalStory[0].body).toBe(chapterOne);
+    expect(result.finalStory[1].body).toContain('価格改定');
+    expect(model.mock.calls[2][0].messages[1].content).toContain('【作成する章】どう戦う');
+    expect(model.mock.calls[3][0].messages[1].content).toContain('価格改定');
+  });
 
   test('確認済みの利益試算をAIが省いた場合は、前提とともに第1章へ反映する', async () => {
-    model.mockResolvedValue(modelResponse({ sections }));
+    model.mockResolvedValueOnce(modelResponse({ sections })).mockResolvedValueOnce(modelResponse(passingReview));
     const result = await run({
       confirmedYenYears: [2026],
       csvFinanceData: [{ year: 2026, '売上高(円)': 11442246000, '営業利益(円)': -307863000 }],
@@ -148,6 +216,7 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
     };
     model.mockImplementation(async (args: { messages: { role: string; content: string }[] }) => {
       const system = args.messages.find(({ role }) => role === 'system')?.content ?? '';
+      if (system.includes("三視点")) return modelResponse(passingReview);
       return modelResponse(system.includes('中期経営計画の設計を支援') ? midterm : { sections });
     });
 
@@ -173,7 +242,7 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
       model.mockImplementationOnce(async () => {
         millis = start + 67_000;
         return { choices: [{ finish_reason: 'length', message: { content: null } }] };
-      }).mockResolvedValueOnce(modelResponse({ sections })).mockResolvedValueOnce(modelResponse({}));
+      }).mockResolvedValueOnce(modelResponse({ sections })).mockResolvedValueOnce(modelResponse(passingReview));
       const result = await run();
       expect(result.status).toBe(200);
       expect((await result.json()).finalStory).toHaveLength(4);
@@ -193,7 +262,7 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
         { ...sections[3], body: '事業セグメントが未入力の場合も成長シフト仮説として書く。' },
       ] }))
       .mockResolvedValueOnce(modelResponse({ sections: [sections[3], sections[1], { ...sections[0], body: '別の本文。' }] }))
-      .mockResolvedValueOnce(modelResponse({}));
+      .mockResolvedValueOnce(modelResponse(passingReview));
     const response = await run();
     expect(response.status).toBe(200);
     expect((await response.json()).finalStory.map(({ body }: { body: string }) => body)).toEqual(sections.map(({ body }) => body));
@@ -237,7 +306,7 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
     model
       .mockRejectedValueOnce(new Error('timeout'))
       .mockResolvedValueOnce(modelResponse({ sections }))
-      .mockResolvedValueOnce(modelResponse({}));
+      .mockResolvedValueOnce(modelResponse(passingReview));
     const response = await run();
     expect(response.status).toBe(200);
     expect((await response.json()).finalStory[0].body).toBe(chapterOne);
@@ -263,7 +332,7 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
         { heading: headings[2], body: '別の本文。' },
         sections[3],
       ] }))
-      .mockResolvedValueOnce(modelResponse({}));
+      .mockResolvedValueOnce(modelResponse(passingReview));
     const response = await run();
     expect(response.status).toBe(200);
     expect((await response.json()).finalStory.map(({ body }: { body: string }) => body)).toEqual(sections.map(({ body }) => body));

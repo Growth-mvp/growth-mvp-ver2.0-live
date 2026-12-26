@@ -18,6 +18,7 @@ const midterm = {
   priorityStrategicThemes: ['既存事業の収益改善'],
   growthStrategy: '成長事業の受注を伸ばす',
   profitImprovementStrategy: '採算性の低い品目を見直す',
+  portfolioPolicy: '既存事業の採算回復を優先する',
   companyWideDecisionCriteria: ['投資回収と顧客価値'],
   deploymentPrinciplesForUnits: ['部門ごとに業績指標と担当を定める'],
 };

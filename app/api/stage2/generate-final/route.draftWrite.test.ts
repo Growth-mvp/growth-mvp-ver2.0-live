@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- DB・OpenAI モックの型は意図的に緩く定義している */
+import { passingReview } from './reviewFixture';
 jest.mock('server-only', () => ({}));
 jest.mock('@/lib/supabaseAdmin', () => ({ getSupabaseAdmin: jest.fn() }));
 jest.mock('@/lib/server/rbacGuard', () => ({
@@ -54,9 +55,9 @@ function setup(aiContent: string) {
   (getAuthUserIdFromBearer as jest.Mock).mockResolvedValue(USER);
   (requireMembership as jest.Mock).mockResolvedValue({ userId: USER, companyId: COMPANY, role: 'manager' });
   process.env.OPENAI_API_KEY = 'test-key';
-  (openai.chat.completions.create as jest.Mock).mockResolvedValue({
+  (openai.chat.completions.create as jest.Mock).mockReset().mockResolvedValueOnce({
     choices: [{ message: { content: aiContent } }],
-  });
+  }).mockResolvedValueOnce({ choices: [{ message: { content: JSON.stringify(passingReview) } }] });
   return { update };
 }
 

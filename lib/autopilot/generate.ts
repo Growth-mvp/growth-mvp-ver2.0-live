@@ -1,3 +1,4 @@
+import { CASCADE, MIDTERM, STRATEGY } from '@/lib/stage2/strategyPrinciples';
 import 'server-only';
 import OpenAI from 'openai';
 import { zodResponseFormat } from 'openai/helpers/zod';
@@ -122,11 +123,12 @@ async function generateStage2<T>(
 
 const autoPilotMidtermSchema = midtermDraftSchema.pick({
   midtermConcept: true, targetVisionForMidterm: true, priorityStrategicThemes: true,
-  growthStrategy: true, profitImprovementStrategy: true, companyWideDecisionCriteria: true, deploymentPrinciplesForUnits: true,
+  growthStrategy: true, profitImprovementStrategy: true, portfolioPolicy: true, companyWideDecisionCriteria: true, deploymentPrinciplesForUnits: true,
 }).required();
 
 export function generateMidtermDraft(snapshot: Snapshot, inputs: object, signal: AbortSignal) {
-  return generateStage2(autoPilotMidtermSchema, 'autopilot_midterm', 'autopilotMidterm', `保存済みの全社戦略案から中期経営計画の設計案を作成する。
+  return generateStage2(autoPilotMidtermSchema, 'autopilot_midterm', 'autopilotMidterm', `${MIDTERM}
+保存済みの全社戦略案から中期経営計画の設計案を作成する。
 snapshot.targetsが利用者の設定した業績目標。年度、金額、単位の解釈を変えず、金額を勝手に追加しない。
 登録情報と仮説を区別し、事業ごとの注力・収益改善・資源配分の判断を表現する。inputs.aiProposalsはAIが作成した仮回答で、経営者の意思や決定として扱わない。
 テキストの各項目は1〜2文とし、配列は2〜4項目まで、各項目を短くまとめる。`,
@@ -154,7 +156,8 @@ answersByQuestionIdには指定された各質問の短い仮回答を、質問I
 }
 
 export function generateStrategy(snapshot: Snapshot, signal: AbortSignal) {
-  return generate(stage2Schema, 'autopilotStage2', `STAGE2の全社戦略案を作る。
+  return generate(stage2Schema, 'autopilotStage2', `${STRATEGY}
+STAGE2の全社戦略案を作る。
 registeredIssues にあるSTAGE1の論点とその根拠を起点にし、それらに対応する経営課題を具体化する。論点にある確認事項は未検証のまま扱う。
 登録済み事業と財務の現状を踏まえ、業績に影響する課題を優先する。外部環境や顧客行動の未検証の見立ては仮説と表示する。
 12問すべてに、受け取ったIDと順序を維持して短く仮回答する。
@@ -163,7 +166,8 @@ prioritiesは1〜4件。`, { snapshot, questions: STAGE2_QUESTIONS_12.map(({ id,
 }
 
 export async function generateDepartments(snapshot: Snapshot, strategy: StrategyDraft, signal: AbortSignal) {
-  const draft = await generate(stage3Schema, 'autopilotStage3', `STAGE3の部門戦略と部門間調整案を作る。
+  const draft = await generate(stage3Schema, 'autopilotStage3', `${CASCADE}
+STAGE3の部門戦略と部門間調整案を作る。
 入力departmentsの全IDを一度ずつ使う。各部門の6問に順序通りに仮回答し、実行を提案する施策を1件ずつ選ぶ。
 全社課題のどれに貢献するかを priorities の0始まりの位置で指定。施策の重複があれば役割を分け、資源配分・協力・見送る案の要点をcoordinationに記載する。
 {"departments":[{"departmentId":"入力ID","role":"部門の役割案","answers":["6問それぞれの仮回答"],"project":{"title":"施策案","priorityIndex":0,"rationale":"選択理由","kpi":"施策成果を測る指標"}}],"coordination":[{"departmentIds":["入力ID","入力ID"],"decision":"協力・役割分担の案"}]}

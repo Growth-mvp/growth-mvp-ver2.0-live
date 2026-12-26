@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- DB・OpenAI モックの型は意図的に緩く定義している */
+import { passingReview } from './reviewFixture';
 jest.mock('server-only', () => ({}));
 jest.mock('@/lib/supabaseAdmin', () => ({ getSupabaseAdmin: jest.fn() }));
 jest.mock('@/lib/server/rbacGuard', () => ({
@@ -202,7 +203,7 @@ describe('POST /api/stage2/generate-final: 人材配分・事業区分・STAGE2�
     expect(user).not.toContain('外販OEMと自動車部品向け新規受注を組み合わせる');
   });
 
-  it('出力の人材配分の文は残し、研修・育成の計画文だけを除く', async () => {
+  it('出力の人材配分の文は残し、入力に根拠のある研修も残す', async () => {
     const content = JSON.stringify({
       sections: [
         { heading: 'なぜ今', body: sectionBody('B事業の人材が不足しており、成長投資の前に人材配分の優先順位を決める必要がある。') },
@@ -211,12 +212,12 @@ describe('POST /api/stage2/generate-final: 人材配分・事業区分・STAGE2�
         { heading: 'どう実行する', body: sectionBody('') },
       ],
     });
-    (openai.chat.completions.create as jest.Mock).mockResolvedValue({ choices: [{ message: { content } }] });
+    (openai.chat.completions.create as jest.Mock).mockResolvedValueOnce({ choices: [{ message: { content } }] }).mockResolvedValueOnce({ choices: [{ message: { content: JSON.stringify(passingReview) } }] });
 
-    const res = await POST(req({ answers12: [{ id: 'ch0-q1', answer: '危機' }] }));
+    const res = await POST(req({ answers12: [{ id: 'ch0-q1', answer: "技術継承のため全社研修を年4回実施" }] }));
     const text = JSON.stringify(await res.json());
 
     expect(text).toContain('人材配分の優先順位を決める必要がある');
-    expect(text).not.toContain('全社研修を年4回実施');
+    expect(text).toContain('全社研修を年4回実施');
   });
 });
