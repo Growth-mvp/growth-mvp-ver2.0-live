@@ -74,7 +74,7 @@ test('手動の最終案は、manager でも従来どおり権限の段階を通
   expect(response?.status).not.toBe(403);
 });
 
-describe('AutoPilotの最終戦略本文', () => {
+describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot) => {
   const headings = ['なぜ今', 'どう戦う', 'どんな未来', 'どう実行する'];
   const chapterOne =
     '2026年度は売上高114億円に対し、営業損失は約3億円だった。' +
@@ -92,7 +92,7 @@ describe('AutoPilotの最終戦略本文', () => {
   });
   const run = () => POST(req({
     strategyDataId: STRATEGY_ID,
-    autoPilot: true,
+    ...(autoPilot ? { autoPilot: true } : {}),
     companyTargets: [{ label: '営業利益', base: 200, unit: '百万円', dueYear: 2029 }],
     businessSegments: [{ name: '金属缶' }, { name: '不動産賃貸' }],
   }));
@@ -127,11 +127,16 @@ describe('AutoPilotの最終戦略本文', () => {
   });
 
   test('2回とも章が揃わなければ、定型文で埋めず再開可能なエラーを返す', async () => {
-    model.mockResolvedValueOnce(modelResponse({})).mockResolvedValueOnce(modelResponse({ sections: [sections[0]] }));
+    model.mockResolvedValueOnce(modelResponse({ sections: [
+      { heading: headings[0], body: '業種=製造業／売上=—／人数=—\nM=' },
+      { heading: headings[1], body: '当社が選ぶべき戦い方は、既存事業を個別に改善し続けることではない。' },
+      { heading: headings[2], body: 'したがって第3章では、目指す未来を「顧客から選ばれる理由」として具体化する。' },
+      { heading: headings[3], body: '経営会議では、経営会議や部門レビューを通じて確認する。' },
+    ] })).mockResolvedValueOnce(modelResponse({ sections: [sections[0]] }));
     const response = await run();
     expect(response.status).toBe(422);
     const result = await response.json();
-    expect(result.code).toBe('autopilot_stage2_story_incomplete');
+    expect(result.code).toBe(autoPilot ? 'autopilot_stage2_story_incomplete' : 'stage2_story_incomplete');
     expect(result.error).toContain('保存済みのたたき台から再開');
     expect(result.finalStory).toBeUndefined();
     expect(model).toHaveBeenCalledTimes(2);
