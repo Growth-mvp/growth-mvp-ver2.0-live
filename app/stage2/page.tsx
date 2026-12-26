@@ -50,7 +50,7 @@ import {
 } from '@/lib/strategy/saveScope';
 import { restoreWithAudit } from '@/utils/persist/restoreWithAudit';
 import type { IssueBlock, MetricsSummary, StoryChapter, WinPatternCandidate, Stage2State, Stage2Answer, Stage2FinalDocumentEdits, Stage2DeepDive } from '@/types/strategy';
-import { commitFinalStoryDraft, FINAL_STORY_INVALID_MESSAGE, FINAL_STORY_SAVE_FAILED_MESSAGE, isSameStoryChapters } from '@/lib/stage2/finalStoryDraft';
+import { commitFinalStoryDraft, FINAL_STORY_INVALID_MESSAGE, FINAL_STORY_SAVE_FAILED_MESSAGE, incompleteChapterMessage, isSameStoryChapters } from '@/lib/stage2/finalStoryDraft';
 import { authFetchJson, AuthFetchError } from '@/utils/authFetch';
 import { aiFetchJson } from '@/utils/aiFetch';
 import { AiProcessingBar } from '@/components/ui/AiProcessingStatus';
@@ -3778,7 +3778,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
           ? e.status === 401
             ? 'セッションが切れています。ログインし直してください。'
             : e.status === 422
-            ? FINAL_STORY_INVALID_MESSAGE
+            ? incompleteChapterMessage(e.bodyText) ?? FINAL_STORY_INVALID_MESSAGE
             : e.bodyText || e.message
           : e?.message || 'API error';
         throw new Error(msg);
