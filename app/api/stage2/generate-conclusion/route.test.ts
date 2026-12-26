@@ -158,6 +158,11 @@ describe('POST /api/stage2/generate-conclusion', () => {
     const res = await POST(req({ strategyDataId: STRATEGY_ID, expectedRevision: REVISION }));
 
     expect(res.status).toBe(200);
+    const [[request]] = (openai.chat.completions.create as jest.Mock).mock.calls;
+    const system = request.messages[0].content;
+    expect(system).toContain('本文と同じ自然な「だ・である」調');
+    expect(system).toContain('その選択が今必要な理由と、顧客が当社を選ぶ理由をつなげ');
+
     expect((await res.json()).revision).toBe(REVISION + 1);
     expect(requireMembership).toHaveBeenCalledWith(admin, USER, MEMBER_COMPANY);
     expect(openai.chat.completions.create).toHaveBeenCalledTimes(1);

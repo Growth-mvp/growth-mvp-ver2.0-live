@@ -113,7 +113,13 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
     expect(repairPrompt).toContain('【作成する章】どう戦う、どう実行する');
     expect(repairPrompt).toContain('金属缶');
     expect(repairPrompt).toContain('200');
-    expect(JSON.stringify(model.mock.calls[0][0].messages)).toContain('現状の延長で何が危ういか');
+    const initialPrompt = JSON.stringify(model.mock.calls[0][0].messages);
+    expect(initialPrompt).toContain('現状の延長で何が危ういか');
+    expect(initialPrompt).toContain('判断を遅らせたときに失い得るもの、今決めるべきことを因果でつなぐ');
+    expect(initialPrompt).toContain('接点が確認できない事業は、収益基盤や資源配分上の役割を示す');
+    expect(initialPrompt).not.toContain('少なくとも1段落で「複数事業を組み合わせて顧客価値を高める戦い方」');
+    expect(repairPrompt).toContain('各段落で一つの判断を前に進める');
+    expect(repairPrompt).toContain('判断を遅らせたときに失い得るもの、今決めるべきことを因果でつなぐ');
   });
 
   test('初回の生成が失敗しても、再生成で4章が揃えば返す', async () => {
