@@ -2,10 +2,34 @@ import { buildDbRowFromState, buildStateFromDbRow } from '@/utils/supabase/strat
 import {
   commitFinalStoryDraft,
   FINAL_STORY_PLACEHOLDER_BODY,
+  incompleteChapterMessage,
   isValidFinalStoryDraft,
   type FinalStoryDraftCommit,
   type FinalStoryDraftSaveResult,
 } from './finalStoryDraft';
+
+describe('incompleteChapterMessage', () => {
+  test('章不足の既知コードは、不足章名を含むAPIの日本語エラーを返す', () => {
+    const body = JSON.stringify({
+      code: 'stage2_story_incomplete',
+      error: '最終戦略案の「どう戦う」「どう実行する」を作成できませんでした。保存済みのたたき台から再開できます。',
+    });
+    expect(incompleteChapterMessage(body)).toContain('「どう戦う」「どう実行する」');
+  });
+
+  test('AutoPilotの章不足コードも同じく扱う', () => {
+    const body = JSON.stringify({ code: 'autopilot_stage2_story_incomplete', error: '最終戦略案の「なぜ今」を作成できませんでした。' });
+    expect(incompleteChapterMessage(body)).toContain('「なぜ今」');
+  });
+
+  test('不明な422・不正なJSON・本文なしは既存の一般メッセージに任せる', () => {
+    expect(incompleteChapterMessage(JSON.stringify({ code: 'other', error: 'x' }))).toBeNull();
+    expect(incompleteChapterMessage('<html>bad gateway</html>')).toBeNull();
+    expect(incompleteChapterMessage('')).toBeNull();
+    expect(incompleteChapterMessage(undefined)).toBeNull();
+    expect(incompleteChapterMessage(JSON.stringify({ code: 'stage2_story_incomplete' }))).toBeNull();
+  });
+});
 
 const chapters = (tag: string) =>
   ['第1章：なぜ今', '第2章：どう戦う', '第3章：どんな未来', '第4章：どう実行に落とすか'].map((title) => ({

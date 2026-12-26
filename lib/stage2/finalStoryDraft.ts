@@ -7,6 +7,22 @@ export const FINAL_STORY_INVALID_MESSAGE =
 export const FINAL_STORY_SAVE_FAILED_MESSAGE =
   '最終ストーリーを保存できませんでした。既存の下書きと編集内容は変更していません。もう一度お試しください。';
 
+const INCOMPLETE_CHAPTER_CODES = new Set(['stage2_story_incomplete', 'autopilot_stage2_story_incomplete']);
+
+export function incompleteChapterMessage(bodyText: unknown): string | null {
+  if (typeof bodyText !== 'string') return null;
+  try {
+    const parsed = JSON.parse(bodyText) as { code?: unknown; error?: unknown };
+    if (typeof parsed.code === 'string' && INCOMPLETE_CHAPTER_CODES.has(parsed.code) &&
+        typeof parsed.error === 'string' && parsed.error.trim()) {
+      return parsed.error;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function isSameStoryChapters(saved: unknown, chapters: StoryChapter[]): boolean {
   return (
     Array.isArray(saved) &&

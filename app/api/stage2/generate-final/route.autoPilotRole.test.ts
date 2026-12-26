@@ -243,19 +243,51 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
     expect((await response.json()).finalStory[0].body).toBe(chapterOne);
   });
 
+  test('1回目の章修復後も不足が残る章だけを追加修復し、完成済みの章は置き換えない', async () => {
+    model
+      .mockResolvedValueOnce(modelResponse({ sections: [
+        sections[0],
+        { heading: headings[1], body: '' },
+        sections[2],
+        { ...sections[3], body: '事業セグメントが未入力の場合も成長シフト仮説として書く。' },
+      ] }))
+      .mockResolvedValueOnce(modelResponse({ sections: [
+        { heading: headings[0], body: '別の本文。' },
+        sections[1],
+        sections[2],
+        { heading: headings[3], body: '経営会議では、経営会議や部門レビューを通じて確認する。' },
+      ] }))
+      .mockResolvedValueOnce(modelResponse({ sections: [
+        { heading: headings[0], body: '別の本文。' },
+        { heading: headings[1], body: '別の本文。' },
+        { heading: headings[2], body: '別の本文。' },
+        sections[3],
+      ] }))
+      .mockResolvedValueOnce(modelResponse({}));
+    const response = await run();
+    expect(response.status).toBe(200);
+    expect((await response.json()).finalStory.map(({ body }: { body: string }) => body)).toEqual(sections.map(({ body }) => body));
+    const additionalPrompt = JSON.stringify(model.mock.calls[2][0].messages);
+    expect(additionalPrompt).toContain('【作成する章】どう実行する');
+    expect(additionalPrompt).not.toContain('【作成する章】どう戦う');
+    expect(model.mock.calls[1][1].timeout).toBe(19_000);
+    expect(model.mock.calls[2][1].timeout).toBe(15_000);
+  });
+
   test('2回とも章が揃わなければ、定型文で埋めず再開可能なエラーを返す', async () => {
     model.mockResolvedValueOnce(modelResponse({ sections: [
       { heading: headings[0], body: '業種=製造業／売上=—／人数=—\nM=' },
       { heading: headings[1], body: '当社が選ぶべき戦い方は、既存事業を個別に改善し続けることではない。' },
       { heading: headings[2], body: 'したがって第3章では、目指す未来を「顧客から選ばれる理由」として具体化する。' },
       { heading: headings[3], body: '経営会議では、経営会議や部門レビューを通じて確認する。' },
-    ] })).mockResolvedValueOnce(modelResponse({ sections: [sections[0]] }));
+    ] })).mockResolvedValueOnce(modelResponse({ sections: [sections[0]] }))
+      .mockResolvedValueOnce(modelResponse({ sections: [sections[0]] }));
     const response = await run();
     expect(response.status).toBe(422);
     const result = await response.json();
     expect(result.code).toBe(autoPilot ? 'autopilot_stage2_story_incomplete' : 'stage2_story_incomplete');
     expect(result.error).toContain('保存済みのたたき台から再開');
     expect(result.finalStory).toBeUndefined();
-    expect(model).toHaveBeenCalledTimes(2);
+    expect(model).toHaveBeenCalledTimes(3);
   });
 });

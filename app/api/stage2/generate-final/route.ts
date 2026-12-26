@@ -1330,6 +1330,18 @@ const FINAL_STORY_GUIDANCE = [
   '数字は経営判断の根拠として文中に置く。比較する実績と目標の年度・単位・範囲を明示し、実績同士の差は同じ指標・範囲で比較する。別途提示された検算済みの条件付き試算は、その前提と経営上の意味を伴って第1章に反映する。確認済みの事実と見立ては区別する。未確認事項は判断が変わる箇所に絞り、内部ラベルや執筆指示は本文に入れない。',
 ].join('\n');
 
+type ResponseMeta = { finishReason: string | null; completionTokens?: number; contentLength: number };
+
+function logChapterAttempt(attempt: string, meta: ResponseMeta | undefined, extra: Record<string, unknown> = {}) {
+  console.info('[stage2/generate-final] chapter attempt', {
+    attempt,
+    finishReason: meta?.finishReason ?? null,
+    completionTokens: meta?.completionTokens,
+    contentLength: meta?.contentLength,
+    ...extra,
+  });
+}
+
 function parseFinalStorySections(raw: string): { heading: string; body: string }[] {
   const parsed = extractJsonLoose<{ sections?: SectionLike[] }>(raw);
   const chapters = Array.isArray(parsed?.sections) ? parsed.sections : [];
@@ -1809,7 +1821,9 @@ ${proposalMaterial || '—'}
     let raw = '';
     const usedModel = AI_MODELS.reasoning;
     const primaryProcess = autoPilot ? 'stage2FinalAutoPilot' : 'stage2Final';
-    const repairBudgetMs = 25_000;
+    const firstRepairBudgetMs = 19_000;
+    const additionalRepairBudgetMs = 15_000;
+    const repairBudgetMs = firstRepairBudgetMs + additionalRepairBudgetMs;
 
     // ★ ログ記録（データ混入デバッグ用）
     console.log('[stage2/generate-final] OpenAI call info', {
@@ -1863,6 +1877,7 @@ ${proposalMaterial || '—'}
       suspiciousKeywordFlags: suspiciousKeywords,
     });
 
+    let primaryMeta: ResponseMeta | undefined;
     try {
       if (process.env.NODE_ENV === 'development' || process.env.DEBUG_AI_MODELS === '1') {
         console.log(`[AI] stage2-final-strategy → ${AI_MODELS.reasoning}`);
@@ -1884,7 +1899,9 @@ ${proposalMaterial || '—'}
               (autoPilot ? '\n四章を一度で返す。各章は論点を絞った2〜3段落を目安にし、未確認事項を列挙しない。' : ''),
           user: userPrompt,
           processKey: primaryProcess,
+          onResponseMeta: (meta) => { primaryMeta = meta; },
         });
+        logChapterAttempt('initial', primaryMeta);
       }
 
       // ★ 診断：Luna raw response の確認
@@ -1904,13 +1921,20 @@ ${proposalMaterial || '—'}
 
     let sections = parseFinalStorySections(raw);
     const headingsToRepair = findIncompleteChapters(sections);
-    const repairTimeoutMs = Math.min(repairBudgetMs, remainingMs() - 2_000);
-    if (headingsToRepair.length && repairTimeoutMs >= 8_000) {
+
+    const repairIncompleteChapters = async (
+      missing: string[],
+      current: { heading: string; body: string }[],
+      timeoutMs: number,
+      attempt: 'repair' | 'additional',
+    ) => {
+      let meta: ResponseMeta | undefined;
+      const startedAt = Date.now();
       try {
-        const repaired = parseFinalStorySections(await callOpenAIChat({
+        const repairedRaw = await callOpenAIChat({
           model: AI_MODELS.reasoning,
           temperature: 0.35,
-          timeoutMs: repairTimeoutMs,
+          timeoutMs,
           system: [
             'あなたは経営会議資料の編集者です。指定された章だけを作成してください。',
             FINAL_STORY_GUIDANCE,
@@ -1919,20 +1943,51 @@ ${proposalMaterial || '—'}
           ].join('\n'),
           user: [
             userPrompt,
-            `【作成する章】${headingsToRepair.join('、')}`,
-            `【維持する章（本文の重複を避けるための参考）】${JSON.stringify(sections.filter(({ heading }) => !headingsToRepair.includes(heading)))}`,
+            `【作成する章】${missing.join('、')}`,
+            `【維持する章（本文の重複を避けるための参考）】${JSON.stringify(current.filter(({ heading }) => !missing.includes(heading)))}`,
           ].join('\n\n'),
           processKey: 'stage2FinalRepair',
-        }));
-        sections = sections.map((section, index) =>
-          headingsToRepair.includes(section.heading) ? repaired[index] : section,
+          onResponseMeta: (m) => { meta = m; },
+        });
+        const repaired = parseFinalStorySections(repairedRaw);
+        logChapterAttempt(attempt, meta, {
+          durationMs: Date.now() - startedAt,
+          requestedChapters: missing,
+          chapterLengths: repaired.map(({ body }) => body.length),
+        });
+        return current.map((section, index) =>
+          missing.includes(section.heading) && repaired[index]?.body ? repaired[index] : section,
         );
       } catch {
-        console.warn('[stage2/generate-final] chapter repair failed', { requestId, autoPilot, headingsToRepair });
+        console.warn('[stage2/generate-final] chapter repair failed', { requestId, autoPilot, attempt, chapters: missing });
+        return current;
       }
+    };
+
+    const firstRepairTimeoutMs = Math.min(firstRepairBudgetMs, remainingMs() - 2_000);
+    let firstRepairRan = false;
+    if (headingsToRepair.length && firstRepairTimeoutMs >= 8_000) {
+      firstRepairRan = true;
+      sections = await repairIncompleteChapters(headingsToRepair, sections, firstRepairTimeoutMs, 'repair');
+    }
+
+    const missingAfterRepair = findIncompleteChapters(sections);
+    const additionalTimeoutMs = Math.min(additionalRepairBudgetMs, remainingMs() - 2_000);
+    const additionalRepairRan = firstRepairRan && missingAfterRepair.length > 0 && additionalTimeoutMs >= 8_000;
+    if (additionalRepairRan) {
+      sections = await repairIncompleteChapters(missingAfterRepair, sections, additionalTimeoutMs, 'additional');
     }
 
     const unresolved = findIncompleteChapters(sections);
+    console.info('[stage2/generate-final] chapter recovery summary', {
+      requestId,
+      autoPilot,
+      initialMissing: headingsToRepair,
+      firstRepairRan,
+      additionalRepairRan,
+      unresolved,
+      remainingMs: remainingMs(),
+    });
     if (unresolved.length) {
       console.warn('[stage2/generate-final] chapters remain incomplete', { requestId, autoPilot, chapters: unresolved });
       return NextResponse.json({
