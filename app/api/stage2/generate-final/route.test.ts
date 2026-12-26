@@ -141,7 +141,7 @@ describe('POST /api/stage2/generate-final: 人材配分・事業区分・STAGE2�
     process.env.OPENAI_API_KEY = originalKey;
   });
 
-  it('システムプロンプトに、事業区分の維持・人/お金/時間の確認・戦略仮説の明示・STAGE3境界が含まれる', async () => {
+  it('システムプロンプトに、事業区分の維持・人/お金/時間の確認・戦略仮説の明示・社内工程名の禁止が含まれる', async () => {
     (openai.chat.completions.create as jest.Mock).mockResolvedValue({ choices: [{ message: { content: '{}' } }] });
     await POST(req({ answers12: [{ id: 'ch1-q1', answer: 'A事業：既存市場は縮小' }] }));
 
@@ -154,8 +154,8 @@ describe('POST /api/stage2/generate-final: 人材配分・事業区分・STAGE2�
     expect(system).toContain('その区分を分析単位として優先する');
     expect(system).toContain('A事業とB事業の間で、人・お金・時間をどう配分するかの単位で整理する');
     expect(system).toContain('事業別・部門別の展開に残すもの');
-    expect(system).toContain('本文には「STAGE」「ステージ」などの社内の工程名を書かない');
-    expect(system).toContain('業績目標（売上・営業利益）の数値は【業績目標】に書かれた値をそのまま使う');
+    expect(system).toContain('本文に「STAGE」「ステージ」などの社内工程名');
+    expect(system).toContain('業績目標（売上・営業利益）の数値は入力された値をそのまま使い');
   });
 
   it('12問回答の「人材が不足」は、AIへの入力から削られない', async () => {
@@ -196,10 +196,11 @@ describe('POST /api/stage2/generate-final: 人材配分・事業区分・STAGE2�
     const messages = (openai.chat.completions.create as jest.Mock).mock.calls[0][0].messages;
     const system = messages.find((message: { role: string }) => message.role === 'system').content as string;
     const user = messages.find((message: { role: string }) => message.role === 'user').content as string;
-    expect(system).toContain('独立した入力項目に同じ会社・事業の語が出ても、それだけで事業・製品・顧客・受注機会の関係を推定しない');
+    expect(system).toContain('一方、複数の企業情報を組み合わせて新しい戦略的可能性を提案することは積極的に行う');
     expect(user).toContain('\"scope\":\"company\"');
     expect(user).toContain('\"business\":\"自動車部品\"');
-    expect(user).toContain('各項目は別々の判断単位');
+    expect(user).toContain('経営課題ごとの根拠・対象・条件は、確認済みの事実として他の課題へ流用しない');
+    expect(user).toContain('確認済みの事実として事業、設備、製品、顧客、受注実績を混同してはならない');
     expect(user).not.toContain('外販OEMと自動車部品向け新規受注を組み合わせる');
   });
 
