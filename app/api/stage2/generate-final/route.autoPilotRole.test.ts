@@ -178,9 +178,16 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
     const initialPrompt = JSON.stringify(model.mock.calls[0][0].messages);
     expect(initialPrompt).toContain('現状の延長で何が危ういか');
     expect(initialPrompt).toContain('判断を遅らせたときに失い得るもの、今決めるべきことを因果でつなぐ');
+    expect(initialPrompt).toContain('なぜ変えるのか');
+    expect(initialPrompt).toContain('会社は何を優先するのか');
+    expect(initialPrompt).toContain('自分の事業・部門は何から始めるのか');
+    expect(initialPrompt).toContain('部門ごとの最初の判断または成果物');
+    expect(initialPrompt).toContain('本文は現場社員にも伝わる平易な言葉');
     expect(initialPrompt).toContain('接点が確認できない事業は、収益基盤や資源配分上の役割を示す');
     expect(initialPrompt).not.toContain('少なくとも1段落で「複数事業を組み合わせて顧客価値を高める戦い方」');
     expect(repairPrompt).toContain('各段落で一つの判断を前に進める');
+    expect(repairPrompt).toContain('なぜ変えるのか');
+    expect(repairPrompt).toContain('自分の事業・部門は何から始めるのか');
     for (const call of model.mock.calls.slice(0, 2)) {
       const user = call[0].messages.find(({ role }: { role: string }) => role === 'user').content as string;
       const handoff = user.split('【たたき台の優先判断・根拠・判断条件（編集内容を反映）】')[1].split('【外部環境分析')[0];
