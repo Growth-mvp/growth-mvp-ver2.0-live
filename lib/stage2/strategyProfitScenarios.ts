@@ -69,7 +69,7 @@ export function missingProfitScenarioProse(body: string, scenarios: ReturnType<t
     const roundedMillion = Number(amount.toFixed(2));
     const hasAmount = moneyAmountsMatch(normalized, amount);
     const describesBreakEven = /(?:収支均衡|損益均衡|赤字を解消|損失を解消)/u.test(normalized);
-    const describesOtherBusiness = /(?:他事業|その他の事業)[\s\S]{0,60}(?:横ばい|同水準|維持)/u.test(normalized);
+    const describesOtherBusiness = /(?:他事業|その他の事業|[\p{L}\p{N}・ー]{2,30})(?:の)?(?:営業利益|利益)(?:が|は)?[\s\S]{0,20}(?:横ばい|同水準|維持)/u.test(normalized);
     if (!(hasAmount && describesBreakEven && describesOtherBusiness)) {
       const displayAmount = oku !== undefined ? `${oku}億円` : `${roundedMillion}百万円`;
       prose.push(`${breakEven.name}を収支均衡まで改善し、他事業の営業利益が横ばいと仮定しても、${targetYear}年度の目標には約${displayAmount}の利益の上積みが必要である。黒字化の先に、その利益をどこから確保するかを決める必要がある。`);

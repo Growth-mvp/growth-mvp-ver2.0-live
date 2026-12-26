@@ -35,6 +35,12 @@ test.each(['約1億1,600万円', '約1.16億円', '約116.359百万円', '約116
   },
 );
 
+test('事業名を明記して利益横ばいを示した場合も、同じ条件付き試算を重複追記しない', () => {
+  const result = buildStrategyProfitScenarios(actual, [2026], goals, segments);
+  const body = '金属缶を収支均衡まで改善しても、不動産賃貸の営業利益が横ばいなら、目標まで約1.16億円の上積みが必要である。';
+  expect(missingProfitScenarioProse(body, result)).not.toContain('他事業の営業利益が横ばいと仮定しても');
+});
+
 test('金額だけが一致しても、前提の違う文章には条件付き試算を補う', () => {
   const result = buildStrategyProfitScenarios(actual, [2026], goals, segments);
   expect(missingProfitScenarioProse('約1億1,600万円の利益改善を検討する。', result)).toContain('金属缶を収支均衡まで改善');
