@@ -78,7 +78,7 @@ test('STAGE2は中計が欠けた時に自動生成し、保存した最終案�
     .mockResolvedValueOnce({ issues: [prioritizedIssue], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
     .mockResolvedValueOnce({ finalStory: chapters })
-    .mockResolvedValueOnce({ midtermStrategy: {
+    .mockResolvedValueOnce({ conclusion: '今回の選択', midtermStrategy: {
       midtermConcept: '採算改善と成長を両立する', targetVisionForMidterm: '継続的に成長する事業構造',
       priorityStrategicThemes: ['採算の改善'], growthStrategy: '重点事業を伸ばす', profitImprovementStrategy: '原価を見直す',
       companyWideDecisionCriteria: ['配分効果による判断'], deploymentPrinciplesForUnits: ['事業別の採算を計測'],
@@ -121,6 +121,7 @@ test('STAGE2は中計が欠けた時に自動生成し、保存した最終案�
 
 test('中計設計の生成が一度止まっても、保存済みのSTAGE2の案から再開する', async () => {
   const { state, run, request, save } = setup();
+  Object.assign(state, { companyTargets: [{ label: '売上高', base: 720000, unit: '百万円', dueYear: 2029 }] });
   request
     .mockResolvedValueOnce({ proposal })
     .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
@@ -131,10 +132,19 @@ test('中計設計の生成が一度止まっても、保存済みのSTAGE2の�
 
   await expect(runStage2WorkingDraft(run, snapshot)).rejects.toThrow('中計設計の応答が途中で終わりました。');
   expect(save).toHaveBeenLastCalledWith('stage2:autopilot-final-draft');
-  request.mockClear().mockResolvedValueOnce({ midtermStrategy: nativeMidterm }).mockResolvedValueOnce(bridge);
+  expect(run.current().stage2FinalDocumentEdits?.generation?.pending).toBe(true);
+  request.mockClear().mockResolvedValueOnce({ conclusion: '全社売上目標は500億円。', midtermStrategy: nativeMidterm });
+  await expect(runStage2WorkingDraft(run, snapshot)).rejects.toThrow('業績目標と一致しません');
+  expect(run.current().stage2FinalDocumentEdits?.generation?.pending).toBe(true);
+  expect(state.setMidtermStrategy).not.toHaveBeenCalled();
+  request.mockClear().mockResolvedValueOnce({ conclusion: '今回の選択', midtermStrategy: nativeMidterm }).mockResolvedValueOnce(bridge);
 
   const handoff = await runStage2WorkingDraft(run, snapshot);
   expect(handoff.bridge).toEqual(bridge);
+  expect(run.current().stage2FinalDocumentEdits?.generation?.pending).toBe(false);
+  expect(request.mock.calls[1][1]?.body).toMatchObject({ stage2FinalDocumentEdits: {
+    conclusion: '今回の選択', midtermStrategy: nativeMidterm,
+  } });
   expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/autopilot', '/api/stage3/generate-strategy-bridge']);
   expect(request.mock.calls[0][1]?.body).toMatchObject({ step: 'stage2-midterm' });
   expect(state.applyGeneratedDraft).toHaveBeenCalledTimes(1);
@@ -147,7 +157,7 @@ test('通常の最終生成から引き渡しに必要な中計4項目が揃っ�
     .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
     .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
-    .mockResolvedValueOnce({ finalStory: chapters, midtermStrategy: nativeMidterm })
+    .mockResolvedValueOnce({ finalStory: chapters, conclusion: '今回の選択', midtermStrategy: nativeMidterm })
     .mockResolvedValueOnce(bridge);
 
   await runStage2WorkingDraft(run, snapshot);
@@ -174,6 +184,16 @@ test('旧版で保存済みのSTAGE2は、同じ目標なら戦略本文を生�
   expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/stage3/generate-strategy-bridge']);
   expect(save).toHaveBeenCalledWith('stage2:autopilot-handoff');
   expect(state.applyGeneratedDraft).not.toHaveBeenCalled();
+});
+
+test.each([true, false])('今回の中計が未生成または未確定の場合は部門作成前に止まる（pending=%s）', async pending => {
+  const { state, run, request, save } = setup();
+  Object.assign(state, {
+    finalStoryDraft: chapters, stage2FinalDocumentEdits: { generation: { id: 'draft', pending } },
+  });
+  await expect(runStage3WorkingDraft(run)).rejects.toThrow('STAGE2');
+  expect(request).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
 });
 
 test('STAGE3では施策を未採用候補として通常の事業・部門戦略書へ保存する', async () => {
@@ -271,7 +291,7 @@ test('市場分析の機会・脅威が空の保存済み引き渡しは再利�
     .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
     .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
-    .mockResolvedValueOnce({ finalStory: chapters, midtermStrategy: nativeMidterm })
+    .mockResolvedValueOnce({ finalStory: chapters, conclusion: '今回の選択', midtermStrategy: nativeMidterm })
     .mockResolvedValueOnce(bridge);
   await runStage2WorkingDraft(run, snapshot);
 
@@ -332,7 +352,7 @@ test('最終本文の作成が中断したら、保存したたたき台から�
   expect(save).toHaveBeenLastCalledWith('stage2:autopilot-strategy-draft');
 
   request.mockClear();
-  request.mockResolvedValueOnce({ finalStory: chapters, midtermStrategy: nativeMidterm }).mockResolvedValueOnce(bridge);
+  request.mockResolvedValueOnce({ finalStory: chapters, conclusion: '今回の選択', midtermStrategy: nativeMidterm }).mockResolvedValueOnce(bridge);
   await expect(runStage2WorkingDraft(run, snapshot)).resolves.toMatchObject({ bridge });
   expect(request.mock.calls.map(([path]) => path)).toEqual([
     '/api/stage2/generate-final', '/api/stage3/generate-strategy-bridge',
@@ -347,7 +367,7 @@ test('最終戦略案の第1章が不足しても、再生成で内容が揃え�
     .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
     .mockResolvedValueOnce({ finalStory: labelOnlyChapters })
-    .mockResolvedValueOnce({ finalStory: chapters, midtermStrategy: nativeMidterm })
+    .mockResolvedValueOnce({ finalStory: chapters, conclusion: '今回の選択', midtermStrategy: nativeMidterm })
     .mockResolvedValueOnce(bridge);
 
   await expect(runStage2WorkingDraft(run, snapshot)).resolves.toMatchObject({ bridge });

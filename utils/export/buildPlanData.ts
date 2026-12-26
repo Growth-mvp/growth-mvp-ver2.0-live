@@ -215,8 +215,9 @@ export function buildPlanData(
         }))
     : [];
 
+  const edits = (state as any)?.stage2FinalDocumentEdits;
   const midtermStrategy = mergeMidtermStrategyIntoDocumentEdits(
-    (state as any)?.stage2FinalDocumentEdits,
+    edits?.generation && state.finalStoryFinal?.length ? toConfirmedEdits(edits) : edits,
     (state as any)?.midtermStrategy,
   )?.midtermStrategy;
 
@@ -356,7 +357,7 @@ function buildConfirmedStage2(state: any, midtermStrategy: any): ConfirmedStage2
     ? picked[1].map((ch: any) => ({ title: ch?.title ?? '', body: ch?.body ?? '' }))
     : [];
 
-  const formalEdits = toConfirmedEdits(edits);
+  const formalEdits = edits?.generation && picked?.[0] !== 'FINAL' ? edits : toConfirmedEdits(edits);
   const editedMts = formalEdits && !edits?.confirmed && !edits?.draftChangedAt ? edits?.midtermStrategy : undefined;
   const mts = midtermStrategy ?? editedMts;
   const core = mts?.strategicCore ?? editedMts?.strategicCore;
@@ -364,7 +365,7 @@ function buildConfirmedStage2(state: any, midtermStrategy: any): ConfirmedStage2
   return {
     storySource: picked ? picked[0] : 'NONE',
     chapters,
-    conclusion: pickText(formalEdits?.conclusion, state?.stage2FinalGeneratedConclusion),
+    conclusion: pickText(formalEdits?.conclusion, edits?.generation ? undefined : state?.stage2FinalGeneratedConclusion),
     customerValue: pickText(core?.customerValue),
     primaryShift: pickText(core?.primaryShift),
     growthStrategy: pickText(mts?.growthStrategy, editedMts?.growthStrategy),

@@ -1,4 +1,5 @@
 import {
+  generatedDocument,
   buildConfirmedDocumentEdits,
   buildStrategicAssumptions,
   findUnconfirmedChanges,
@@ -227,5 +228,40 @@ describe('pickFinancialTargets', () => {
 
     expect(result.operatingProfit).toBeUndefined();
     expect(result.revenue).toBeUndefined();
+  });
+});
+
+describe('再生成した本文と補助項目の世代', () => {
+  const prior = {
+    conclusion: '旧編集結論', midtermStrategy: { midtermConcept: '旧編集', portfolioPolicy: '旧配分' },
+    confirmed: { conclusion: '確定済み', confirmedAt: '2026-12-01' },
+    autoPilot: { finalBasis: '旧チェックポイント' },
+  };
+  const pending = generatedDocument({ id: 'new', confirmed: true, previous: prior, previousChapters: chapters('旧編集本文') });
+
+  it('旧編集内容を保管し、表示と確定には使わない', () => {
+    expect(pending.generation?.previous).toMatchObject({
+      conclusion: '旧編集結論', midtermStrategy: prior.midtermStrategy, chapters: chapters('旧編集本文'),
+    });
+    expect(pending.conclusion).toBeUndefined();
+    expect(pending.autoPilot).toBeUndefined();
+    expect(mergeMidtermStrategyIntoDocumentEdits(pending, prior.midtermStrategy)?.midtermStrategy).toBeUndefined();
+    expect(toConfirmedEdits(pending)?.conclusion).toBe('確定済み');
+    expect(() => buildConfirmedDocumentEdits({
+      edits: pending, confirmedAt: 'now', assumptions: { internal: [], external: [], implications: [] },
+    })).toThrow('未生成');
+  });
+
+  it('同じ生成の補完のみ許可し、未生成のキーに旧中計の値を混ぜない', () => {
+    const supplement = {
+      id: 'new', confirmed: true, previous: pending, retry: true,
+      conclusion: '新しい結論', plan: { midtermConcept: '新コンセプト' },
+    };
+    expect(() => generatedDocument({ ...supplement, id: 'stale' })).toThrow('更新');
+    const completed = generatedDocument(supplement);
+    expect(completed.generation).toMatchObject({ id: 'new', pending: false });
+    expect(completed.conclusion).toBe('新しい結論');
+    expect(mergeMidtermStrategyIntoDocumentEdits(completed, prior.midtermStrategy)?.midtermStrategy).toEqual(supplement.plan);
+    expect(toConfirmedEdits(completed)?.conclusion).toBe('確定済み');
   });
 });

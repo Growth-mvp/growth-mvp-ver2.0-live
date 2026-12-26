@@ -5,7 +5,7 @@ import { departmentKeyOf } from '@/lib/cascade/stage3Adjustment';
 import { buildDeptProposals, pickAdoptableProject, stripOkrIdentity } from '@/lib/cascade/stage3Candidates';
 import { draftDepartmentsFrom, keepRegeneratedCandidates, newProjectCandidatesFrom, projectSelectionsFrom, selectionsFrom } from '@/lib/cascade/stage3Draft';
 import { MAX_DRAFTS, WorkspaceStateSchema, latestDraft, type WorkspaceState } from '@/lib/cascade/stage3StrategyBook';
-import { isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
+import { isSameStoryChapters, isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 import type { WorkingRun } from './stage2WorkingDraft';
 
 type AnyRecord = Record<string, unknown>;
@@ -55,6 +55,11 @@ function autoPilotAdoptedDepartmentKeys(state: WorkspaceState, departments: unkn
 
 export async function runStage3WorkingDraft({ current, save, request, detail }: WorkingRun) {
   const initial = current();
+  const edits = initial.stage2FinalDocumentEdits;
+  if (edits?.generation && (edits.generation.pending || edits.draftChangedAt || !edits.confirmed ||
+      !isValidFinalStoryDraft(initial.finalStoryFinal) || !isSameStoryChapters(initial.finalStoryDraft, initial.finalStoryFinal))) {
+    throw new Error('STAGE2の本文と中計設計の確定を確認できませんでした。');
+  }
   if (!initial.departments?.length) {
     const segments = initial.businessSegments?.filter((segment) => segment.name.trim()) ?? [];
     const units = segments.length ? segments : [{
@@ -119,7 +124,7 @@ export async function runStage3WorkingDraft({ current, save, request, detail }: 
       departments: [{ name: department.name, missionDraft: department.mission, projects: [], answers: department.answers2?.[0]?.steps ?? [] }],
       csvFinanceData: saved.csvFinanceData, financeUnitConfirmed: saved.financeUnitConfirmed,
       financeSummary: saved.financeSummary, businessPortfolio: saved.businessPortfolio, businessSegments: saved.businessSegments,
-      midtermStrategy: saved.midtermStrategy, stage2FinalDocumentEdits: handoff ? { midtermStrategy: saved.midtermStrategy } : saved.stage2FinalDocumentEdits,
+      midtermStrategy: saved.midtermStrategy, stage2FinalDocumentEdits: handoff ? { conclusion: saved.stage2FinalDocumentEdits?.confirmed?.conclusion, midtermStrategy: saved.midtermStrategy } : saved.stage2FinalDocumentEdits,
     } }));
     const generated = response.departments.find((candidate) => candidate.name === department.name);
     if (!generated?.projects.length) throw new Error(`${department.name}の部門戦略案を作成できませんでした。`);

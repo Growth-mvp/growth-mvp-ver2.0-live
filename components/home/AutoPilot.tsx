@@ -298,6 +298,7 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
         aiGeneratedConclusion: typeof stage2State.stage2FinalGeneratedConclusion,
       ) =>
         isSameStoryChapters(story, confirmedStory) &&
+        !edits?.generation?.pending && edits?.generation?.id === stage2State.stage2FinalDocumentEdits?.generation?.id &&
         !!edits?.confirmed?.confirmedAt && !!edits.confirmed.assumptions && !edits.draftChangedAt &&
         !Object.values(findUnconfirmedChanges({
           finalStoryFinal: confirmedStory, finalStoryEdited: edited, edits, midtermStrategy, aiGeneratedConclusion,
@@ -317,7 +318,7 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
               strengths: [stage2State.strength], weaknesses: [stage2State.weakness],
               opportunities: [stage2State.opportunity], threats: [stage2State.threat],
             },
-            midtermStrategy: stage2State.midtermStrategy,
+            midtermStrategy: edits?.generation ? edits.midtermStrategy : stage2State.midtermStrategy,
           })),
           confirmedAt: new Date().toISOString(),
         });
@@ -347,7 +348,7 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       if (!hasConfirmedDocument(
         confirmedStage2.finalStoryFinal, confirmedStage2.finalStoryEdited, confirmedStage2.stage2FinalDocumentEdits,
         confirmedStage2.midtermStrategy, confirmedStage2.stage2FinalGeneratedConclusion,
-      ) || !confirmedStage2.stage3_strategy_bridge) {
+      ) || !confirmedStage2.stage3_strategy_bridge || confirmedStage2.stage3_strategy_bridge.generatedAt !== handoff.bridge.generatedAt) {
         throw new Error('STAGE2の確定保存を確認できませんでした。STAGE3には進みません。');
       }
       setCompleted(2);

@@ -1822,6 +1822,19 @@ export type MidtermStrategy = {
  * ========================================================= */
 
 export type Stage2FinalDocumentEdits = {
+  /** 本文と同時保存する下書き世代。旧版は表示・引き渡しには使わない。 */
+  generation?: {
+    id: string;
+    pending: boolean;
+    previous?: {
+      chapters?: StoryChapter[];
+      conclusion?: string;
+      midtermStrategy?: MidtermStrategy;
+      assumptions?: Stage2FinalDocumentEdits['assumptions'];
+      overview?: Stage2FinalDocumentEdits['overview'];
+      midtermEditedKeys?: string[];
+    };
+  };
   /** Checkpoints for an AutoPilot run. A handoff is scoped to working drafts. */
   autoPilot?: {
     draftBasis?: string;

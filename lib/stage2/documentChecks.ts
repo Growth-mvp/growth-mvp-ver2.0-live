@@ -22,10 +22,9 @@ const UNIT_TO_OKU: Record<string, number> = {
   億円: 1,
 };
 
-const MONEY_MENTION = /(売上高|売上|営業利益)([^。\n、]{0,24}?)(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(億円|百万円|万円|千円)/g;
+// 金額の前に別の指標や数値があれば、その指標を飛び越えて結び付けない。
+const MONEY_MENTION = /(売上高?|営業利益)(?!率|高?成長率)((?:(?!売上|営業利益|営業損失)[^。、；\n\d%％]){0,24}?)([-−▲]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(億円|百万円|万円|千円|円)/g;
 const INTERNAL_TERM = /STAGE\s*\d/gi;
-/** 過去の実績・前期の数値は、登録目標（将来の目標）とは別物として扱う */
-const NOT_A_TARGET = /実績|前期|前年|現状|過去|3月期/;
 
 function snippetAround(text: string, index: number, length: number): string {
   const start = Math.max(0, index - 12);
@@ -41,29 +40,52 @@ function targetToOku(base: number, unit: string): number | null {
 function matchesWrittenPrecision(written: string, unit: string, targetOku: number): boolean {
   const factor = UNIT_TO_OKU[unit.trim()];
   if (factor == null) return true;
-  const value = Number(written.replace(/,/g, ''));
+  const value = Number(written.replace(/,/g, '').replace(/[−▲]/, '-'));
   const decimals = (written.split('.')[1] ?? '').length;
   const targetInUnit = targetOku / factor;
   return Math.abs(value - targetInUnit) <= 0.5 * 10 ** -decimals + 1e-9;
 }
 
-/** 金額の記述を含む文の先頭から、その金額までの区切り（。、改行）内の文字列 */
-function clauseEndingAt(text: string, index: number, matched: string): string {
-  const head = text.slice(0, index);
-  const cut = Math.max(head.lastIndexOf('。'), head.lastIndexOf('\n'), head.lastIndexOf('、'), head.lastIndexOf('；'));
-  return head.slice(cut + 1) + matched;
-}
-
-/** 文中で最後に出てくる西暦年（「2030年度」「2026年3月期」など） */
-function lastYearIn(clause: string): number | undefined {
-  const years = [...clause.matchAll(/(20\d{2}|19\d{2})年/g)].map((m) => Number(m[1]));
-  return years.length > 0 ? years[years.length - 1] : undefined;
-}
-
-/** 金額の記述より前の、同じ文の部分（「、」をまたぐ年度指定を拾うため） */
-function sentenceBefore(text: string, index: number): string {
-  const head = text.slice(0, index);
-  return head.slice(Math.max(head.lastIndexOf('。'), head.lastIndexOf('\n')) + 1);
+// 年度・範囲は同じ文の列挙内で引き継ぐ。目標の明示がない金額は比較しない。
+function* companyGoals(text: string) {
+  for (const sentence of text.split(/[。；\n]/)) {
+    const amounts = [...sentence.matchAll(MONEY_MENTION)];
+    let year: number | undefined;
+    let business = false;
+    let target = false;
+    let end = 0;
+    for (const [i, m] of amounts.entries()) {
+      const start = m.index!;
+      const before = sentence.slice(end, start);
+      end = start + m[0].length;
+      const next = sentence.slice(end, amounts[i + 1]?.index);
+      const after = next.split(/[、・]/)[0];
+      const local = before.split(/[、・]/).pop()! + m[2];
+      const paired = amounts[i + 1];
+      const pairedMetrics = paired && m[1] !== paired[1] && /^[、・と及び\s]*$/.test(next);
+      const years = [...before.matchAll(/(?:FY\s*)?(20\d{2}|19\d{2})(?:年度?|期)|FY\s*(20\d{2})/gi)];
+      const last = years[years.length - 1];
+      if (last) {
+        year = Number(last[1] ?? last[2]);
+        target = false;
+      }
+      const scopes = [...before.matchAll(/全社|連結|当社全体|事業(?!年度|計画|全体の目標)|部門|セグメント|拠点/g)];
+      if (scopes.length) {
+        business = !/全社|連結|当社全体/.test(scopes[scopes.length - 1][0]);
+        target = false;
+      }
+      if (!/^[、・と及び\s]*$/.test(before) || /実績|見込|予想|予測|試算|前期|前年|現状|過去|増減|改善額/.test(m[2])) target = false;
+      if (/目標(?!達成|との差|まで|に必要|に対し)|計画値/.test(local) || /目標[はをが：:、\s]*$/.test(before)) target = true;
+      if (business || /実績|前期|前年|現状|過去|見込|予想|予測|試算|仮定|増加|増減|改善|上積み|差額|不足|伸び|利益率|目標達成/.test(local)) continue;
+      if (/^(?:の|を|と|は)?(?:増|減|改善|上積み|不足|の差|から|と仮定|と見込|の見込|の実績|の場合|なら|と予想|と試算)/.test(after)) continue;
+      // 「売上…、営業利益…を目指す」のように末尾の述語を共有する場合。
+      const suffix = pairedMetrics && !/実績|見込|予測|目標|改善/.test(paired[2])
+        ? sentence.slice(paired.index! + paired[0].length) : next;
+      if (!target && !/^\s*(?:(?:を|が|とする)?目標|(?:を|の達成を)(?:目指す|めざす|実現する|達成する|目標とする)|に設定する)/.test(suffix)) continue;
+      yield { metric: m[1] === '営業利益' ? '営業利益' : '売上', year, value: m[3], unit: m[4],
+        snippet: snippetAround(sentence, start, m[0].length) };
+    }
+  }
 }
 
 /** 確定前の検査。内容は変更せず、利用者が確認すべき点だけを返す */
@@ -76,7 +98,13 @@ export function runDocumentChecks(input: {
   const issues: DocumentCheckIssue[] = [];
   const texts = [input.conclusion, ...input.chapters.map((c) => c.body)].filter(Boolean);
 
-  const targets = pickFinancialTargets(input.companyTargets);
+  const planTexts = Object.values(input.midtermStrategy ?? {}).flatMap(v =>
+    Array.isArray(v) ? v : typeof v === 'string' ? [v] : []
+  ).filter((v): v is string => typeof v === 'string');
+  const goals = [...texts, ...planTexts].flatMap(text => [...companyGoals(text)]);
+  const targets = pickFinancialTargets(input.companyTargets?.filter(t =>
+    !/事業|部門|セグメント|改善額|増減|予測|実績|試算/.test(t?.label ?? '')
+  ));
   for (const [metric, row] of [
     ['売上', targets.revenue],
     ['営業利益', targets.operatingProfit],
@@ -85,17 +113,9 @@ export function runDocumentChecks(input: {
     const targetOku = targetToOku(row.base, row.unit);
     if (targetOku == null) continue;
     const mentions: string[] = [];
-    for (const text of texts) {
-      for (const m of text.matchAll(MONEY_MENTION)) {
-        if (m[1] === '売上高' ? metric !== '売上' : m[1] !== metric) continue;
-        const clause = clauseEndingAt(text, m.index ?? 0, m[0]);
-        if (NOT_A_TARGET.test(clause)) continue;
-        const year = lastYearIn(clause) ?? lastYearIn(sentenceBefore(text, m.index ?? 0));
-        if (year != null && row.dueYear != null && year !== row.dueYear) continue;
-        if (!matchesWrittenPrecision(m[3], m[4], targetOku)) {
-          mentions.push(snippetAround(text, m.index ?? 0, m[0].length));
-        }
-      }
+    for (const goal of goals) {
+      if (goal.metric !== metric || (goal.year != null && row.dueYear != null && goal.year !== row.dueYear)) continue;
+      if (!matchesWrittenPrecision(goal.value, goal.unit, targetOku)) mentions.push(goal.snippet);
     }
     if (mentions.length > 0) {
       const targetText = `${row.base.toLocaleString('ja-JP')} ${row.unit}${row.dueYear ? `（${row.dueYear}年度）` : ''}`;

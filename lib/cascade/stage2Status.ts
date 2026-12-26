@@ -36,7 +36,7 @@ export function stage2StatusOf(
   if (story.length === 0) return { status: hasRecord ? 'story_missing' : 'not_confirmed' };
 
   const confirmed = toConfirmedEdits(record as never) ?? {};
-  const conclusion = confirmed.conclusion ?? (typeof record?.conclusion === 'string' ? record.conclusion : '');
+  const conclusion = confirmed.conclusion ?? '';
   const edited = storyChapters(finalStoryEdited);
   return {
     status: 'confirmed',
@@ -45,6 +45,6 @@ export function stage2StatusOf(
       assumptions: confirmed.assumptions,
       story,
     }),
-    pendingChanges: edited.length > 0 && !sameChapters(edited, story),
+    pendingChanges: !!(record?.generation && record.draftChangedAt) || (edited.length > 0 && !sameChapters(edited, story)),
   };
 }
