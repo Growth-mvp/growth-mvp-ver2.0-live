@@ -4,6 +4,7 @@ import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
 import { externalAnalysisFingerprintOf, issueAnalysisFingerprintOf, separateIssueIds } from '@/lib/stage2/issueAnalysis';
 import { hasSubstantiveChapterOne, isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 import { buildStage2FinancePayload } from '@/utils/finance/stage2FinancePayload';
+import { runDocumentChecks } from '@/lib/stage2/documentChecks';
 import type { StrategyState } from '@/store/strategyStore';
 import type { WinPatternCandidate } from '@/types/strategy';
 import type { Snapshot } from './schema';
@@ -273,6 +274,12 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
     if (!isValidFinalStoryDraft(final.finalStory)) throw new Error('最終戦略案の4章を確認できませんでした。');
     if (!isSubstantiveChapterOne(final.finalStory)) {
       throw new Error('最終戦略案の第1章に実質的な内容がありません。STAGE2は確定していません。内容を確認して再開してください。');
+    }
+    const hasNumericMismatch = final.finalStory.some((chapter) => runDocumentChecks({
+      chapters: [{ title: chapter.title, body: chapter.body }], conclusion: '', companyTargets: start.companyTargets ?? [],
+    }).some((issue) => issue.kind === 'target_mismatch'));
+    if (hasNumericMismatch) {
+      throw new Error('最終戦略案の売上・営業利益が、登録済みの業績目標と一致しません。STAGE2は確定していません。内容を確認して再開してください。');
     }
     const after = current();
     after.applyGeneratedDraft(final.finalStory);

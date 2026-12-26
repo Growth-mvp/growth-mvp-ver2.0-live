@@ -354,6 +354,22 @@ test('最終戦略案の第1章が不足しても、再生成で内容が揃え�
   expect(request.mock.calls.filter(([path]) => path === '/api/stage2/generate-final')).toHaveLength(2);
 });
 
+test('最終案の営業利益が登録目標と食い違うなら、STAGE2を確定も引き渡しもしない', async () => {
+  const { state, run, request } = setup();
+  Object.assign(state, { companyTargets: [{ label: '営業利益', base: 200, unit: '百万円', dueYear: 2029 }] });
+  const wrongChapters = chapters.map((c, i) => i === 2 ? { ...c, body: '2029年度の営業利益目標は999百万円とする。' } : c);
+  request
+    .mockResolvedValueOnce({ proposal })
+    .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
+    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
+    .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
+    .mockResolvedValueOnce({ finalStory: wrongChapters });
+
+  await expect(runStage2WorkingDraft(run, snapshot)).rejects.toThrow('業績目標と一致しません');
+  expect(state.applyGeneratedDraft).not.toHaveBeenCalled();
+  expect(request.mock.calls.map(([path]) => path)).not.toContain('/api/stage3/generate-strategy-bridge');
+});
+
 test('採用後は戦略書を読み戻し、確定記録と採用済み候補が無い部門・施策を示す', async () => {
   const { state, run, request } = setup();
   Object.assign(state, { departments: [{ id: 'dept-1', name: '第一事業', mission: '', projects: [], finalized: false }] });
