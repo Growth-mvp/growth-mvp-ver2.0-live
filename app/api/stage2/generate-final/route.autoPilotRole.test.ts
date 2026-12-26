@@ -17,6 +17,7 @@ jest.mock('@/lib/server/auditLog', () => ({
 
 import { NextRequest } from 'next/server';
 import { POST } from './route';
+import { openai } from '@/lib/openai';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { getAuthUserIdFromBearer, requireMembership } from '@/lib/server/rbacGuard';
 
@@ -71,4 +72,68 @@ test('手動の最終案は、manager でも従来どおり権限の段階を通
   (requireMembership as jest.Mock).mockResolvedValue({ userId: USER, companyId: COMPANY, role: 'manager', departmentId: null });
   const response = await POST(req({ strategyDataId: STRATEGY_ID })).catch(() => null);
   expect(response?.status).not.toBe(403);
+});
+
+describe('AutoPilotの最終戦略本文', () => {
+  const headings = ['なぜ今', 'どう戦う', 'どんな未来', 'どう実行する'];
+  const chapterOne =
+    '2026年度は売上高114億円に対し、営業損失は約3億円だった。' +
+    '金属缶の赤字を放置すれば、受注を増やしても全社の黒字化が遅れる。' +
+    'まず製品別・顧客別に利益を失っている箇所を特定し、価格や生産条件の見直しを判断する。';
+  const sections = [
+    { heading: headings[0], body: chapterOne },
+    { heading: headings[1], body: '金属缶の製品別採算を改善し、不動産賃貸の収益を維持する。' },
+    { heading: headings[2], body: '安定供給を維持しながら、採算の取れる受注を積み上げられる事業構造を目指す。' },
+    { heading: headings[3], body: '営業と製造は、主要品目の受注価格と原価の差を持ち寄り、改善の順番を決める。' },
+  ];
+  const model = openai.chat.completions.create as jest.Mock;
+  const modelResponse = (payload: object) => ({
+    choices: [{ message: { content: JSON.stringify(payload) } }],
+  });
+  const run = () => POST(req({
+    strategyDataId: STRATEGY_ID,
+    autoPilot: true,
+    companyTargets: [{ label: '営業利益', base: 200, unit: '百万円', dueYear: 2029 }],
+    businessSegments: [{ name: '金属缶' }, { name: '不動産賃貸' }],
+  }));
+
+  test('欠けた章と執筆指示が入った章だけを再生成し、他の章の本文を維持する', async () => {
+    model
+      .mockResolvedValueOnce(modelResponse({ sections: [
+        sections[0],
+        sections[2],
+        { ...sections[3], body: '事業セグメントが未入力の場合も成長シフト仮説として書く。' },
+      ] }))
+      .mockResolvedValueOnce(modelResponse({ sections: [sections[3], sections[1], { ...sections[0], body: '別の本文。' }] }))
+      .mockResolvedValueOnce(modelResponse({}));
+    const response = await run();
+    expect(response.status).toBe(200);
+    expect((await response.json()).finalStory.map(({ body }: { body: string }) => body)).toEqual(sections.map(({ body }) => body));
+    const repairPrompt = JSON.stringify(model.mock.calls[1][0].messages);
+    expect(repairPrompt).toContain('【作成する章】どう戦う、どう実行する');
+    expect(repairPrompt).toContain('金属缶');
+    expect(repairPrompt).toContain('200');
+    expect(JSON.stringify(model.mock.calls[0][0].messages)).toContain('現状の延長で何が危ういか');
+  });
+
+  test('初回の生成が失敗しても、再生成で4章が揃えば返す', async () => {
+    model
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce(modelResponse({ sections }))
+      .mockResolvedValueOnce(modelResponse({}));
+    const response = await run();
+    expect(response.status).toBe(200);
+    expect((await response.json()).finalStory[0].body).toBe(chapterOne);
+  });
+
+  test('2回とも章が揃わなければ、定型文で埋めず再開可能なエラーを返す', async () => {
+    model.mockResolvedValueOnce(modelResponse({})).mockResolvedValueOnce(modelResponse({ sections: [sections[0]] }));
+    const response = await run();
+    expect(response.status).toBe(422);
+    const result = await response.json();
+    expect(result.code).toBe('autopilot_stage2_story_incomplete');
+    expect(result.error).toContain('保存済みのたたき台から再開');
+    expect(result.finalStory).toBeUndefined();
+    expect(model).toHaveBeenCalledTimes(2);
+  });
 });
