@@ -57,6 +57,8 @@ type WinningPatternKey =
  * 見出し（固定）
  * =======================*/
 const SIMPLE_HEADS = ['なぜ今', 'どう戦う', 'どんな未来', 'どう実行する'] as const;
+const MIDTERM_RESERVE_MS = 16_000;
+const RESPONSE_MARGIN_MS = 2_000;
 const TITLE_TEMPLATES = [
   '第1章：なぜ今',
   '第2章：どう戦う',
@@ -1559,50 +1561,93 @@ ${proposalMaterial || '—'}
       }, { status: 422 });
     }
 
-    // Review the exact candidate, including computed scenario prose, before any client can save it.
-    const reviewCandidate = async () => {
+    const applyProfitScenarioProse = () => {
       const prose = missingProfitScenarioProse(sections[0].body, profitScenarios);
       if (prose) sections[0].body += '\n\n' + prose;
-      if (!hasBudget(7_000)) return null;
-      let complete = true;
-      const rawReview = await callOpenAIChat({
-        model: usedModel, processKey: 'stage2FinalRepair', temperature: 0,
-        onResponseMeta: ({ finishReason }) => { complete = !finishReason || finishReason === 'stop'; },
-        system: REVIEW, user: JSON.stringify({ source: userPrompt, sections }),
-        timeoutMs: Math.min(16_000, remainingMs() - 2_000),
-      });
-      if (!complete) return null;
-      const result = assessReview(tryParseJsonLocal(rawReview));
-      if (!result) return null;
-      const mismatches = sections.flatMap(({ heading, body }, index) =>
+    };
+    const numericIssuesOf = (current: { heading: string; body: string }[]) =>
+      current.flatMap(({ heading, body }, index) =>
         runDocumentChecks({
           chapters: [{ title: heading, body }], conclusion: '',
           companyTargets: Array.isArray(companyTargets) ? companyTargets : [],
-        }).filter(issue => issue.kind === 'target_mismatch').map(issue => ({ chapter: index + 1, issue }))
+        }).filter(issue => issue.kind === 'target_mismatch').map(issue => ({ chapter: index + 1, issue })),
       );
-      for (const mismatch of mismatches) result.chapters.add(mismatch.chapter);
-      return { ...result, passed: result.passed && !mismatches.length, mismatches };
-    };
-    let review = await reviewCandidate().catch(() => null);
-    if (review && !review.passed && review.chapters.size && hasBudget(20_000)) {
-      const { chapters } = review;
-      const targets = SIMPLE_HEADS.filter((_, i) => chapters.has(i + 1));
-      const previous = sections;
-      sections = await repairIncompleteChapters(targets, sections,
-        Math.min(16_000, remainingMs() - 10_000), 'semantic',
-        { ...review.feedback, mismatches: review.mismatches });
 
-      const changed = [...chapters].every(n => previous[n - 1].body !== sections[n - 1].body);
-      review = changed && !findIncompleteChapters(sections).length
-        ? await reviewCandidate().catch(() => null) : null;
+    type ReviewResult = NonNullable<ReturnType<typeof assessReview>>;
+    type ReviewOutcome = { ok: true; result: ReviewResult } | { ok: false; reason: string };
+    const reviewSections = async (current: { heading: string; body: string }[]): Promise<ReviewOutcome> => {
+      const timeoutMs = Math.min(16_000, remainingMs() - MIDTERM_RESERVE_MS - RESPONSE_MARGIN_MS);
+      if (timeoutMs < 12_000) return { ok: false, reason: 'skipped_time' };
+      let complete = true;
+      try {
+        const rawReview = await callOpenAIChat({
+          model: usedModel, processKey: 'stage2FinalRepair', temperature: 0,
+          onResponseMeta: ({ finishReason }) => { complete = !finishReason || finishReason === 'stop'; },
+          system: REVIEW, user: JSON.stringify({ source: userPrompt, sections: current }),
+          timeoutMs,
+        });
+        if (!complete) return { ok: false, reason: 'incomplete' };
+        const result = assessReview(tryParseJsonLocal(rawReview));
+        return result ? { ok: true, result } : { ok: false, reason: 'parse_failed' };
+      } catch (e: any) {
+        return { ok: false, reason: e?.status === 504 || e?.name === 'AbortError' ? 'timeout' : 'error' };
+      }
+    };
+
+    applyProfitScenarioProse();
+    const numericIssuesBefore = numericIssuesOf(sections);
+    const firstReview = await reviewSections(sections);
+    let review: ReviewResult | null = firstReview.ok ? firstReview.result : null;
+    const reviewStatus = firstReview.ok ? (firstReview.result.passed ? 'passed' : 'below_threshold') : firstReview.reason;
+
+    const chaptersToImprove = new Set([
+      ...(review && !review.passed ? review.chapters : []),
+      ...numericIssuesBefore.map(({ chapter }) => chapter),
+    ]);
+    let repairOutcome = 'not_needed';
+    if (chaptersToImprove.size) {
+      const repairTimeoutMs = Math.min(16_000, remainingMs() - MIDTERM_RESERVE_MS - RESPONSE_MARGIN_MS);
+      if (repairTimeoutMs < 8_000) {
+        repairOutcome = 'skipped_time';
+      } else {
+        const previous = sections;
+        const targets = SIMPLE_HEADS.filter((_, i) => chaptersToImprove.has(i + 1));
+        const repaired = await repairIncompleteChapters(targets, previous, repairTimeoutMs, 'semantic',
+          { ...(review?.feedback ?? {}), mismatches: numericIssuesBefore });
+        const numericIssuesAfter = numericIssuesOf(repaired);
+        const changed = repaired.some((section, index) => section.body !== previous[index]?.body);
+        if (findIncompleteChapters(repaired).length || numericIssuesAfter.length > numericIssuesBefore.length) {
+          repairOutcome = 'reverted_invalid';
+        } else if (!changed) {
+          repairOutcome = 'reverted_no_change';
+        } else if (review) {
+          const again = await reviewSections(repaired);
+          if (again.ok && again.result.total >= review.total) {
+            sections = repaired;
+            review = again.result;
+            repairOutcome = 'applied';
+          } else {
+            repairOutcome = again.ok ? 'reverted_lower_score' : `reverted_unevaluated:${again.reason}`;
+          }
+        } else if (numericIssuesAfter.length < numericIssuesBefore.length) {
+          sections = repaired;
+          repairOutcome = 'applied_numeric';
+        } else {
+          repairOutcome = 'reverted_no_gain';
+        }
+      }
     }
-    console.info('[stage2/generate-final] review', { requestId, autoPilot, total: review?.total, passed: review?.passed });
-    if (!review?.passed) {
-      return NextResponse.json({
-        code: autoPilot ? 'autopilot_stage2_story_incomplete' : 'stage2_story_incomplete',
-        error: '全社戦略案の品質を確認できませんでした。保存済みの内容は変更していません。再生成してください。',
-      }, { status: 422 });
+
+    const numericIssues = numericIssuesOf(sections);
+    if (numericIssues.length) {
+      console.warn('[stage2/generate-final] numeric target mismatch', {
+        requestId, autoPilot, chapters: numericIssues.map(({ chapter, issue }) => ({ chapter, metric: issue.metric })),
+      });
     }
+    console.info('[stage2/generate-final] quality', {
+      requestId, autoPilot, reviewStatus, reviewTotal: review?.total, repairOutcome,
+      numericIssues: numericIssues.length, elapsedMs: elapsedMs(),
+    });
     const longform = sections.map(({ heading, body }) => `【${heading}】\n${body}`).join('\n\n');
 
     /* ---------- ★STEP6: 中計設計（midtermStrategy）の第2パス生成 ----------
@@ -1813,6 +1858,7 @@ ${proposalMaterial || '—'}
           answers12Count: Array.isArray(answers12) ? answers12.length : 0,
           answersRichLength: answersRich.length,
           hasStrategicIntentDigest: !!strategicIntentDigest,
+          quality: { review: reviewStatus, reviewTotal: review?.total ?? null, repair: repairOutcome, numericIssues: numericIssues.length },
         },
       }),
       {
