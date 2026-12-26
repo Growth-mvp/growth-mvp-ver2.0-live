@@ -296,6 +296,28 @@ test('最終戦略案の第1章がラベルだけなら1回再生成し、なお
   expect(save).toHaveBeenLastCalledWith('stage2:autopilot-strategy-draft');
 });
 
+test('最終本文の作成が中断したら、保存したたたき台から再開して引き渡す', async () => {
+  const { state, run, request, save } = setup();
+  const incomplete = '最終戦略案の「どう戦う」を作成できませんでした。保存済みのたたき台から再開できます。';
+  request
+    .mockResolvedValueOnce({ proposal })
+    .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
+    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
+    .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
+    .mockRejectedValueOnce(new Error(incomplete));
+
+  await expect(runStage2WorkingDraft(run, snapshot)).rejects.toThrow(incomplete);
+  expect(state.applyGeneratedDraft).not.toHaveBeenCalled();
+  expect(save).toHaveBeenLastCalledWith('stage2:autopilot-strategy-draft');
+
+  request.mockClear();
+  request.mockResolvedValueOnce({ finalStory: chapters, midtermStrategy: nativeMidterm }).mockResolvedValueOnce(bridge);
+  await expect(runStage2WorkingDraft(run, snapshot)).resolves.toMatchObject({ bridge });
+  expect(request.mock.calls.map(([path]) => path)).toEqual([
+    '/api/stage2/generate-final', '/api/stage3/generate-strategy-bridge',
+  ]);
+});
+
 test('最終戦略案の第1章が不足しても、再生成で内容が揃えば引き渡しまで進む', async () => {
   const { run, request } = setup();
   request

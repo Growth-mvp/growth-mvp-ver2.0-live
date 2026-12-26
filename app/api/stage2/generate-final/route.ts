@@ -1566,6 +1566,36 @@ async function repairExecutiveStoryIfNeeded(args: {
   }
 }
 
+const AUTO_PILOT_STORY_GUIDANCE = [
+  '経営会議で読める「だ・である」調で、短い文と段落で書く。材料が少ない場合は各章を簡潔にし、字数を満たすために一般論を足さない。',
+  '第1章の冒頭で、現状の延長で何が危ういかと、今決めるべきことを示す。確認できる業績・事業の課題を根拠に、放置した場合に失う利益や機会へつなげる。',
+  '比較できる同じ指標・単位の実績と目標があれば、それぞれの年度を示して差を伝える。未確認の原因・市場動向・仮回答は仮説として扱い、数字や根拠を作らない。',
+  '第2章以降は各章の役割に沿って、事業の優先順位、実現したい変化、部門に渡す判断基準を順に述べる。本文に執筆指示や入力状態を入れない。',
+].join('\n');
+
+function parseAutoPilotSections(raw: string): { heading: string; body: string }[] {
+  const parsed = extractJsonLoose<{ sections?: SectionLike[] }>(raw);
+  const chapters = Array.isArray(parsed?.sections) ? parsed.sections : [];
+  return SIMPLE_HEADS.map((heading, index) => {
+    const matches = chapters.filter((chapter) => {
+      const title = asText(chapter?.heading);
+      return title === heading || title === TITLE_TEMPLATES[index];
+    });
+    const body = matches.length === 1 && typeof matches[0].body === 'string'
+      ? cleanFinalStoryArtifacts(asText(matches[0].body))
+      : '';
+    return { heading, body };
+  });
+}
+
+function autoPilotChaptersToRepair(sections: { heading: string; body: string }[]) {
+  return sections.filter(({ heading, body }) => (
+    !body.includes('。') ||
+    (heading === SIMPLE_HEADS[0] && !hasSubstantiveChapterOne(body)) ||
+    /事業セグメントが未入力の場合|事業別・部門別ではの役割|第[1-4１-４一二三四]章では[^。\n]*必ず[^。\n]*(?:書く|明示する)|経営会議では、経営会議や部門レビュー/u.test(body)
+  )).map(({ heading }) => heading);
+}
+
 /* =========================
  * ルート
  * =======================*/
@@ -1641,7 +1671,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'insufficient_role' }, { status: 403 });
     }
 
-    if (body.autoPilot === true && !canRunAutoPilot(membership.role)) {
+    const autoPilot = body.autoPilot === true;
+    if (autoPilot && !canRunAutoPilot(membership.role)) {
       return NextResponse.json({ error: 'insufficient_role' }, { status: 403 });
     }
 
@@ -2042,7 +2073,7 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
         timeoutMs: 52_000,
         presence_penalty: 0.2,
         frequency_penalty: 0.2,
-        system: systemPrompt,
+        system: autoPilot ? `${systemPrompt}\n\n【AutoPilotの本文要件（字数・段落の目安より優先）】\n${AUTO_PILOT_STORY_GUIDANCE}` : systemPrompt,
         user: userPrompt,
         processKey: 'stage2Final',
       });
@@ -2053,19 +2084,61 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
       });
     } catch (_detail: any) {
       // ★ 診断：なぜ heuristic fallback に落ちたか
-      console.error('[stage2-final] ★OPENAI CALL FAILED - FALLBACK TO HEURISTIC★', {
+      console.error('[stage2-final] initial OpenAI call failed', {
+        autoPilot,
         errorName: _detail?.name,
         errorMessage: _detail?.message || String(_detail),
         errorStatus: _detail?.status,
         errorCode: _detail?.code,
       });
-      usedHeuristic = true;
-      usedModel = 'heuristic-fallback';
+      if (!autoPilot) {
+        usedHeuristic = true;
+        usedModel = 'heuristic-fallback';
+      }
     }
 
     let finalStory: { title: string; body: string }[], longform: string, sections: { heading: string; body: string }[];
 
-    if (!usedHeuristic && raw) {
+    if (autoPilot) {
+      sections = parseAutoPilotSections(raw);
+      const headingsToRepair = autoPilotChaptersToRepair(sections);
+      const repairTimeoutMs = 25_000;
+      if (headingsToRepair.length && hasBudget(repairTimeoutMs)) {
+        try {
+          const repaired = parseAutoPilotSections(await callOpenAIChat({
+            model: AI_MODELS.reasoning,
+            temperature: 0.35,
+            max_tokens: MODEL_CONFIGURATIONS.stage2FinalRepair.maxCompletionTokens,
+            timeoutMs: repairTimeoutMs,
+            system: [
+              'あなたは経営会議資料の編集者です。指定された章だけを作成してください。',
+              AUTO_PILOT_STORY_GUIDANCE,
+              'JSONのみを返す。sections配列の各要素はheadingとbodyを持ち、headingは指定された表記のまま返す。',
+            ].join('\n'),
+            user: [
+              userPrompt,
+              `【作成する章】${headingsToRepair.join('、')}`,
+              `【維持する章（本文の重複を避けるための参考）】${JSON.stringify(sections.filter(({ heading }) => !headingsToRepair.includes(heading)))}`,
+            ].join('\n\n'),
+            processKey: 'stage2FinalRepair',
+          }));
+          sections = sections.map((section, index) =>
+            headingsToRepair.includes(section.heading) ? repaired[index] : section,
+          );
+        } catch {
+          console.warn('[stage2/generate-final] AutoPilot chapter repair failed', { requestId, headingsToRepair });
+        }
+      }
+
+      const unresolved = autoPilotChaptersToRepair(sections);
+      if (unresolved.length) {
+        console.warn('[stage2/generate-final] AutoPilot chapters remain incomplete', { requestId, chapters: unresolved });
+        return NextResponse.json({
+          code: 'autopilot_stage2_story_incomplete',
+          error: `最終戦略案の「${unresolved.join('」「')}」を作成できませんでした。保存済みのたたき台から再開できます。`,
+        }, { status: 422 });
+      }
+    } else if (!usedHeuristic && raw) {
       type GenOut = { sections?: Array<{ heading?: string; body?: string }> };
       const parsed = extractJsonLoose<GenOut>(raw);
 
@@ -2160,12 +2233,14 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
 
     // 最終品質ガード：内部メモ・誤生成・不自然表現を本文から除去
     sections = sections.map((s) => ({ ...s, body: cleanFinalStoryArtifacts(s.body) }));
-    sections = normalizeStrategicStorySections(sections, {
-      segmentsText,
-      portfolio: normalizedPortfolio,
-      companyTargetsText,
-      answersText: answersRich,
-    });
+    if (!autoPilot) {
+      sections = normalizeStrategicStorySections(sections, {
+        segmentsText,
+        portfolio: normalizedPortfolio,
+        companyTargetsText,
+        answersText: answersRich,
+      });
+    }
     sections = sections.map((s) => ({ ...s, body: cleanFinalStoryArtifacts(s.body) }));
     longform = sections
       .map((s) => `【${s.heading}】\n${sanitize(normalizeNewlines(s.body), 4000)}`)
@@ -2208,7 +2283,7 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
       (ceoIntent && !isCeoIntentReflected(longform, ceoIntent));
 
     let repairRound = 0;
-    while (repairRound < MAX_REPAIR_ROUNDS && !usedHeuristic && hasBudget(18_000) && hasSignificantIssues(strategicIntentCoverage, executiveStoryQuality)) {
+    while (!autoPilot && repairRound < MAX_REPAIR_ROUNDS && !usedHeuristic && hasBudget(18_000) && hasSignificantIssues(strategicIntentCoverage, executiveStoryQuality)) {
       repairRound++;
       if (process.env.NODE_ENV === 'development' || process.env.DEBUG_AI_MODELS === '1') {
         console.log(`[AI] stage2-repair round ${repairRound}/${MAX_REPAIR_ROUNDS} → ${AI_MODELS.reasoning}`);
@@ -2248,14 +2323,14 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
         break;
       }
     }
-    if (!usedHeuristic && repairRound >= MAX_REPAIR_ROUNDS && hasSignificantIssues(strategicIntentCoverage, executiveStoryQuality)) {
+    if (!autoPilot && !usedHeuristic && repairRound >= MAX_REPAIR_ROUNDS && hasSignificantIssues(strategicIntentCoverage, executiveStoryQuality)) {
       console.warn('[stage2/generate-final] max repair rounds reached with remaining issues:', {
         requestId,
         rounds: repairRound,
         coverage: strategicIntentCoverage,
         quality: executiveStoryQuality,
       });
-    } else if (!usedHeuristic && !hasBudget(18_000)) {
+    } else if (!autoPilot && !usedHeuristic && !hasBudget(18_000)) {
       console.warn('[stage2/generate-final] repair loop stopped due to time/token budget:', {
         requestId,
         rounds: repairRound,
@@ -2280,7 +2355,7 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
       });
     }
     if (
-      executiveStoryQuality.tooShortIndexes.length > 0 ||
+      (!autoPilot && executiveStoryQuality.tooShortIndexes.length > 0) ||
       executiveStoryQuality.hasGenericWeaknessRisk
     ) {
       console.warn('[stage2/generate-final] executive story quality warning:', {
@@ -2289,28 +2364,6 @@ ${stripPeopleRelatedNoise(answersRich, TRAINING_PROGRAM_KEYWORDS) || '—'}
         strategyDataId: requestedStrategyDataId?.slice(0, 8),
         ...executiveStoryQuality,
       });
-    }
-
-    if (body.autoPilot === true && sections[0] && !hasSubstantiveChapterOne(sections[0].body)) {
-      const actuals = [
-        finMini?.sales != null ? `売上高${finMini.sales.toLocaleString('ja-JP')}百万円` : '',
-        finMini?.operating_profit != null ? `営業利益${finMini.operating_profit.toLocaleString('ja-JP')}百万円` : '',
-      ].filter(Boolean);
-      const market = [swotSuggestions.opportunity, swotSuggestions.threat]
-        .flatMap((items) => Array.isArray(items) ? items : [])
-        .map((item) => asText(item, 240))
-        .filter(Boolean)
-        .slice(0, 2);
-      const portfolioNames = getUniqueSegmentNames(segmentsText).slice(0, 6);
-      const firstChapter = [
-        actuals.length ? `登録された直近の実績${finMini?.year ? `（${finMini.year}年度）` : ''}は、${actuals.join('、')}である。` : '',
-        portfolioNames.length ? `${portfolioNames.join('、')}について、既存事業の収益を維持する取り組みと、将来の成長につながる取り組みを整理する。` : '',
-        market.length ? `市場分析で挙がった論点は「${market.join('」「')}」である。顧客需要や競争の変化が自社の受注と採算にどの程度影響するかを検証する。` : '',
-        '今この判断が必要なのは、全社の売上・営業利益の目標に向け、各事業でどの収益を守り、どの用途に人員や投資を振り向けるかを早い段階で決めるためである。判断に必要な需要や採算が未確認の領域は、次章の戦略を検証するための論点として扱う。',
-      ].filter(Boolean).join('\n\n');
-      sections = sections.map((section, index) => index === 0 ? { ...section, body: firstChapter } : section);
-      finalStory = finalStory.map((chapter, index) => index === 0 ? { ...chapter, body: firstChapter } : chapter);
-      longform = sections.map((section) => `【${section.heading}】\n${section.body}`).join('\n\n');
     }
 
     /* ---------- ★STEP6: 中計設計（midtermStrategy）の第2パス生成 ----------
