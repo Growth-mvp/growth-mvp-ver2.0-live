@@ -24,7 +24,7 @@ import { getAuthUserIdFromBearer, requireMembership, assertMinRole } from '@/lib
 import { logAuditEvent, extractAuditMetadata } from '@/lib/server/auditLog';
 import { logInputGuard, checkSuspiciousKeywords } from '@/lib/inputGuardLogger';
 import { swotBullets, swotItems } from '@/lib/stage2/swotPrompt';
-import { issueEditMatchesLatest } from '@/lib/stage2/issueAnalysis';
+import { editedIssueNotes } from '@/lib/stage2/issueAnalysis';
 import { z } from 'zod';
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 import {
@@ -561,7 +561,7 @@ ${FUTURE}
 
 【戦略の思考順序（この順で考える）】
 ① 財務・事業の現状、経営者の意図、SWOTのS・W・O・Tを総合し、企業価値向上を促進・阻害する要因を把握する。AI提案候補は参考に留め、根拠の中心にしない。
-② 企業価値への影響、緊急性、実現可能性、経営資源の制約から、重要課題と機会の優先順位を検討する。
+② 企業価値への影響、緊急性、実現可能性、経営資源の制約から、機会と課題の優先順位を戦略仮説の根拠として検討する。
 ③ 弱みの克服、収益改善、競争力強化、組織改革、新しい顧客価値の創出などから、当該企業に合理的な戦略仮説を2〜3案導く。種類ごとの件数は固定しない。
 ④ 各戦略について、成功の根拠、障害、業績・企業価値への効果、経営上の選択を明確化する。根拠が不足する場合は「（仮説）」と明記する。
 ⑤ 優先する理由と、最初の90日で検証・判断すべき事項を提示する。
@@ -931,25 +931,9 @@ function buildUserPrompt(
 - 提案機会: ${suggestionList(swotSuggestions.opportunity)}
 - 提案脅威: ${suggestionList(swotSuggestions.threat)}`
       : '';
-  const latestIssueRows = Array.isArray(swotSuggestions?.issueAnalysis?.issues) ? swotSuggestions.issueAnalysis.issues.slice(0, 5).map((issue: any) => {
-    const edited = swotSuggestions.issueEdits?.[issue.id] ?? {};
-    const base = swotSuggestions.issueEditBases?.[issue.id];
-    const value = (key: string, max: number) => sanitize(issueEditMatchesLatest(base, issue) ? (edited as any)[key] ?? issue[key] : issue[key], max);
-    return { id: sanitize(issue.id, 120), origin: '最新AI分析（ユーザー編集フィールドを反映）', title: value('title', 160), content: value('content', 900), importance: value('importance', 500), impact: value('impact', 500), evidence: value('evidence', 500), crossSwot: value('crossSwot', 500), unknowns: value('unknowns', 350), priority: issue.priority };
-  }) : [];
-  const latestIssueIds = new Set(latestIssueRows.map((issue: any) => issue.id));
-  const retainedEditedRows = Object.entries(swotSuggestions?.issueEditBases ?? {}).filter(([id, base]: [string, any]) => {
-    const edits = swotSuggestions?.issueEdits?.[id] ?? {};
-    const latest = (swotSuggestions?.issueAnalysis?.issues ?? []).find((issue: any) => String(issue.id ?? '') === id);
-    return (!latestIssueIds.has(id) || !issueEditMatchesLatest(base, latest)) && Object.entries(edits).some(([field, value]) => value !== base?.[field]);
-  }).slice(0, 5).map(([id, base]: [string, any]) => {
-    const edited = swotSuggestions?.issueEdits?.[id] ?? {};
-    const value = (key: string, max: number) => sanitize((edited as any)[key] ?? base?.[key], max);
-    return { id: sanitize(id, 120), origin: '前回分析から保持した経営者編集（最新AI案とは別）', title: value('title', 160), content: value('content', 900), importance: value('importance', 500), impact: value('impact', 500), evidence: value('evidence', 500), crossSwot: value('crossSwot', 500), unknowns: value('unknowns', 350), priority: base?.priority };
-  });
-  const issueAnalysisRows = [...latestIssueRows, ...retainedEditedRows];
-  const issueAnalysisBlock = issueAnalysisRows.length
-    ? `\n【重要な経営課題（ユーザー編集を反映）】\n${JSON.stringify(issueAnalysisRows)}\n候補や仮説を経営者の決定として断定しない。`
+  const editedIssueRows = editedIssueNotes(swotSuggestions);
+  const issueAnalysisBlock = editedIssueRows.length
+    ? `\n【経営者が編集した課題の考え（AI分析とは別・参考）】\n${JSON.stringify(editedIssueRows)}\n経営者の編集は経営者の考えとして尊重する。AI案を経営者の決定として断定しない。`
     : '';
   const referencedIndexes = new Set<number>([
     ...((swotSuggestions?.insights?.opportunity ?? []).map((x: any) => x.sourceIndex).filter(Number.isInteger)),

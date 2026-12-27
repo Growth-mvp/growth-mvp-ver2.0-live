@@ -1,6 +1,7 @@
 import type { Stage2Answer } from '@/types/strategy';
+import { DEEP_DIVE_BLOCK_HEADER } from '@/lib/stage2/inputProvenance';
 
-const BLOCK_HEADER = '\n\n【AI深掘りで追加した考え】\n';
+const BLOCK_HEADER = `\n\n${DEEP_DIVE_BLOCK_HEADER}\n`;
 
 export function isDeepDiveUnreflected(answer: Stage2Answer): boolean {
   const addition = answer.deepDive?.answer?.trim();

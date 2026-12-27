@@ -4,6 +4,7 @@ import { runDocumentChecks } from '@/lib/stage2/documentChecks';
 import { isStage2AiProposal, omitDraftRevenueShare, splitStage2Answers } from '@/lib/stage2/inputProvenance';
 import { buildStrategyProfitScenarios, missingProfitScenarioProse } from '@/lib/stage2/strategyProfitScenarios';
 import { portfolioForStrategy } from '@/lib/stage1/businessPortfolio';
+import { editedIssueNotes } from '@/lib/stage2/issueAnalysis';
 import { hasSubstantiveChapterOne } from '@/lib/stage2/finalStoryDraft';
 import 'server-only';
 export const runtime = 'nodejs';
@@ -26,7 +27,6 @@ import {
 import { logAuditEvent, extractAuditMetadata } from '@/lib/server/auditLog';
 import { getStage2QuestionById } from '@/lib/stage2/questions12';
 import { swotBullets } from '@/lib/stage2/swotPrompt';
-import { issueEditMatchesLatest } from '@/lib/stage2/issueAnalysis';
 import { logInputGuard, checkSuspiciousKeywords } from '@/lib/inputGuardLogger';
 import { isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 
@@ -543,9 +543,13 @@ function buildPortfolioIntegrationGuide(args: {
 
   const base = [
     `- 入力された事業・セグメント：${joined}`,
-    '- 各事業の役割が全社の利益、資金、投資の優先順位にどうつながるかを書く。',
-    '- 事業同士の技術・顧客・供給面で合理的な接点がある場合は、既存能力の組み合わせとして第2章で示す。接点が確認できない事業は、無理に結び付けず、収益基盤や資源配分上の役割を示す。',
-    '- 事業数にかかわらず全事業を扱い、他事業を支える役割や、事業の組み合わせによる新しい顧客価値も戦略提案として示す。',
+    '- 最終ストーリーの芯は、個別事業の方針整理ではなく、既存事業に分散する強みをどの成長市場・顧客価値へ統合するかである。',
+    '- これらを単独事業の羅列で終わらせない。各事業の役割を分けたうえで、成長市場に向けた統合価値として再構成する。',
+    '- 第2章では、少なくとも1段落で「複数事業を組み合わせて顧客価値を高める戦い方」を書く。',
+    '- 4事業以上ある場合、3分類に無理に押し込まず、「成長牽引軸」「収益改善軸」「基盤技術軸」「高付加価値化軸」「ソリューション化軸」などの補助軸を使い、全事業名を落とさない。',
+    '- 部品・システム・加工・装置系の事業は、単なる縮小対象にせず、他事業を支える基盤技術・高付加価値化・ソリューション化の役割を検討する。',
+    '- 保有する技術・顧客接点・知見・業務能力・設備・人材を横断的に捉え、単独では実現できない顧客価値や競争力を組み合わせから構想する。',
+    '- 無関係な事業を強制的に結び付けない。既存の接点が実証されていることは戦略提案の必須条件にせず、確認済みの事実と新しい関係の提案を区別する。',
     `- 重点市場・用途・技術・顧客価値は、${importantTerms} を中心に、入力にある語だけで具体化する。`,
   ];
 
@@ -569,6 +573,11 @@ function normalizeTargetYear(v: unknown): string {
   return m ? `${m[1]}年度` : s;
 }
 
+/** 桁を丸めず、有効な小数桁だけを残して文字列にする（億円換算用）。 */
+function trimDecimal(value: number): string {
+  return value.toFixed(10).replace(/\.?0+$/, '');
+}
+
 function formatTargetValueForStory(valueRaw: unknown, unitRaw: unknown): string {
   const unit = asText(unitRaw, 40);
   const n = parseFiniteNumberLocal(valueRaw);
@@ -578,16 +587,11 @@ function formatTargetValueForStory(valueRaw: unknown, unitRaw: unknown): string 
   // STAGE2の業績目標UIは「百万円」を標準単位にしている。
   // そのまま 90000百万円 と渡すと本文に 90000 と出やすいため、社員向けには億円へ正規化する。
   if (unit === '百万円' || unit.toLowerCase() === 'million yen') {
-    const oku = n / 100;
-    const okuText = Number.isInteger(oku) ? String(oku) : oku.toFixed(1).replace(/\.0$/, '');
-    return `${okuText}億円（${n.toLocaleString('ja-JP')}百万円）`;
+    return `${trimDecimal(n / 100)}億円（${n.toLocaleString('ja-JP')}百万円）`;
   }
   if (unit === '万円') {
     const oku = n / 10000;
-    if (oku >= 1) {
-      const okuText = Number.isInteger(oku) ? String(oku) : oku.toFixed(1).replace(/\.0$/, '');
-      return `${okuText}億円`;
-    }
+    if (oku >= 1) return `${trimDecimal(oku)}億円`;
   }
   return `${n}${unit}`;
 }
@@ -675,10 +679,14 @@ function cleanMustKeepTerm(term: string): string {
   );
 }
 
+const INCOMPLETE_TERM_END = /(?:し|て|で|ず|ので|ため|ではなく|に|を|が|は|の|と|へ|も|や|から|より|まで)$/u;
+
 function isGoodMustKeepTerm(term: string): boolean {
   const t = cleanMustKeepTerm(term);
   const key = normalizeTermForKey(t);
   if (!t || key.length < 3 || key.length > 42) return false;
+  if (/[【】]|深掘り|仮回答|ではなく/u.test(t)) return false;
+  if (INCOMPLETE_TERM_END.test(t)) return false;
   if (/^(当社|会社|顧客|市場|事業|技術|製品|部品|品質|コスト|納期|成長領域|新市場|重点市場|強み|価値|課題|KPI|AI)$/i.test(t)) return false;
   if (/[。！？\n]/.test(t)) return false;
   if (/^(これ|それ|ため|こと|もの|よう|必要|具体的|以下|次の|特に)$/u.test(t)) return false;
@@ -746,8 +754,24 @@ function extractMustKeepTerms(answers12: unknown, max = 10): string[] {
 }
 
 function formatStrategicSpineForPrompt(mustKeepTerms: string[]): string {
-  if (!mustKeepTerms.length) return '入力にある顧客課題や強みから選択を具体化する。';
-  return `回答から機械抽出した候補：${mustKeepTerms.join('、')}。回答原文の文脈と肯否を優先し、実際に重視された内容を第2章の資源配分と第3章の顧客価値に結びつける。`;
+  if (!mustKeepTerms.length) {
+    return [
+      '- 入力回答で強調された市場・用途・技術・顧客価値を、戦略の主語として扱う。',
+      '- 「既存事業から成長領域へ」の一般論で終わらせず、入力回答にある転換先を明確にする。',
+    ].join('\n');
+  }
+
+  const primary = mustKeepTerms.slice(0, 5).join('、');
+  const required = mustKeepTerms.slice(0, 3).join('、');
+  return [
+    `- 戦略の主語候補：${primary}`,
+    `- 必須保持語：${required}`,
+    '- これらは単なる装飾語ではなく、「当社が何者へ転換するのか」「顧客が何を理由に選ぶのか」を定義する材料として使う。',
+    '- 必須保持語のうち少なくとも1つは、結論相当の転換文、第2章の戦略選択、または中計コンセプトのいずれかで、戦略の主語として使う。',
+    '- 第1章または第2章の早い段落で、既存の競争軸から新しい提供価値への転換を明確に書く。',
+    '- 第2章では、重要語を重点市場・用途・技術・顧客価値・資源配分の判断基準に接続する。',
+    '- 第3章では、重要語が実現されたときの顧客からの評価や成果指標に接続する。',
+  ].join('\n');
 }
 
 function formatStoryDraft(storyDraft: unknown): string {
@@ -1244,35 +1268,10 @@ JSONのみ。スキーマ：
 
     const companyTargetsText = formatCompanyTargets(companyTargets);
     const selectedWinPatternText = formatSelectedWinPattern(winPatternsCandidate, selectedWinPatternId);
-    const issueAnalysis = asRecord(swotSuggestions.issueAnalysis);
-    const latestIssueRows = asArray<Record<string, unknown>>(issueAnalysis.issues)
-      .filter((issue) => issue && typeof issue === 'object')
-      .sort((a, b) => (Number(a.priority) || 5) - (Number(b.priority) || 5))
-      .slice(0, 5).map((issue) => {
-      const edits = asRecord(asRecord(swotSuggestions.issueEdits)[String(issue.id ?? '')]);
-      const baseValue = asRecord(swotSuggestions.issueEditBases)[String(issue.id ?? '')];
-      const base = baseValue ? asRecord(baseValue) : undefined;
-      const field = (key: string, max: number) => asText(issueEditMatchesLatest(base as any, issue as any) ? edits[key] ?? issue[key] : issue[key], max);
-      return { id: asText(issue.id, 100), origin: '最新AI分析（ユーザー編集フィールドを反映）', scope: field('scope', 60), business: pickFirstText(field('businessName', 100), field('segmentName', 100), field('businessUnit', 100)), title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(issue.priority) || 5 };
-    });
-    const latestIssueIds = new Set(latestIssueRows.map((issue) => issue.id));
-    const retainedEditedRows = Object.entries(asRecord(swotSuggestions.issueEditBases)).filter(([id, baseValue]) => {
-      const base = asRecord(baseValue);
-      const edits = asRecord(asRecord(swotSuggestions.issueEdits)[id]);
-      const latest = asArray<Record<string, unknown>>(issueAnalysis.issues).find((issue) => String(issue.id ?? '') === id);
-      return (!latestIssueIds.has(id) || !issueEditMatchesLatest(base as any, latest as any)) && Object.entries(edits).some(([key, value]) => value !== base[key]);
-    }).slice(0, 5).map(([id, baseValue]) => {
-      const base = asRecord(baseValue);
-      const edits = asRecord(asRecord(swotSuggestions.issueEdits)[id]);
-      const field = (key: string, max: number) => asText(edits[key] ?? base[key], max);
-      return { id: asText(id, 100), origin: '前回分析から保持した経営者編集（最新AI案とは別）', scope: field('scope', 60), business: pickFirstText(field('businessName', 100), field('segmentName', 100), field('businessUnit', 100)), title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(base.priority) || 5 };
-    });
-    const issueRows = [...latestIssueRows, ...retainedEditedRows];
-    const managementIssuesText = issueRows.length ? JSON.stringify(issueRows.map((issue, index) => ({
-      issueNumber: index + 1, origin: issue.origin, scope: issue.scope || '未指定', business: issue.business || '未指定', priority: issue.priority, title: issue.title,
-      decision: issue.content, reason: issue.importance, evidence: issue.evidence,
-      financialImpact: issue.impact, strategicImplication: issue.crossSwot, decisionConditions: issue.unknowns,
-    }))) : '—';
+    const userEditedIssuesText = (() => {
+      const rows = editedIssueNotes(swotSuggestions);
+      return rows.length ? JSON.stringify(rows) : '—';
+    })();
     const evidence = asRecord(swotSuggestions.evidence);
     const findings = asArray<Record<string, unknown>>(evidence.findings).slice(0, 10).map((f) => ({ sourceIndex: Number(f.sourceIndex), theme: asText(f.theme, 100), statement: asText(f.statement, 450) }));
     const referenced = new Set(findings.map((f) => f.sourceIndex).filter(Number.isFinite));
@@ -1326,9 +1325,8 @@ JSONのみ。スキーマ：
 【勝ちパターン】${patternsLine}
 【勝ち筋候補（明示選択がある場合のみ選択済みとして扱う）】
 ${selectedWinPatternText}
-【たたき台の優先判断・根拠・判断条件（編集内容を反映）】
-${managementIssuesText}
-経営課題ごとの根拠・対象・条件は、確認済みの事実として他の課題へ流用しない。一方、各課題や事業情報を横断して分析し、既存能力を組み合わせた新しい戦略を提案することは許容する。第1章では最優先判断を支える事実と業績への影響を保ち、試算は前提とともに扱う。第2章では何を優先し、何を条件付きとするかを示す。条件は第4章の判断・実行に接続する。
+【経営者が編集した課題の考え（AI分析とは別・参考）】
+${userEditedIssuesText}
 【外部環境分析の根拠・出典（未採用O/Tは仮説）】
 ${externalEvidenceText}
 【事業ポートフォリオ】${portfolioSummary}
@@ -1343,7 +1341,7 @@ ${companyTargetsText}
 【fin_json】
 ${JSON.stringify(finMini)}
 
-【検算済みの利益試算（実績や予測ではなく、明記した前提での試算）】
+【検算済みの利益試算（補助資料。戦略判断に必要な場合だけ使い、定型文として本文へ転記しない）】
 ${checkedProfitScenario || '—'}
 
 【metricsSummary】
@@ -1572,10 +1570,6 @@ ${proposalMaterial || '—'}
       }, { status: 422 });
     }
 
-    const applyProfitScenarioProse = () => {
-      const prose = missingProfitScenarioProse(sections[0].body, profitScenarios);
-      if (prose) sections[0].body += '\n\n' + prose;
-    };
     const numericIssuesOf = (current: { heading: string; body: string }[]) =>
       current.flatMap(({ heading, body }, index) =>
         runDocumentChecks({
@@ -1584,7 +1578,6 @@ ${proposalMaterial || '—'}
         }).filter(issue => issue.kind === 'target_mismatch').map(issue => ({ chapter: index + 1, issue })),
       );
 
-    if (!savedSections) applyProfitScenarioProse();
     const mismatches = numericIssuesOf(sections);
     let repairOutcome = 'not_needed';
     if (!savedSections && mismatches.length) {
@@ -1596,7 +1589,6 @@ ${proposalMaterial || '—'}
         repairOutcome = 'reverted_invalid';
         if (!findIncompleteChapters(repaired).length && !numericIssuesOf(repaired).length) {
           sections = repaired;
-          applyProfitScenarioProse();
           repairOutcome = 'applied_numeric';
         }
       }
@@ -1623,7 +1615,7 @@ ${proposalMaterial || '—'}
           MIDTERM,
           '同じ四章から結論と中計をJSONで返す。冒頭7項目は必須。単一事業も配分の優先順位を示す。残りは根拠のある項目だけ。各リストは要点に絞る。',
           '{',
-          '  "conclusion": "経営戦略の結論。冒頭の一文で、会社が何から何へ変わるのかを示す。続けて、顧客に提供する価値、選ばれる理由、経営としての選択、社員の判断基準の変化を短い文章で示す。財務分析や課題の要約にしない。提案を決定扱いしない。承認状態や登録状況など内部処理には触れない。",',
+          '  "conclusion": "経営戦略の結論。冒頭の一文で、会社が何から何へ変わるのかを示す。続けて、顧客に提供する価値、選ばれる理由、既存の強みや能力をどう生かすか、経営として何を選ぶか、社員の判断基準の変化を短い文章で示す。本文にある成長戦略を弱めず、本文にない新しい経営方針や事実は加えない。財務分析や課題の要約にしない。提案を決定扱いしない。承認状態や登録状況など内部処理には触れない。",',
           '  "midtermConcept": "中計の基本コンセプト（1〜2文）",',
           '  "targetVisionForMidterm": "全社の目指す姿（1〜2文）",',
           '  "priorityStrategicThemes": ["重点戦略テーマ（2〜4個）"],',
@@ -1647,7 +1639,7 @@ ${proposalMaterial || '—'}
         ].join('\n');
 
         const midtermUser = [
-          '【未承認の全社戦略ストーリー】',
+          '【全社戦略ストーリー（本文）】',
           longform || '—',
           '',
           `【業績目標】\n${companyTargetsText}`,

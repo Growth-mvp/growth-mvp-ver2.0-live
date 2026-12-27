@@ -2,7 +2,7 @@ import { generatedDocument } from '@/lib/stage2/finalDocument';
 import { resolvePortfolioForStrategy } from '@/lib/stage1/businessPortfolio';
 import { z } from 'zod';
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
-import { externalAnalysisFingerprintOf, issueAnalysisFingerprintOf, separateIssueIds } from '@/lib/stage2/issueAnalysis';
+import { externalAnalysisFingerprintOf } from '@/lib/stage2/issueAnalysis';
 import { hasSubstantiveChapterOne, isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 import { buildStage2FinancePayload } from '@/utils/finance/stage2FinancePayload';
 import { runDocumentChecks } from '@/lib/stage2/documentChecks';
@@ -165,7 +165,7 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
   if (!inputsChanged && !first.stage2FinalDocumentEdits?.generation && !first.stage2FinalDocumentEdits?.autoPilot && !needInputs &&
       first.answers12?.some(({ answer }) => answer?.startsWith('【仮回答】')) &&
       isValidFinalStoryDraft(first.storyDraft) && isSubstantiveChapterOne(first.finalStoryDraft) &&
-      marketAnalysisReady(first) && savedMidterm.success && savedTargetsMatch(first)) {
+      marketAnalysisReady(first) && savedMidterm.success && (savedTargetsMatch(first) || checkpoint().midtermBasis === basis)) {
     return saveHandoff(savedMidterm.data);
   }
 
@@ -218,39 +218,7 @@ export async function runStage2WorkingDraft(run: WorkingRun, snapshot: Snapshot,
     }
   }
 
-  const issueInput = {
-    strategyDataId: strategyId, companyId, externalScopeFingerprint: scopeKey, ceoIntent: start.ceoIntent ?? '',
-    mvv, targets: start.companyTargets ?? [], finance: start.financePL ?? [], issueBlocks,
-    business: { industry, businessContent, businessSegments }, portfolio: businessPortfolio, swot,
-    otAnalysis: {
-      generatedAt: ot.generatedAt, opportunity: ot.opportunity, threat: ot.threat, insights: ot.insights,
-      sources: ot.sources, evidence: ot.evidence, candidatePool: ot.candidatePool, selection: ot.selection,
-      analysisScopeFingerprint: ot.analysisScopeFingerprint,
-    },
-  };
-  const fingerprint = issueAnalysisFingerprintOf(issueInput);
-  if (ot.issueAnalysis?.inputFingerprint !== fingerprint) {
-    detail?.('業績目標を踏まえて経営課題を整理中');
-    const analysisResponse = z.object({
-      issues: z.array(z.object({ id: z.string(), title: z.string() }).passthrough()).min(1).max(5), generatedAt: z.string(),
-    }).parse(await ask('/api/stage2/analyze-issues', {
-      ...issueInput, confirmedYenYears: start.financeUnitConfirmed?.pl ?? [],
-      priorIssues: (ot.issueAnalysis?.issues ?? []).slice(0, 5),
-    }));
-    const issueEdits = ot.issueEdits ?? {};
-    ot = {
-      ...ot,
-      issueAnalysis: {
-        issues: separateIssueIds(analysisResponse.issues, ot.issueEditBases, issueEdits),
-        generatedAt: analysisResponse.generatedAt, inputFingerprint: fingerprint,
-      },
-      issueEdits, issueEditBases: ot.issueEditBases ?? {},
-    };
-    current().setSwotSuggestions(ot);
-    await save('stage2:autopilot-issue-analysis');
-  }
-
-  const { candidatePool: _pool, selection: _selection, ...swotSuggestions } = ot;
+  const { candidatePool: _pool, selection: _selection, issueAnalysis: _issueAnalysis, ...swotSuggestions } = ot;
   const draftPayload = {
     strategyDataId: strategyId, companyId, issueBlocks, metricsSummary: start.valueAnalysis,
     companyTargets: start.companyTargets, ceoIntent: start.ceoIntent, mvv, swot, answers12: start.answers12,

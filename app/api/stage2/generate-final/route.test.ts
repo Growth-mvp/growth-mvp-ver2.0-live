@@ -168,7 +168,7 @@ describe('POST /api/stage2/generate-final: 人材配分・事業区分・STAGE2�
     expect(JSON.stringify(messages)).toContain('人材が不足しており');
   });
 
-  it('最終戦略でも最新AI原本5件と、旧課題の経営者編集を分けて反映する', async () => {
+  it('経営課題分析のAI原本は最終戦略に渡さず、経営者が編集した内容だけを参考として反映する', async () => {
     await POST(req({
       swotSuggestions: {
         issueAnalysis: { issues: Array.from({ length: 5 }, (_, index) => ({ id: `latest-${index + 1}`, title: `最新AI課題${index + 1}`, content: 'AI案', priority: index + 1 })) },
@@ -177,13 +177,13 @@ describe('POST /api/stage2/generate-final: 人材配分・事業区分・STAGE2�
       },
     }));
     const messages = JSON.stringify((openai.chat.completions.create as jest.Mock).mock.calls[0][0].messages);
-    expect(messages).toContain('最新AI課題5');
+    expect(messages).not.toContain('最新AI課題5');
+    expect(messages).toContain('経営者が編集した課題の考え（AI分析とは別・参考）');
     expect(messages).toContain('編集後タイトル');
     expect(messages).toContain('保持した旧課題');
-    expect(messages).toContain('前回分析から保持した経営者編集（最新AI案とは別）');
   });
 
-  it('別々の課題にある受注テーマと事業名を結び付けないよう、入力の境界を示す', async () => {
+  it('経営課題分析の結果を独立した判断条件として渡さず、事業統合の境界は入力のみから示す', async () => {
     (openai.chat.completions.create as jest.Mock).mockResolvedValue({ choices: [{ message: { content: '{}' } }] });
     await POST(req({
       businessSegments: [{ name: '金属缶' }, { name: '自動車部品' }],
@@ -197,11 +197,24 @@ describe('POST /api/stage2/generate-final: 人材配分・事業区分・STAGE2�
     const system = messages.find((message: { role: string }) => message.role === 'system').content as string;
     const user = messages.find((message: { role: string }) => message.role === 'user').content as string;
     expect(system).toContain('一方、複数の企業情報を組み合わせて新しい戦略的可能性を提案することは積極的に行う');
-    expect(user).toContain('\"scope\":\"company\"');
-    expect(user).toContain('\"business\":\"自動車部品\"');
-    expect(user).toContain('経営課題ごとの根拠・対象・条件は、確認済みの事実として他の課題へ流用しない');
+    expect(user).not.toContain('外販OEMの需要と採算を確認');
+    expect(user).not.toContain('経営課題ごとの根拠・対象・条件は、確認済みの事実として他の課題へ流用しない');
     expect(user).toContain('確認済みの事実として事業、設備、製品、顧客、受注実績を混同してはならない');
     expect(user).not.toContain('外販OEMと自動車部品向け新規受注を組み合わせる');
+  });
+
+  it('AI深掘りの追記は経営者の回答から分離し、重要語にも内部ラベルを入れない', async () => {
+    await POST(req({
+      answers12: [{
+        id: 'ch1-q2',
+        answer: '顧客が本当に欲しいのは、空間そのものではなく事業の成果です。\n\n【AI深掘りで追加した考え】\n仮説として、来店と再訪の変化を確かめる。',
+      }],
+    }));
+
+    const user = (openai.chat.completions.create as jest.Mock).mock.calls[0][0].messages.find((m: { role: string }) => m.role === 'user').content as string;
+    expect(user).not.toContain('【AI深掘りで追加した考え】');
+    expect(user).toContain('仮説として、来店と再訪の変化を確かめる。');
+    expect(user).toContain('顧客が本当に欲しいのは、空間そのものではなく事業の成果です。');
   });
 
   it('章の見出しに「第1章 なぜ今」のような空白区切りがあっても、本文を章として取り込む', async () => {
