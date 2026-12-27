@@ -396,7 +396,7 @@ describe('企業切替と送信ゲート', () => {
 });
 
 describe('STAGE2経営課題の相談文脈', () => {
-  it('編集済み課題を表示内容と一致させ、事業範囲が変わった分析と出典に古い印を付ける', () => {
+  it('経営者が編集した課題だけを相談文脈に渡し、事業範囲が変わったら出典に古い印を付ける', () => {
     const issueBlocks = [{ id: 'i1', title: 'STAGE1の論点', summary: '主力顧客の更新鈍化' }];
     const externalScope = { companyId: COMPANY_A, companyName: '架空製造', industry: '精密機器', location: '関東', customerSegment: '産業機器メーカー', businessContent: '制御装置設計', businessSegments: [{ name: '制御' }], businessPortfolio: [] };
     const externalFingerprint = externalAnalysisFingerprintOf(externalScope);
@@ -414,14 +414,13 @@ describe('STAGE2経営課題の相談文脈', () => {
     swotSuggestions.issueAnalysis.inputFingerprint = issueAnalysisFingerprintOf({ strategyDataId: STRATEGY_A, companyId: COMPANY_A, externalScopeFingerprint: externalFingerprint, ceoIntent: base.ceoIntent, mvv: { thought: '', mission: '安全な設備', vision: '', value: '' }, targets: [], finance: [], issueBlocks, business: { industry: '精密機器', businessContent: '制御装置設計', businessSegments: base.businessSegments }, portfolio: [], swot: { strength: '保守力', weakness: '', opportunity: '', threat: '' }, otAnalysis });
 
     const current = stage2ContextOf(base, null);
-    expect(current.managementIssues[0]).toMatchObject({ title: '経営者の課題名', content: '経営者が修正した本文' });
-    expect(current.issueAnalysisStale).toBe(false);
+    expect(current.managementIssues).toEqual([expect.objectContaining({ id: 'stable-1', edits: { title: '経営者の課題名', content: '経営者が修正した本文' } })]);
+    expect(JSON.stringify(current)).not.toContain('AI本文');
     expect(current.externalAnalysisStale).toBe(false);
     expect(current.issueAnalysisSources).toHaveLength(1);
 
     const changed = stage2ContextOf({ ...base, industry: '医療機器' }, null);
-    expect(changed.managementIssues[0].title).toBe('経営者の課題名');
-    expect(changed.issueAnalysisStale).toBe(true);
+    expect(changed.managementIssues[0].edits.title).toBe('経営者の課題名');
     expect(changed.externalAnalysisStale).toBe(true);
     expect(changed.issueAnalysisSources).toEqual([]);
   });

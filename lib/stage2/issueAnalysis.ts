@@ -2,6 +2,23 @@ export type IssueAnalysisRow = Record<string, unknown> & { id: string };
 export type IssueEdits = Record<string, Record<string, unknown>>;
 export type IssueEditBases = Record<string, IssueAnalysisRow>;
 
+export const EDITED_ISSUE_ORIGIN = '経営者による編集（AI分析の結果ではない・参考）';
+
+/** 経営者が編集した課題の内容だけを取り出す。AI原本は含めない。 */
+export function editedIssueNotes(swotSuggestions: { issueEdits?: unknown } | null | undefined, max = 5) {
+  const edits = (swotSuggestions?.issueEdits ?? {}) as IssueEdits;
+  return Object.entries(edits)
+    .map(([id, value]) => {
+      const fields = Object.entries(value ?? {})
+        .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim() !== '')
+        .slice(0, 8)
+        .map(([key, text]) => [key, text.slice(0, 300)] as const);
+      return fields.length ? { id: id.slice(0, 100), origin: EDITED_ISSUE_ORIGIN, edits: Object.fromEntries(fields) } : null;
+    })
+    .filter((row): row is NonNullable<typeof row> => row !== null)
+    .slice(0, max);
+}
+
 export type ExternalAnalysisScope = {
   companyId: string | null;
   companyName?: string;

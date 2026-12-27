@@ -588,7 +588,7 @@ describe('3ケースの静的検証（モック出力）', () => {
     expect(messageOf(1, 'user')).toContain('根拠キーワードが同一');
   });
 
-  it('業績目標、外部根拠、クロスSWOT、編集済み課題、12問回答を生成プロンプトへ渡す', async () => {
+  it('業績目標、外部根拠、12問回答と、経営者が編集した課題だけを生成プロンプトへ渡し、AI分析の原本は渡さない', async () => {
     mockChatCreate.mockResolvedValueOnce(draftResponse());
     const enriched = {
       ...PAYLOAD,
@@ -610,12 +610,12 @@ describe('3ケースの静的検証（モック出力）', () => {
     expect(user).toContain('営業利益率目標');
     expect(user).toContain('EV制御設計に集中する');
     expect(user).toContain('経営者が修正した課題名');
-    expect(user).toContain('SO示唆');
+    expect(user).not.toContain('SO示唆');
     expect(user).toContain('EV制御需要の拡大を確認');
     expect(user).toContain('業界調査2025');
-    expect(user).toContain('最新AI課題5');
+    expect(user).not.toContain('最新AI課題5');
+    expect(user).not.toContain('最新AI分析（ユーザー編集フィールドを反映）');
     expect(user).toContain('経営者が保持した内容');
-    expect(user).toContain('最新AI分析（ユーザー編集フィールドを反映）');
-    expect(user).toContain('前回分析から保持した経営者編集（最新AI案とは別）');
+    expect(user).toContain('経営者による編集（AI分析の結果ではない・参考）');
   });
 });

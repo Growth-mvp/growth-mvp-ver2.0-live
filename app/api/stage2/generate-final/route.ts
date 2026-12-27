@@ -4,6 +4,7 @@ import { runDocumentChecks } from '@/lib/stage2/documentChecks';
 import { isStage2AiProposal, omitDraftRevenueShare, splitStage2Answers } from '@/lib/stage2/inputProvenance';
 import { buildStrategyProfitScenarios, missingProfitScenarioProse } from '@/lib/stage2/strategyProfitScenarios';
 import { portfolioForStrategy } from '@/lib/stage1/businessPortfolio';
+import { editedIssueNotes } from '@/lib/stage2/issueAnalysis';
 import { hasSubstantiveChapterOne } from '@/lib/stage2/finalStoryDraft';
 import 'server-only';
 export const runtime = 'nodejs';
@@ -1268,16 +1269,7 @@ JSONのみ。スキーマ：
     const companyTargetsText = formatCompanyTargets(companyTargets);
     const selectedWinPatternText = formatSelectedWinPattern(winPatternsCandidate, selectedWinPatternId);
     const userEditedIssuesText = (() => {
-      const rows = Object.entries(asRecord(swotSuggestions.issueEdits))
-        .map(([id, value]) => {
-          const fields = Object.entries(asRecord(value))
-            .filter(([, v]) => typeof v === 'string' && v.trim())
-            .slice(0, 8)
-            .map(([key, v]) => [key, asText(v, 300)]);
-          return fields.length ? { id: asText(id, 100), origin: '経営者による編集（AI分析の結果ではない・参考）', edits: Object.fromEntries(fields) } : null;
-        })
-        .filter((row): row is NonNullable<typeof row> => row !== null)
-        .slice(0, 5);
+      const rows = editedIssueNotes(swotSuggestions);
       return rows.length ? JSON.stringify(rows) : '—';
     })();
     const evidence = asRecord(swotSuggestions.evidence);
@@ -1647,7 +1639,7 @@ ${proposalMaterial || '—'}
         ].join('\n');
 
         const midtermUser = [
-          '【未承認の全社戦略ストーリー】',
+          '【全社戦略ストーリー（本文）】',
           longform || '—',
           '',
           `【業績目標】\n${companyTargetsText}`,

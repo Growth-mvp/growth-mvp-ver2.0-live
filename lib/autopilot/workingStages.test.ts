@@ -75,7 +75,6 @@ test('STAGE2は中計が欠けた時に自動生成し、保存した最終案�
   request
     .mockResolvedValueOnce({ proposal })
     .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
-    .mockResolvedValueOnce({ issues: [prioritizedIssue], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
     .mockResolvedValueOnce({ finalStory: chapters })
     .mockResolvedValueOnce({ conclusion: '今回の選択', midtermStrategy: {
@@ -86,12 +85,13 @@ test('STAGE2は中計が欠けた時に自動生成し、保存した最終案�
     .mockResolvedValueOnce(bridge);
   const handoff = await runStage2WorkingDraft(run, snapshot);
   expect(request.mock.calls.map(([path]) => path)).toEqual([
-    '/api/autopilot', '/api/generate-ot', '/api/stage2/analyze-issues', '/api/stage2/generate-draft', '/api/stage2/generate-final',
+    '/api/autopilot', '/api/generate-ot', '/api/stage2/generate-draft', '/api/stage2/generate-final',
     '/api/autopilot', '/api/stage3/generate-strategy-bridge',
   ]);
-  expect(request.mock.calls[4][1]?.body).toMatchObject({
+  expect(request.mock.calls[2][1]?.body).toBeDefined();
+  expect((request.mock.calls[2][1]?.body as { swotSuggestions?: object }).swotSuggestions).not.toHaveProperty('issueAnalysis');
+  expect(request.mock.calls[3][1]?.body).toMatchObject({
     autoPilot: true, storyDraft: chapters,
-    swotSuggestions: { issueAnalysis: { issues: [prioritizedIssue] } },
     answers12: expect.arrayContaining([
       expect.objectContaining({ answer: '入力済み回答' }),
       expect.objectContaining({ answer: '【仮回答】公開情報からの回答案' }),
@@ -100,7 +100,7 @@ test('STAGE2は中計が欠けた時に自動生成し、保存した最終案�
   expect(state.applyGeneratedStoryDraft).toHaveBeenCalledWith(chapters);
   expect(state.setFinalStoryEdited).toHaveBeenCalledWith(chapters);
   expect(state.setFinalStoryFinal).not.toHaveBeenCalled();
-  expect(request.mock.calls[5][1]?.body).toMatchObject({ step: 'stage2-midterm', expectedRevision: 3 });
+  expect(request.mock.calls[4][1]?.body).toMatchObject({ step: 'stage2-midterm', expectedRevision: 3 });
   expect(save).toHaveBeenLastCalledWith('stage2:autopilot-handoff');
   expect(databaseSnapshots.get('stage2:autopilot-midterm-draft')?.swot_suggestions).toMatchObject({ midtermStrategy: expect.objectContaining(nativeMidterm) });
   expect(databaseSnapshots.get('stage2:autopilot-handoff')?.stage2_final_document_edits).toMatchObject({
@@ -108,7 +108,7 @@ test('STAGE2は中計が欠けた時に自動生成し、保存した最終案�
   });
   expect(handoff.bridge.keyThemes).toEqual(['採算改善']);
   await expect(runStage2WorkingDraft(run, snapshot)).resolves.toEqual(handoff);
-  expect(request).toHaveBeenCalledTimes(7);
+  expect(request).toHaveBeenCalledTimes(6);
 
   const row = databaseSnapshots.get('stage2:autopilot-handoff');
   expect(row?.stage2_final_document_edits).toMatchObject({ autoPilot: { handoff } });
@@ -125,7 +125,6 @@ test('中計設計の生成が一度止まっても、保存済みのSTAGE2の�
   request
     .mockResolvedValueOnce({ proposal })
     .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
-    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
     .mockResolvedValueOnce({ finalStory: chapters })
     .mockRejectedValueOnce(new Error('中計設計の応答が途中で終わりました。'));
@@ -155,7 +154,6 @@ test('通常の最終生成から引き渡しに必要な中計4項目が揃っ�
   request
     .mockResolvedValueOnce({ proposal })
     .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
-    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
     .mockResolvedValueOnce({ finalStory: chapters, conclusion: '今回の選択', midtermStrategy: nativeMidterm })
     .mockResolvedValueOnce(bridge);
@@ -289,7 +287,6 @@ test('市場分析の機会・脅威が空の保存済み引き渡しは再利�
   request
     .mockResolvedValueOnce({ proposal })
     .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
-    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
     .mockResolvedValueOnce({ finalStory: chapters, conclusion: '今回の選択', midtermStrategy: nativeMidterm })
     .mockResolvedValueOnce(bridge);
@@ -298,10 +295,9 @@ test('市場分析の機会・脅威が空の保存済み引き渡しは再利�
   Object.assign(state, { swotSuggestions: { ...(state as { swotSuggestions?: object }).swotSuggestions, opportunity: [], threat: [] } });
   request.mockClear()
     .mockResolvedValueOnce({ opportunity: ['新しい市場'], threat: [] })
-    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-23' })
     .mockResolvedValueOnce(bridge);
   await runStage2WorkingDraft(run, snapshot);
-  expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/generate-ot', '/api/stage2/analyze-issues', '/api/stage3/generate-strategy-bridge']);
+  expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/generate-ot', '/api/stage3/generate-strategy-bridge']);
 });
 
 test('市場分析を保存した後に機会・脅威が欠けていたら、STAGE2を確定せず再開できるエラーにする', async () => {
@@ -326,7 +322,6 @@ test('最終戦略案の第1章がラベルだけなら1回再生成し、なお
   request
     .mockResolvedValueOnce({ proposal })
     .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
-    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
     .mockResolvedValueOnce({ finalStory: labelOnlyChapters })
     .mockResolvedValueOnce({ finalStory: labelOnlyChapters });
@@ -343,7 +338,6 @@ test('最終本文の作成が中断したら、保存したたたき台から�
   request
     .mockResolvedValueOnce({ proposal })
     .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
-    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
     .mockRejectedValueOnce(new Error(incomplete));
 
@@ -364,7 +358,6 @@ test('最終戦略案の第1章が不足しても、再生成で内容が揃え�
   request
     .mockResolvedValueOnce({ proposal })
     .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
-    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
     .mockResolvedValueOnce({ finalStory: labelOnlyChapters })
     .mockResolvedValueOnce({ finalStory: chapters, conclusion: '今回の選択', midtermStrategy: nativeMidterm })
@@ -381,7 +374,6 @@ test('最終案の営業利益が登録目標と食い違うなら、STAGE2を�
   request
     .mockResolvedValueOnce({ proposal })
     .mockResolvedValueOnce({ opportunity: ['市場の変化'], threat: ['競合の変化'] })
-    .mockResolvedValueOnce({ issues: [{ id: 'issue-1', title: '採算の改善' }], generatedAt: '2026-12-22' })
     .mockResolvedValueOnce({ storyDraft: chapters, winPatternsCandidate: [] })
     .mockResolvedValueOnce({ finalStory: wrongChapters });
 
