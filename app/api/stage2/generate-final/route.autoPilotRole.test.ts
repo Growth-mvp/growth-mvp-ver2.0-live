@@ -319,8 +319,8 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
     expect(repairPrompt).toContain('金属缶');
     expect(repairPrompt).toContain('200');
     const initialPrompt = JSON.stringify(model.mock.calls[0][0].messages);
-    expect(initialPrompt).toContain('現状の延長ではなぜ将来の成長や持続性を確保できないのか');
-    expect(initialPrompt).toContain('財務の数字は列挙せず');
+    expect(initialPrompt).toContain('現在の延長線上で会社が何を失うか');
+    expect(initialPrompt).toContain('数字の羅列で終わらせない');
     expect(initialPrompt).toContain('会社がなぜ変わるのか');
     expect(initialPrompt).toContain('自分の仕事がその実現にどうつながるのか');
     expect(initialPrompt).toContain('社員が日々の仕事で何を変えるかに加え');
@@ -346,7 +346,7 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
       expect(hypotheses).toContain('CEO仮説マーカー');
     }
 
-    expect(repairPrompt).toContain('財務の数字は列挙せず');
+    expect(repairPrompt).toContain('数字の羅列で終わらせない');
   });
 
   test('初回の生成が失敗しても、再生成で4章が揃えば返す', async () => {

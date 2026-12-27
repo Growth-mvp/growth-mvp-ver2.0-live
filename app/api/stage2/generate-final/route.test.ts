@@ -196,10 +196,10 @@ describe('POST /api/stage2/generate-final: 人材配分・事業区分・STAGE2�
     const messages = (openai.chat.completions.create as jest.Mock).mock.calls[0][0].messages;
     const system = messages.find((message: { role: string }) => message.role === 'system').content as string;
     const user = messages.find((message: { role: string }) => message.role === 'user').content as string;
-    expect(system).toContain('一方、複数の企業情報を組み合わせて新しい戦略的可能性を提案することは積極的に行う');
+    expect(user).toContain('複数の企業情報を組み合わせた新しい戦略的な可能性は積極的に提案する');
     expect(user).not.toContain('外販OEMの需要と採算を確認');
     expect(user).not.toContain('経営課題ごとの根拠・対象・条件は、確認済みの事実として他の課題へ流用しない');
-    expect(user).toContain('確認済みの事実として事業、設備、製品、顧客、受注実績を混同してはならない');
+    expect(user).toContain('この欄は戦略を構想するための材料であり、実行済みの事実や個別の受注案件の顧客・製品対応関係ではない');
     expect(user).not.toContain('外販OEMと自動車部品向け新規受注を組み合わせる');
   });
 
