@@ -543,9 +543,10 @@ function buildPortfolioIntegrationGuide(args: {
 
   const base = [
     `- 入力された事業・セグメント：${joined}`,
-    '- 各事業の役割が全社の利益、資金、投資の優先順位にどうつながるかを書く。',
-    '- 事業同士の技術・顧客・供給面で合理的な接点がある場合は、既存能力の組み合わせとして第2章で示す。接点が確認できない事業は、無理に結び付けず、収益基盤や資源配分上の役割を示す。',
-    '- 事業数にかかわらず全事業を扱い、他事業を支える役割や、事業の組み合わせによる新しい顧客価値も戦略提案として示す。',
+    '- 各事業を単独事業の羅列で終わらせず、保有する技術・顧客接点・知見・業務能力・設備・人材を横断的に捉える。',
+    '- 既存能力を組み合わせることで、単独では提供できない顧客価値や競争力を生み出せないかを構想する。合理的な組み合わせがある場合は、第2章でその統合価値を具体的な戦略として説明する。',
+    '- 既存の接点が実証されていることは戦略提案の必須条件にしない。確認済みの事実と、事業間の新しい関係の提案は明確に区別する。接点が確認できない事業は、無理に結び付けず、収益基盤や資源配分上の役割を示す。',
+    '- 各事業の役割が全社の利益、資金、投資の配分にどうつながるかも示す。事業数にかかわらず全事業を扱う。',
     `- 重点市場・用途・技術・顧客価値は、${importantTerms} を中心に、入力にある語だけで具体化する。`,
   ];
 
@@ -569,6 +570,11 @@ function normalizeTargetYear(v: unknown): string {
   return m ? `${m[1]}年度` : s;
 }
 
+/** 桁を丸めず、有効な小数桁だけを残して文字列にする（億円換算用）。 */
+function trimDecimal(value: number): string {
+  return value.toFixed(10).replace(/\.?0+$/, '');
+}
+
 function formatTargetValueForStory(valueRaw: unknown, unitRaw: unknown): string {
   const unit = asText(unitRaw, 40);
   const n = parseFiniteNumberLocal(valueRaw);
@@ -578,16 +584,11 @@ function formatTargetValueForStory(valueRaw: unknown, unitRaw: unknown): string 
   // STAGE2の業績目標UIは「百万円」を標準単位にしている。
   // そのまま 90000百万円 と渡すと本文に 90000 と出やすいため、社員向けには億円へ正規化する。
   if (unit === '百万円' || unit.toLowerCase() === 'million yen') {
-    const oku = n / 100;
-    const okuText = Number.isInteger(oku) ? String(oku) : oku.toFixed(1).replace(/\.0$/, '');
-    return `${okuText}億円（${n.toLocaleString('ja-JP')}百万円）`;
+    return `${trimDecimal(n / 100)}億円（${n.toLocaleString('ja-JP')}百万円）`;
   }
   if (unit === '万円') {
     const oku = n / 10000;
-    if (oku >= 1) {
-      const okuText = Number.isInteger(oku) ? String(oku) : oku.toFixed(1).replace(/\.0$/, '');
-      return `${okuText}億円`;
-    }
+    if (oku >= 1) return `${trimDecimal(oku)}億円`;
   }
   return `${n}${unit}`;
 }
@@ -1328,7 +1329,7 @@ JSONのみ。スキーマ：
 ${selectedWinPatternText}
 【たたき台の優先判断・根拠・判断条件（編集内容を反映）】
 ${managementIssuesText}
-経営課題ごとの根拠・対象・条件は、確認済みの事実として他の課題へ流用しない。一方、各課題や事業情報を横断して分析し、既存能力を組み合わせた新しい戦略を提案することは許容する。第1章では最優先判断を支える事実と業績への影響を保ち、試算は前提とともに扱う。第2章では何を優先し、何を条件付きとするかを示す。条件は第4章の判断・実行に接続する。
+経営課題ごとの根拠・対象・条件は、確認済みの事実として他の課題へ流用しない。一方、各課題や事業情報を横断して分析し、既存能力を組み合わせた新しい戦略を提案することは許容する。経営課題の分析は戦略構想の材料であり、個々の優先判断や条件を各章へ機械的に割り当てない。第1章では危機の根拠として事実と業績への影響を示し、第2章では既存能力の組み合わせによる顧客価値と競争力の構想を中心に置く。条件は実行の選択を左右する箇所にだけ添え、第4章の判断に接続する。
 【外部環境分析の根拠・出典（未採用O/Tは仮説）】
 ${externalEvidenceText}
 【事業ポートフォリオ】${portfolioSummary}
@@ -1343,7 +1344,7 @@ ${companyTargetsText}
 【fin_json】
 ${JSON.stringify(finMini)}
 
-【検算済みの利益試算（実績や予測ではなく、明記した前提での試算）】
+【検算済みの利益試算（補助資料。戦略判断に必要な場合だけ使い、定型文として本文へ転記しない）】
 ${checkedProfitScenario || '—'}
 
 【metricsSummary】
@@ -1572,10 +1573,6 @@ ${proposalMaterial || '—'}
       }, { status: 422 });
     }
 
-    const applyProfitScenarioProse = () => {
-      const prose = missingProfitScenarioProse(sections[0].body, profitScenarios);
-      if (prose) sections[0].body += '\n\n' + prose;
-    };
     const numericIssuesOf = (current: { heading: string; body: string }[]) =>
       current.flatMap(({ heading, body }, index) =>
         runDocumentChecks({
@@ -1584,7 +1581,6 @@ ${proposalMaterial || '—'}
         }).filter(issue => issue.kind === 'target_mismatch').map(issue => ({ chapter: index + 1, issue })),
       );
 
-    if (!savedSections) applyProfitScenarioProse();
     const mismatches = numericIssuesOf(sections);
     let repairOutcome = 'not_needed';
     if (!savedSections && mismatches.length) {
@@ -1596,7 +1592,6 @@ ${proposalMaterial || '—'}
         repairOutcome = 'reverted_invalid';
         if (!findIncompleteChapters(repaired).length && !numericIssuesOf(repaired).length) {
           sections = repaired;
-          applyProfitScenarioProse();
           repairOutcome = 'applied_numeric';
         }
       }
@@ -1623,7 +1618,7 @@ ${proposalMaterial || '—'}
           MIDTERM,
           '同じ四章から結論と中計をJSONで返す。冒頭7項目は必須。単一事業も配分の優先順位を示す。残りは根拠のある項目だけ。各リストは要点に絞る。',
           '{',
-          '  "conclusion": "経営戦略の結論。冒頭の一文で、会社が何から何へ変わるのかを示す。続けて、顧客に提供する価値、選ばれる理由、経営としての選択、社員の判断基準の変化を短い文章で示す。財務分析や課題の要約にしない。提案を決定扱いしない。承認状態や登録状況など内部処理には触れない。",',
+          '  "conclusion": "経営戦略の結論。冒頭の一文で、会社が何から何へ変わるのかを示す。続けて、顧客に提供する価値、選ばれる理由、既存の強みや能力をどう生かすか、経営として何を選ぶか、社員の判断基準の変化を短い文章で示す。本文にある成長戦略を弱めず、本文にない新しい経営方針や事実は加えない。財務分析や課題の要約にしない。提案を決定扱いしない。承認状態や登録状況など内部処理には触れない。",',
           '  "midtermConcept": "中計の基本コンセプト（1〜2文）",',
           '  "targetVisionForMidterm": "全社の目指す姿（1〜2文）",',
           '  "priorityStrategicThemes": ["重点戦略テーマ（2〜4個）"],',

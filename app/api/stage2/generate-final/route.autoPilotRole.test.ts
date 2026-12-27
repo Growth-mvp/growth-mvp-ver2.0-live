@@ -206,12 +206,27 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
     });
     expect(result.status).toBe(200);
     const output = await result.json();
-    expect(output.finalStory[0].body).toContain('既存事業の営業利益が横ばい');
-    expect(output.finalStory[0].body).toContain('91.1％');
-    expect(output.finalStory[0].body).toContain('他事業の営業利益が横ばい');
-    expect(output.finalStory[0].body).toContain('約1.16億円');
-    expect(output.longform).toContain('約1.16億円');
+    expect(output.finalStory[0].body).not.toContain('既存事業の営業利益が横ばい');
+    expect(output.finalStory[0].body).not.toContain('約1.16億円');
+    expect(output.longform).not.toContain('約1.16億円');
+    const profitMaterial = model.mock.calls[0][0].messages[1].content as string;
+    expect(profitMaterial).toContain('補助資料');
+    expect(profitMaterial).toContain('約1.16億円');
     expect(model.mock.calls[0][0].reasoning_effort).toBe(autoPilot ? 'low' : 'medium');
+  });
+
+  test('業績目標の億円換算は桁を丸めない（175百万円→1.75億円、8百万円→0.08億円）', async () => {
+    model.mockReset().mockResolvedValueOnce(modelResponse({ sections })).mockResolvedValueOnce(modelResponse({}));
+    await run({
+      companyTargets: [
+        { label: '売上', base: 175, unit: '百万円', dueYear: 2030 },
+        { label: '営業利益', base: 8, unit: '百万円', dueYear: 2030 },
+      ],
+    });
+    const user = model.mock.calls[0][0].messages[1].content as string;
+    expect(user).toContain('1.75億円（175百万円）');
+    expect(user).toContain('0.08億円（8百万円）');
+    expect(user).not.toContain('1.8億円');
   });
 
   const completePlan = {
