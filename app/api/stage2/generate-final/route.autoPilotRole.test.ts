@@ -326,17 +326,16 @@ describe.each([true, false])('最終戦略本文（AutoPilot=%s）', (autoPilot)
     expect(initialPrompt).toContain('社員が日々の仕事で何を変えるかに加え');
     expect(initialPrompt).toContain('各部門の役割、判断基準、情報や知見の受け渡し');
     expect(initialPrompt).toContain('本文は全社員が理解できる平易な日本語');
-    expect(initialPrompt).toContain('接点が確認できない事業は、無理に結び付けず、収益基盤や資源配分上の役割を示す');
-    expect(initialPrompt).not.toContain('少なくとも1段落で「複数事業を組み合わせて顧客価値を高める戦い方」');
+    expect(initialPrompt).toContain('無関係な事業を強制的に結び付けない');
+    expect(initialPrompt).toContain('少なくとも1段落で「複数事業を組み合わせて顧客価値を高める戦い方」');
     expect(repairPrompt).toContain('【戦略構想の中心】');
     expect(repairPrompt).toContain('会社がなぜ変わるのか');
     expect(repairPrompt).toContain('社員が日々の仕事で何を変えるかに加え');
     for (const call of model.mock.calls.slice(0, 2)) {
       const user = call[0].messages.find(({ role }: { role: string }) => role === 'user').content as string;
-      const handoff = user.split('【たたき台の優先判断・根拠・判断条件（編集内容を反映）】')[1].split('【外部環境分析')[0];
-      expect(handoff.indexOf('赤字回復を優先')).toBeLessThan(handoff.indexOf('外販OEM'));
-      expect(handoff).toContain('91.1％');
-      expect(handoff).toContain('116.359百万円');
+      expect(user).not.toContain('【たたき台の優先判断・根拠・判断条件（編集内容を反映）】');
+      expect(user).not.toContain('91.1％');
+      expect(user).not.toContain('116.359百万円');
       expect(user).toContain('需要と追加利益が確認できるまで専用投資を保留');
       expect(user).not.toContain('売上構成比50％');
       expect(user).not.toContain('売上比50%');

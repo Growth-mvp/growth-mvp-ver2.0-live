@@ -26,7 +26,6 @@ import {
 import { logAuditEvent, extractAuditMetadata } from '@/lib/server/auditLog';
 import { getStage2QuestionById } from '@/lib/stage2/questions12';
 import { swotBullets } from '@/lib/stage2/swotPrompt';
-import { issueEditMatchesLatest } from '@/lib/stage2/issueAnalysis';
 import { logInputGuard, checkSuspiciousKeywords } from '@/lib/inputGuardLogger';
 import { isValidFinalStoryDraft } from '@/lib/stage2/finalStoryDraft';
 
@@ -543,10 +542,13 @@ function buildPortfolioIntegrationGuide(args: {
 
   const base = [
     `- 入力された事業・セグメント：${joined}`,
-    '- 各事業を単独事業の羅列で終わらせず、保有する技術・顧客接点・知見・業務能力・設備・人材を横断的に捉える。',
-    '- 既存能力を組み合わせることで、単独では提供できない顧客価値や競争力を生み出せないかを構想する。合理的な組み合わせがある場合は、第2章でその統合価値を具体的な戦略として説明する。',
-    '- 既存の接点が実証されていることは戦略提案の必須条件にしない。確認済みの事実と、事業間の新しい関係の提案は明確に区別する。接点が確認できない事業は、無理に結び付けず、収益基盤や資源配分上の役割を示す。',
-    '- 各事業の役割が全社の利益、資金、投資の配分にどうつながるかも示す。事業数にかかわらず全事業を扱う。',
+    '- 最終ストーリーの芯は、個別事業の方針整理ではなく、既存事業に分散する強みをどの成長市場・顧客価値へ統合するかである。',
+    '- これらを単独事業の羅列で終わらせない。各事業の役割を分けたうえで、成長市場に向けた統合価値として再構成する。',
+    '- 第2章では、少なくとも1段落で「複数事業を組み合わせて顧客価値を高める戦い方」を書く。',
+    '- 4事業以上ある場合、3分類に無理に押し込まず、「成長牽引軸」「収益改善軸」「基盤技術軸」「高付加価値化軸」「ソリューション化軸」などの補助軸を使い、全事業名を落とさない。',
+    '- 部品・システム・加工・装置系の事業は、単なる縮小対象にせず、他事業を支える基盤技術・高付加価値化・ソリューション化の役割を検討する。',
+    '- 保有する技術・顧客接点・知見・業務能力・設備・人材を横断的に捉え、単独では実現できない顧客価値や競争力を組み合わせから構想する。',
+    '- 無関係な事業を強制的に結び付けない。既存の接点が実証されていることは戦略提案の必須条件にせず、確認済みの事実と新しい関係の提案を区別する。',
     `- 重点市場・用途・技術・顧客価値は、${importantTerms} を中心に、入力にある語だけで具体化する。`,
   ];
 
@@ -676,10 +678,14 @@ function cleanMustKeepTerm(term: string): string {
   );
 }
 
+const INCOMPLETE_TERM_END = /(?:し|て|で|ず|ので|ため|ではなく|に|を|が|は|の|と|へ|も|や|から|より|まで)$/u;
+
 function isGoodMustKeepTerm(term: string): boolean {
   const t = cleanMustKeepTerm(term);
   const key = normalizeTermForKey(t);
   if (!t || key.length < 3 || key.length > 42) return false;
+  if (/[【】]|深掘り|仮回答|ではなく/u.test(t)) return false;
+  if (INCOMPLETE_TERM_END.test(t)) return false;
   if (/^(当社|会社|顧客|市場|事業|技術|製品|部品|品質|コスト|納期|成長領域|新市場|重点市場|強み|価値|課題|KPI|AI)$/i.test(t)) return false;
   if (/[。！？\n]/.test(t)) return false;
   if (/^(これ|それ|ため|こと|もの|よう|必要|具体的|以下|次の|特に)$/u.test(t)) return false;
@@ -747,8 +753,24 @@ function extractMustKeepTerms(answers12: unknown, max = 10): string[] {
 }
 
 function formatStrategicSpineForPrompt(mustKeepTerms: string[]): string {
-  if (!mustKeepTerms.length) return '入力にある顧客課題や強みから選択を具体化する。';
-  return `回答から機械抽出した候補：${mustKeepTerms.join('、')}。回答原文の文脈と肯否を優先し、実際に重視された内容を第2章の資源配分と第3章の顧客価値に結びつける。`;
+  if (!mustKeepTerms.length) {
+    return [
+      '- 入力回答で強調された市場・用途・技術・顧客価値を、戦略の主語として扱う。',
+      '- 「既存事業から成長領域へ」の一般論で終わらせず、入力回答にある転換先を明確にする。',
+    ].join('\n');
+  }
+
+  const primary = mustKeepTerms.slice(0, 5).join('、');
+  const required = mustKeepTerms.slice(0, 3).join('、');
+  return [
+    `- 戦略の主語候補：${primary}`,
+    `- 必須保持語：${required}`,
+    '- これらは単なる装飾語ではなく、「当社が何者へ転換するのか」「顧客が何を理由に選ぶのか」を定義する材料として使う。',
+    '- 必須保持語のうち少なくとも1つは、結論相当の転換文、第2章の戦略選択、または中計コンセプトのいずれかで、戦略の主語として使う。',
+    '- 第1章または第2章の早い段落で、既存の競争軸から新しい提供価値への転換を明確に書く。',
+    '- 第2章では、重要語を重点市場・用途・技術・顧客価値・資源配分の判断基準に接続する。',
+    '- 第3章では、重要語が実現されたときの顧客からの評価や成果指標に接続する。',
+  ].join('\n');
 }
 
 function formatStoryDraft(storyDraft: unknown): string {
@@ -1245,35 +1267,19 @@ JSONのみ。スキーマ：
 
     const companyTargetsText = formatCompanyTargets(companyTargets);
     const selectedWinPatternText = formatSelectedWinPattern(winPatternsCandidate, selectedWinPatternId);
-    const issueAnalysis = asRecord(swotSuggestions.issueAnalysis);
-    const latestIssueRows = asArray<Record<string, unknown>>(issueAnalysis.issues)
-      .filter((issue) => issue && typeof issue === 'object')
-      .sort((a, b) => (Number(a.priority) || 5) - (Number(b.priority) || 5))
-      .slice(0, 5).map((issue) => {
-      const edits = asRecord(asRecord(swotSuggestions.issueEdits)[String(issue.id ?? '')]);
-      const baseValue = asRecord(swotSuggestions.issueEditBases)[String(issue.id ?? '')];
-      const base = baseValue ? asRecord(baseValue) : undefined;
-      const field = (key: string, max: number) => asText(issueEditMatchesLatest(base as any, issue as any) ? edits[key] ?? issue[key] : issue[key], max);
-      return { id: asText(issue.id, 100), origin: '最新AI分析（ユーザー編集フィールドを反映）', scope: field('scope', 60), business: pickFirstText(field('businessName', 100), field('segmentName', 100), field('businessUnit', 100)), title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(issue.priority) || 5 };
-    });
-    const latestIssueIds = new Set(latestIssueRows.map((issue) => issue.id));
-    const retainedEditedRows = Object.entries(asRecord(swotSuggestions.issueEditBases)).filter(([id, baseValue]) => {
-      const base = asRecord(baseValue);
-      const edits = asRecord(asRecord(swotSuggestions.issueEdits)[id]);
-      const latest = asArray<Record<string, unknown>>(issueAnalysis.issues).find((issue) => String(issue.id ?? '') === id);
-      return (!latestIssueIds.has(id) || !issueEditMatchesLatest(base as any, latest as any)) && Object.entries(edits).some(([key, value]) => value !== base[key]);
-    }).slice(0, 5).map(([id, baseValue]) => {
-      const base = asRecord(baseValue);
-      const edits = asRecord(asRecord(swotSuggestions.issueEdits)[id]);
-      const field = (key: string, max: number) => asText(edits[key] ?? base[key], max);
-      return { id: asText(id, 100), origin: '前回分析から保持した経営者編集（最新AI案とは別）', scope: field('scope', 60), business: pickFirstText(field('businessName', 100), field('segmentName', 100), field('businessUnit', 100)), title: field('title', 160), content: field('content', 900), importance: field('importance', 500), impact: field('impact', 500), evidence: field('evidence', 500), crossSwot: field('crossSwot', 500), unknowns: field('unknowns', 350), priority: Number(base.priority) || 5 };
-    });
-    const issueRows = [...latestIssueRows, ...retainedEditedRows];
-    const managementIssuesText = issueRows.length ? JSON.stringify(issueRows.map((issue, index) => ({
-      issueNumber: index + 1, origin: issue.origin, scope: issue.scope || '未指定', business: issue.business || '未指定', priority: issue.priority, title: issue.title,
-      decision: issue.content, reason: issue.importance, evidence: issue.evidence,
-      financialImpact: issue.impact, strategicImplication: issue.crossSwot, decisionConditions: issue.unknowns,
-    }))) : '—';
+    const userEditedIssuesText = (() => {
+      const rows = Object.entries(asRecord(swotSuggestions.issueEdits))
+        .map(([id, value]) => {
+          const fields = Object.entries(asRecord(value))
+            .filter(([, v]) => typeof v === 'string' && v.trim())
+            .slice(0, 8)
+            .map(([key, v]) => [key, asText(v, 300)]);
+          return fields.length ? { id: asText(id, 100), origin: '経営者による編集（AI分析の結果ではない・参考）', edits: Object.fromEntries(fields) } : null;
+        })
+        .filter((row): row is NonNullable<typeof row> => row !== null)
+        .slice(0, 5);
+      return rows.length ? JSON.stringify(rows) : '—';
+    })();
     const evidence = asRecord(swotSuggestions.evidence);
     const findings = asArray<Record<string, unknown>>(evidence.findings).slice(0, 10).map((f) => ({ sourceIndex: Number(f.sourceIndex), theme: asText(f.theme, 100), statement: asText(f.statement, 450) }));
     const referenced = new Set(findings.map((f) => f.sourceIndex).filter(Number.isFinite));
@@ -1327,9 +1333,8 @@ JSONのみ。スキーマ：
 【勝ちパターン】${patternsLine}
 【勝ち筋候補（明示選択がある場合のみ選択済みとして扱う）】
 ${selectedWinPatternText}
-【たたき台の優先判断・根拠・判断条件（編集内容を反映）】
-${managementIssuesText}
-経営課題ごとの根拠・対象・条件は、確認済みの事実として他の課題へ流用しない。一方、各課題や事業情報を横断して分析し、既存能力を組み合わせた新しい戦略を提案することは許容する。経営課題の分析は戦略構想の材料であり、個々の優先判断や条件を各章へ機械的に割り当てない。第1章では危機の根拠として事実と業績への影響を示し、第2章では既存能力の組み合わせによる顧客価値と競争力の構想を中心に置く。条件は実行の選択を左右する箇所にだけ添え、第4章の判断に接続する。
+【経営者が編集した課題の考え（AI分析とは別・参考）】
+${userEditedIssuesText}
 【外部環境分析の根拠・出典（未採用O/Tは仮説）】
 ${externalEvidenceText}
 【事業ポートフォリオ】${portfolioSummary}
