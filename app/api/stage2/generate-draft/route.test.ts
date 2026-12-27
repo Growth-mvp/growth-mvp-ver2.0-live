@@ -234,7 +234,8 @@ describe('POST /api/stage2/generate-draft', () => {
     expect(system).toContain('戦略結論：');
     expect(system).toContain('成功する根拠：');
     expect(system).toContain('戦略仮説');
-    expect(system).toContain('財務・事業の現状');
+    expect(system).toContain('顧客・市場・競争環境の変化');
+    expect(system).toContain('財務分析、採算改善、実現可能性、リスク分析は維持する');
     expect(system).not.toContain('顧客の未充足課題と市場変化を読み取る');
     expect(system).not.toContain('自社が選ばれる理由：');
     for (const text of [system, user]) {
