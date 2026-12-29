@@ -71,7 +71,14 @@ describe('構造化KRの採用', () => {
     expect(records).toHaveLength(2);
     expect(records.map((item) => item.unit)).toEqual(['%', '件']);
     expect(records.map((item) => item.id)).toEqual(['kr-1', 'kr-2']);
+    expect(records[0]).toMatchObject({ kind: 'ACTIVITY', stage3Kind: 'QUALITY', scope: 'project' });
     expect(records.every((item) => item.target === null)).toBe(true);
+  });
+
+  it('既存KR型にないSTAGE3の単位・種別を、表示単位を失わず安全なKR型にそろえる', () => {
+    const [record] = krRecordsFromKpis({ okrs: [{ keyResults: [{ label: '品目別粗利', kind: 'business_outcome', unit: '千円', baseKey: 'gross_margin' }] }] }, () => 'kr-typed');
+    expect(record).toMatchObject({ id: 'kr-typed', kind: 'ACTIVITY', stage3Kind: 'business_outcome', unit: '千円', scope: 'project', stage3BaseKey: 'gross_margin' });
+    expect(record).not.toHaveProperty('baseKey');
   });
 });
 

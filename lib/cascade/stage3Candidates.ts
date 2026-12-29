@@ -317,6 +317,9 @@ export function krRecordsFromKpis(project: AnyRecord, mintKrId: () => string): A
   const legacy = source.filter((value) => typeof value === 'string');
   const seenIds = new Set<string>();
   const structured = source.filter((value) => value && typeof value === 'object' && !Array.isArray(value));
+  const krKinds = new Set(['REVENUE', 'ARPU', 'ACQ', 'CHURN', 'COST_FIXED', 'COST_VARIABLE', 'PERSONNEL', 'INVEST', 'SUCCESS_RATE', 'SYNERGY', 'ACTIVITY']);
+  const krScopes = new Set(['company', 'department', 'project']);
+  const baseKeys = new Set(['revenue', 'arpu', 'acq', 'churn', 'fixed_cost', 'variable_cost', 'personnel_cost', 'invest', 'success_rate', 'synergy']);
   for (const value of [...structured, ...legacy]) {
     const label = typeof value === 'string' ? value.trim() : value && typeof value === 'object'
       ? String((value as AnyRecord).label ?? (value as AnyRecord).name ?? (value as AnyRecord).title ?? (value as AnyRecord).statement ?? (value as AnyRecord).text ?? '').trim()
@@ -329,6 +332,18 @@ export function krRecordsFromKpis(project: AnyRecord, mintKrId: () => string): A
     const existingId = typeof record.id === 'string' && record.id.trim() ? record.id.trim() : '';
     const id = existingId || mintKrId();
     if (seenIds.has(id)) continue;
+    if (typeof value !== 'string') {
+      if (typeof record.kind !== 'string' || !krKinds.has(record.kind)) {
+        if (record.kind !== undefined) record.stage3Kind = record.kind;
+        record.kind = 'ACTIVITY';
+      }
+      if (typeof record.unit !== 'string' || !record.unit.trim()) record.unit = 'OTHER';
+      if (typeof record.scope !== 'string' || !krScopes.has(record.scope)) record.scope = 'project';
+      if (record.baseKey !== undefined && (typeof record.baseKey !== 'string' || !baseKeys.has(record.baseKey))) {
+        record.stage3BaseKey = record.baseKey;
+        delete record.baseKey;
+      }
+    }
     if (typeof value !== 'string') structuredLabels.add(label);
     seenDefinitions.add(definition);
     seenIds.add(id);

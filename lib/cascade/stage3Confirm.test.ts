@@ -57,7 +57,7 @@ describe('planConfirm（一括確定の検証）', () => {
     expect(first.ok).toBe(true);
     if (!first.ok) return;
     const adopted = (first.departments[0].projects as Array<Record<string, unknown>>)[1];
-    expect(adopted.okrsV2).toEqual([{ ...kr, id: 'p-test-1', label: kr.label }]);
+    expect(adopted.okrsV2).toEqual([{ ...kr, id: 'p-test-1', label: kr.label, kind: 'ACTIVITY', stage3Kind: 'FINANCIAL', scope: 'project' }]);
     expect((adopted.okrsV2 as Array<Record<string, unknown>>)[0].target).toBeNull();
     const retry = planConfirm({ ...args, departments: first.departments });
     expect(retry.ok).toBe(true);

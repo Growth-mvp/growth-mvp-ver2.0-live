@@ -350,7 +350,9 @@ export type KRUnit =
   | 'COUNT'
   | 'JPY'
   | 'RATIO'
-  | 'OTHER';
+  | 'OTHER'
+  /** STAGE3由来の「缶」「千円」等、既存の固定単位集合に無い表示単位。 */
+  | (string & {});
 
 /**
  * 指標の役割：
@@ -440,7 +442,8 @@ export type KRStructured = {
   owner?: string;
 
   scope: KRScope;
-  baseKey: BaseKey;
+  /** 財務計算へ対応づけない業務・品質KRでは未設定のままにする。 */
+  baseKey?: BaseKey;
   baseOverride?: number;
 
   /** Phase 1.5：投資KRの支出条件 */
@@ -464,6 +467,17 @@ export type KRStructured = {
   track?: StrategyTrack; // 進化/探索（KR単位で持つと混在ケースに強い）
   bridgeToLever?: GrowthLever; // どのレバーに効くか
   mode?: 'direct' | 'indirect'; // 直接レバーか/間接支援か
+
+  /** STAGE3由来の測定定義。財務ブリッジのkind/baseKeyとは分けて保持する。 */
+  measurementMethod?: string;
+  population?: string;
+  calculation?: string;
+  dataSource?: string;
+  comparison?: string;
+  hypothesisLink?: string;
+  measurementScope?: string;
+  stage3Kind?: string;
+  stage3BaseKey?: string;
 
   /** 仮説・根拠・期待効果（任意：プロジェクト側に集約しても良いが、KRにも持てる） */
   hypothesis?: Hypothesis;
