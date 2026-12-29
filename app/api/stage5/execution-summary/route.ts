@@ -5,16 +5,24 @@ import { createClient } from '@supabase/supabase-js';
 import { isValidUUID } from '@/lib/utils/isValidUUID';
 import { isProgressLogCheckin } from '@/lib/progressLogCheckin';
 import { attributableProjectKeys } from '@/lib/cascade/okrAttribution';
+import { requireMembership } from '@/lib/server/rbacGuard';
+import { meetingStorageEnabled } from '@/lib/stage5/projectMeetingAccess';
+import { canManageProjectMeeting } from '@/lib/stage5/projectMeetings';
+import {
+  canViewMeeting,
+  financeActualUpdates,
+  krActualUpdates,
+  latestUpdatesPerProject,
+  meetingSummary,
+  type ProjectRef,
+  type RecentProjectUpdate,
+} from '@/lib/stage5/recentProjectUpdates';
+import type { FinanceActualEntry, KRStructured } from '@/types/strategy';
 
-type RecentProjectUpdate = {
-  departmentId: string;
-  departmentName: string;
-  projectId: string;
-  projectTitle: string;
-  okrId: string | null;
-  latestUpdateAt: string;
-  latestUpdateType: 'progress' | 'comment' | 'rating' | 'advice' | 'request' | 'status' | 'update';
-  latestSummary: string | null;
+type IndexedProject = ProjectRef & {
+  ownerUserId: unknown;
+  financeActuals: FinanceActualEntry[] | undefined;
+  okrsV2: KRStructured[] | undefined;
 };
 
 type ExecutionSummaryResponse = {
@@ -53,6 +61,7 @@ function getProjectTitle(raw: unknown): string {
 function detectUpdateType(log: { content?: unknown; score?: unknown; status?: unknown }): RecentProjectUpdate['latestUpdateType'] {
   const content = typeof log.content === 'string' ? log.content.trim() : '';
 
+  if (/^(__META__:[^\n]*\n)?\[FB\]/.test(content)) return 'feedback';
   if (typeof log.score === 'number') return 'rating';
   if (content.startsWith('協力要請先:')) return 'request';
   if (content.startsWith('評価:')) return 'rating';
@@ -203,7 +212,7 @@ export async function GET(req: NextRequest): Promise<NextResponse<ExecutionSumma
 
     const { data: strategyRow, error: strategyError } = await admin
       .from('strategy_data')
-      .select('departments')
+      .select('id, departments')
       .eq('company_id', companyId)
       .maybeSingle();
 
@@ -362,9 +371,82 @@ export async function GET(req: NextRequest): Promise<NextResponse<ExecutionSumma
       companyId,
     });
 
-    const recentProjectUpdates = Array.from(latestByProject.values())
-      .sort((a, b) => b.latestUpdateAt.localeCompare(a.latestUpdateAt))
-      .slice(0, 4);
+    const sinceMs = Date.parse(sevenDaysAgo);
+    const projectIndex = new Map<string, IndexedProject>();
+    departments.forEach((dept, di) => {
+      const departmentId = typeof dept?.id === 'string' && dept.id !== '' ? dept.id : `dept_${di}`;
+      const departmentName = getDepartmentName(dept?.name ?? dept?.title);
+      const projects = Array.isArray(dept?.projects) ? dept.projects : [];
+      for (const proj of projects) {
+        const projectId = String(proj?.id ?? '').trim();
+        if (!projectId) continue;
+        projectIndex.set(`${departmentId}|${projectId}`, {
+          departmentId,
+          departmentName,
+          projectId,
+          projectTitle: getProjectTitle(proj?.title ?? proj?.name),
+          ownerUserId: proj?.ownerUserId,
+          financeActuals: Array.isArray(proj?.financeActuals) ? proj.financeActuals : undefined,
+          okrsV2: Array.isArray(proj?.okrsV2) ? proj.okrsV2 : undefined,
+        });
+      }
+    });
+
+    const updates: RecentProjectUpdate[] = [...latestByProject.values()];
+
+    for (const project of projectIndex.values()) {
+      const ref: ProjectRef = {
+        departmentId: project.departmentId,
+        departmentName: project.departmentName,
+        projectId: project.projectId,
+        projectTitle: project.projectTitle,
+      };
+      updates.push(...financeActualUpdates(ref, project.financeActuals, sinceMs));
+      updates.push(...krActualUpdates(ref, project.okrsV2, sinceMs));
+    }
+
+    if (meetingStorageEnabled() && strategyRow?.id) {
+      const membership = await requireMembership(admin, userId, companyId);
+      const { data: meetingRows, error: meetingError } = await admin
+        .from('stage5_project_meetings')
+        .select('department_id, project_id, participant_ids, minutes, updated_at')
+        .eq('company_id', companyId)
+        .eq('strategy_id', strategyRow.id)
+        .eq('status', 'published')
+        .gte('updated_at', sevenDaysAgo)
+        .order('updated_at', { ascending: false })
+        .limit(200);
+
+      if (meetingError) {
+        throw new Error(`Failed to fetch project meetings: ${meetingError.message}`);
+      }
+
+      for (const row of Array.isArray(meetingRows) ? meetingRows : []) {
+        const departmentId = String(row?.department_id ?? '');
+        const projectId = String(row?.project_id ?? '');
+        const project = projectIndex.get(`${departmentId}|${projectId}`);
+        if (!project) continue;
+
+        const canManage = membership
+          ? canManageProjectMeeting(userId, membership, departmentId, project.ownerUserId)
+          : false;
+        const participantIds = Array.isArray(row?.participant_ids) ? row.participant_ids.map(String) : [];
+        if (!canViewMeeting({ userId, canManage, participantIds })) continue;
+
+        updates.push({
+          departmentId,
+          departmentName: project.departmentName,
+          projectId,
+          projectTitle: project.projectTitle,
+          okrId: null,
+          latestUpdateAt: row.updated_at,
+          latestUpdateType: 'minutes',
+          latestSummary: meetingSummary(row.minutes),
+        });
+      }
+    }
+
+    const recentProjectUpdates = latestUpdatesPerProject(updates, 4);
 
     return NextResponse.json<ExecutionSummaryResponse>({
       ok: true,

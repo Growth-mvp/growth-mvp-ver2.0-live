@@ -13,29 +13,14 @@ import { readStoredFinancePlan } from '@/utils/stage6/financePlanSnapshot';
 import { planActualProjectsOf } from '@/utils/stage6/planActualComparison';
 import { performanceViewOf, type PerformanceMetric } from '@/utils/stage6/performanceView';
 import { safeGetSession } from '@/utils/supabase/client';
+import type { RecentProjectUpdate } from '@/lib/stage5/recentProjectUpdates';
 
 const EMPTY_DEPARTMENTS: Department[] = [];
 const EMPTY_PL: FinancePLRow[] = [];
 const EMPTY_BS: FinanceBSRow[] = [];
 const NOW_YEAR = new Date().getFullYear();
 
-type ProjectUpdateItem = {
-  departmentId: string;
-  departmentName: string;
-  projectId: string;
-  projectTitle: string;
-  okrId: string | null;
-  latestUpdateAt: string;
-  latestUpdateType:
-    | 'progress'
-    | 'comment'
-    | 'rating'
-    | 'advice'
-    | 'request'
-    | 'status'
-    | 'update';
-  latestSummary: string | null;
-};
+type ProjectUpdateItem = RecentProjectUpdate;
 
 type ExecutionSummary = {
   totalOkrs: number;
@@ -55,6 +40,16 @@ type ExecutionSummary = {
 
 function formatUpdateType(type: ProjectUpdateItem['latestUpdateType']) {
   switch (type) {
+    case 'minutes':
+      return '議事録を共有';
+    case 'feedback':
+      return 'フィードバック';
+    case 'request':
+      return '協力依頼';
+    case 'finance':
+      return '財務実績を登録';
+    case 'kpi':
+      return 'KPI・KR実績を登録';
     case 'progress':
       return '進捗更新';
     case 'comment':
@@ -63,8 +58,6 @@ function formatUpdateType(type: ProjectUpdateItem['latestUpdateType']) {
       return '評価更新';
     case 'advice':
       return 'アドバイス追加';
-    case 'request':
-      return '協力要請';
     case 'status':
       return '状態更新';
     default:
@@ -149,18 +142,20 @@ export default function ExecutionPanel() {
   }, []);
 
   useEffect(() => {
+    setSummary(null);
+    setError(null);
     if (!companyId || !membershipVerified) {
-      setSummary(null);
+      setLoading(false);
       return;
     }
+    let cancelled = false;
     const run = async () => {
       setLoading(true);
-      setError(null);
       try {
         const sessionRes = await safeGetSession();
+        if (cancelled) return;
         if (!sessionRes.ok || !sessionRes.data.session?.access_token) {
           setError('認証トークンが取得できません');
-          setSummary(null);
           return;
         }
 
@@ -169,32 +164,37 @@ export default function ExecutionPanel() {
           headers: {
             Authorization: `Bearer ${sessionRes.data.session.access_token}`,
           },
+          cache: 'no-store',
         });
+        if (cancelled) return;
 
         if (!apiRes.ok) {
           const errData = await apiRes.json().catch(() => ({}));
+          if (cancelled) return;
           setError(errData.error || `API error: ${apiRes.status}`);
-          setSummary(null);
           return;
         }
 
         const data = await apiRes.json();
+        if (cancelled) return;
         if (data.ok && data.data) {
           setSummary(data.data);
         } else {
           setError(data.error || 'Failed to fetch execution summary');
-          setSummary(null);
         }
       } catch (e) {
+        if (cancelled) return;
         const msg = e instanceof Error ? e.message : String(e);
         setError(`Failed to fetch data: ${msg}`);
-        setSummary(null);
         console.error('[ExecutionPanel] error:', e);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
     run();
+    return () => {
+      cancelled = true;
+    };
   }, [companyId, membershipVerified]);
 
   // Fetch org-alignment summary for organization transformation card
@@ -357,7 +357,7 @@ export default function ExecutionPanel() {
             <div>
               <div className="text-xs font-medium text-neutral-700 xl:dark:text-neutral-200">直近7日の更新</div>
               <div className="mt-1 text-[12px] leading-5 text-neutral-500">
-                進捗・コメント・評価・アドバイス・協力要請など、変化があった案件だけを表示します。
+                確定した議事録、フィードバック、協力依頼、財務実績・KPI実績の登録など、変化があった案件だけを表示します。
               </div>
             </div>
             <Link
@@ -399,7 +399,11 @@ export default function ExecutionPanel() {
                     ) : null}
                   </div>
                   <Link
-                    href={item.okrId ? `/execution?okrId=${encodeURIComponent(item.okrId)}&projectId=${encodeURIComponent(item.projectId)}&departmentId=${encodeURIComponent(item.departmentId)}` : '/execution'}
+                    href={`/execution?${new URLSearchParams({
+                      ...(item.okrId ? { okrId: item.okrId } : {}),
+                      projectId: item.projectId,
+                      departmentId: item.departmentId,
+                    }).toString()}`}
                     onClick={() => dismissUpdate(item)}
                     className="shrink-0 rounded-xl bg-accent-action px-3 py-2 text-[13px] font-medium text-white hover:bg-accent-hover xl:dark:bg-white xl:dark:text-neutral-900"
                   >
