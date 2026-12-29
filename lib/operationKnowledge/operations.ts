@@ -1995,7 +1995,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'home.open-stage6-chart',
     screenIds: ['home'],
     label: 'STAGE6｜成果を確かめる',
-    source: { file: 'components/home/ExecutionPanel.tsx', line: 419 },
+    source: { file: 'components/home/ExecutionPanel.tsx', line: 423 },
     purpose: 'トップ画面の成果グラフ（売上高・営業利益の目標に対する実績）を、STAGE6で詳しく確かめる。',
     steps: [
       'トップ画面の成果グラフの欄で「STAGE6｜成果を確かめる」を押す（STAGE6へ移動する）',

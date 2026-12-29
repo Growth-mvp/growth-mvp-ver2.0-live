@@ -21,7 +21,13 @@ const COMPANY_C = '33333333-3333-4333-8333-333333333333';
 
 type Call = { table: string; filters: Record<string, unknown> };
 
-function makeAdmin(memberships: string[]) {
+type MockData = {
+  memberRole?: string;
+  strategy?: { id: string; departments: unknown[] } | null;
+  rows?: Record<string, unknown[]>;
+};
+
+function makeAdmin(memberships: string[], mock: MockData = {}) {
   const calls: Call[] = [];
   const from = (table: string) => {
     const filters: Record<string, unknown> = {};
@@ -32,7 +38,7 @@ function makeAdmin(memberships: string[]) {
           if (prop === 'then') {
             return (resolve: (v: unknown) => void) => {
               calls.push({ table, filters: { ...filters } });
-              resolve({ data: [], error: null, count: 0 });
+              resolve({ data: mock.rows?.[table] ?? [], error: null, count: 0 });
             };
           }
           if (prop === 'maybeSingle' || prop === 'single') {
@@ -40,8 +46,12 @@ function makeAdmin(memberships: string[]) {
               calls.push({ table, filters: { ...filters } });
               if (table === 'company_members') {
                 const hit = memberships.includes(filters.company_id as string);
-                return { data: hit ? { company_id: filters.company_id } : null, error: null };
+                return {
+                  data: hit ? { company_id: filters.company_id, role: mock.memberRole ?? 'member', department_id: null, user_id: USER } : null,
+                  error: null,
+                };
               }
+              if (table === 'strategy_data') return { data: mock.strategy ?? null, error: null };
               return { data: null, error: null };
             };
           }
@@ -111,6 +121,96 @@ describe('GET /api/stage5/execution-summary', () => {
     (createClient as jest.Mock).mockReturnValue(admin);
     expect((await GET(request())).status).toBe(400);
     expect((await GET(request('not-a-uuid'))).status).toBe(400);
+  });
+});
+
+describe('GET /api/stage5/execution-summary：TOPの更新と議事録の権限', () => {
+  const DEPT = 'dept-1';
+  const PROJ = 'proj-1';
+  const OWNER = 'owner-user';
+  const STRATEGY = 'strategy-1';
+  const OTHER = 'other-user';
+  const now = Date.now();
+  const iso = (offsetMs: number) => new Date(now - offsetMs).toISOString();
+
+  const strategy = {
+    id: STRATEGY,
+    departments: [{
+      id: DEPT,
+      name: '営業部',
+      projects: [{
+        id: PROJ,
+        title: '新規開拓',
+        ownerUserId: OWNER,
+        financeActuals: [{ itemKey: 'rev', ym: '2026-12', amountYen: 1000, recordedAt: iso(3 * 60_000), createdAt: iso(3 * 60_000) }],
+        okrsV2: [],
+      }],
+    }],
+  };
+
+  const meetingRows = [
+    {
+      department_id: DEPT, project_id: PROJ, participant_ids: [USER], updated_at: iso(2 * 60_000),
+      minutes: { progress: '', decisions: '価格を改定する', nextActions: '', helpRequest: '', nextMeeting: '' },
+    },
+    {
+      department_id: DEPT, project_id: PROJ, participant_ids: [OTHER], updated_at: iso(60_000),
+      minutes: { progress: '', decisions: '管理者だけに見える議事', nextActions: '', helpRequest: '', nextMeeting: '' },
+    },
+  ];
+
+  const originalFlag = process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS;
+  beforeAll(() => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://localhost:54321';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
+    process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS = 'true';
+  });
+  afterAll(() => {
+    if (originalFlag === undefined) delete process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS;
+    else process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS = originalFlag;
+  });
+
+  async function updatesFor(mock: MockData) {
+    const admin = makeAdmin([COMPANY_A], { strategy, rows: { stage5_project_meetings: meetingRows }, ...mock });
+    (createClient as jest.Mock).mockReturnValue(admin);
+    const res = await GET(request(COMPANY_A));
+    expect(res.status).toBe(200);
+    return { admin, list: (await res.json()).data.recentProjectUpdates as Array<{ latestUpdateType: string; latestSummary: string | null }> };
+  }
+
+  it('参加していない一般社員には議事録を表示せず、財務実績の更新だけを表示する', async () => {
+    const { list } = await updatesFor({ memberRole: 'member', rows: { stage5_project_meetings: [meetingRows[1]] } });
+    expect(list.map((u) => u.latestUpdateType)).toEqual(['finance']);
+    expect(JSON.stringify(list)).not.toContain('管理者だけに見える議事');
+  });
+
+  it('参加者は自分が参加した議事録だけを、同じプロジェクトの最新更新として表示する', async () => {
+    const { list } = await updatesFor({ memberRole: 'member' });
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ latestUpdateType: 'minutes', latestSummary: '価格を改定する' });
+    expect(JSON.stringify(list)).not.toContain('管理者だけに見える議事');
+  });
+
+  it('管理者は参加者でなくても確定議事録を閲覧できる', async () => {
+    const { list } = await updatesFor({ memberRole: 'admin' });
+    expect(list[0]).toMatchObject({ latestUpdateType: 'minutes', latestSummary: '管理者だけに見える議事' });
+  });
+
+  it('議事録は会社・戦略・公開済みで絞り込んで取得する', async () => {
+    const { admin } = await updatesFor({ memberRole: 'admin' });
+    const meetingCall = admin.calls.find((c) => c.table === 'stage5_project_meetings');
+    expect(meetingCall?.filters).toMatchObject({ company_id: COMPANY_A, strategy_id: STRATEGY, status: 'published' });
+  });
+
+  it('議事録の機能が無効な環境では議事録を取得せず、表示もしない', async () => {
+    process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS = 'false';
+    try {
+      const { admin, list } = await updatesFor({ memberRole: 'admin' });
+      expect(admin.calls.some((c) => c.table === 'stage5_project_meetings')).toBe(false);
+      expect(list.map((u) => u.latestUpdateType)).toEqual(['finance']);
+    } finally {
+      process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS = 'true';
+    }
   });
 });
 
