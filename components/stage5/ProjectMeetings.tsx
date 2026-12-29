@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { supabase } from '@/utils/supabase/client';
 import { aiFetch } from '@/utils/aiFetch';
+import { downloadPlanPdf } from '@/lib/plans/export/downloadPlanPdf';
+import type { PlanExportDocument } from '@/lib/plans/export/planExportDocument';
 import { useSelectedProjectStore, type MeetingCapture } from '@/lib/stage5/selectedProjectStore';
 import {
   emptyMeetingMinutes, projectMeetingDate, projectMeetingMinutes,
@@ -12,6 +14,11 @@ import {
 type Props = ProjectMeetingScope & {
   onHelpRequest: (text: string) => void;
   userId: string;
+  companyName?: string;
+  departmentName?: string;
+  projectTitle?: string;
+  onPublishedChange?: (rows: ProjectMeeting[]) => void;
+  sharedMeetingToOpenId?: string | null;
   feedback?: ReactNode;
 };
 type Candidate = { id: string; name: string };
@@ -76,7 +83,7 @@ function stopCapture(capture: MeetingCapture | null) {
   if (capture && store.meetingCapture === capture) store.setMeetingCapture(null);
 }
 
-export function ProjectMeetings({ companyId, strategyId, departmentId, projectId, userId, onHelpRequest, feedback }: Props) {
+export function ProjectMeetings({ companyId, strategyId, departmentId, projectId, userId, onHelpRequest, companyName = '', departmentName = '', projectTitle = '', onPublishedChange, sharedMeetingToOpenId, feedback }: Props) {
   const scope = useMemo(() => ({ companyId, strategyId, departmentId, projectId }), [companyId, strategyId, departmentId, projectId]);
   const localKey = 'stage5-meeting-drafts:' + JSON.stringify([userId, companyId, strategyId, departmentId, projectId]);
   const [localDrafts, setLocalDrafts] = useState<ProjectMeeting[]>([]);
@@ -144,6 +151,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
         if (controller.signal.aborted) return;
         setDrafts(body.drafts ?? []);
         setPublished(body.published ?? []);
+        onPublishedChange?.(body.published ?? []);
         setMoreHistory(body.hasMore === true);
         const allowed = body.canManage === true;
         setCanManage(allowed);
@@ -188,6 +196,14 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
     setNotice('');
   };
 
+  useEffect(() => {
+    if (!sharedMeetingToOpenId) return;
+    const row = published.find((item) => item.id === sharedMeetingToOpenId);
+    if (row) open(row);
+  // `open` closes over the current draft list and is intentionally invoked only for a changed selected ID.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sharedMeetingToOpenId, published]);
+
   const start = () => {
     const current = active.current;
     const value = current?.status === 'draft' && !Object.values(current.minutes).some(Boolean) ? current : newMeeting();
@@ -221,6 +237,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
       const body = await response.json() as { published: ProjectMeeting[]; hasMore: boolean };
       if (!mounted.current) return;
       setPublished((previous) => [...previous, ...body.published.filter((row) => !previous.some((old) => old.id === row.id))]);
+      onPublishedChange?.([...published, ...body.published.filter((row) => !published.some((old) => old.id === row.id))]);
       setHistoryPage(page);
       setMoreHistory(body.hasMore === true);
     } catch {
@@ -321,6 +338,8 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
         setDrafts((previous) => previous.filter((old) => old.id !== row.id));
         setPublished((previous) => [row, ...previous.filter((old) => old.id !== row.id)]
           .sort((a, b) => b.meeting_date.localeCompare(a.meeting_date) || b.updated_at.localeCompare(a.updated_at)));
+        onPublishedChange?.([row, ...published.filter((old) => old.id !== row.id)]
+          .sort((a, b) => b.meeting_date.localeCompare(a.meeting_date) || b.updated_at.localeCompare(a.updated_at)));
       } else {
         setDrafts((previous) => [row, ...previous.filter((old) => old.id !== row.id)]);
       }
@@ -337,6 +356,24 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
   const readonly = meeting?.status === 'published' || busy === 'save';
   const hasMinutes = meeting && Object.values(meeting.minutes).some(Boolean);
   const history = [...published, ...localDrafts, ...drafts.filter((row) => !localDrafts.some((local) => local.id === row.id))];
+  const downloadMinutes = async (row: ProjectMeeting) => {
+    const sections: Array<[keyof ProjectMeetingMinutes, string]> = [
+      ['progress', '1. 進捗・課題'], ['decisions', '2. 決定事項'],
+      ['nextActions', '3. 次回までにやること（担当・実施事項・期限）'],
+      ['helpRequest', '4. 他部門への協力依頼'], ['nextMeeting', '5. 次回ミーティング'],
+    ];
+    const blocks: PlanExportDocument['blocks'] = [
+      { type: 'heading', level: 1, runs: [{ text: 'プロジェクトミーティング議事録' }] },
+      { type: 'paragraph', runs: [{ text: `会社名：${companyName || '—'}\n部門名：${departmentName || '—'}\nプロジェクト名：${projectTitle || '—'}\n開催日：${row.meeting_date}\n参加者：${row.participants || '—'}` }] },
+    ];
+    for (const [key, label] of sections) {
+      const value = row.minutes?.[key] ?? '';
+      if (!value.trim()) continue;
+      blocks.push({ type: 'heading', level: 2, runs: [{ text: label }] });
+      blocks.push({ type: 'list', items: value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => ({ level: 0, ordered: false, runs: [{ text: line.replace(/^[-*・]\s*/, '') }] })) });
+    }
+    await downloadPlanPdf({ title: `プロジェクトミーティング議事録_${row.meeting_date}`, subtitle: [], theme: 'stage4', blocks }, `議事録_${row.meeting_date}.pdf`);
+  };
   return (
     <section className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-4" aria-label="プロジェクトミーティング">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -393,9 +430,20 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
               <button type="button" className={button} onClick={() => { edit({ ...meeting, minutes: generated }); setGenerated(null); }}>議事録案を反映する</button>
             </div>
           )}
-          {(!inMeeting || hasMinutes) && fields.map(([key, label]) => (
+          {(!inMeeting || hasMinutes) && meeting.status === 'published' ? (
+            <article className="space-y-3 rounded-xl bg-slate-50 p-4 text-sm text-slate-900" aria-label="確定済み議事録">
+              <h4 className="text-lg font-bold text-blue-900">プロジェクトミーティング議事録</h4>
+              <p className="whitespace-pre-line text-xs leading-6 text-slate-700">会社名：{companyName || '—'}<br />部門名：{departmentName || '—'}<br />プロジェクト名：{projectTitle || '—'}<br />開催日：{meeting.meeting_date}<br />参加者：{meeting.participants || '—'}</p>
+              {fields.map(([key, label], index) => meeting.minutes[key].trim() ? <section key={key}>
+                <h5 className="font-semibold text-blue-900">{index + 1}. {label}</h5>
+                <ul className="mt-1 list-disc space-y-1 pl-5">{meeting.minutes[key].split(/\r?\n/).map((line, i) => line.trim() ? <li key={i}>{line.replace(/^[-*・]\s*/, '')}</li> : null)}</ul>
+              </section> : null)}
+              {meeting.minutes.nextMeeting?.trim() && <section><h5 className="font-semibold text-blue-900">5. 次回ミーティング</h5><ul className="mt-1 list-disc pl-5"><li>{meeting.minutes.nextMeeting}</li></ul></section>}
+              <button type="button" className={button} onClick={() => void downloadMinutes(meeting).catch(() => setError('PDFを作成できませんでした。もう一度お試しください。'))}>PDFをダウンロード</button>
+            </article>
+          ) : (!inMeeting || hasMinutes) && [...fields, ['nextMeeting', '次回ミーティング（日時・議題）'] as const].map(([key, label]) => (
             <label key={key} className="block text-sm">{label}
-              <textarea value={meeting.minutes[key]} maxLength={key === 'helpRequest' ? 1200 : 3500} rows={2} readOnly={readonly} className={input}
+              <textarea value={meeting.minutes[key] ?? ''} maxLength={key === 'helpRequest' || key === 'nextMeeting' ? 1200 : 3500} rows={key === 'nextActions' ? 4 : 2} readOnly={readonly} className={input}
                 onChange={(event) => edit({ ...meeting, minutes: { ...meeting.minutes, [key]: event.target.value } })} />
             </label>
           ))}

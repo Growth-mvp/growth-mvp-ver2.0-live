@@ -212,8 +212,8 @@ export function ProjectPlanSection(props: ProjectPlanSectionProps) {
       <p className="text-xs text-gray-600">責任者：{view.responsible || '未定'}</p>
       {children}
 
-      <div>
-        <h3 className="mb-2 text-sm font-semibold text-gray-800">実施事項と進捗</h3>
+      {/* 既存進捗をAI相談に渡し続ける。利用者向けの二重入力UIはSTAGE5から外す。 */}
+      <div className="hidden" aria-hidden="true">
         <ActionProgressEditor
           companyId={companyId}
           strategyId={strategyId}

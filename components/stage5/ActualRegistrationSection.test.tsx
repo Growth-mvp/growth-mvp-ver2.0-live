@@ -120,6 +120,11 @@ describe('実績の登録（ActualRegistrationSection）', () => {
     render(<ActualRegistrationSection items={[]} krs={undefined} onRecordFinance={jest.fn()} onRecordKr={jest.fn()} />);
     expect(screen.getByText('施策を特定できないため、実績を登録できません。')).toBeTruthy();
   });
+
+  it('正式プロジェクトに財務項目もKRもない状態を、候補データ欠落として説明する', () => {
+    render(<ActualRegistrationSection items={[]} krs={[]} onRecordFinance={jest.fn()} onRecordKr={jest.fn()} />);
+    expect(screen.getByText(/正式プロジェクトに財務効果・投資明細・KRが保存されていない/)).toBeTruthy();
+  });
 });
 
 describe('planRegistration（保存の前の検証）', () => {

@@ -5,7 +5,9 @@ import { useSelectedProjectStore } from '@/lib/stage5/selectedProjectStore';
 jest.mock('@/utils/supabase/client', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'token', user: { id: 'member' } } } }) } },
 }));
+jest.mock('@/lib/plans/export/downloadPlanPdf', () => ({ downloadPlanPdf: jest.fn().mockResolvedValue(undefined) }));
 const { ProjectMeetings } = require('./ProjectMeetings') as typeof import('./ProjectMeetings');
+const { downloadPlanPdf } = require('@/lib/plans/export/downloadPlanPdf') as typeof import('@/lib/plans/export/downloadPlanPdf');
 
 const props = {
   companyId: '00000000-0000-4000-8000-000000000001',
@@ -90,5 +92,21 @@ describe('プロジェクトミーティング', () => {
     expect((await screen.findByLabelText('会議メモ') as HTMLTextAreaElement).value).toBe('残すメモ');
     expect((screen.getByLabelText('決定事項') as HTMLTextAreaElement).value).toBe('');
     expect(useSelectedProjectStore.getState().meetingCapture).toBeNull();
+  });
+
+  it('確定済み議事録を書面形式で表示し、同じ内容をPDF出力できる', async () => {
+    const publishedMinutes = { ...minutes, nextMeeting: '2027-01-20 10:00・品質条件の確認' };
+    mockFetch.mockResolvedValue(response({
+      published: [{ id: 'm1', meeting_date: '2027-01-08', participants: '田中、佐藤', participant_ids: [], minutes: publishedMinutes, version: 2, status: 'published', updated_at: '2027-01-08T01:00:00Z' }],
+      drafts: [], canManage: true,
+    }));
+    render(<ProjectMeetings {...props} companyName="日本製罐株式会社" departmentName="製造部" projectTitle="18L缶採算" />);
+    expect(await screen.findByRole('heading', { name: 'プロジェクトミーティング議事録' })).toBeTruthy();
+    expect(screen.getByText('5. 次回ミーティング')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'PDFをダウンロード' }));
+    await waitFor(() => expect(downloadPlanPdf).toHaveBeenCalledTimes(1));
+    const [doc] = (downloadPlanPdf as jest.Mock).mock.calls[0];
+    expect(JSON.stringify(doc)).toContain('品質条件の確認');
+    expect(JSON.stringify(doc)).toContain('日本製罐株式会社');
   });
 });
