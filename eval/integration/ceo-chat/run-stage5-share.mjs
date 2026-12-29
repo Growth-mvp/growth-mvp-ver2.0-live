@@ -22,13 +22,13 @@ async function waitFor(fn, timeout = 8000, step = 150) {
 }
 const externalRequests = [];
 const HELP = '社内の協力依頼（検証）';
-const MEMO = '会議メモ：顧客の声を集めた（共有の検証）';
+const MEMO = '顧客の声を集めた（共有の検証）';
 const PROJECT = '既存顧客の保守契約更新';
 
 const meetingSection = (page) => page.locator('section[aria-label="プロジェクトミーティング"]');
 const sendChat = async (page, text) => {
-  await page.locator('textarea').last().fill(text);
-  await page.locator('textarea').last().press('Enter');
+  await page.getByRole('textbox', { name: '会議メモへの追記' }).fill(text);
+  await page.getByRole('textbox', { name: '会議メモへの追記' }).press('Enter');
   await sleep(900);
 };
 const shareBox = (page) => page.locator('textarea[placeholder="協力してほしいことを書いてください"]').first();
@@ -70,10 +70,9 @@ await page.evaluate((n) => {
   el?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 }, PROJECT);
 await sleep(2000);
-await clickByLabel(page, '会議メモを開く');
-await sleep(1200);
+await clickIn(page, meetingSection(page), 'ミーティングを始める');
 await sendChat(page, MEMO);
-await sendChat(page, '今日の議事録を作って');
+await clickIn(page, meetingSection(page), 'ミーティング終了・議事録作成');
 await waitFor(async () => (await meetingSection(page).locator('textarea').nth(1).inputValue()).includes('会議メモを反映'), 10000);
 
 check('1', '協力依頼を下書きした時点では、progress_logs の投稿が0件', (await count(env)) === 0);

@@ -52,6 +52,11 @@ export function useVoiceConversation(onSpeech: (text: string) => Promise<string 
     controllerRef.current?.start();
   }, []);
 
+  const startOnce = useCallback(() => {
+    setNotice(null);
+    controllerRef.current?.start(true);
+  }, []);
+
   const stop = useCallback((message?: string) => {
     controllerRef.current?.stop(message);
   }, []);
@@ -77,5 +82,5 @@ export function useVoiceConversation(onSpeech: (text: string) => Promise<string 
     };
   }, []);
 
-  return { status, notice, replyMode, start, stop, resume, setReplyMode, clearNotice: () => setNotice(null) };
+  return { status, notice, replyMode, start, startOnce, stop, resume, setReplyMode, clearNotice: () => setNotice(null) };
 }

@@ -71,6 +71,25 @@ function makeHarness(opts: { describe?: (code: string) => string | null; support
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
+it('会議の音声入力は一回で止まり、次回の通常会話は続けられる', () => {
+  const h = makeHarness();
+  h.conversation.start(true);
+  h.lastRecognizer().emitResult('会議メモ');
+  h.conversation.replyDone('読み上げない');
+  h.runPendingTimers();
+  expect(h.utterances).toEqual(['会議メモ']);
+  expect(h.conversation.current).toBe('off');
+  expect(h.speeches).toHaveLength(0);
+  expect(h.recognizers).toHaveLength(1);
+
+  h.conversation.start();
+  h.lastRecognizer().emitResult('相談です');
+  h.conversation.replyDone(null);
+  h.runPendingTimers();
+  expect(h.conversation.current).toBe('listening');
+  expect(h.recognizers).toHaveLength(3);
+});
+
 describe('音声会話：文字のみの回答方法', () => {
   it('文字のみでは回答を読み上げず、聞き取りも止めて次の発言を待つ', () => {
     const h = makeHarness();

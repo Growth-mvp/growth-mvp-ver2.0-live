@@ -93,7 +93,7 @@ function errorResponse(status: number) {
 }
 
 // パネルの初期表示（挨拶）は会話履歴として送信内容に含まれる（既存仕様）
-const GREETING_HISTORY = { role: 'assistant', content: 'こんにちは！\n\n経営のこと、現場のこと、何でも相談してください。\n\n' };
+const GREETING_HISTORY = { role: 'assistant', content: 'こんにちは！\n\nここでの相談は、あなたの許可なく社内に共有されません。\n\n周りには聞けないこと、言いにくいことも、気軽に話してください。' };
 
 function chatBubbles(): string {
   return document.querySelector('[aria-live="polite"]')?.textContent ?? '';

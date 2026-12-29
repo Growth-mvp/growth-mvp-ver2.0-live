@@ -336,7 +336,6 @@ function ModalShell(props: {
 function ExecPanel(props: {
   open: boolean;
   onClose: () => void;
-  onMeetingDirtyChange: (dirty: boolean) => void;
   userId?: string;
   deptName: string;
   projectTitle: string;
@@ -371,7 +370,6 @@ function ExecPanel(props: {
   const {
     open,
     onClose,
-    onMeetingDirtyChange,
     userId,
     deptName,
     projectTitle,
@@ -397,13 +395,12 @@ function ExecPanel(props: {
 
   const access = useAccess();
   const canCheckin = !!userId;
-  const canFeedback = access.canEditCompany();
+  const canFeedback = !!userId && !!companyId && access.companyId === companyId && access.canPostProgressLog();
 
   const [progressText, setProgressText] = useState('');
   const [rating, setRating] = useState<number>(0);
   const [helpRequest, setHelpRequest] = useState('');
 
-  const [reviewScore, setReviewScore] = useState<number>(0);
   const [reviewText, setReviewText] = useState('');
 
   const [saving, setSaving] = useState(false);
@@ -413,7 +410,6 @@ function ExecPanel(props: {
   const [editingLogId, setEditingLogId] = useState<string | null>(null);
   const [editingKind, setEditingKind] = useState<'checkin' | 'feedback' | null>(null);
   const [deletingLogId, setDeletingLogId] = useState<string | null>(null);
-  const [shareOpen, setShareOpen] = useState(false);
   const [shareDraft, setShareDraft] = useState('');
   const [shareEditHelp, setShareEditHelp] = useState('');
   const [sharedLogs, setSharedLogs] = useState<LogRow[]>([]);
@@ -522,7 +518,6 @@ function ExecPanel(props: {
     const storedScore = getScoreFromStore();
     console.log('[STAGE5-modal-open] okrId:', okrId, 'storedScore:', storedScore);
     setRating(storedScore);
-    setReviewScore(storedScore);
   }, [open, okrId]);
 
   // 対象プロジェクト・OKR変更時に入力state・AI stateをクリア
@@ -557,7 +552,6 @@ function ExecPanel(props: {
     setEditingKind(null);
     setShareDraft('');
     setShareEditHelp('');
-    setShareOpen(false);
   }, []);
 
   const startEditingCheckin = useCallback((row: LogRow) => {
@@ -567,7 +561,6 @@ function ExecPanel(props: {
     setEditingKind('checkin');
     setShareDraft(memo);
     setShareEditHelp(help);
-    setShareOpen(true);
     setNotice('編集中です。保存すると上書きされます。');
     window.setTimeout(() => shareSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
   }, [editingKind, cancelFeedbackEdit]);
@@ -604,6 +597,7 @@ function ExecPanel(props: {
       let query = supabase.from('progress_logs').delete().eq('id', rowId);
       if (userId) query = query.eq('user_id', userId);
       if (resolvedProgressOkrId) query = query.eq('okr_id', resolvedProgressOkrId);
+      if (companyId) query = query.eq('company_id', companyId);
       const { error } = await query;
       if (error) throw error;
 
@@ -621,7 +615,7 @@ function ExecPanel(props: {
       setDeletingLogId(null);
       setTimeout(() => setNotice(''), 3000);
     }
-  }, [userId, resolvedProgressOkrId, deletingLogId, saving, editingLogId, canFeedback, cancelFeedbackEdit, cancelShareEdit]);
+  }, [userId, companyId, resolvedProgressOkrId, deletingLogId, saving, editingLogId, canFeedback, cancelFeedbackEdit, cancelShareEdit]);
 
   // 保存（チェックイン）
   /* 実行開始済みの計画の案件に、活動を記録する先のOKR行が無い場合だけ、保存の操作の中で作る（モーダルを開くだけでは作らない） */
@@ -783,6 +777,7 @@ function ExecPanel(props: {
           })
           .eq('id', editingLogId)
           .eq('user_id', userId)
+          .eq('company_id', companyId)
           .eq('okr_id', okrIdForSave)
           .select('id, created_at, content, score, status')
           .single();
@@ -1003,126 +998,25 @@ function ExecPanel(props: {
 
   // 保存（フィードバック）
   const runFeedbackSave = useCallback(async () => {
-    // ===== TASK A: Save 実行直前 - 認証状態ログ =====
-    // IMPORTANT: auth.uid と page userId を並べて出力
+    if (!canFeedback || !userId || !companyId || !reviewText.trim()) return;
     const { data: authData } = await supabase.auth.getUser();
-    const authUserId = authData?.user?.id ?? null;
-
-    console.log('[STAGE5-save-feedback-auth-check]', {
-      'page.userId': userId,
-      'auth.uid()': authUserId,
-      'match': userId === authUserId,
-      'timestamp': new Date().toISOString(),
-    });
-
-    console.log('[STAGE5-save-feedback-before] Full context:', {
-      selected: { okrId, progressOkrId, resolvedProgressOkrId, departmentId, projectId },
-      user: { userId, authUserId, canFeedback, mismatch: userId !== authUserId },
-      open,
-      reviewText: reviewText.trim().substring(0, 50),
-      reviewScore,
-      timestamp: new Date().toISOString(),
-    });
-
-    // TASK B: 保存可否判定を auth 基準に修正
-    // auth user がなければ保存不可
-    if (!authUserId) {
-      const msg = '❌ セッションが切れています。再ログインしてください。';
-      setNotice(msg);
-      console.warn('[STAGE5-save-feedback-blocked] No auth session');
-      return;
-    }
-
-    // page userId と authUserId が不一致なら保存不可
-    if (userId && userId !== authUserId) {
-      const msg = '❌ 認証状態が不整合です。再ログインしてください。';
-      setNotice(msg);
-      console.warn('[STAGE5-save-feedback-blocked] Auth mismatch:', { userId, authUserId });
-      return;
-    }
-
-    // canFeedback 権限確認
-    if (!canFeedback) {
-      const msg = '⚠️ 会社管理権限（Admin/Manager）が必要です。';
-      setNotice(msg);
-      console.warn('[STAGE5-save-feedback-blocked] No permission:', { canFeedback });
-      return;
-    }
-    if (!reviewText.trim() && !reviewScore) {
-      setNotice('⚠️ いずれかを入力してください。');
-      return;
-    }
-    const okrIdResolved = effectiveDbOkrId || (await anchorProjectOkr());
-    if (!okrIdResolved) {
-      setNotice('❌ OKRが見つかりません。STAGE4で実行を開始すると、活動を記録できます。');
+    if (authData?.user?.id !== userId) {
+      setNotice('セッションが切れています。再ログインしてください。');
       return;
     }
 
     setSaving(true);
     setNotice('');
     try {
-      const fbContent = `[FB]\n${reviewText.trim()}`;
-
-      // ===== 修正 1: dbOkrId のみを使う（fallback なし） =====
-      const okrIdForSave = okrIdResolved;
-
-      const metadata = buildProgressLogMetadata({
-        companyId: companyId ?? 'unknown',
-        deptName: deptName ?? '未名',
-        projectTitle: projectTitle ?? '未名',
-        okrId: okrIdForSave,
-        krIds,
-      });
-
-      // ===== TASK 5: dbOkrId 未取得理由を分析 =====
-      let dbOkrIdMissingReason = 'unknown';
-      if (!effectiveDbOkrId) {
-        if (!mapHit) {
-          dbOkrIdMissingReason = 'map_key_miss';
-        } else {
-          dbOkrIdMissingReason = 'mapHit_but_undefined';
-        }
-      }
-
-      // ===== TASK 1/6: Save 実行時ログ（詳細版） =====
-      console.log('[STAGE5-save-feedback-payload]', {
-        okrIdForSave, // ← 最優先: dbOkrId または fallback
-        dbOkrId: dbOkrId || 'undefined', // ← 初期 map hit のID
-        resolvedDbOkrId: resolvedDbOkrId || 'undefined', // ← 保存に使う確定ID
-        displayOkrId: okrId, // ← 表示用ID
-        mapHit: !!mapHit, // map lookup 成功したか
-        dbOkrIdMissing: !effectiveDbOkrId,
-        dbOkrIdMissingReason,
-        objective,
-        userId,
-        departmentId,
-        projectId,
-        companyId,
-        contentLength: fbContent.length,
-        reviewScore,
-        timestamp: new Date().toISOString(),
-      });
-
-      // dbOkrId が無い場合は notice と console.error で詳細を出す
-      if (!okrIdResolved) {
-        const reason = mapHit ? '（map hit だが値が undefined）' : '（map key miss - DBに OKR が見つかりません）';
-        console.error('[STAGE5-save-feedback-warning]', {
-          reason,
-          mapHit,
-          objective,
-          projectId,
-          departmentId,
-          companyId,
-          dbOkrId,
-        });
-      }
-
-      // ===== TASK 1: userId の型を確定 =====
-      if (!userId) {
-        setNotice('❌ ユーザー情報が不足しています。ページを再読み込みしてください。');
+      const okrIdForSave = effectiveDbOkrId || (await anchorProjectOkr());
+      if (!okrIdForSave) {
+        setNotice('フィードバックの保存に必要なOKRが見つかりません。STAGE4の実行計画を確認してください。');
         return;
       }
-
+      const fbContent = `[FB]\n${reviewText.trim()}`;
+      const metadata = buildProgressLogMetadata({
+        companyId, deptName: deptName ?? '未名', projectTitle: projectTitle ?? '未名', okrId: okrIdForSave, krIds,
+      });
       const payloadContent = embedMetadata(metadata, fbContent);
 
       if (editingLogId && editingKind === 'feedback') {
@@ -1133,6 +1027,7 @@ function ExecPanel(props: {
           })
           .eq('id', editingLogId)
           .eq('user_id', userId)
+          .eq('company_id', companyId)
           .eq('okr_id', okrIdForSave)
           .select('id, created_at, content, score, status')
           .single();
@@ -1148,13 +1043,13 @@ function ExecPanel(props: {
         setNotice('✅ フィードバックを更新しました');
       } else {
         const { id, submission } = pendingInsertRef.current.attempt(
-          `feedback|${userId}|${okrIdForSave}|${companyId ?? ''}|${fbContent}|${reviewScore ?? ''}`,
+          `feedback|${userId}|${okrIdForSave}|${companyId}|${fbContent}`,
           () => ({
             userId,
             companyId: companyId ?? '',
             okrId: okrIdForSave,
             content: payloadContent,
-            score: reviewScore ?? null,
+            score: null,
           }),
         );
         const result = await insertProgressRowOnce(id, submission, {
@@ -1217,12 +1112,11 @@ function ExecPanel(props: {
       setSaving(false);
       setTimeout(() => setNotice(''), 3000);
     }
-  }, [canFeedback, userId, dbOkrId, resolvedDbOkrId, effectiveDbOkrId, okrId, progressLogOkrId, resolvedProgressOkrId, reviewText, reviewScore, companyId, deptName, projectTitle, krIds, departmentId, projectId, mapHit, displayOkrId, editingLogId, editingKind, anchorProjectOkr]);
+  }, [canFeedback, userId, effectiveDbOkrId, reviewText, companyId, deptName, projectTitle, krIds, departmentId, projectId, editingLogId, editingKind, anchorProjectOkr]);
 
 
   const onSaveFeedback = useCallback(() => saveLockRef.current(runFeedbackSave), [runFeedbackSave]);
 
-  const isFeedback = (row: LogRow) => (row.content || '').startsWith('[FB]');
   const feedbackBody = (row: LogRow) => (row.content || '').replace(/^\[FB]\s*\n?/, '').trim();
 
   // チェックイン時の「支援依頼」分離表示
@@ -1268,8 +1162,6 @@ function ExecPanel(props: {
         .filter(Boolean)
     : [];
 
-  const requestConsult = useSelectedProjectStore((st) => st.requestConsult);
-
   // CEOチャットの相談文脈：開いている実行支援（選択中の施策）の画面の内容。閉じている間・施策が特定できない間は登録しない。
   const consultItems = consultExecItems({
     actionRows: actionConsultRows,
@@ -1296,7 +1188,6 @@ function ExecPanel(props: {
     if (notice === '✅ 記録しました' || notice === '✅ メモを更新しました') {
       setShareDraft('');
       setShareEditHelp('');
-      setShareOpen(false);
     }
   }, [notice]);
 
@@ -1317,7 +1208,6 @@ function ExecPanel(props: {
       setNotice('編集中の投稿があるため、AIの入力案は反映していません。編集をやめてから反映してください。');
       return;
     }
-    setShareOpen(true);
     setShareDraft((prev) => appendDraftText(prev, pendingDraft.text));
     setNotice('AIの入力案を社内共有の入力欄に反映しました。内容を確認し、「社内に共有する」を押すまで保存されません。');
     window.setTimeout(() => shareSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
@@ -1351,15 +1241,6 @@ function ExecPanel(props: {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
-  const toggleShare = () => {
-    if (!shareOpen) {
-      setShareOpen(true);
-    } else if (shareEditing) {
-      cancelShareEdit();
-    } else {
-      setShareOpen(false);
-    }
-  };
 
   const renderRecordMenu = (row: LogRow) => {
     const kind = recordKindOf(stripMetadata(row.content ?? ''));
@@ -1387,6 +1268,74 @@ function ExecPanel(props: {
       </div>
     );
   };
+
+  const feedbackSection = (
+      <section ref={feedbackSectionRef} className="space-y-2">
+        <div className="text-sm font-semibold text-gray-800">フィードバック</div>
+        {(() => {
+          const fbRows = sharedLogs.filter((r) => recordKindOf(stripMetadata(r.content ?? '')) === 'feedback');
+          const [latest, ...older] = fbRows;
+          return (
+            <>
+              {latest ? (
+                <div className="mt-2 rounded-xl bg-gray-50 p-3 text-sm text-gray-900">
+                  {renderRecordHeader(latest)}
+                  <div className="whitespace-pre-wrap">{feedbackBody({ ...latest, content: stripMetadata(latest.content ?? '') })}</div>
+                </div>
+              ) : (
+                <p className="mt-2 text-sm text-gray-600">このプロジェクトへのフィードバックはまだありません。</p>
+              )}
+              {older.length > 0 && (
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-xs text-gray-600">過去のフィードバック（{older.length}件）</summary>
+                  <ul className="mt-2 space-y-2">
+                    {older.map((r, i) => (
+                      <li key={r.id ?? i} className="rounded-xl bg-gray-50 p-3 text-sm text-gray-900">
+                        {renderRecordHeader(r)}
+                        <div className="whitespace-pre-wrap">{feedbackBody({ ...r, content: stripMetadata(r.content ?? '') })}</div>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </>
+          );
+        })()}
+        {notice && (editingKind === 'feedback' || notice.includes('フィードバック')) && <p className="mt-2 text-xs text-gray-700">{notice}</p>}
+        {canFeedback && (
+          <div className="mt-3 space-y-2">
+            <AutoResizeTextarea
+              minRows={2}
+              maxRows={6}
+              className="w-full rounded-2xl border border-black/10 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-black/10"
+              placeholder="見直した方がよい点・次に活かしたい気づきを書いてください。"
+              value={reviewText}
+              onChange={(e) => setReviewText(e.target.value)}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={onSaveFeedback}
+                disabled={saving || !reviewText.trim()}
+                className="rounded-xl bg-accent-action px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:bg-zinc-300"
+                type="button"
+              >
+                {saving ? '保存中…' : editingLogId && editingKind === 'feedback' ? 'フィードバックを更新' : 'フィードバックを保存'}
+              </button>
+              {editingLogId && editingKind === 'feedback' && (
+                <button
+                  type="button"
+                  onClick={cancelFeedbackEdit}
+                  disabled={saving}
+                  className="rounded-xl border border-black/10 bg-white px-4 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+                >
+                  編集をやめる
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+  );
 
   if (!open) return null;
   return (
@@ -1418,25 +1367,7 @@ function ExecPanel(props: {
         </button>
       </header>
 
-      {process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS === 'true' && companyId && strategyId && departmentId && projectId && userId && (
-        <ProjectMeetings
-          key={JSON.stringify([userId, companyId, strategyId, departmentId, projectId])}
-          companyId={companyId} strategyId={strategyId} departmentId={departmentId} projectId={projectId}
-          onDirtyChange={onMeetingDirtyChange}
-          onHelpRequest={(text) => {
-            setShareOpen(true);
-            if (shareEditing) {
-              setNotice('編集中の投稿があります。編集を終えてから協力依頼を反映してください。');
-              return;
-            }
-            setShareDraft((old) => appendDraftText(old, text));
-            setNotice('協力依頼を下書きしました。内容を確認してから共有してください。');
-            window.setTimeout(() => shareSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
-          }}
-        />
-      )}
-
-      {/* 計画：責任者・PDF・今、困っていること・次にやること */}
+      {/* 計画：責任者・PDF・会議・進捗 */}
       <ProjectPlanSection
         companyId={companyId ?? ''}
         strategyId={strategyId ?? ''}
@@ -1448,121 +1379,27 @@ function ExecPanel(props: {
         onActionRowsChange={setActionConsultRows}
       >
 
-      {/* 今、困っていること：右側のAI経営コンサルタントへ、同じ対象で相談する */}
-      <section className="rounded-2xl bg-gray-50 p-4">
-        <label className="text-sm font-semibold text-gray-800" htmlFor="stage5-problem">
-          今、困っていること
-        </label>
-        <AutoResizeTextarea
-          id="stage5-problem"
-          minRows={2}
-          maxRows={6}
-          className="mt-2 w-full rounded-xl border border-black/10 bg-white px-3 py-2 text-sm leading-6 outline-none focus:ring-2 focus:ring-black/10"
-          placeholder="例：継続率が伸びない理由がつかめない"
-          value={progressText}
-          onChange={(e) => setProgressText(e.target.value)}
+      {process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS === 'true' && companyId && strategyId && departmentId && projectId && userId ? (
+        <ProjectMeetings
+          key={JSON.stringify([userId, companyId, strategyId, departmentId, projectId])}
+          companyId={companyId} strategyId={strategyId} departmentId={departmentId} projectId={projectId}
+          userId={userId}
+          feedback={feedbackSection}
+          onHelpRequest={(text) => {
+            if (shareEditing) {
+              setNotice('編集中の投稿があります。編集を終えてから協力依頼を反映してください。');
+              return;
+            }
+            setShareDraft((old) => appendDraftText(old, text));
+            setNotice('協力依頼を下書きしました。内容を確認してから共有してください。');
+            window.setTimeout(() => shareSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
+          }}
         />
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => requestConsult(progressText.trim())}
-            disabled={!progressText.trim()}
-            className="rounded-xl bg-accent-action px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:bg-zinc-300"
-          >
-            AI経営コンサルタントに相談する
-          </button>
-          <button
-            type="button"
-            onClick={toggleShare}
-            aria-expanded={shareOpen}
-            className="rounded-xl border border-black/10 bg-white px-4 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50"
-          >
-            社内に協力を求める
-          </button>
-          <a
-            href="/org-transformation"
-            className="rounded-xl border border-black/10 bg-white px-4 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50"
-          >
-            本音や違和感を相談する
-          </a>
-        </div>
-      </section>
-
-      {/* フィードバック（管理者）：このプロジェクトへの支援。直近の1件を表示し、古い履歴は展開する。保存済みの記録であり、入力中の相談への返信ではない */}
-      <section ref={feedbackSectionRef} className="rounded-2xl border border-black/10 bg-white p-4">
-        <div className="text-sm font-semibold text-gray-800">フィードバック（管理者）</div>
-        <p className="mt-1 text-xs text-gray-500">保存済みの記録です。入力中の「今、困っていること」への返信ではありません。</p>
-        {(() => {
-          const fbRows = sharedLogs.filter((r) => recordKindOf(stripMetadata(r.content ?? '')) === 'feedback');
-          const [latest, ...older] = fbRows;
-          return (
-            <>
-              {latest ? (
-                <div className="mt-2 rounded-xl bg-gray-50 p-3 text-sm text-gray-900">
-                  {renderRecordHeader(latest)}
-                  <div className="whitespace-pre-wrap">{feedbackBody({ ...latest, content: stripMetadata(latest.content ?? '') })}</div>
-                </div>
-              ) : (
-                <p className="mt-2 text-sm text-gray-600">このプロジェクトへのフィードバックはまだありません。</p>
-              )}
-              {older.length > 0 && (
-                <details className="mt-2">
-                  <summary className="cursor-pointer text-xs text-gray-600">過去のフィードバック（{older.length}件）</summary>
-                  <ul className="mt-2 space-y-2">
-                    {older.map((r, i) => (
-                      <li key={r.id ?? i} className="rounded-xl bg-gray-50 p-3 text-sm text-gray-900">
-                        {renderRecordHeader(r)}
-                        <div className="whitespace-pre-wrap">{feedbackBody({ ...r, content: stripMetadata(r.content ?? '') })}</div>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-            </>
-          );
-        })()}
-        {notice && !shareOpen && <p className="mt-2 text-xs text-gray-700">{notice}</p>}
-        {canFeedback && (
-          <div className="mt-3 space-y-2">
-            <AutoResizeTextarea
-              minRows={2}
-              maxRows={6}
-              className="w-full rounded-2xl border border-black/10 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-black/10"
-              placeholder="見直した方がよい点・次に活かしたい気づきを書いてください。"
-              value={reviewText}
-              onChange={(e) => setReviewText(e.target.value)}
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={onSaveFeedback}
-                disabled={saving || !userId}
-                className="rounded-xl bg-accent-action px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:bg-zinc-300"
-                type="button"
-              >
-                {saving ? '保存中…' : editingLogId && editingKind === 'feedback' ? 'フィードバックを更新' : 'フィードバックを保存'}
-              </button>
-              {editingLogId && editingKind === 'feedback' && (
-                <button
-                  type="button"
-                  onClick={cancelFeedbackEdit}
-                  disabled={saving}
-                  className="rounded-xl border border-black/10 bg-white px-4 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50"
-                >
-                  編集をやめる
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </section>
+      ) : feedbackSection}
 
       {/* 社内に協力を求める：本人が共有操作をしたときだけ保存する。自分の投稿はこの欄で編集する */}
-      {shareOpen && (
-        <section ref={shareSectionRef} className="rounded-2xl border border-zinc-200 bg-white p-4">
-          <div className="text-sm font-medium text-zinc-900">{shareEditing ? '社内に共有した投稿を編集' : '社内に共有する投稿'}</div>
-          {!shareEditing && (
-            <p className="mt-1 text-xs text-zinc-500">右側のAI経営コンサルタントの回答で「STAGE5に反映」を押すと、入力案をここに入れられます。保存されるのは「社内に共有する」を押したときだけです。</p>
-          )}
+      <section ref={shareSectionRef} className="rounded-2xl border border-zinc-200 bg-white p-4">
+          <div className="text-sm font-medium text-zinc-900">{shareEditing ? '社内に共有した投稿を編集' : '社内に協力を求める'}</div>
           <AutoResizeTextarea
             minRows={3}
             maxRows={8}
@@ -1591,10 +1428,9 @@ function ExecPanel(props: {
                 編集をやめる
               </button>
             )}
-            {notice && <span className="text-xs text-gray-700">{notice}</span>}
+            {notice && !(editingKind === 'feedback' || notice.includes('フィードバック')) && <span className="text-xs text-gray-700">{notice}</span>}
           </div>
-        </section>
-      )}
+      </section>
 
       </ProjectPlanSection>
 
@@ -2358,33 +2194,27 @@ function ExecutionPageContent() {
 
   // ===== 選択（実行支援：OKR）=====
   const [selected, setSelected] = useState<SelectedExecutionItem | null>(null);
-  const meetingDirty = useRef(false);
-  const onMeetingDirtyChange = useCallback((dirty: boolean) => { meetingDirty.current = dirty; }, []);
-  const allowLeavingMeeting = () => !meetingDirty.current || window.confirm('未保存の会議メモがあります。閉じますか？');
   const setSelectedProject = useSelectedProjectStore((st) => st.setSelection);
+  const selectedInScope = user?.id && selected?.companyId === accessCompanyId &&
+    selected?.companyId === scopeCompanyId && selected?.strategyId === scopeStrategyId ? selected : null;
   useEffect(() => {
-    if (!selected || !selected.projectId || !selected.departmentId || !selected.companyId || !selected.strategyId) {
+    if (!selectedInScope?.projectId || !selectedInScope.departmentId || !selectedInScope.companyId || !selectedInScope.strategyId) {
       setSelectedProject(null);
       return;
     }
     setSelectedProject({
-      companyId: selected.companyId,
-      strategyId: selected.strategyId,
-      departmentId: selected.departmentId,
-      projectId: selected.projectId,
-      projectTitle: selected.projectTitle ?? '',
-      departmentName: selected.deptName ?? '',
+      companyId: selectedInScope.companyId,
+      strategyId: selectedInScope.strategyId,
+      departmentId: selectedInScope.departmentId,
+      projectId: selectedInScope.projectId,
+      projectTitle: selectedInScope.projectTitle ?? '',
+      departmentName: selectedInScope.deptName ?? '',
     });
-  }, [selected, setSelectedProject]);
+  }, [selectedInScope, setSelectedProject]);
   useEffect(() => () => setSelectedProject(null), [setSelectedProject]);
-  // 会社を切り替えたら、前の会社で選んだ施策を残さない
-  const scopeCompanyKey = useStrategyStore((st: any) => st.companyId ?? null);
-  const prevScopeCompanyKeyRef = useRef(scopeCompanyKey);
   useEffect(() => {
-    if (prevScopeCompanyKeyRef.current === scopeCompanyKey) return;
-    prevScopeCompanyKeyRef.current = scopeCompanyKey;
     setSelected(null);
-  }, [scopeCompanyKey]);
+  }, [accessCompanyId, scopeCompanyId, scopeStrategyId, user?.id]);
 
   const selectedDi = selected?.di;
   const selectedPi = selected?.pi;
@@ -2502,9 +2332,6 @@ function ExecutionPageContent() {
   const openExecutionSelection = useCallback(
     async (baseSel: SelectedExecutionItem) => {
       const sel = await resolveSelectionToDbBacked(baseSel);
-      const current = useSelectedProjectStore.getState().selection;
-      if (current && (current.projectId !== sel.projectId || current.departmentId !== sel.departmentId) &&
-        meetingDirty.current && !window.confirm('未保存の会議メモがあります。別の施策を開きますか？')) return sel;
       setSelected((prev) => {
         if (
           prev &&
@@ -3053,19 +2880,18 @@ function ExecutionPageContent() {
       </div>
 
       {/* 実行支援：モーダル */}
-      <ExecPanel
+      {selectedInScope && <ExecPanel
         key={
           selected
-            ? selected.resolvedDbOkrId ??
+            ? JSON.stringify([user?.id, selected.companyId, selected.strategyId, selected.departmentId, selected.projectId, selected.resolvedDbOkrId ??
               selected.progressOkrId ??
               selected.okrId ??
               (selected.projectId ? `${selected.departmentId ?? ''}:${selected.projectId}:${selected.di ?? ''}:${selected.pi ?? ''}` : null) ??
-              'no-selection'
+              'no-selection'])
             : 'no-selection'
         }
         open={!!selected}
-        onClose={() => { if (allowLeavingMeeting()) setSelected(null); }}
-        onMeetingDirtyChange={onMeetingDirtyChange}
+        onClose={() => { setSelectedProject(null); setSelected(null); }}
         userId={user?.id}
         deptName={selected?.deptName ?? ''}
         projectTitle={selected?.projectTitle ?? ''}
@@ -3106,7 +2932,7 @@ function ExecutionPageContent() {
             };
           });
         }}
-      />
+      />}
       {/* ストーリー：モーダル（本文） */}
       <ModalShell
         open={storyOpen}

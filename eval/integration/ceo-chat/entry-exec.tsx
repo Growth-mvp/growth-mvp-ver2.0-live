@@ -7,6 +7,7 @@ import CEOChatPanel from '@/components/CEOChatPanel';
 import { useAutoSave } from '@/hooks/useAutoSave';
 import GlobalSidebarSaveStatus from '@/components/GlobalSidebarSaveStatus';
 import { useStrategyStore } from '@/store/strategyStore';
+import { useUserStore } from '@/store/userStore';
 
 function AutoSaveHost() {
   useAutoSave({ enabled: true, requireHydrated: true, requireSession: true, debounceMs: 1200, minIntervalMs: 1500, mode: 'payload' });
@@ -26,6 +27,7 @@ function App() {
 
 const params = new URLSearchParams(window.location.search);
 (window as unknown as Record<string, unknown>).__harnessPath = params.get('path') ?? '/execution';
+(window as unknown as Record<string, unknown>).__harnessUserStore = useUserStore;
 
 fetch('/__config')
   .then((r) => r.json())

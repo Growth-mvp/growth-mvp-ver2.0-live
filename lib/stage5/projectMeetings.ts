@@ -56,12 +56,6 @@ export function projectMeetingDate(now = new Date()): string {
   }).format(now);
 }
 
-export function projectMeetingCommand(text: string): 'notes' | 'generate' | null {
-  const value = text.trim();
-  if (/^(?:今日の|この会議の|会議の)?議事録を(?:作って|つくって|作成して|まとめて)[。！!]*$/.test(value)) return 'generate';
-  return /^(?:会議メモ[：:]|[・●]|[-*]\s)/.test(value) ? 'notes' : null;
-}
-
 export function canManageProjectMeeting(
   userId: string,
   membership: { role: string; departmentId?: string | null },

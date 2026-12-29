@@ -20,8 +20,8 @@ export type DraftCandidate = { target: DraftTarget; text: string; nonce: number 
 
 export type MeetingCapture = {
   target: DraftTarget;
+  userId: string;
   note: (text: string) => boolean;
-  generate: () => Promise<boolean>;
 };
 
 type State = {
@@ -47,7 +47,7 @@ export const useSelectedProjectStore = create<State>((set, get) => ({
     if (cur === s) return;
     const draft = get().draft;
     const keptDraft = draft && isSameDraftTarget(draft.target, s) ? draft : null;
-    if (cur && s && cur.projectId === s.projectId && cur.companyId === s.companyId && cur.strategyId === s.strategyId) {
+    if (cur && s && isSameDraftTarget(cur, s)) {
       set({ selection: { ...cur, ...s }, draft: keptDraft });
       return;
     }

@@ -248,6 +248,16 @@ describe('2. 自動連携：配分・実行重み・集計', () => {
     expect(w).toEqual([0.6, 0.8, 1]);
   });
 
+  it('評価点のない新しいフィードバックで、既存の進捗評価が参照範囲から押し出されない', () => {
+    const options = { okrId: 'okr-a', lookbackCount: 1 };
+    const metadata = '__META__:{"okrId":"okr-a"}\n';
+    const progress = { content: metadata + '進捗', score: 4, created_at: '2026-12-01' };
+    const feedback = { content: metadata + '[FB]\n意見', score: null, created_at: '2026-12-02' };
+    const before = getExecutionWeight('施策A', [progress], options);
+    expect(before.logCount).toBe(1);
+    expect(getExecutionWeight('施策A', [progress, feedback], options)).toEqual(before);
+  });
+
   it('2-9 自動行の値はKRの目標値に依存しない（構造。KRシミュレーションとの二重は報告・保留）', () => {
     const run = (target: number) => autoRun('売上', 1000, 1100, { 'D::P::0': [{ ...kr('ACQ'), target }] })[0].delta;
     R.S2_9_kr_auto_structure = { 実測_KR目標120: run(120), 実測_KR目標1200: run(1200), 判定: '目標差分だけで決まる。KR効果と同じ出所なら二重（保留）' };
