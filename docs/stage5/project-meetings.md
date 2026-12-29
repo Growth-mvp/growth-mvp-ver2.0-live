@@ -25,6 +25,6 @@
 
 一般社員を含む同じ会社の利用者が、既存のOKRにひもづくフィードバックを登録できる。編集・削除は投稿者本人に限る。新しいフィードバックは評価点を付けず、既存行の評価点は維持する。
 
-- 適用前後の確認は `supabase/manual/20261229_stage5_employee_feedback_check.sql` を使う。
-- 承認後、対象環境に `supabase/migrations/20261229000100_stage5_employee_feedback.sql` を適用する。既存の `phase1_progress_*` 制限ポリシーと、同じ会社のOKRを閲覧できることを事前に確認する。
-- 切り戻しは `supabase/manual/20261229_stage5_employee_feedback_rollback.sql` を使う。投稿済みデータは保持され、以前の書き込み制限に戻る。
+- 適用前に `supabase/manual/20261229_stage5_employee_feedback_check.sql` を実行し、`ready_to_apply` を確認する。照合対象は、本番事前確認で報告された PERMISSIVE 4本と RESTRICTIVE 3本。条件式や対象ロールが異なる場合は `review_required` と表示される。
+- 承認後に `supabase/migrations/20261229000100_stage5_employee_feedback.sql` を適用する。表をロックしたトランザクション内でポリシー定義を再照合し、一致した場合に両層の書き込みポリシー6本を更新する。適用後の確認結果は `applied`。
+- 切り戻しは `supabase/manual/20261229_stage5_employee_feedback_rollback.sql` を使う。適用済みの定義と照合し、ポリシーを事前状態に戻す。投稿済みのデータは保持する。確認結果は `ready_to_apply` に戻る。
