@@ -140,7 +140,7 @@ import {
 import { saveStatusTypeOf } from '@/lib/strategy/saveStatus';
 import { consultPayloadFor } from '@/lib/consult/consultFocus';
 import { useConsultFocusStore } from '@/store/consultFocusStore';
-import { projectMeetingCommand } from '@/lib/stage5/projectMeetings';
+import { MeetingComposer } from '@/components/stage5/MeetingComposer';
 import { isSameDraftTarget } from '@/lib/stage5/consultDraft';
 import { consultKeyOf, useSelectedProjectStore } from '@/lib/stage5/selectedProjectStore';
 import {
@@ -534,6 +534,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
 
   const [input, setInput] = useState('');
   const selection = useSelectedProjectStore((st) => st.selection);
+  const meetingCapture = useSelectedProjectStore((st) => st.meetingCapture);
+  const meeting = meetingCapture && pathname === '/execution' && meetingCapture.userId === user?.id &&
+    meetingCapture.target.companyId === companyId && meetingCapture.target.strategyId === strategyId &&
+    isSameDraftTarget(meetingCapture.target, selection) ? meetingCapture : null;
   const consult = useSelectedProjectStore((st) => st.consult);
   useEffect(() => {
     if (consult) setInput(consult.text);
@@ -646,8 +650,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   });
   useEffect(() => {
     conversationActiveRef.current = voice.status !== 'off';
-    voiceStopRef.current = voice.stop;
-  }, [voice.status, voice.stop]);
+  }, [voice.status]);
   const stopReadingAll = () => {
     if (voice.status !== 'off') voice.stop();
     if (liveVoice.status !== 'off') liveVoice.stop();
@@ -662,6 +665,10 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       setSpeaking(false);
     };
   }, [voice.stop, liveVoice.stop]);
+
+  useClientLayoutEffect(() => {
+    if (meeting) voiceStopRef.current?.();
+  }, [meeting]);
 
   // Any explicit clear or owner change invalidates the ticket and interrupts the active request.
   useEffect(() => useCeoChatStore.subscribe((state, previous) => {
@@ -849,37 +856,11 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       activeCompanyIdRef.current !== requestCompanyId ||
       (ticket !== null && !isCeoChatRequestCurrent(ticket));
 
-    const meetingEnabled = process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS === 'true' && pathname === '/execution';
-    const capture = meetingEnabled ? useSelectedProjectStore.getState().meetingCapture : null;
-    const meeting = capture && isSameDraftTarget(capture.target, selNow) &&
-      capture.target.companyId === requestCompanyId && capture.target.strategyId === useStrategyStore.getState().strategyId
-      ? capture : null;
-    const meetingCommand = meetingEnabled && !/^[・●]|^[-*]\s/.test(trimmed)
-      ? projectMeetingCommand(trimmed) : null;
     setCeoChatPending(ticket, true);
-    if (!userTurnRecorded && !meetingCommand) updateCeoChatMessages(ticket, (msgs) => [...msgs, userMsg]);
+    if (!userTurnRecorded) updateCeoChatMessages(ticket, (msgs) => [...msgs, userMsg]);
 
     try {
       if (!userOK) throw new AskFailureError({ kind: 'http', status: 401 });
-      if (meetingCommand) {
-        if (!meeting) {
-          keepDraft = true;
-          updateCeoChatMessages(ticket, (msgs) => [...msgs, {
-            role: 'assistant', content: 'プロジェクトミーティングで編集中の会議を選ぶか「新しいミーティング」を押してから、もう一度送信してください。',
-          }]);
-          return true;
-        }
-        const accepted = meetingCommand === 'notes'
-          ? meeting.note(trimmed.replace(/^(?:会議メモ[：:]|[・●]|[-*]\s)/, ''))
-          : await meeting.generate();
-        if (!isStale()) {
-          const message = meetingCommand === 'notes'
-            ? (accepted ? '会議メモに追記しました。' : '会議メモに追記できませんでした。入力欄を確認してください。')
-            : (accepted ? 'プロジェクトミーティング欄に議事録案を用意しました。' : '議事録案を反映できませんでした。会議メモや作成状況を確認してください。');
-          updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: message }]);
-        }
-        return true;
-      }
       // 画面を開くだけの指示は、AIを呼ばずに既存の画面へ移動する（データは変更しない）
       const navigation = resolveVoiceNavigation(trimmed, useStrategyStore.getState().departments as unknown as VoiceDepartment[], pathname ?? null);
       if (navigation) {
@@ -1414,7 +1395,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       const logEdit = parseLogEdit(trimmed);
       if (logEdit && requestCompanyId && latestStrategyId) {
         setPendingLogEdit({ command: logEdit, companyId: requestCompanyId, strategyId: latestStrategyId });
-        updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: '履歴の変更案を確認してください。本人の記録だけ編集でき、管理者フィードバックには管理者権限が必要です。' }]);
+        updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: '履歴の変更案を確認してください。本人の記録だけ編集できます。' }]);
         return true;
       }
       // 音声・文字の指示から入力案を作る（保存はしない。承認は入力案のカードで行う）
@@ -2255,6 +2236,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         </div>
       </header>
 
+      {meeting ? <MeetingComposer capture={meeting} voiceEnabled={!voiceOff} /> : <>
       {companionAvailable && user?.id ? (
         <div className="shrink-0 px-5 pt-2">
           <div className="flex justify-end">
@@ -2475,6 +2457,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
 
         </div>
       </div>
+      </>}
     </div>
   );
 }

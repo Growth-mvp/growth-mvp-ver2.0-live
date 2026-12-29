@@ -28,6 +28,7 @@ export class VoiceConversation {
   private status: ConversationStatus = 'off';
   private recognizer: RecognitionLike | null = null;
   private silentRounds = 0;
+  private singleUtterance = false;
   private timer: unknown = null;
   private speech: SpeechHandle | null = null;
   private generation = 0;
@@ -43,12 +44,13 @@ export class VoiceConversation {
     return this.status !== 'off';
   }
 
-  start(): void {
+  start(singleUtterance = false): void {
     if (this.status !== 'off') return;
     if (!this.deps.isSupported()) {
       this.deps.notify('このブラウザは音声入力に対応していません。文字でご入力ください。');
       return;
     }
+    this.singleUtterance = singleUtterance;
     this.silentRounds = 0;
     this.setStatus('listening');
     this.listen();
@@ -132,10 +134,12 @@ export class VoiceConversation {
       const text = event.results[event.results.length - 1]?.[0]?.transcript?.trim() ?? '';
       this.detachRecognizer();
       if (!text) {
-        this.scheduleRestart();
+        if (this.singleUtterance) this.stop();
+        else this.scheduleRestart();
         return;
       }
-      this.setStatus('thinking');
+      if (this.singleUtterance) this.stop();
+      else this.setStatus('thinking');
       this.deps.onUtterance(text);
     };
 
@@ -144,8 +148,8 @@ export class VoiceConversation {
       this.detachRecognizer();
       if (event.error === 'no-speech') {
         this.silentRounds++;
-        if (this.silentRounds >= MAX_SILENT_ROUNDS) {
-          this.stop(NO_SPEECH_MESSAGE);
+        if (this.singleUtterance || this.silentRounds >= MAX_SILENT_ROUNDS) {
+          this.stop(this.singleUtterance ? '音声が聞き取れませんでした。' : NO_SPEECH_MESSAGE);
           return;
         }
         this.scheduleRestart();
@@ -158,8 +162,8 @@ export class VoiceConversation {
       if (generation !== this.generation || this.status !== 'listening' || heard) return;
       this.detachRecognizer();
       this.silentRounds++;
-      if (this.silentRounds >= MAX_SILENT_ROUNDS) {
-        this.stop(NO_SPEECH_MESSAGE);
+      if (this.singleUtterance || this.silentRounds >= MAX_SILENT_ROUNDS) {
+        this.stop(this.singleUtterance ? '音声が聞き取れませんでした。' : NO_SPEECH_MESSAGE);
         return;
       }
       this.scheduleRestart();
@@ -183,7 +187,7 @@ export class VoiceConversation {
     });
   }
 
-  private scheduleRestart(): void {
+  private scheduleRestart(singleUtterance = false): void {
     this.clearTimer();
     const generation = this.generation;
     this.timer = this.deps.setTimer(() => {

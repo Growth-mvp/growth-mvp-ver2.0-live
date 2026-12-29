@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useSelectedProjectStore } from '@/lib/stage5/selectedProjectStore';
 
 jest.mock('@/utils/supabase/client', () => ({
-  supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'token' } } }) } },
+  supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'token', user: { id: 'member' } } } }) } },
 }));
 const { ProjectMeetings } = require('./ProjectMeetings') as typeof import('./ProjectMeetings');
 
@@ -11,16 +11,20 @@ const props = {
   companyId: '00000000-0000-4000-8000-000000000001',
   strategyId: '00000000-0000-4000-8000-000000000002',
   departmentId: 'dept-1', projectId: 'project-1',
-  onDirtyChange: jest.fn(), onHelpRequest: jest.fn(),
+  userId: 'member', onHelpRequest: jest.fn(),
 };
 const minutes = { progress: '進捗', decisions: '決定', nextActions: '担当A・期限3月', helpRequest: '物流部に作業を依頼' };
 const response = (body: unknown, ok = true, status = 200) => ({ ok, status, json: async () => body });
 const mockFetch = jest.fn();
-const open = async () => screen.findByLabelText('会議メモ');
+const start = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: 'ミーティングを始める' }));
+  return screen.findByLabelText('会議メモ');
+};
 
 describe('プロジェクトミーティング', () => {
   beforeEach(() => {
     mockFetch.mockReset();
+    sessionStorage.clear();
     global.fetch = mockFetch;
     useSelectedProjectStore.getState().setMeetingCapture(null);
     window.confirm = jest.fn(() => true);
@@ -44,10 +48,10 @@ describe('プロジェクトミーティング', () => {
     });
 
     const result = render(<ProjectMeetings {...props} />);
-    await open();
+    await start();
     expect(mockFetch).toHaveBeenCalledTimes(1);
     act(() => { expect(useSelectedProjectStore.getState().meetingCapture?.note('試験完了')).toBe(true); });
-    fireEvent.click(screen.getByRole('button', { name: '議事録を作る' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ミーティング終了・議事録作成' }));
     await waitFor(() => expect((screen.getByLabelText('進捗・課題') as HTMLTextAreaElement).value).toBe('進捗'));
     fireEvent.click(screen.getByRole('button', { name: '協力依頼を共有欄に下書き' }));
     expect(props.onHelpRequest).toHaveBeenCalledWith(minutes.helpRequest);
@@ -68,21 +72,23 @@ describe('プロジェクトミーティング', () => {
       ? new Promise((resolve) => { complete = resolve; })
       : Promise.resolve(response({ published: [], drafts: [], canManage: true })));
 
-    render(<ProjectMeetings {...props} />);
-    await open();
+    const view = render(<ProjectMeetings {...props} />);
+    await start();
     fireEvent.change(screen.getByLabelText('会議メモ'), { target: { value: '残すメモ' } });
-    fireEvent.click(screen.getByRole('button', { name: '議事録を作る' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ミーティング終了・議事録作成' }));
     await waitFor(() => expect(complete).toBeDefined());
     await act(async () => complete?.(response({}, false, 502)));
     await screen.findByRole('alert');
     expect((screen.getByLabelText('会議メモ') as HTMLTextAreaElement).value).toBe('残すメモ');
 
     complete = undefined;
-    fireEvent.click(screen.getByRole('button', { name: '議事録を作る' }));
+    fireEvent.click(screen.getByRole('button', { name: '議事録を作成する' }));
     await waitFor(() => expect(complete).toBeDefined());
-    fireEvent.click(screen.getByRole('button', { name: '新しいミーティング' }));
+    view.unmount();
     await act(async () => complete?.(response({ minutes })));
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('未保存'));
+    render(<ProjectMeetings {...props} />);
+    expect((await screen.findByLabelText('会議メモ') as HTMLTextAreaElement).value).toBe('残すメモ');
     expect((screen.getByLabelText('決定事項') as HTMLTextAreaElement).value).toBe('');
+    expect(useSelectedProjectStore.getState().meetingCapture).toBeNull();
   });
 });

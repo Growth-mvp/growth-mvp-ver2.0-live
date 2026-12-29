@@ -1,4 +1,4 @@
-import { canManageProjectMeeting, emptyMeetingMinutes, projectMeetingCommand, projectMeetingDate, projectMeetingWrite } from './projectMeetings';
+import { canManageProjectMeeting, emptyMeetingMinutes, projectMeetingDate, projectMeetingWrite } from './projectMeetings';
 
 const companyId = '00000000-0000-4000-8000-000000000001';
 const strategyId = '00000000-0000-4000-8000-000000000002';
@@ -21,9 +21,4 @@ describe('STAGE5プロジェクトミーティング', () => {
     expect(projectMeetingDate(new Date('2026-12-31T16:00:00.000Z'))).toBe('2027-01-01');
   });
 
-  it('議事録を作る明示指示や箇条書きを受け、通常の相談は会議として扱わない', () => {
-    expect(projectMeetingCommand('今日の議事録を作って。')).toBe('generate');
-    expect(projectMeetingCommand('・営業部で調査する')).toBe('notes');
-    expect(projectMeetingCommand('このKPIの進捗は？')).toBeNull();
-  });
 });

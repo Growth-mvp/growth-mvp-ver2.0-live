@@ -88,7 +88,11 @@ class Q {
   }
 
   private shape(raw: Record<string, unknown>[]): Result {
-    const rows = raw.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v instanceof Date ? v.toISOString() : v])));
+    const rows = raw.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => {
+      if (!(value instanceof Date)) return [key, value];
+      const iso = value.toISOString();
+      return [key, key === 'meeting_date' ? iso.slice(0, 10) : iso];
+    })));
     if (this.mode === 'single') return rows.length === 1 ? { data: rows[0], error: null } : { data: null, error: { message: 'rows' } };
     if (this.mode === 'maybe') return { data: rows[0] ?? null, error: null };
     return { data: rows, error: null };
@@ -96,7 +100,18 @@ class Q {
 }
 
 export function makeAdmin(sql: Sql) {
-  return { sql, from: (table: string) => new Q(table, sql) };
+  return {
+    sql,
+    from: (table: string) => new Q(table, sql),
+    auth: {
+      admin: {
+        async getUserById(id: string) {
+          const [user] = await sql('SELECT id FROM auth.users WHERE id = $1', [id]);
+          return { data: { user: user ? { id, user_metadata: { name: `検証ユーザー ${id.slice(-4)}` } } : null }, error: null };
+        },
+      },
+    },
+  };
 }
 
 /* ブラウザからの問い合わせ（メソッドの列）を、同じ簡易クライアントで再現する */

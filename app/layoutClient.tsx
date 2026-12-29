@@ -16,6 +16,7 @@ import {
   isValidUUID,
 } from '@/utils/supabase/client';
 import { useUserStore } from '@/store/userStore';
+import { useSelectedProjectStore } from '@/lib/stage5/selectedProjectStore';
 import { CEO_CHAT_END_EVENT } from '@/store/ceoChatStore';
 import MfaGate from '@/components/MfaGate';
 import { useStrategyStore, type StrategyState } from '@/store/strategyStore';
@@ -192,6 +193,10 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
   // ★ CEO Panel トグル管理（hydration mismatch 対策）
   const [mounted, setMounted] = useState(false);
   const [ceoPanelOpen, setCeoPanelOpen] = useState(false);
+  useEffect(() => useSelectedProjectStore.subscribe((state, previous) => {
+    if (state.meetingCapture && state.meetingCapture !== previous.meetingCapture &&
+      window.innerWidth < CEO_PANEL_DOCK_MIN_VIEWPORT) setCeoPanelOpen(true);
+  }), []);
   const [isDocked, setIsDocked] = useState(false);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [ceoPanelWidth, setCeoPanelWidth] = useState(CEO_PANEL_WIDTH_DEFAULT);

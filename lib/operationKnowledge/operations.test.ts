@@ -6,7 +6,7 @@ import { SCREENS, findScreenById } from '@/lib/screens/screenRegistry';
 
 const ROOT = process.cwd();
 const ALLOWED_ROLES: readonly OperationRole[] = ['member', 'manager', 'admin'];
-const ALLOWED_ENFORCEMENT = ['ui-only', 'ui-and-api', 'none'];
+const ALLOWED_ENFORCEMENT = ['ui-only', 'ui-and-api', 'ui-and-rls', 'none'];
 const ALLOWED_SAVE = ['auto', 'manual', 'api', 'download', 'none', 'unverified'];
 const UNDETERMINED_SCREEN_IDS = ['stage4-page', 'review', 'plan-midterm', 'onboarding'];
 

@@ -2,7 +2,7 @@ export type OperationRole = 'member' | 'manager' | 'admin';
 
 export type OperationPermission = {
   minRole: OperationRole;
-  enforcement: 'ui-only' | 'ui-and-api' | 'none';
+  enforcement: 'ui-only' | 'ui-and-api' | 'ui-and-rls' | 'none';
   apiRoute?: string;
   mfaRequired: boolean;
   note?: string;
@@ -433,7 +433,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.end-ceo-consultation',
     screenIds: [],
     label: 'クリア',
-    source: { file: 'components/CEOChatPanel.tsx', line: 2459 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 2441 },
     purpose: '表示中のAI相談を終了し、画面上の会話を消す。送信中なら通信を中断し、遅れて届いた応答を破棄する。',
     steps: ['AI経営コンサルタントの「クリア」を押す。チャットを閉じるときも会話を終了して消す'],
     conditions: '会話はアプリ内で永続保存しない。アプリ内の画面遷移、チャットの終了、ログアウト、会社切替、ブラウザーの戻る・進む、再読込でメモリ上の会話を消す。タブを隠した時はテキスト会話を残し、音声入力・読み上げ・ライブ音声接続だけを停止する',
@@ -467,7 +467,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.attach-documents',
     screenIds: ['stage1'],
     label: '資料を添付',
-    source: { file: 'components/CEOChatPanel.tsx', line: 2443 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 2425 },
     purpose:
       'AI経営コンサルタントのチャット欄の「資料を添付」から、会社案内や決算書（PDF・Excel・CSV）を読み込み、会社の基本情報・直近5期のPL/BS・事業別財務の候補を作る。会社ナレッジ管理に登録済みの社内資料への質問は検索で扱うため、会話への再添付は不要。解析結果はファイルやDBへキャッシュせず、金額は単位（円・千円・百万円）が確認できたものだけ円に換算する。',
     steps: [
@@ -1155,7 +1155,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage5.open-project-execution-panel',
     screenIds: ['stage5'],
     label: '▶ クリックで詳細表示',
-    source: { file: 'app/execution/page.tsx', line: 3021 },
+    source: { file: 'app/execution/page.tsx', line: 2848 },
     purpose: 'プロジェクトの実行支援モーダルを開く。',
     steps: ['プロジェクトのカードを押す（md以上の画面幅）'],
     conditions: 'md以上の画面幅でのみ表示される。読み込み中は無効',
@@ -1163,22 +1163,44 @@ export const OPERATIONS: readonly OperationEntry[] = [
     save: { kind: 'none', target: 'なし（画面の表示のみ）' },
   },
   {
+    operationId: 'stage5.project-meeting',
+    screenIds: ['stage5'],
+    label: 'ミーティングを始める',
+    source: { file: 'components/stage5/ProjectMeetings.tsx', line: 344 },
+    purpose: '右ペインをミーティングモードに切り替え、話し合った内容を会議メモへ記録する。',
+    steps: ['プロジェクトミーティング欄で「ミーティングを始める」を押す', '右ペインで話し合った内容を音声または文字で送る。左の会議メモも直接編集できる'],
+    conditions: '機能が有効な環境で、施策の担当者・自部門の管理職・会社管理者が開始できる。通常相談の入力は会議メモに入らない',
+    permission: { minRole: 'member', enforcement: 'ui-and-api', apiRoute: 'app/api/stage5/project-meetings/route.ts', mfaRequired: false },
+    save: { kind: 'manual', target: 'サーバーへ下書きを保存するには「下書き保存」を押す' },
+  },
+  {
+    operationId: 'stage5.finish-meeting',
+    screenIds: ['stage5'],
+    label: 'ミーティング終了・議事録作成',
+    source: { file: 'components/stage5/ProjectMeetings.tsx', line: 346 },
+    purpose: '会議メモを議事録案に整理し、右ペインを通常相談に戻す。',
+    steps: ['「ミーティング終了・議事録作成」を押す', '議事録を確認・編集し、必要なら「共有先を選ぶ」で参加者を追加する', '「下書き保存」または「議事録を確定・共有」を押す'],
+    conditions: '生成に失敗しても会議メモから再作成できる。最新の確定版は会議欄に表示され、過去の議事録と下書きは履歴から開ける',
+    permission: { minRole: 'member', enforcement: 'ui-and-api', apiRoute: 'app/api/stage5/project-meetings/route.ts', mfaRequired: false },
+    save: { kind: 'api', target: '本人が下書き保存または確定したときに議事録を保存する' },
+  },
+  {
     operationId: 'stage5.save-feedback',
     screenIds: ['stage5'],
     label: 'フィードバックを保存',
-    source: { file: 'app/execution/page.tsx', line: 1542 },
-    purpose: '管理者がメンバーの進捗にフィードバックを残す。',
-    steps: ['実行支援でプロジェクトのカードを押して詳細を開く', '「フィードバック（管理者）」の欄に入力する', '「フィードバックを保存」を押す'],
-    conditions: '管理者のみ使える（管理職は保存できない）。「フィードバック（管理者）」の欄に入力する',
-    permission: ADMIN_UI,
-    save: { kind: 'api', target: 'progress_logs に保存し、saveStrategyData を呼ぶ' },
+    source: { file: 'app/execution/page.tsx', line: 1322 },
+    purpose: 'プロジェクトにフィードバックを残す。',
+    steps: ['プロジェクトミーティング内の「フィードバック」に入力する', '「フィードバックを保存」を押す'],
+    conditions: '所属会社のプロジェクトについて一般社員も投稿できる。編集・削除は投稿者本人のみ',
+    permission: { minRole: 'member', enforcement: 'ui-and-rls', mfaRequired: false, note: 'SupabaseのRLSで所属会社・投稿者・対象OKRを照合する' },
+    save: { kind: 'api', target: 'progress_logs に保存する' },
   },
 
   {
     operationId: 'stage5.register-actuals',
     screenIds: ['stage5'],
     label: '実績の登録（財務・KPI・KR）',
-    source: { file: 'app/execution/page.tsx', line: 1607 },
+    source: { file: 'app/execution/page.tsx', line: 1443 },
     purpose: '月次の財務実績と、KR（目標指標）の実績値を、対象年月ごとに登録する。',
     steps: [
       'STAGE5で、実行を開始したプロジェクトの実行支援を開き、「実績の登録（財務・KPI・KR）」を開いて「対象年月」を選ぶ',
@@ -1194,11 +1216,11 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage5.share-save',
     screenIds: ['stage5'],
     label: '社内に共有する',
-    source: { file: 'app/execution/page.tsx', line: 1564 },
-    purpose: '実行支援の活動（進捗・気づき・相談の入力案）を、社内に共有する投稿として記録する。',
+    source: { file: 'app/execution/page.tsx', line: 1419 },
+    purpose: 'プロジェクトへの協力を社内に依頼する。',
     steps: [
-      'STAGE5で実行支援を開き、「社内に協力を求める」を押す',
-      '共有する内容を書く（AI経営コンサルタントの入力案を反映する場合は、その文章が追記される）',
+      'STAGE5で実行支援を開き、「社内に協力を求める」欄を確認する',
+      '共有する内容を入力する。AIの提案や議事録からの協力依頼案も転記できる',
       '「社内に共有する」を押す',
     ],
     conditions: '本人が押したときだけ保存される。投稿は社内に共有され、トップ画面の「最近動きのあったプロジェクト」に表示される。編集中の投稿は、編集を終えるまで入力案を反映しない。共有した投稿は、同じ会社の全員が読める',
@@ -1209,7 +1231,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage5.reflect-consult-draft',
     screenIds: ['stage5'],
     label: 'STAGE5に反映',
-    source: { file: 'app/execution/page.tsx', line: 1564 },
+    source: { file: 'components/CEOChatStage5Reflect.tsx', line: 97 },
     purpose: 'AI経営コンサルタントの回答から作った入力案を、選んでいる案件のSTAGE5の入力欄に入れる（保存はしない）。',
     steps: [
       'STAGE5で案件を選び、右側のAI経営コンサルタントに相談する',
@@ -1232,22 +1254,6 @@ export const OPERATIONS: readonly OperationEntry[] = [
     save: { kind: 'api', target: '進捗として保存する' },
   },
   {
-    operationId: 'stage5.project-meeting',
-    screenIds: ['stage5'],
-    label: '会議メモを開く',
-    source: { file: 'components/stage5/ProjectMeetings.tsx', line: 267 },
-    purpose: 'プロジェクトの会議メモを整理し、確認した議事録を施策の関係者に共有する。',
-    steps: [
-      'プロジェクト詳細の「プロジェクトミーティング」で「会議メモを開く」',
-      '会議メモを入力し、「議事録を作る」を押すか、AIに「今日の議事録を作って」と伝える',
-      '内容と共有先を確認し、「下書き保存」または「議事録を確定・共有」を押す',
-      '協力依頼が必要な場合は「協力依頼を共有欄に下書き」を押し、既存の共有欄で確認してから投稿する',
-    ],
-    conditions: 'プロジェクトミーティングが有効な環境。作成は施策担当者、自部門の管理職、会社管理者。議事録は関係者のみに共有され、協力依頼の投稿は全社共有。',
-    permission: { minRole: 'member', enforcement: 'ui-and-api', apiRoute: 'app/api/stage5/project-meetings/route.ts', mfaRequired: false },
-    save: { kind: 'api', target: '下書き保存と確定・共有を個別に実行する' },
-  },
-  {
     operationId: 'stage5.ai-edit-progress-comment',
     screenIds: ['stage5'],
     label: 'この実施事項の進捗メモだけを保存します',
@@ -1266,7 +1272,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     source: { file: 'components/stage5/RecordMenu.tsx', line: 32 },
     purpose: '社内に共有した自分の投稿を、直す・消す。',
     steps: ['実行支援の補助情報にある「社内の共有記録（全文）」を開く', '自分の投稿の右の「…」（記録の操作）を押し、「編集」か「削除」を選ぶ'],
-    conditions: '本人の投稿だけ操作できる。フィードバック（管理者）は別の機能で、ここでは扱わない',
+    conditions: '本人の投稿だけ操作できる。フィードバックの編集・削除はプロジェクトミーティング欄で行う',
     permission: NONE_PERMISSION,
     save: { kind: 'api', target: 'progress_logs の投稿を更新または削除する' },
   },
@@ -1759,7 +1765,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.companion-toggle',
     screenIds: [],
     label: '積極支援モード',
-    source: { file: 'components/CEOChatPanel.tsx', line: 2267 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 2249 },
     purpose: 'AI経営コンサルタントから必要に応じて提案するか（積極支援モード）、相談や依頼にだけ応じるか（相談対応モード）を切り替える。相談対応モードでも、通常の相談や操作支援は使える。',
     steps: ['AI経営コンサルタントのパネル上部の「積極支援モード（オン）」を押す', 'もう一度押すと「相談対応モード（オフ）」になる。相談対応モードでは、提案は出ない'],
     conditions: '既定は積極支援モード（管理者・管理職・一般利用者）。全社向けの進行案内と節目の助言は管理者だけ。管理職と一般利用者への提案は担当の範囲（所属部門・担当プロジェクト）に限る。担当プロジェクトが無い一般利用者には、業務の相談を申し出る案内を1回だけ出す。設定はブラウザごとに記録され、利用者が選んだ設定は既定より優先する。提案は全種類を合わせて原則1日1件。同じ提案は状況が変わるまで出さない。相談の送信中や入力中、未保存の編集中は出さない',
@@ -2208,9 +2214,9 @@ export const OPERATIONS: readonly OperationEntry[] = [
     save: { kind: 'none', target: '保存なし（表示のみ）' },
   },
   {
-    operationId: 'common.ai-log-edit', screenIds: ['stage5'], label: '管理者フィードバック',
+    operationId: 'common.ai-log-edit', screenIds: ['stage5'], label: 'フィードバック',
     source: { file: 'components/CEOChatLogEditCard.tsx', line: 29 },
-    purpose: '記録UUIDを指定して自分の履歴本文を変更する。自身の管理者フィードバックは管理者のみ。',
+    purpose: '記録UUIDを指定して自分の履歴本文を変更する。フィードバックも投稿者本人が本文を編集できる。',
     steps: ['STAGE5の履歴「記録UUID」の本文を「新本文」に変更して、と依頼する', '変更前後を確認し承認して保存する'],
     conditions: '本人の記録のみ。承認時に所属・戦略・記録種別・変更前値を再確認する。取消では保存しない。',
     permission: { minRole: 'member', enforcement: 'ui-and-api', apiRoute: 'app/api/stage5/ai-log-edit/route.ts', mfaRequired: false },

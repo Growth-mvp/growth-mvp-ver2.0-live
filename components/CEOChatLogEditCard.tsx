@@ -26,7 +26,7 @@ export default function CEOChatLogEditCard(props: Props) {
     finally { setBusy(false); }
   }
   return <div className="rounded-lg border border-zinc-300 p-3 text-sm">
-    <p className="font-semibold">{preview?.feedback ? '管理者フィードバック' : '自分の履歴'}の変更案</p>
+    <p className="font-semibold">{preview?.feedback ? 'フィードバック' : '自分の履歴'}の変更案</p>
     {preview && <><p className="whitespace-pre-wrap">変更前：{preview.beforeText}</p><p className="whitespace-pre-wrap">変更後：{preview.afterText}</p></>}
     {error && <p role="status">{error}</p>}
     <button type="button" disabled={busy || !preview} onClick={() => void approve()}>承認して保存</button>{' '}

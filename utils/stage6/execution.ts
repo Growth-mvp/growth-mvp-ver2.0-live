@@ -199,7 +199,8 @@ export function getExecutionWeight(
     .map(log => {
       const { metadata, text } = parseMetadata(log.content ?? '');
       return { ...log, metadata, text };
-    });
+    })
+    .filter((log) => log.score != null || !log.text.startsWith('[FB]'));
 
   // ★ ログ出し：各ログの metadata (正規化版含む)
   console.group('All logs metadata:');

@@ -198,37 +198,28 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-it('同じ施策の会議メモに3回追記し、議事録の作成を依頼できる。会議の発言を通常の相談に送らない', async () => {
-  const prior = process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS;
-  process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS = 'true';
+it('明示的な会議中だけ入力欄を切り替え、通常相談の入力や履歴を会議に渡さない', async () => {
   mockPathname = '/execution';
   const target = { companyId: COMPANY_A, strategyId: STRATEGY_A, departmentId: 'd1', projectId: 'p1' };
   const note = jest.fn(() => true);
-  const generate = jest.fn(async () => true);
   const meeting = useSelectedProjectStore.getState();
   meeting.setSelection({ ...target, projectTitle: '営業改善', departmentName: '営業部' });
-  meeting.setMeetingCapture({ target, note, generate });
   try {
     await renderReadyPanel();
-    const notes = ['試験完了', 'A案で進めることを決定', '営業部が月末までに確認'];
-    for (const [index, entry] of notes.entries()) {
-      await sendText(`・${entry}`);
-      await waitFor(() => {
-        expect(note).toHaveBeenNthCalledWith(index + 1, entry);
-        expect(textbox().value).toBe('');
-      });
-    }
-    await sendText('今日の議事録を作って');
-    await waitFor(() => expect(generate).toHaveBeenCalledTimes(1));
+    fireEvent.change(textbox(), { target: { value: '個人的な相談の下書き' } });
+    act(() => meeting.setMeetingCapture({ target, userId: 'user-1', note }));
+    const memoInput = screen.getByRole('textbox', { name: '会議メモへの追記' }) as HTMLTextAreaElement;
+    expect(memoInput.value).toBe('');
+    fireEvent.change(memoInput, { target: { value: 'A案で進めることを決定' } });
+    fireEvent.click(screen.getByRole('button', { name: '会議メモに追記' }));
+    expect(note).toHaveBeenCalledWith('A案で進めることを決定');
     expect(mockFetch).not.toHaveBeenCalled();
-    for (const entry of notes) expect(chatBubbles()).not.toContain(entry);
+    act(() => meeting.setSelection({ ...target, projectId: 'p2', projectTitle: '次の施策', departmentName: '営業部' }));
+    expect(screen.queryByRole('heading', { name: 'ミーティングモード' })).toBeNull();
+    expect(textbox().value).toBe('個人的な相談の下書き');
+    expect(chatBubbles()).not.toContain('A案で進めることを決定');
   } finally {
-    act(() => {
-      meeting.setMeetingCapture(null);
-      meeting.setSelection(null);
-    });
-    if (prior === undefined) delete process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS;
-    else process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS = prior;
+    act(() => meeting.setSelection(null));
   }
 });
 
@@ -342,7 +333,7 @@ describe('企業切替と送信ゲート', () => {
 
     expect(chatBubbles()).not.toContain('A社の回答');
     expect(chatBubbles()).not.toContain('A社への質問');
-    expect(chatBubbles()).toContain('何でも相談してください。');
+    expect(chatBubbles()).toContain('周りには聞けないこと、言いにくいことも、気軽に話してください。');
   });
 
   it('A社からB社へ切り替えると A社の会話履歴を破棄し、B社の送信には A社の履歴を含めない', async () => {
@@ -643,7 +634,7 @@ describe('会話履歴の保持', () => {
     await flush();
 
     expect(screen.queryByText('回答です')).toBeNull();
-    expect(chatBubbles()).toContain('何でも相談してください。');
+    expect(chatBubbles()).toContain('周りには聞けないこと、言いにくいことも、気軽に話してください。');
   });
 
   it('企業を A→B→A と切り替えても、A の会話は復元されない', async () => {

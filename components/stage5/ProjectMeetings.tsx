@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { supabase } from '@/utils/supabase/client';
 import { aiFetch } from '@/utils/aiFetch';
-import { useSelectedProjectStore } from '@/lib/stage5/selectedProjectStore';
+import { useSelectedProjectStore, type MeetingCapture } from '@/lib/stage5/selectedProjectStore';
 import {
   emptyMeetingMinutes, projectMeetingDate, projectMeetingMinutes,
   type ProjectMeeting, type ProjectMeetingMinutes, type ProjectMeetingScope,
@@ -11,7 +11,7 @@ import {
 
 type Props = ProjectMeetingScope & {
   onHelpRequest: (text: string) => void;
-  onDirtyChange: (dirty: boolean) => void;
+  userId: string;
   feedback?: ReactNode;
 };
 type Candidate = { id: string; name: string };
@@ -23,13 +23,13 @@ const fields = [
   ['progress', '進捗・課題'],
   ['decisions', '決定事項'],
   ['nextActions', '次回までにやること（担当・期限）'],
-  ['helpRequest', '他部署への協力依頼案'],
+  ['helpRequest', '他部門への協力依頼案'],
 ] as const;
 
-async function meetingHeaders(): Promise<HeadersInit> {
-  const token = (await supabase.auth.getSession()).data.session?.access_token;
-  if (!token) throw new Error('ログイン状態を確認してください。');
-  return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+async function meetingHeaders(userId: string): Promise<HeadersInit> {
+  const { session } = (await supabase.auth.getSession()).data;
+  if (!session?.access_token || session.user.id !== userId) throw new Error('ログイン状態を確認してください。');
+  return { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' };
 }
 
 function sameInput(a: ProjectMeeting | null, b: ProjectMeeting): boolean {
@@ -46,8 +46,45 @@ function newMeeting(): ProjectMeeting {
   };
 }
 
-export function ProjectMeetings({ companyId, strategyId, departmentId, projectId, onHelpRequest, onDirtyChange, feedback }: Props) {
+// Recover unsaved edits in this tab, keyed by account and project. The server is
+// written only by the explicit draft/save actions.
+const localFallback = new Map<string, ProjectMeeting[]>();
+
+function readLocalDrafts(key: string): ProjectMeeting[] {
+  try {
+    const rows = localFallback.get(key) ?? JSON.parse(sessionStorage.getItem(key) ?? '[]');
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalDrafts(key: string, drafts: ProjectMeeting[]): boolean {
+  try {
+    if (drafts.length) sessionStorage.setItem(key, JSON.stringify(drafts));
+    else sessionStorage.removeItem(key);
+    localFallback.delete(key);
+    return true;
+  } catch {
+    localFallback.set(key, drafts);
+    return false;
+  }
+}
+
+function stopCapture(capture: MeetingCapture | null) {
+  const store = useSelectedProjectStore.getState();
+  if (capture && store.meetingCapture === capture) store.setMeetingCapture(null);
+}
+
+export function ProjectMeetings({ companyId, strategyId, departmentId, projectId, userId, onHelpRequest, feedback }: Props) {
   const scope = useMemo(() => ({ companyId, strategyId, departmentId, projectId }), [companyId, strategyId, departmentId, projectId]);
+  const localKey = 'stage5-meeting-drafts:' + JSON.stringify([userId, companyId, strategyId, departmentId, projectId]);
+  const [localDrafts, setLocalDrafts] = useState<ProjectMeeting[]>([]);
+  const [localRecoveryFailed, setLocalRecoveryFailed] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const ownedCapture = useRef<MeetingCapture | null>(null);
+  const capture = useSelectedProjectStore((state) => state.meetingCapture);
+  const inMeeting = capture !== null && capture === ownedCapture.current;
   const [published, setPublished] = useState<ProjectMeeting[]>([]);
   const [historyPage, setHistoryPage] = useState(0);
   const [moreHistory, setMoreHistory] = useState(false);
@@ -70,17 +107,35 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const dirty = meeting?.status === 'draft' && !sameInput(saved, meeting);
 
-  const setActive = (value: ProjectMeeting) => {
+  const remember = useCallback((value: ProjectMeeting, keep: boolean) => {
+    const previous = readLocalDrafts(localKey);
+    const existing = previous.find((row) => row.id === value.id);
+    if (!keep && (!existing || !sameInput(existing, value) || existing.version !== value.version)) return;
+    const others = previous.filter((row) => row.id !== value.id);
+    const next = keep ? [value, ...others] : others;
+    const recovered = writeLocalDrafts(localKey, next);
+    if (mounted.current) {
+      setLocalDrafts(next);
+      setLocalRecoveryFailed(!recovered && next.length > 0);
+    }
+  }, [localKey]);
+
+  const setActive = useCallback((value: ProjectMeeting) => {
     active.current = value;
     setMeeting(value);
-  };
+  }, []);
+
+  const edit = useCallback((value: ProjectMeeting) => {
+    remember(value, true);
+    setActive(value);
+  }, [remember, setActive]);
 
   useEffect(() => {
     mounted.current = true;
     const controller = new AbortController();
     void (async () => {
       try {
-        const headers = await meetingHeaders();
+        const headers = await meetingHeaders(userId);
         const response = await fetch(`${endpoint}?${new URLSearchParams(scope)}`, {
           headers, cache: 'no-store', signal: controller.signal,
         });
@@ -92,42 +147,67 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
         setMoreHistory(body.hasMore === true);
         const allowed = body.canManage === true;
         setCanManage(allowed);
-        // Restore the latest accessible record without persisting a new blank meeting.
-        const initial: ProjectMeeting | null = (allowed ? body.drafts?.[0] : null)
-          ?? body.published?.[0] ?? (allowed ? newMeeting() : null);
+        const recovered = allowed ? readLocalDrafts(localKey) : [];
+        const local = recovered.filter((row) => !body.published?.some((item: ProjectMeeting) => item.id === row.id) &&
+          !body.drafts?.some((item: ProjectMeeting) => item.version > row.version && sameInput(item, row)));
+        if (local.length !== recovered.length) writeLocalDrafts(localKey, local);
+        setLocalDrafts(local);
+        setLocalRecoveryFailed(allowed && localFallback.has(localKey));
+        const initial: ProjectMeeting | null = body.published?.[0] ?? local[0] ?? (allowed ? body.drafts?.[0] : null) ?? null;
         active.current = initial;
         setMeeting(initial);
-        setSaved(initial);
+        setSaved(body.drafts?.find((row: ProjectMeeting) => row.id === initial?.id) ?? null);
       } catch (failure) {
         if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : '議事録を読み込めませんでした。');
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
     })();
-    return () => { mounted.current = false; controller.abort(); };
-  }, [scope]);
+    return () => {
+      mounted.current = false;
+      stopCapture(ownedCapture.current);
+      controller.abort();
+    };
+  }, [localKey, scope, userId]);
 
   useEffect(() => {
-    onDirtyChange(Boolean(dirty));
-    if (!dirty) return;
+    if (!localRecoveryFailed) return;
     const beforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', beforeUnload);
-    return () => {
-      window.removeEventListener('beforeunload', beforeUnload);
-      onDirtyChange(false);
-    };
-  }, [dirty, onDirtyChange]);
+    return () => window.removeEventListener('beforeunload', beforeUnload);
+  }, [localRecoveryFailed]);
 
   const open = (value: ProjectMeeting) => {
     if (pending.current === 'save') return;
-    if (dirty && !window.confirm('未保存の会議メモがあります。この会議を閉じますか？')) return;
+    stopCapture(ownedCapture.current);
     viewingVersion.current += 1;
     setActive(value);
-    setSaved(value);
+    setSaved(drafts.find((row) => row.id === value.id) ?? null);
     setGenerated(null);
     setError('');
     setNotice('');
   };
 
-  const start = () => open(newMeeting());
+  const start = () => {
+    const current = active.current;
+    const value = current?.status === 'draft' && !Object.values(current.minutes).some(Boolean) ? current : newMeeting();
+    if (value !== current) open(value);
+    const next: MeetingCapture = {
+      target: scope,
+      userId,
+      note: (text) => {
+        const draft = active.current;
+        if (!mounted.current || useSelectedProjectStore.getState().meetingCapture !== next ||
+          draft?.id !== value.id || draft.status !== 'draft' || pending.current) return false;
+        const notes = [draft.notes, text.trim()].filter(Boolean).join('\n');
+        if (!text.trim() || notes.length > 16_000) return false;
+        edit({ ...draft, notes });
+        return true;
+      },
+    };
+    ownedCapture.current = next;
+    useSelectedProjectStore.getState().setMeetingCapture(next);
+  };
 
   const loadHistory = async () => {
     if (loadingHistory) return;
@@ -136,7 +216,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
     const page = historyPage + 1;
     try {
       const query = new URLSearchParams({ ...scope, historyPage: String(page) });
-      const response = await fetch(`${endpoint}?${query}`, { headers: await meetingHeaders(), cache: 'no-store' });
+      const response = await fetch(`${endpoint}?${query}`, { headers: await meetingHeaders(userId), cache: 'no-store' });
       if (!response.ok) throw new Error('議事録を読み込めませんでした。');
       const body = await response.json() as { published: ProjectMeeting[]; hasMore: boolean };
       if (!mounted.current) return;
@@ -156,7 +236,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
     setError('');
     try {
       const query = new URLSearchParams({ ...scope, page: String(page) });
-      const response = await fetch(`${endpoint}/participants?${query}`, { headers: await meetingHeaders(), cache: 'no-store' });
+      const response = await fetch(`${endpoint}/participants?${query}`, { headers: await meetingHeaders(userId), cache: 'no-store' });
       if (!response.ok) throw new Error('共有先を読み込めませんでした。');
       const result = await response.json() as { candidates: Candidate[]; hasMore: boolean };
       if (!mounted.current) return;
@@ -172,7 +252,9 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
 
   const generate = useCallback(async () => {
     const request = active.current;
-    if (!canManage || pending.current || request?.status !== 'draft' || !request.notes?.trim()) return false;
+    if (!canManage || pending.current || request?.status !== 'draft') return false;
+    stopCapture(ownedCapture.current);
+    if (!request.notes?.trim()) return false;
     const requestedView = viewingVersion.current;
     pending.current = 'generate';
     setBusy('generate');
@@ -181,7 +263,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
     setGenerated(null);
     try {
       const response = await aiFetch({ kind: 'stage5.meetingMinutes', label: '議事録案を作成しています…' }, `${endpoint}/generate`, {
-        method: 'POST', headers: await meetingHeaders(), body: JSON.stringify({ ...scope, notes: request.notes }),
+        method: 'POST', headers: await meetingHeaders(userId), body: JSON.stringify({ ...scope, notes: request.notes }),
       });
       if (!response.ok) throw new Error('議事録案を作成できませんでした。会議メモは残っています。');
       const result = await response.json();
@@ -196,7 +278,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
         setGenerated(minutes);
         setNotice('議事録案を作成しました。編集中の議事録に反映するか選べます。');
       } else {
-        setActive({ ...latest, minutes });
+        edit({ ...latest, minutes });
         setNotice('議事録案を入力しました。内容を確認して保存してください。');
       }
       return true;
@@ -207,28 +289,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
       pending.current = null;
       if (mounted.current) setBusy(null);
     }
-  }, [canManage, scope]);
-
-  useEffect(() => {
-    if (!canManage || meeting?.status !== 'draft') return;
-    const capture = {
-      target: scope,
-      note: (value: string) => {
-        const current = active.current;
-        if (current?.status !== 'draft' || pending.current === 'save') return false;
-        const notes = [current.notes, value.trim()].filter(Boolean).join('\n');
-        if (!value.trim() || notes.length > 16_000) return false;
-        setActive({ ...current, notes });
-        return true;
-      },
-      generate,
-    };
-    const store = useSelectedProjectStore.getState();
-    store.setMeetingCapture(capture);
-    return () => {
-      if (useSelectedProjectStore.getState().meetingCapture === capture) store.setMeetingCapture(null);
-    };
-  }, [canManage, generate, meeting?.id, meeting?.status, scope]);
+  }, [canManage, edit, scope, userId]);
 
   const save = async (publish: boolean) => {
     const request = active.current;
@@ -240,7 +301,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
     setNotice('');
     try {
       const response = await fetch(endpoint, {
-        method: 'POST', headers: await meetingHeaders(),
+        method: 'POST', headers: await meetingHeaders(userId),
         body: JSON.stringify({
           ...scope, meetingId: request.id, expectedVersion: request.version, meetingDate: request.meeting_date,
           participants: request.participants, participantIds: request.participant_ids, notes: request.notes ?? '',
@@ -251,13 +312,15 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
         ? '別の画面で保存された可能性があります。入力を控えたうえで一覧を読み直してください。'
         : '保存できませんでした。入力内容は残っています。');
       const { meeting: row } = await response.json() as { meeting: ProjectMeeting };
+      remember(request, false);
       if (!mounted.current || active.current?.id !== request.id) return;
       setActive(row);
       setSaved(row);
       if (row.status === 'published') {
+        stopCapture(ownedCapture.current);
         setDrafts((previous) => previous.filter((old) => old.id !== row.id));
         setPublished((previous) => [row, ...previous.filter((old) => old.id !== row.id)]
-          .sort((a, b) => b.meeting_date.localeCompare(a.meeting_date)));
+          .sort((a, b) => b.meeting_date.localeCompare(a.meeting_date) || b.updated_at.localeCompare(a.updated_at)));
       } else {
         setDrafts((previous) => [row, ...previous.filter((old) => old.id !== row.id)]);
       }
@@ -272,58 +335,68 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
   const status = busy === 'save' ? '保存中' : meeting?.status === 'published' ? '確定済み'
     : dirty || meeting?.version === 0 ? '未保存' : meeting ? `下書き保存済み ${new Date(meeting.updated_at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}` : '';
   const readonly = meeting?.status === 'published' || busy === 'save';
+  const hasMinutes = meeting && Object.values(meeting.minutes).some(Boolean);
+  const history = [...published, ...localDrafts, ...drafts.filter((row) => !localDrafts.some((local) => local.id === row.id))];
   return (
     <section className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-4" aria-label="プロジェクトミーティング">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold text-zinc-900">プロジェクトミーティング</h3>
-        {canManage && <button type="button" className={button} disabled={busy === 'save'} onClick={start}>新しいミーティング</button>}
+        {canManage && !inMeeting && <button type="button" className={primary} disabled={!!busy} onClick={start}>ミーティングを始める</button>}
+        {inMeeting && <button type="button" className={primary} disabled={!!busy}
+          onClick={() => void generate()}>ミーティング終了・議事録作成</button>}
       </div>
-      {[...drafts, ...published].length > 0 && (
-        <div aria-label="議事録の履歴" className="flex flex-wrap gap-2">
-          {[...drafts, ...published].map((row) => (
-            <button key={row.id} type="button" className={button} disabled={busy === 'save'} onClick={() => open(row)}>
-              {row.meeting_date}・{row.status === 'draft' ? '下書き' : '議事録'}
-            </button>
-          ))}
-          {moreHistory && <button type="button" className={button} disabled={loadingHistory} onClick={() => void loadHistory()}>過去の議事録をさらに表示</button>}
-        </div>
+      {history.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-sm text-zinc-600">議事録の履歴・下書き</summary>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {history.map((row) => (
+              <button key={row.id} type="button" className={button} disabled={busy === 'save'}
+                aria-pressed={row.id === meeting?.id} onClick={() => open(row)}>
+                {row.meeting_date}・{row.status === 'published' ? '議事録' : localDrafts.some((item) => item.id === row.id) ? '未保存' : '下書き'}
+              </button>
+            ))}
+            {moreHistory && <button type="button" className={button} disabled={loadingHistory} onClick={() => void loadHistory()}>過去の議事録をさらに表示</button>}
+          </div>
+        </details>
       )}
       {error && <p className="text-sm text-danger" role="alert">{error}</p>}
       {notice && <p className="text-sm text-zinc-700" role="status">{notice}</p>}
-      {!meeting && !error && <p className="text-sm text-zinc-600">閲覧できる議事録はありません。</p>}
+      {localRecoveryFailed && <p className="text-sm text-danger">タブを閉じる前に下書きを保存してください。</p>}
+      {!meeting && !error && <p className="text-sm text-zinc-600">{loading ? '議事録を読み込み中…' : '閲覧できる議事録はありません。'}</p>}
       {meeting && (
         <div className="space-y-3">
           <p className="text-xs text-zinc-600" role="status">{status}</p>
           <label className="block text-sm">開催日
             <input type="date" value={meeting.meeting_date} disabled={readonly} className={input}
-              onChange={(event) => setActive({ ...meeting, meeting_date: event.target.value })} />
+              onChange={(event) => edit({ ...meeting, meeting_date: event.target.value })} />
           </label>
           <label className="block text-sm">参加者（氏名の記録）
             <input value={meeting.participants} maxLength={1000} readOnly={readonly} className={input}
-              onChange={(event) => setActive({ ...meeting, participants: event.target.value })} />
+              onChange={(event) => edit({ ...meeting, participants: event.target.value })} />
           </label>
           {meeting.status === 'draft' && (
             <>
               <label className="block text-sm">会議メモ
                 <textarea value={meeting.notes ?? ''} maxLength={16_000} rows={3} readOnly={readonly} className={input}
-                  onChange={(event) => setActive({ ...meeting, notes: event.target.value })} />
+                  onChange={(event) => edit({ ...meeting, notes: event.target.value })} />
               </label>
-              <p className="text-xs text-zinc-600">右側のAI経営コンサルタントに「会議メモ：」と付けて発言すると、ここに追記されます。「議事録をまとめて」で議事録案を作れます。通常の相談は会議メモに入りません。</p>
-              <button type="button" className={button} disabled={!!busy || !meeting.notes?.trim()} onClick={() => void generate()}>
-                {busy === 'generate' ? '作成中…' : '議事録を作る'}
-              </button>
+              {!inMeeting && (busy === 'generate' || !!meeting.notes?.trim()) && (
+                <button type="button" className={button} disabled={!!busy} onClick={() => void generate()}>
+                  {busy === 'generate' ? '議事録を作成中…' : hasMinutes ? '議事録を再作成' : '議事録を作成する'}
+                </button>
+              )}
             </>
           )}
           {generated && (
             <div className="rounded-lg bg-zinc-50 p-3">
               <p className="whitespace-pre-wrap text-sm">{fields.map(([key, label]) => `${label}\n${generated[key] || '—'}`).join('\n\n')}</p>
-              <button type="button" className={button} onClick={() => { setActive({ ...meeting, minutes: generated }); setGenerated(null); }}>議事録案を反映する</button>
+              <button type="button" className={button} onClick={() => { edit({ ...meeting, minutes: generated }); setGenerated(null); }}>議事録案を反映する</button>
             </div>
           )}
-          {fields.map(([key, label]) => (
+          {(!inMeeting || hasMinutes) && fields.map(([key, label]) => (
             <label key={key} className="block text-sm">{label}
               <textarea value={meeting.minutes[key]} maxLength={key === 'helpRequest' ? 1200 : 3500} rows={2} readOnly={readonly} className={input}
-                onChange={(event) => setActive({ ...meeting, minutes: { ...meeting.minutes, [key]: event.target.value } })} />
+                onChange={(event) => edit({ ...meeting, minutes: { ...meeting.minutes, [key]: event.target.value } })} />
             </label>
           ))}
           {meeting.minutes.helpRequest && (
@@ -331,6 +404,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
           )}
           {meeting.status === 'draft' && (
             <div className="space-y-2 border-t border-zinc-200 pt-3">
+              {!inMeeting && hasMinutes && <>
               <p className="text-xs text-zinc-700">確定版は施策の担当者・権限を持つ管理者や管理職・選択した共有先が閲覧できます。</p>
               {candidates === null && <button type="button" className={button} disabled={loadingCandidates} onClick={() => void loadParticipants(0)}>共有先を選ぶ</button>}
               {candidates !== null && (
@@ -340,7 +414,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
                     <label key={candidate.id} className="flex items-center gap-2 text-sm">
                       <input type="checkbox" checked={meeting.participant_ids.includes(candidate.id)} className="!w-auto"
                         disabled={!meeting.participant_ids.includes(candidate.id) && meeting.participant_ids.length >= 50}
-                        onChange={(event) => setActive({ ...meeting, participant_ids: event.target.checked
+                        onChange={(event) => edit({ ...meeting, participant_ids: event.target.checked
                           ? [...meeting.participant_ids, candidate.id] : meeting.participant_ids.filter((id) => id !== candidate.id) })} />
                       {candidate.name}
                     </label>
@@ -349,10 +423,11 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
                 </fieldset>
               )}
               {meeting.participant_ids.length > 0 && <p className="text-xs text-zinc-600">追加の共有先 {meeting.participant_ids.length}名</p>}
+              </>}
               <div className="flex flex-wrap gap-2">
                 <button type="button" className={button} disabled={!!busy} onClick={() => void save(false)}>下書き保存</button>
-                <button type="button" className={primary} disabled={!!busy || ![meeting.minutes.progress, meeting.minutes.decisions, meeting.minutes.nextActions].some((value) => value.trim())}
-                  onClick={() => void save(true)}>議事録を確定・共有</button>
+                {!inMeeting && hasMinutes && <button type="button" className={primary} disabled={!!busy || ![meeting.minutes.progress, meeting.minutes.decisions, meeting.minutes.nextActions].some((value) => value.trim())}
+                  onClick={() => void save(true)}>議事録を確定・共有</button>}
               </div>
             </div>
           )}
