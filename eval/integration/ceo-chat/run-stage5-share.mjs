@@ -70,7 +70,7 @@ await page.evaluate((n) => {
   el?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 }, PROJECT);
 await sleep(2000);
-await clickByLabel(page, '会議メモを開く');
+await meetingSection(page).getByRole('button', { name: '議事録を作る' }).waitFor({ state: 'visible', timeout: 10000 });
 await sleep(1200);
 await sendChat(page, MEMO);
 await sendChat(page, '今日の議事録を作って');

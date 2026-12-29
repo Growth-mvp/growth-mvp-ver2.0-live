@@ -413,7 +413,6 @@ function ExecPanel(props: {
   const [editingLogId, setEditingLogId] = useState<string | null>(null);
   const [editingKind, setEditingKind] = useState<'checkin' | 'feedback' | null>(null);
   const [deletingLogId, setDeletingLogId] = useState<string | null>(null);
-  const [shareOpen, setShareOpen] = useState(false);
   const [shareDraft, setShareDraft] = useState('');
   const [shareEditHelp, setShareEditHelp] = useState('');
   const [sharedLogs, setSharedLogs] = useState<LogRow[]>([]);
@@ -557,7 +556,6 @@ function ExecPanel(props: {
     setEditingKind(null);
     setShareDraft('');
     setShareEditHelp('');
-    setShareOpen(false);
   }, []);
 
   const startEditingCheckin = useCallback((row: LogRow) => {
@@ -567,7 +565,6 @@ function ExecPanel(props: {
     setEditingKind('checkin');
     setShareDraft(memo);
     setShareEditHelp(help);
-    setShareOpen(true);
     setNotice('編集中です。保存すると上書きされます。');
     window.setTimeout(() => shareSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
   }, [editingKind, cancelFeedbackEdit]);
@@ -1268,8 +1265,6 @@ function ExecPanel(props: {
         .filter(Boolean)
     : [];
 
-  const requestConsult = useSelectedProjectStore((st) => st.requestConsult);
-
   // CEOチャットの相談文脈：開いている実行支援（選択中の施策）の画面の内容。閉じている間・施策が特定できない間は登録しない。
   const consultItems = consultExecItems({
     actionRows: actionConsultRows,
@@ -1296,7 +1291,6 @@ function ExecPanel(props: {
     if (notice === '✅ 記録しました' || notice === '✅ メモを更新しました') {
       setShareDraft('');
       setShareEditHelp('');
-      setShareOpen(false);
     }
   }, [notice]);
 
@@ -1317,7 +1311,6 @@ function ExecPanel(props: {
       setNotice('編集中の投稿があるため、AIの入力案は反映していません。編集をやめてから反映してください。');
       return;
     }
-    setShareOpen(true);
     setShareDraft((prev) => appendDraftText(prev, pendingDraft.text));
     setNotice('AIの入力案を社内共有の入力欄に反映しました。内容を確認し、「社内に共有する」を押すまで保存されません。');
     window.setTimeout(() => shareSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
@@ -1351,15 +1344,6 @@ function ExecPanel(props: {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
-  const toggleShare = () => {
-    if (!shareOpen) {
-      setShareOpen(true);
-    } else if (shareEditing) {
-      cancelShareEdit();
-    } else {
-      setShareOpen(false);
-    }
-  };
 
   const renderRecordMenu = (row: LogRow) => {
     const kind = recordKindOf(stripMetadata(row.content ?? ''));
@@ -1388,110 +1372,9 @@ function ExecPanel(props: {
     );
   };
 
-  if (!open) return null;
-  return (
-    <div className="fixed inset-y-0 left-0 right-0 z-30 xl:left-[var(--left-w,0px)] xl:right-[var(--right-w,0px)]">
-      <button
-        type="button"
-        aria-label="実行支援を閉じてピラミッドに戻る"
-        onClick={onClose}
-        className="absolute inset-0 bg-black/25"
-      />
-      <div className="pointer-events-none absolute inset-0 flex justify-center overflow-y-auto p-3 md:p-6">
-        <section
-          aria-label="実行支援"
-          className="pointer-events-auto relative my-auto w-full max-w-[980px] space-y-5 rounded-3xl border border-black/10 bg-white p-6 shadow-2xl"
-        >
-      {/* 見出し：プロジェクト・部門 */}
-      <header className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-xs text-gray-500">{deptName || '部門未設定'}</div>
-          <h2 className="truncate text-lg font-semibold text-gray-900">{projectTitle || '（プロジェクト未設定）'}</h2>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="実行支援パネルを閉じる"
-          className="shrink-0 rounded-xl border border-black/10 bg-white px-2.5 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
-        >
-          ✕
-        </button>
-      </header>
-
-      {process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS === 'true' && companyId && strategyId && departmentId && projectId && userId && (
-        <ProjectMeetings
-          key={JSON.stringify([userId, companyId, strategyId, departmentId, projectId])}
-          companyId={companyId} strategyId={strategyId} departmentId={departmentId} projectId={projectId}
-          onDirtyChange={onMeetingDirtyChange}
-          onHelpRequest={(text) => {
-            setShareOpen(true);
-            if (shareEditing) {
-              setNotice('編集中の投稿があります。編集を終えてから協力依頼を反映してください。');
-              return;
-            }
-            setShareDraft((old) => appendDraftText(old, text));
-            setNotice('協力依頼を下書きしました。内容を確認してから共有してください。');
-            window.setTimeout(() => shareSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
-          }}
-        />
-      )}
-
-      {/* 計画：責任者・PDF・今、困っていること・次にやること */}
-      <ProjectPlanSection
-        companyId={companyId ?? ''}
-        strategyId={strategyId ?? ''}
-        projectId={projectId ?? ''}
-        departmentName={deptName}
-        projectTitle={projectTitle}
-        userId={userId ?? ''}
-        onLoaded={setStartedPlan}
-        onActionRowsChange={setActionConsultRows}
-      >
-
-      {/* 今、困っていること：右側のAI経営コンサルタントへ、同じ対象で相談する */}
-      <section className="rounded-2xl bg-gray-50 p-4">
-        <label className="text-sm font-semibold text-gray-800" htmlFor="stage5-problem">
-          今、困っていること
-        </label>
-        <AutoResizeTextarea
-          id="stage5-problem"
-          minRows={2}
-          maxRows={6}
-          className="mt-2 w-full rounded-xl border border-black/10 bg-white px-3 py-2 text-sm leading-6 outline-none focus:ring-2 focus:ring-black/10"
-          placeholder="例：継続率が伸びない理由がつかめない"
-          value={progressText}
-          onChange={(e) => setProgressText(e.target.value)}
-        />
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => requestConsult(progressText.trim())}
-            disabled={!progressText.trim()}
-            className="rounded-xl bg-accent-action px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:bg-zinc-300"
-          >
-            AI経営コンサルタントに相談する
-          </button>
-          <button
-            type="button"
-            onClick={toggleShare}
-            aria-expanded={shareOpen}
-            className="rounded-xl border border-black/10 bg-white px-4 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50"
-          >
-            社内に協力を求める
-          </button>
-          <a
-            href="/org-transformation"
-            className="rounded-xl border border-black/10 bg-white px-4 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50"
-          >
-            本音や違和感を相談する
-          </a>
-        </div>
-      </section>
-
-      {/* フィードバック（管理者）：このプロジェクトへの支援。直近の1件を表示し、古い履歴は展開する。保存済みの記録であり、入力中の相談への返信ではない */}
-      <section ref={feedbackSectionRef} className="rounded-2xl border border-black/10 bg-white p-4">
-        <div className="text-sm font-semibold text-gray-800">フィードバック（管理者）</div>
-        <p className="mt-1 text-xs text-gray-500">保存済みの記録です。入力中の「今、困っていること」への返信ではありません。</p>
+  const feedbackSection = (
+      <section ref={feedbackSectionRef} className="space-y-2">
+        <div className="text-sm font-semibold text-gray-800">フィードバック</div>
         {(() => {
           const fbRows = sharedLogs.filter((r) => recordKindOf(stripMetadata(r.content ?? '')) === 'feedback');
           const [latest, ...older] = fbRows;
@@ -1521,7 +1404,7 @@ function ExecPanel(props: {
             </>
           );
         })()}
-        {notice && !shareOpen && <p className="mt-2 text-xs text-gray-700">{notice}</p>}
+        {notice && (editingKind === 'feedback' || notice.includes('フィードバック')) && <p className="mt-2 text-xs text-gray-700">{notice}</p>}
         {canFeedback && (
           <div className="mt-3 space-y-2">
             <AutoResizeTextarea
@@ -1555,11 +1438,71 @@ function ExecPanel(props: {
           </div>
         )}
       </section>
+  );
+
+  if (!open) return null;
+  return (
+    <div className="fixed inset-y-0 left-0 right-0 z-30 xl:left-[var(--left-w,0px)] xl:right-[var(--right-w,0px)]">
+      <button
+        type="button"
+        aria-label="実行支援を閉じてピラミッドに戻る"
+        onClick={onClose}
+        className="absolute inset-0 bg-black/25"
+      />
+      <div className="pointer-events-none absolute inset-0 flex justify-center overflow-y-auto p-3 md:p-6">
+        <section
+          aria-label="実行支援"
+          className="pointer-events-auto relative my-auto w-full max-w-[980px] space-y-5 rounded-3xl border border-black/10 bg-white p-6 shadow-2xl"
+        >
+      {/* 見出し：プロジェクト・部門 */}
+      <header className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-xs text-gray-500">{deptName || '部門未設定'}</div>
+          <h2 className="truncate text-lg font-semibold text-gray-900">{projectTitle || '（プロジェクト未設定）'}</h2>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="実行支援パネルを閉じる"
+          className="shrink-0 rounded-xl border border-black/10 bg-white px-2.5 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+        >
+          ✕
+        </button>
+      </header>
+
+      {/* 計画：責任者・PDF・会議・進捗 */}
+      <ProjectPlanSection
+        companyId={companyId ?? ''}
+        strategyId={strategyId ?? ''}
+        projectId={projectId ?? ''}
+        departmentName={deptName}
+        projectTitle={projectTitle}
+        userId={userId ?? ''}
+        onLoaded={setStartedPlan}
+        onActionRowsChange={setActionConsultRows}
+      >
+
+      {process.env.NEXT_PUBLIC_STAGE5_PROJECT_MEETINGS === 'true' && companyId && strategyId && departmentId && projectId && userId ? (
+        <ProjectMeetings
+          key={JSON.stringify([userId, companyId, strategyId, departmentId, projectId])}
+          companyId={companyId} strategyId={strategyId} departmentId={departmentId} projectId={projectId}
+          onDirtyChange={onMeetingDirtyChange}
+          feedback={feedbackSection}
+          onHelpRequest={(text) => {
+            if (shareEditing) {
+              setNotice('編集中の投稿があります。編集を終えてから協力依頼を反映してください。');
+              return;
+            }
+            setShareDraft((old) => appendDraftText(old, text));
+            setNotice('協力依頼を下書きしました。内容を確認してから共有してください。');
+            window.setTimeout(() => shareSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
+          }}
+        />
+      ) : feedbackSection}
 
       {/* 社内に協力を求める：本人が共有操作をしたときだけ保存する。自分の投稿はこの欄で編集する */}
-      {shareOpen && (
-        <section ref={shareSectionRef} className="rounded-2xl border border-zinc-200 bg-white p-4">
-          <div className="text-sm font-medium text-zinc-900">{shareEditing ? '社内に共有した投稿を編集' : '社内に共有する投稿'}</div>
+      <section ref={shareSectionRef} className="rounded-2xl border border-zinc-200 bg-white p-4">
+          <div className="text-sm font-medium text-zinc-900">{shareEditing ? '社内に共有した投稿を編集' : '社内に協力を求める'}</div>
           {!shareEditing && (
             <p className="mt-1 text-xs text-zinc-500">右側のAI経営コンサルタントの回答で「STAGE5に反映」を押すと、入力案をここに入れられます。保存されるのは「社内に共有する」を押したときだけです。</p>
           )}
@@ -1591,10 +1534,9 @@ function ExecPanel(props: {
                 編集をやめる
               </button>
             )}
-            {notice && <span className="text-xs text-gray-700">{notice}</span>}
+            {notice && !(editingKind === 'feedback' || notice.includes('フィードバック')) && <span className="text-xs text-gray-700">{notice}</span>}
           </div>
-        </section>
-      )}
+      </section>
 
       </ProjectPlanSection>
 

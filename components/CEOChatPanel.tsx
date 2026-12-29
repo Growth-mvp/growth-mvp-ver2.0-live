@@ -854,7 +854,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
     const meeting = capture && isSameDraftTarget(capture.target, selNow) &&
       capture.target.companyId === requestCompanyId && capture.target.strategyId === useStrategyStore.getState().strategyId
       ? capture : null;
-    const meetingCommand = meetingEnabled && (meeting || !/^[・●]|^[-*]\s/.test(trimmed))
+    const meetingCommand = meetingEnabled && !/^[・●]|^[-*]\s/.test(trimmed)
       ? projectMeetingCommand(trimmed) : null;
     setCeoChatPending(ticket, true);
     if (!userTurnRecorded && !meetingCommand) updateCeoChatMessages(ticket, (msgs) => [...msgs, userMsg]);
@@ -865,7 +865,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
         if (!meeting) {
           keepDraft = true;
           updateCeoChatMessages(ticket, (msgs) => [...msgs, {
-            role: 'assistant', content: 'プロジェクト詳細で「会議メモを開く」を押してから、もう一度送信してください。',
+            role: 'assistant', content: 'プロジェクトミーティングで編集中の会議を選ぶか「新しいミーティング」を押してから、もう一度送信してください。',
           }]);
           return true;
         }

@@ -16,7 +16,7 @@ const props = {
 const minutes = { progress: '進捗', decisions: '決定', nextActions: '担当A・期限3月', helpRequest: '物流部に作業を依頼' };
 const response = (body: unknown, ok = true, status = 200) => ({ ok, status, json: async () => body });
 const mockFetch = jest.fn();
-const open = async () => fireEvent.click(await screen.findByRole('button', { name: '会議メモを開く' }));
+const open = async () => screen.findByLabelText('会議メモ');
 
 describe('プロジェクトミーティング', () => {
   beforeEach(() => {
@@ -45,6 +45,7 @@ describe('プロジェクトミーティング', () => {
 
     const result = render(<ProjectMeetings {...props} />);
     await open();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
     act(() => { expect(useSelectedProjectStore.getState().meetingCapture?.note('試験完了')).toBe(true); });
     fireEvent.click(screen.getByRole('button', { name: '議事録を作る' }));
     await waitFor(() => expect((screen.getByLabelText('進捗・課題') as HTMLTextAreaElement).value).toBe('進捗'));
@@ -57,7 +58,7 @@ describe('プロジェクトミーティング', () => {
     result.unmount();
 
     render(<ProjectMeetings {...props} />);
-    fireEvent.click(await screen.findByRole('button', { name: /・下書き/ }));
+    await screen.findByLabelText('会議メモ');
     expect((screen.getByLabelText('決定事項') as HTMLTextAreaElement).value).toBe('決定');
   });
 
@@ -79,7 +80,7 @@ describe('プロジェクトミーティング', () => {
     complete = undefined;
     fireEvent.click(screen.getByRole('button', { name: '議事録を作る' }));
     await waitFor(() => expect(complete).toBeDefined());
-    await open();
+    fireEvent.click(screen.getByRole('button', { name: '新しいミーティング' }));
     await act(async () => complete?.(response({ minutes })));
     expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('未保存'));
     expect((screen.getByLabelText('決定事項') as HTMLTextAreaElement).value).toBe('');

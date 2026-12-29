@@ -55,12 +55,7 @@ const selectProject = async (page, name) => {
   await sleep(1500);
 };
 const openMeeting = async (page) => {
-  await page.evaluate(() => {
-    const b = Array.from(document.querySelectorAll('button')).find((x) => x.textContent?.trim() === '会議メモを開く');
-    b?.scrollIntoView({ block: 'center' });
-    b?.click();
-  });
-  await sleep(1200);
+  await field(page, '会議メモ').waitFor({ state: 'visible', timeout: 10000 });
 };
 
 /* ===== 場面1：会議メモ3回 → 「今日の議事録を作って」→ 3回分の議事録案が編集欄に入る ===== */
@@ -69,7 +64,7 @@ const openMeeting = async (page) => {
   const { page, BASE, close } = await openExec(false);
   await selectProject(page, '既存顧客の保守契約更新');
   await openMeeting(page);
-  check(S, '「会議メモを開く」で、議事録の入力欄が開く', (await page.getByRole('button', { name: '議事録を作る' }).count()) > 0);
+  check(S, '施策を開くと、議事録の入力欄が常時表示される', (await page.getByRole('button', { name: '議事録を作る' }).count()) > 0);
   const memos = ['会議メモ：1回目 顧客の声を集めた', '会議メモ：2回目 更新率の課題を確認', '会議メモ：3回目 来月の打ち手を決めた'];
   for (const m of memos) await sendChat(page, m);
   const memoText = await valueOf(page, '会議メモ');

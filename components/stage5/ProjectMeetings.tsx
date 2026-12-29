@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { supabase } from '@/utils/supabase/client';
 import { aiFetch } from '@/utils/aiFetch';
 import { useSelectedProjectStore } from '@/lib/stage5/selectedProjectStore';
@@ -12,6 +12,7 @@ import {
 type Props = ProjectMeetingScope & {
   onHelpRequest: (text: string) => void;
   onDirtyChange: (dirty: boolean) => void;
+  feedback?: ReactNode;
 };
 type Candidate = { id: string; name: string };
 const endpoint = '/api/stage5/project-meetings';
@@ -38,7 +39,14 @@ function sameInput(a: ProjectMeeting | null, b: ProjectMeeting): boolean {
     JSON.stringify(a.minutes) === JSON.stringify(b.minutes);
 }
 
-export function ProjectMeetings({ companyId, strategyId, departmentId, projectId, onHelpRequest, onDirtyChange }: Props) {
+function newMeeting(): ProjectMeeting {
+  return {
+    id: crypto.randomUUID(), meeting_date: projectMeetingDate(), participants: '', participant_ids: [],
+    notes: '', minutes: { ...emptyMeetingMinutes }, version: 0, status: 'draft', updated_at: '',
+  };
+}
+
+export function ProjectMeetings({ companyId, strategyId, departmentId, projectId, onHelpRequest, onDirtyChange, feedback }: Props) {
   const scope = useMemo(() => ({ companyId, strategyId, departmentId, projectId }), [companyId, strategyId, departmentId, projectId]);
   const [published, setPublished] = useState<ProjectMeeting[]>([]);
   const [historyPage, setHistoryPage] = useState(0);
@@ -82,7 +90,14 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
         setDrafts(body.drafts ?? []);
         setPublished(body.published ?? []);
         setMoreHistory(body.hasMore === true);
-        setCanManage(body.canManage === true);
+        const allowed = body.canManage === true;
+        setCanManage(allowed);
+        // Restore the latest accessible record without persisting a new blank meeting.
+        const initial: ProjectMeeting | null = (allowed ? body.drafts?.[0] : null)
+          ?? body.published?.[0] ?? (allowed ? newMeeting() : null);
+        active.current = initial;
+        setMeeting(initial);
+        setSaved(initial);
       } catch (failure) {
         if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : '議事録を読み込めませんでした。');
       }
@@ -112,10 +127,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
     setNotice('');
   };
 
-  const start = () => open({
-    id: crypto.randomUUID(), meeting_date: projectMeetingDate(), participants: '', participant_ids: [],
-    notes: '', minutes: emptyMeetingMinutes, version: 0, status: 'draft', updated_at: '',
-  });
+  const start = () => open(newMeeting());
 
   const loadHistory = async () => {
     if (loadingHistory) return;
@@ -264,7 +276,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
     <section className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-4" aria-label="プロジェクトミーティング">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold text-zinc-900">プロジェクトミーティング</h3>
-        {canManage && <button type="button" className={button} disabled={busy === 'save'} onClick={start}>会議メモを開く</button>}
+        {canManage && <button type="button" className={button} disabled={busy === 'save'} onClick={start}>新しいミーティング</button>}
       </div>
       {[...drafts, ...published].length > 0 && (
         <div aria-label="議事録の履歴" className="flex flex-wrap gap-2">
@@ -278,6 +290,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
       )}
       {error && <p className="text-sm text-danger" role="alert">{error}</p>}
       {notice && <p className="text-sm text-zinc-700" role="status">{notice}</p>}
+      {!meeting && !error && <p className="text-sm text-zinc-600">閲覧できる議事録はありません。</p>}
       {meeting && (
         <div className="space-y-3">
           <p className="text-xs text-zinc-600" role="status">{status}</p>
@@ -295,7 +308,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
                 <textarea value={meeting.notes ?? ''} maxLength={16_000} rows={3} readOnly={readonly} className={input}
                   onChange={(event) => setActive({ ...meeting, notes: event.target.value })} />
               </label>
-              <p className="text-xs text-zinc-600">AI経営コンサルタントには「会議メモ：」または「・」から書き始めると追記できます。</p>
+              <p className="text-xs text-zinc-600">右側のAI経営コンサルタントに「会議メモ：」と付けて発言すると、ここに追記されます。「議事録をまとめて」で議事録案を作れます。通常の相談は会議メモに入りません。</p>
               <button type="button" className={button} disabled={!!busy || !meeting.notes?.trim()} onClick={() => void generate()}>
                 {busy === 'generate' ? '作成中…' : '議事録を作る'}
               </button>
@@ -345,6 +358,7 @@ export function ProjectMeetings({ companyId, strategyId, departmentId, projectId
           )}
         </div>
       )}
+      {feedback && <div className="border-t border-zinc-200 pt-3">{feedback}</div>}
     </section>
   );
 }
