@@ -21,10 +21,11 @@ export const projectMeetingMinutes = z.object({
   decisions: minutesText,
   nextActions: minutesText,
   helpRequest: z.string().trim().max(1200),
+  nextMeeting: z.string().trim().max(1200).optional().default(''),
 });
 export type ProjectMeetingMinutes = z.infer<typeof projectMeetingMinutes>;
 
-export const emptyMeetingMinutes: ProjectMeetingMinutes = { progress: '', decisions: '', nextActions: '', helpRequest: '' };
+export const emptyMeetingMinutes: ProjectMeetingMinutes = { progress: '', decisions: '', nextActions: '', helpRequest: '', nextMeeting: '' };
 
 export const projectMeetingWrite = projectMeetingScope.extend({
   meetingId: z.string().uuid(),

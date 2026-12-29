@@ -340,7 +340,7 @@ export function ActualRegistrationSection({
       {krs === undefined && items.length === 0 ? (
         <p className="text-xs text-gray-500">施策を特定できないため、実績を登録できません。</p>
       ) : !hasAnything ? (
-        <p className="text-xs text-gray-500">登録できる財務項目・KRはありません。</p>
+        <p className="text-xs text-gray-600">この正式プロジェクトに財務効果・投資明細・KRが保存されていないため、実績の入力先を特定できません。STAGE4の正式プロジェクトデータを確認してください。</p>
       ) : (
         <div className="space-y-4">
           <label className="block max-w-xs text-xs text-gray-700">

@@ -234,7 +234,14 @@ function normalizeOKR(input: AnyOKR): OKR {
       ? String(raw.objective)
       : '';
   const keyResults = Array.isArray(raw.keyResults)
-    ? raw.keyResults.map((k: any) => String(k))
+    ? raw.keyResults.map((k: any) => {
+        if (typeof k === 'string') return k;
+        if (k && typeof k === 'object') {
+          const label = k.label ?? k.name ?? k.title ?? k.statement ?? k.text;
+          return typeof label === 'string' ? label : JSON.stringify(k);
+        }
+        return String(k ?? '');
+      })
     : [];
   const owner =
     raw.owner !== undefined && raw.owner !== null && String(raw.owner) !== ''
@@ -318,9 +325,7 @@ function normalizeProject(
           normalizeOKR({
             id: obj.id,
             objective: String(obj.objective ?? ''),
-            keyResults: Array.isArray(obj.keyResults)
-              ? obj.keyResults.map((k: any) => String(k))
-              : [],
+            keyResults: Array.isArray(obj.keyResults) ? obj.keyResults : [],
             owner: obj.owner ? String(obj.owner) : undefined,
           }),
         ]

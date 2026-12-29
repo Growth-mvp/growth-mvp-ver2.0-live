@@ -67,6 +67,18 @@ describe('本番読込相当の経路（DB行 → 状態）での北極星の行
     expect(out.projectTargetImpacts).toEqual(rows);
   });
 
+  it('旧形式keyResultsのオブジェクトを [object Object] にせず、構造化KRを再読込できる', () => {
+    const state: any = buildStateFromDbRow(rowWith({
+      departments: [{ id: 'd', name: '営業部', projects: [{
+        id: 'proj-source', title: 'オブジェクトKR',
+        okrs: [{ objective: '検証', keyResults: [{ label: '品質不良率', kind: 'QUALITY', unit: '%', target: null, measurementMethod: '月次検査', population: '全製品' }] }],
+      }] }],
+    }));
+    const project = state.departments[0].projects[0];
+    expect(project.okrs[0].keyResults).toEqual(['品質不良率']);
+    expect(project.okrs[0].keyResults).not.toContain('[object Object]');
+  });
+
   it('旧データ（実績なし・北極星の行なし）でも正常に読める', () => {
     const legacy = rowWith({ project_target_impacts: null });
     const state: any = buildStateFromDbRow(legacy);

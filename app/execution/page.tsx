@@ -46,6 +46,7 @@ import { saveKrActualAt } from '@/lib/stage5/krActualSave';
 import type { KRStructured, KrActual } from '@/types/strategy';
 import { stage5NextActionLine } from '@/lib/nextAction';
 import { ProjectMeetings } from '@/components/stage5/ProjectMeetings';
+import type { ProjectMeeting } from '@/lib/stage5/projectMeetings';
 
 const NO_KRS: KRStructured[] = [];
 
@@ -394,6 +395,7 @@ function ExecPanel(props: {
   } = props;
 
   const access = useAccess();
+  const companyName = useStrategyStore((st: any) => st.companyName ?? '');
   const canCheckin = !!userId;
   const canFeedback = !!userId && !!companyId && access.companyId === companyId && access.canPostProgressLog();
 
@@ -406,13 +408,15 @@ function ExecPanel(props: {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string>('');
   const [logs, setLogs] = useState<LogRow[]>([]);
-  const [loadingLogs, setLoadingLogs] = useState<boolean>(false);
+  const [, setLoadingLogs] = useState<boolean>(false);
   const [editingLogId, setEditingLogId] = useState<string | null>(null);
   const [editingKind, setEditingKind] = useState<'checkin' | 'feedback' | null>(null);
   const [deletingLogId, setDeletingLogId] = useState<string | null>(null);
   const [shareDraft, setShareDraft] = useState('');
   const [shareEditHelp, setShareEditHelp] = useState('');
   const [sharedLogs, setSharedLogs] = useState<LogRow[]>([]);
+  const [publishedMeetings, setPublishedMeetings] = useState<ProjectMeeting[]>([]);
+  const [sharedMeetingToOpenId, setSharedMeetingToOpenId] = useState<string | null>(null);
   const shareSectionRef = useRef<HTMLElement | null>(null);
   const feedbackSectionRef = useRef<HTMLElement | null>(null);
   const shareEditing = editingKind === 'checkin' && !!editingLogId;
@@ -1384,6 +1388,11 @@ function ExecPanel(props: {
           key={JSON.stringify([userId, companyId, strategyId, departmentId, projectId])}
           companyId={companyId} strategyId={strategyId} departmentId={departmentId} projectId={projectId}
           userId={userId}
+          companyName={companyName}
+          departmentName={deptName}
+          projectTitle={projectTitle}
+          onPublishedChange={setPublishedMeetings}
+          sharedMeetingToOpenId={sharedMeetingToOpenId}
           feedback={feedbackSection}
           onHelpRequest={(text) => {
             if (shareEditing) {
@@ -1434,13 +1443,9 @@ function ExecPanel(props: {
 
       </ProjectPlanSection>
 
-      {/* 補助情報：必要な時だけ開く */}
-      <section className="space-y-2">
-        <div className="text-xs font-semibold tracking-wide text-gray-500">補助情報（必要な時だけ開く）</div>
-
-        {props.onRecordKrActual && props.onRecordFinanceActual ? (
-          <details className="rounded-2xl border border-black/10 bg-white p-3">
-            <summary className="cursor-pointer text-sm font-medium text-gray-800">実績の登録（財務・KPI・KR）</summary>
+      {props.onRecordKrActual && props.onRecordFinanceActual ? (
+          <section aria-label="実績の登録（財務・KPI・KR）" className="rounded-2xl border border-black/10 bg-white p-3">
+            <h3 className="text-sm font-semibold text-gray-900">実績の登録（財務・KPI・KR）</h3>
             <div className="mt-3">
               <ActualRegistrationSection
                 items={props.financeActualItems ?? []}
@@ -1456,16 +1461,31 @@ function ExecPanel(props: {
                 onDraftChange={setRegistrationConsult}
               />
             </div>
-          </details>
-        ) : null}
+          </section>
+      ) : null}
 
         <details className="rounded-2xl border border-black/10 bg-white p-3">
-          <summary className="cursor-pointer text-sm font-medium text-gray-800">社内の共有記録（全文）</summary>
-          {sharedLogs.length === 0 ? (
+          <summary className="cursor-pointer text-sm font-medium text-gray-800">社内の共有記録</summary>
+          {sharedLogs.length === 0 && logs.length === 0 && publishedMeetings.length === 0 ? (
             <p className="mt-3 text-sm text-gray-600">まだ共有された記録はありません。</p>
           ) : (
             <ul className="mt-3 divide-y divide-black/5">
-              {sharedLogs.map((row, i) => {
+              {[
+                ...[...new Map([...sharedLogs, ...logs].map((row) => [String(row.id ?? ''), row])).values()]
+                  .map((row) => ({ kind: 'log' as const, at: row.created_at ?? '', row })),
+                ...publishedMeetings.map((row) => ({ kind: 'meeting' as const, at: `${row.meeting_date}T23:59:59`, row })),
+              ].sort((a, b) => b.at.localeCompare(a.at)).map((item, i) => item.kind === 'meeting' ? (
+                <li key={`meeting:${item.row.id}`} className="py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs text-gray-500">{item.row.meeting_date}・確定済み議事録</span>
+                    <button type="button" className="text-sm font-medium text-blue-800 underline" onClick={() => setSharedMeetingToOpenId(item.row.id)}>
+                      {projectTitle || 'プロジェクトミーティング'}を開く
+                    </button>
+                  </div>
+                  <p className="mt-1 text-sm font-medium text-gray-900">{item.row.minutes.progress.split('\n').find(Boolean) || item.row.minutes.decisions.split('\n').find(Boolean) || 'プロジェクトミーティング議事録'}</p>
+                </li>
+              ) : (() => {
+                const row = item.row;
                 const cleanContent = stripMetadata(row.content ?? '');
                 const fb = recordKindOf(cleanContent) === 'feedback';
                 const { memo, help } = splitContent(cleanContent);
@@ -1482,43 +1502,10 @@ function ExecPanel(props: {
                     )}
                   </li>
                 );
-              })}
+              })())}
             </ul>
           )}
         </details>
-
-        <details className="rounded-2xl border border-black/10 bg-white p-3">
-          <summary className="cursor-pointer text-sm font-medium text-gray-800">自分の履歴（編集・削除）</summary>
-          {loadingLogs ? (
-            <p className="mt-3 text-sm text-gray-600">読み込み中…</p>
-          ) : logs.length === 0 ? (
-            <p className="mt-3 text-sm text-gray-600">まだ履歴がありません。</p>
-          ) : (
-            <ul className="mt-3 divide-y divide-black/5">
-              {logs.map((row, i) => {
-                const cleanContent = stripMetadata(row.content ?? '');
-                const fb = recordKindOf(cleanContent) === 'feedback';
-                const body = fb ? feedbackBody({ ...row, content: cleanContent }) : cleanContent;
-                return (
-                  <li key={row.id ?? i} className="py-3">
-                    {renderRecordHeader(row)}
-                    <div className="whitespace-pre-wrap text-sm text-gray-900">{body}</div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </details>
-
-        {stage4Proj && typeof (stage4Proj as any).workProgressPct === 'number' && (
-          <details className="rounded-2xl border border-black/10 bg-white p-3">
-            <summary className="cursor-pointer text-sm font-medium text-gray-800">過去の作業進捗率（参考）</summary>
-            <p className="mt-3 text-sm text-gray-700">
-              {(stage4Proj as any).workProgressPct}%。参考として保存されたもので、入力は終了しています。財務効果や実績には換算しません。
-            </p>
-          </details>
-        )}
-      </section>
         </section>
       </div>
     </div>

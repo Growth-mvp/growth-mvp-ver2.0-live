@@ -40,6 +40,30 @@ const change = (over: Partial<ConfirmChange> = {}): ConfirmChange => ({
 });
 
 describe('planConfirm（一括確定の検証）', () => {
+  it('採用時にオブジェクト形式KRの定義を保ち、null目標を0にせず再採用でもIDを重複発行しない', () => {
+    const kr = {
+      id: 'kr-source-1', label: '顧客別採算の改善', kind: 'FINANCIAL', unit: '円', target: null, current: null, due: null,
+      measurementMethod: '月次の顧客別採算', population: '既存顧客', calculation: '売上−変動費', dataSource: '販売管理',
+      comparison: '前年同月', hypothesisLink: '品目別採算を改善する', measurementScope: '18L缶',
+    };
+    const args = {
+      departments: official(), changes: [],
+      adoptions: [{ departmentKey: 'id:d-sales', departmentName: '営業部', candidateId: 'np-00000009', project: {
+        title: 'KR保持の確認', okrs: [{ objective: '検証', keyResults: [kr] }], kpis: ['顧客別採算の改善'],
+      } }],
+      mintId: sequence(), mintKrId: sequence(),
+    };
+    const first = planConfirm(args);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const adopted = (first.departments[0].projects as Array<Record<string, unknown>>)[1];
+    expect(adopted.okrsV2).toEqual([{ ...kr, id: 'p-test-1', label: kr.label, kind: 'ACTIVITY', stage3Kind: 'FINANCIAL', scope: 'project' }]);
+    expect((adopted.okrsV2 as Array<Record<string, unknown>>)[0].target).toBeNull();
+    const retry = planConfirm({ ...args, departments: first.departments });
+    expect(retry.ok).toBe(true);
+    if (retry.ok) expect((retry.departments[0].projects as Array<Record<string, unknown>>)[1].okrsV2).toEqual(adopted.okrsV2);
+  });
+
   it('全件が通れば、すべての変更を入れた departments を返す', () => {
     const mkt = change({
       departmentKey: 'id:d-mkt',
