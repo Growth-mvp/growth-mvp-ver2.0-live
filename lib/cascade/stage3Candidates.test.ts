@@ -7,6 +7,7 @@ import {
   isSafeProposalValue,
   isSameCandidateScope,
   isSimilarTitle,
+  krRecordsFromKpis,
   prepareAdoptedProject,
   sameItemValues,
   pickAdoptableProject,
@@ -54,6 +55,23 @@ describe('OKRの旧IDを持ち込まない', () => {
   it('配列でない値は空配列にする', () => {
     expect(stripOkrIdentity(undefined)).toEqual([]);
     expect(stripOkrIdentity('x')).toEqual([]);
+  });
+});
+
+describe('構造化KRの採用', () => {
+  it('複数OKRの定義を保ち、同名でも定義が異なるKRは統合せず、文字列KPIの重複投影だけを省く', () => {
+    let n = 0;
+    const records = krRecordsFromKpis({
+      okrs: [
+        { keyResults: [{ label: '不良率', kind: 'QUALITY', unit: '%', measurementMethod: '月次', target: null }] },
+        { keyResults: [{ label: '不良率', kind: 'QUALITY', unit: '件', measurementMethod: '週次', target: null }] },
+      ],
+      kpis: ['不良率'],
+    }, () => `kr-${++n}`);
+    expect(records).toHaveLength(2);
+    expect(records.map((item) => item.unit)).toEqual(['%', '件']);
+    expect(records.map((item) => item.id)).toEqual(['kr-1', 'kr-2']);
+    expect(records.every((item) => item.target === null)).toBe(true);
   });
 });
 

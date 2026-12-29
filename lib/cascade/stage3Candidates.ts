@@ -286,12 +286,17 @@ export function displayProposalValue(item: DeptProposalItem, values: AnyRecord):
 
 /** 新規プロジェクトのKPIの文言（重複・空を除く）。目標・KRの文字列と旧形式のKPIの両方から取る。 */
 export function kpiLabelsOfProject(project: AnyRecord): string[] {
-  const okr0 = Array.isArray(project.okrs) ? (project.okrs[0] as AnyRecord | undefined) : undefined;
-  const fromOkr = Array.isArray(okr0?.keyResults) ? (okr0?.keyResults as unknown[]) : [];
+  const fromOkr = Array.isArray(project.okrs)
+    ? project.okrs.flatMap((okr) => Array.isArray((okr as AnyRecord)?.keyResults) ? (okr as AnyRecord).keyResults as unknown[] : [])
+    : [];
   const legacy = Array.isArray(project.kpis) ? (project.kpis as unknown[]) : [];
   const text = (v: unknown): string => {
     if (typeof v === 'string') return v.trim();
-    if (v && typeof v === 'object' && typeof (v as AnyRecord).statement === 'string') return ((v as AnyRecord).statement as string).trim();
+    if (v && typeof v === 'object') {
+      const kr = v as AnyRecord;
+      const label = kr.label ?? kr.name ?? kr.title ?? kr.statement ?? kr.text;
+      if (typeof label === 'string') return label.trim();
+    }
     return '';
   };
   return [...new Set([...fromOkr, ...legacy].map(text).filter(Boolean))];
@@ -299,5 +304,35 @@ export function kpiLabelsOfProject(project: AnyRecord): string[] {
 
 /** 採用する新規プロジェクトの構造化KPI（okrsV2）。既存の仕様どおり、KPIの文言ごとにIDつきのKRにする。 */
 export function krRecordsFromKpis(project: AnyRecord, mintKrId: () => string): AnyRecord[] {
-  return kpiLabelsOfProject(project).map((label) => ({ id: mintKrId(), label }));
+  const okrKrs = Array.isArray(project.okrs)
+    ? project.okrs.flatMap((okr) => Array.isArray((okr as AnyRecord)?.keyResults) ? (okr as AnyRecord).keyResults as unknown[] : [])
+    : [];
+  const source = [
+    ...okrKrs,
+    ...(Array.isArray(project.kpis) ? project.kpis : []),
+  ];
+  const result: AnyRecord[] = [];
+  const structuredLabels = new Set<string>();
+  const seenDefinitions = new Set<string>();
+  const legacy = source.filter((value) => typeof value === 'string');
+  const seenIds = new Set<string>();
+  const structured = source.filter((value) => value && typeof value === 'object' && !Array.isArray(value));
+  for (const value of [...structured, ...legacy]) {
+    const label = typeof value === 'string' ? value.trim() : value && typeof value === 'object'
+      ? String((value as AnyRecord).label ?? (value as AnyRecord).name ?? (value as AnyRecord).title ?? (value as AnyRecord).statement ?? (value as AnyRecord).text ?? '').trim()
+      : '';
+    const record = value && typeof value === 'object' && !Array.isArray(value) ? { ...(value as AnyRecord) } : {};
+    if (!label) continue;
+    if (typeof value === 'string' && structuredLabels.has(label)) continue;
+    const definition = typeof value === 'string' ? label : JSON.stringify(record);
+    if (seenDefinitions.has(definition)) continue;
+    const existingId = typeof record.id === 'string' && record.id.trim() ? record.id.trim() : '';
+    const id = existingId || mintKrId();
+    if (seenIds.has(id)) continue;
+    if (typeof value !== 'string') structuredLabels.add(label);
+    seenDefinitions.add(definition);
+    seenIds.add(id);
+    result.push({ ...record, id, label });
+  }
+  return result;
 }
