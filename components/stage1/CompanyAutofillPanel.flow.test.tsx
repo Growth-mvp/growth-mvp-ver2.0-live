@@ -11,11 +11,8 @@ const { useStrategyStore } = require('@/store/strategyStore') as typeof import('
 const { useAutofillStore } = require('@/lib/autofill/autofillStore') as typeof import('@/lib/autofill/autofillStore');
 const { useCeoChatStore } = require('@/store/ceoChatStore') as typeof import('@/store/ceoChatStore');
 const { runDocumentFinance } = require('@/lib/autofill/publicClient') as typeof import('@/lib/autofill/publicClient');
-const { buildWebProfileCandidate } = require('@/lib/autofill/publicCandidate') as typeof import('@/lib/autofill/publicCandidate');
 
-const APPROVE = '承認して反映・保存';
-const DOC_CONFIRM = /金額が円単位で記載されていることを確認しました/;
-const WEB_CONFIRM = /（本人の確認）出典のURLを開き/;
+const APPROVE = '反映して保存する';
 
 const mockSave = jest.fn();
 
@@ -44,7 +41,11 @@ function setPending(candidate: unknown) {
 
 /** 検証用PDFの取り込み応答を、実際の取り込み経路（runDocumentFinance）に通して候補を作る */
 async function documentCandidateFromResponse() {
-  const fetchImpl = jest.fn(async () => ({ ok: true, status: 200, json: async () => PDF_IMPORT_RESPONSE })) as unknown as typeof fetch;
+  const verifiedResponse = {
+    ...PDF_IMPORT_RESPONSE,
+    candidates: PDF_IMPORT_RESPONSE.candidates.map((cell) => ({ ...cell, checked: true })),
+  };
+  const fetchImpl = jest.fn(async () => ({ ok: true, status: 200, json: async () => verifiedResponse })) as unknown as typeof fetch;
   const r = await runDocumentFinance({
     files: [new File(['%PDF-1.4'], 'ph52b2-company-statement.pdf')],
     token: 'token-1',
@@ -69,7 +70,7 @@ afterEach(() => {
 });
 
 describe('検証用PDFの候補：承認→保存→再読み込み（保存処理はモック）', () => {
-  it('本人の確認をするまで承認できず、確認後に反映・保存され、再読み込み後も同じ値が残る', async () => {
+  it('会社名が確認できる資料はチェックなしで反映・保存でき、再読み込み後も同じ値が残る', async () => {
     const candidate = await documentCandidateFromResponse();
     const captured: { state: Record<string, unknown> | null } = { state: null };
     mockSave.mockImplementation(async () => {
@@ -89,11 +90,9 @@ describe('検証用PDFの候補：承認→保存→再読み込み（保存処�
     setPending(candidate);
     const first = render(<CandidatePanel />);
     await waitFor(() => expect(screen.getByRole('button', { name: APPROVE })).toBeTruthy());
-    expect((screen.getByRole('button', { name: APPROVE }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: APPROVE }));
-    expect(mockSave).not.toHaveBeenCalled();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByText('取得結果の詳細').parentElement?.hasAttribute('open')).toBe(false);
 
-    fireEvent.click(screen.getByRole('checkbox', { name: DOC_CONFIRM }));
     fireEvent.click(screen.getByRole('button', { name: APPROVE }));
     await waitFor(() => expect(screen.getByText('反映し、保存しました')).toBeTruthy());
     expect(mockSave).toHaveBeenCalledTimes(1);
@@ -119,62 +118,34 @@ describe('検証用PDFの候補：承認→保存→再読み込み（保存処�
     // 同じ資料をもう一度読むと、登録済みと同じ値なので反映する項目はない
     setPending(await documentCandidateFromResponse());
     const again = render(<CandidatePanel />);
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: DOC_CONFIRM })).toBeTruthy());
-    fireEvent.click(screen.getByRole('checkbox', { name: DOC_CONFIRM }));
-    await waitFor(() => expect(screen.getByText('反映する項目はありません（すべて登録済みと同じです）')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('反映できる新しい項目はありません')).toBeTruthy());
     expect((screen.getByRole('button', { name: APPROVE }) as HTMLButtonElement).disabled).toBe(true);
     again.unmount();
     expect(mockSave).toHaveBeenCalledTimes(1);
   });
 });
 
-describe('公開情報の候補：出典未照合のまま保存できない', () => {
-  it('出典未照合を示し、利用者が原文を確認するチェックを入れるまで承認できない（システムの原文照合ではない）', async () => {
-    const web = buildWebProfileCandidate({
-      query: '株式会社サンプル製作所',
-      facts: [
-        { text: '会社名: 株式会社サンプル製作所', sources: [{ title: '会社概要', url: 'https://sample.co.jp/company' }] },
-        { text: '所在地: 東京都千代田区1-1-1', sources: [{ title: '会社概要', url: 'https://sample.co.jp/company' }] },
-      ],
-      confirmedOn: '2026-11-20',
-    });
-    if (web.status !== 'FOUND') throw new Error('expected FOUND');
-    setPending(web.candidate);
-    render(<CandidatePanel />);
-
-    await waitFor(() => expect(screen.getByRole('button', { name: APPROVE })).toBeTruthy());
-    expect(screen.getByText(/システムは出典の原文を照合していません/)).toBeTruthy();
-    expect(screen.getAllByText(/出典未照合/).length).toBeGreaterThan(0);
-
-    fireEvent.click(screen.getByRole('button', { name: APPROVE }));
-    expect(mockSave).not.toHaveBeenCalled();
-    expect((useStrategyStore.getState() as any).companyName).toBe('');
-
-    fireEvent.click(screen.getByRole('checkbox', { name: WEB_CONFIRM }));
-    fireEvent.click(screen.getByRole('button', { name: APPROVE }));
-    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
-    expect((useStrategyStore.getState() as any).companyName).toBe('株式会社サンプル製作所');
-  });
-});
-
-test('AI読取の原資料確認をした場合にだけ、画像の金額・方針を反映できる', async () => {
+test('確認が必要な画像の金額と方針を保留し、他の情報とAI提案を保存する', async () => {
   const candidate = await documentCandidateFromResponse();
-  const [key, evidence] = Object.entries(candidate.evidence ?? {})[0];
-  candidate.evidence = { [key]: { ...evidence, requiresSourceReview: true } };
+  const key = JSON.stringify(['companyPL', null, 2024, 'revenue']);
+  candidate.evidence = { ...candidate.evidence, [key]: { ...candidate.evidence![key], requiresSourceReview: true } };
   candidate.policy = {
-    entries: [{ key: 'thought', kind: '要確認', requiresSourceReview: true, text: '固定費の削減を進める', source: '中計 P1' }],
+    entries: [
+      { key: 'thought', kind: '要確認', requiresSourceReview: true, text: '固定費の削減を進める', source: '中計 P1' },
+      { key: 'vision', kind: '要約', text: '機械で産業を支える', source: '中計 P2' },
+      { key: 'strength', kind: 'AI提案', text: '機械の設計力', source: '中計 P2' },
+    ],
     targets: [],
   };
-  setStore({ thought: '' });
+  setStore({ thought: '', vision: '', strength: '', financePL: [{ year: 2024, revenue: 123 }] });
   setPending(candidate);
   render(<CandidatePanel allowPolicy />);
-  const approval = screen.getByRole('button', { name: APPROVE }) as HTMLButtonElement;
-  fireEvent.click(screen.getByRole('checkbox', { name: DOC_CONFIRM }));
-  expect(approval.disabled).toBe(true);
-  expect(mockSave).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('checkbox', { name: /要確認のAI読取を原資料と照合しました/ }));
-  expect(approval.disabled).toBe(false);
-  fireEvent.click(approval);
+  expect(screen.getByText(/要確認の項目は反映を保留/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: APPROVE }));
   await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
-  expect(useStrategyStore.getState().thought).toBe('【資料を確認したAI読取】固定費の削減を進める');
+  const store = useStrategyStore.getState();
+  expect(store.thought).toBe('');
+  expect(store.vision).toBe('【要約】機械で産業を支える');
+  expect(store.strength).toBe('【検討仮説】機械の設計力');
+  expect(store.financePL?.find((row) => row.year === 2024)).toMatchObject({ revenue: 123, operatingIncome: 280_000_000 });
 });

@@ -10,6 +10,7 @@ export type PendingAutofill = {
   strategyId: string;
   fetchedAt: string;
   candidate: AutofillCandidate;
+  documentReview?: PublicCandidate;
 };
 
 type AutofillState = {

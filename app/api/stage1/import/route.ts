@@ -14,6 +14,7 @@
  * - 1ファイル統合向け matrix（kind,segmentName,item,2019年度,...）を正式対応
  */
 
+import { MANAGEMENT_FILE_MAX_BYTES } from '@/lib/autofill/attachmentLimits';
 import { createHash } from 'node:crypto';
 import { pdfExcerpts, understand, type Excerpt } from '@/lib/autofill/understand';
 import { normalizeCompanyName } from '@/lib/autofill/edinetIdentify';
@@ -67,9 +68,6 @@ function isPdfBuffer(buffer: Buffer): boolean {
   const header = buffer.slice(0, 5).toString('ascii');
   return header === '%PDF-';
 }
-
-/** 最大ファイルサイズ（20MB） */
-const MAX_FILE_SIZE = 20 * 1024 * 1024;
 
 type TabKey = 'companyPL' | 'companyBS' | 'segmentPL' | 'segmentBS' | 'pbr';
 
@@ -654,7 +652,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     for (const file of files) {
       fileIndex += 1;
 
-      if (file.size > MAX_FILE_SIZE) {
+      if (file.size > MANAGEMENT_FILE_MAX_BYTES) {
         logImportStage(reqId, 'file_read', 'too_large', { fileIndex });
         warnings.push(`${file.name}: ファイルサイズが大きすぎます（${Math.round(file.size / 1024 / 1024)}MB）`);
         continue;
@@ -802,7 +800,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           continue;
         }
         allCandidates.push(...candidates.map(c=>({...c,companyConfirmed:!!fileProfile.companyName})));
-        if (!formData.has('autoPilot') || fileProfile.companyName) documentProfiles.push({ fileName: file.name, profile: fileProfile });
+        documentProfiles.push({ fileName: file.name, profile: fileProfile });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         logImportStage(reqId, currentStage, 'parse_failed', { fileIndex });

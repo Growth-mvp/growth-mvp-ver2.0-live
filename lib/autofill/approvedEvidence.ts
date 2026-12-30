@@ -24,7 +24,7 @@ export function approvedEvidence(candidate: ApplicableCandidate, before: Finance
   for (const [id, item] of Object.entries(source)) {
     const [kind, name, year, field] = JSON.parse(id);
     const factor = item.unit === '円' ? 1 : item.unit === '千円' ? 1000 : item.unit === '百万円' ? 1000000 : null;
-    if (!factor || !item.ref || (name && name in Object.prototype)) continue;
+    if ((item.requiresSourceReview && !(item.reviewable && item.reviewedByUser)) || !factor || !item.ref || (name && name in Object.prototype)) continue;
     const lookup = (state: FinanceState) => {
       const rows =
         kind === 'companyPL'

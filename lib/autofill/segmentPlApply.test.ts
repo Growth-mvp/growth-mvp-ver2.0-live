@@ -94,6 +94,10 @@ describe('現預金・有利子負債の反映', () => {
     const candidate: ApplicableCandidate = {
       ...candidateWithSegments(),
       segments: null,
+      evidence: {
+        '["companyBS",null,2026,"cash"]': { raw: 12000, unit: '千円', ref: 'BS', consolidation: 'UNKNOWN', fetchedAt: 'now' },
+        '["companyBS",null,2026,"interestBearingDebt"]': { raw: 23000, unit: '千円', ref: 'BS', consolidation: 'UNKNOWN', fetchedAt: 'now' },
+      },
       finance: [{ year: 2026, cash: { value: 12_000_000, source: src, fiscalYear: 2026, consolidation: 'UNKNOWN' }, interestBearingDebt: { value: 23_000_000, source: src, fiscalYear: 2026, consolidation: 'UNKNOWN' } }],
     };
     const p = plan({ candidate, selectedYears: [2026], currentFinance: [{ year: 2026, cash: 12_000_000, interestBearingDebt: null }] });

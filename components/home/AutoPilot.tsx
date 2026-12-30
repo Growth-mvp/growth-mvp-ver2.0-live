@@ -3,6 +3,7 @@
 import { z, ZodError } from 'zod';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
+import ManagementAttachments from '@/components/ui/ManagementAttachments';
 import { approvedEvidence } from '@/lib/autofill/approvedEvidence';
 import { applyPolicy } from '@/lib/autofill/management';
 import { applyStage1Inputs } from '@/lib/autopilot/applyStage1';
@@ -60,7 +61,6 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
   const dialog = useRef<HTMLDialogElement>(null);
   const openedBefore = useRef(false);
   const launch = useRef<HTMLButtonElement>(null);
-  const filePicker = useRef<HTMLInputElement>(null);
   const [confirming, setConfirming] = useState(false);
   const submitButton = useRef<HTMLButtonElement>(null);
   const confirmBack = useRef<HTMLButtonElement>(null);
@@ -80,7 +80,6 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
     if (!name || name.length > 180) return '会社名を入力してください。';
     if (!goalFieldsSchema.safeParse(goals).success) return '目標年度・売上高・営業利益を入力してください。';
     if (officialUrl.trim() && !officialUrlSchema.safeParse(officialUrl).success) return '会社の公式サイトをHTTPSのURLで入力してください。';
-    if (files.some((file) => file.size > 20 * 1024 * 1024)) return '1ファイル20MB以内の資料を選択してください。';
     return null;
   }
 
@@ -538,12 +537,7 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
                   <input className={field} type="url" placeholder="https://" value={officialUrl} maxLength={2048}
                     onChange={(e) => setOfficialUrl(e.target.value)} />
                 </label>
-                <label className="mt-3 block text-sm">会社案内・決算資料（PDF・Excel・CSV）
-                  <input ref={filePicker} className={field} type="file" multiple accept=".pdf,.xlsx,.xls,.csv"
-                    onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
-                </label>
-                {!!files.length && <p className="mt-2 text-xs text-zinc-600">{files.map((file) => file.name).join('、')}</p>}
-                {files.length > 0 && <button type="button" className="mt-2 text-xs underline" onClick={() => { if (filePicker.current) filePicker.current.value = ''; setFiles([]); }}>添付を解除</button>}
+                <ManagementAttachments className="mt-3" files={files} onChange={setFiles} />
               </details>
               {message && <p role="alert" className="text-sm text-red-700">{message}</p>}
               <div className="relative flex justify-end">

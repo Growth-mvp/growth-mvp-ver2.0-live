@@ -20,7 +20,7 @@ const { extractFacts } = require('@/lib/autofill/xbrlFacts') as typeof import('@
 const fs = require('node:fs') as typeof import('node:fs');
 const path = require('node:path') as typeof import('node:path');
 
-const APPROVE = '承認して反映・保存';
+const APPROVE = '反映して保存する';
 
 const CANDIDATE = buildFilingCandidate({
   doc: {
@@ -167,6 +167,7 @@ describe('公開資料からの基本情報の候補（承認するまで反映�
     routeFetch();
     render(<CandidatePanel />);
     await fetchFor('日本製罐');
+    fireEvent.click(screen.getByText('取得結果の詳細'));
     const over = screen.getByRole('checkbox', { name: '上書き（所在地）' }) as HTMLInputElement;
     expect(over.checked).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: APPROVE }));
@@ -198,8 +199,7 @@ describe('公開資料からの基本情報の候補（承認するまで反映�
     expect(content).toContain('反映：');
     expect(content).toContain('財務：');
     expect(content).toContain('登録済みのため変えていない企業情報：所在地');
-    expect(content).toContain('未取得（推測で補っていません）：');
-    expect(content).toContain('次の作業：');
+    expect(content).toContain('未取得・保留：');
   });
 
   it('同じ名前の会社が複数あるときは、推測せず、証券コードでの指定を求める', async () => {
@@ -256,15 +256,15 @@ describe('公開資料からの基本情報の候補（承認するまで反映�
   });
 });
 
-describe('公開情報・添付資料からの候補（承認の前に、企業と円単位を確認する）', () => {
+describe('公開情報・添付資料からの候補', () => {
   const { buildWebProfileCandidate, buildDocumentCandidate } = require('@/lib/autofill/publicCandidate') as typeof import('@/lib/autofill/publicCandidate');
-  const DOC_CONFIRM = /金額が円単位で記載されていることを確認しました/;
+  const DOC_CONFIRM = /添付資料が対象企業.*の資料であることを確認しました/;
 
-  it('添付資料の候補は、登録中の企業と円単位を確認するまで承認できず、確認後に反映・保存する', async () => {
+  it('会社名不明の資料だけ企業確認を求め、確認後も単位不明の金額は保留する', async () => {
     const doc = buildDocumentCandidate({
       profiles: [],
       fetchedAt: 'now',
-      candidates: [{ kind: 'companyPL', year: 2025, source: 'FY2025.xlsx', confidence: 0.9, fields: { revenue: 1000000, operatingIncome: 100000 } }],
+      candidates: [{ kind: 'companyPL', year: 2025, source: 'FY2025.xlsx', confidence: 0.9, fieldUnits: { revenue: '円' }, fields: { revenue: 0, operatingIncome: 100000 } }],
     });
     if (doc.status !== 'FOUND') throw new Error('expected FOUND');
     useAutofillStore.setState({ pending: { companyId: 'co-a', strategyId: 'st-a', fetchedAt: 'now', candidate: doc.candidate } });
@@ -275,7 +275,7 @@ describe('公開情報・添付資料からの候補（承認の前に、企業�
     fireEvent.click(screen.getByRole('button', { name: APPROVE }));
     await waitFor(() => expect(mockSave).toHaveBeenCalled());
     const y2025 = (useStrategyStore.getState().financePL as any[]).find((r) => r.year === 2025);
-    expect(y2025).toMatchObject({ revenue: 1000000, operatingIncome: 100000 });
+    expect(y2025).toEqual({ year: 2025, revenue: 0 });
   });
 
   it('公開情報の候補は、出典（URL・確認日）を示し、登録中の企業が空なら確認なしで反映できる', async () => {
@@ -289,10 +289,11 @@ describe('公開情報・添付資料からの候補（承認の前に、企業�
     render(<CandidatePanel />);
     await waitFor(() => expect(screen.getByRole('button', { name: APPROVE })).toBeTruthy());
     expect(screen.queryByRole('checkbox', { name: /異なります/ })).toBeNull();
-    expect(screen.getByText(/https:\/\/sample\.co\.jp\/company/)).toBeTruthy();
-    expect(screen.getAllByText(/出典未照合/).length).toBeGreaterThan(0);
-    expect((screen.getByRole('button', { name: APPROVE }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('checkbox', { name: /出典のURLを開き/ }));
+    fireEvent.click(screen.getByText('取得結果の詳細'));
+    fireEvent.click(screen.getByText(/出典・注意/));
+    expect(screen.getByRole('link', { name: '会社概要' }).getAttribute('href')).toBe('https://sample.co.jp/company');
+    expect(screen.getByText(/2026-11-20/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: APPROVE }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: APPROVE }));
     await waitFor(() => expect(mockSave).toHaveBeenCalled());
     expect(useStrategyStore.getState().companyName).toBe('株式会社サンプル製作所');
@@ -307,7 +308,7 @@ describe('取り違えの防止（登録中の企業と取得対象の企業）'
     await fetchFor('日本製罐');
     const approve = screen.getByRole('button', { name: APPROVE }) as HTMLButtonElement;
     expect(approve.disabled).toBe(true);
-    fireEvent.click(screen.getByRole('checkbox', { name: /異なります。取得対象の企業の情報として反映することを確認しました/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /取得対象.*違いを確認しました/ }));
     expect((screen.getByRole('button', { name: APPROVE }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -343,8 +344,8 @@ describe('候補の編集（承認前に値を直して、直した値を保存�
     useAutofillStore.setState({ pending: { companyId: 'co-a', strategyId: 'st-a', fetchedAt: 'now', candidate: web.candidate } });
     render(<CandidatePanel />);
     await waitFor(() => expect(screen.getByRole('button', { name: APPROVE })).toBeTruthy());
+    fireEvent.click(screen.getByText('取得結果の詳細'));
     fireEvent.change(screen.getByRole('textbox', { name: '編集（所在地）' }), { target: { value: '大阪府大阪市北区1-2-3' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: /出典のURLを開き/ }));
     fireEvent.click(screen.getByRole('button', { name: APPROVE }));
     await waitFor(() => expect(mockSave).toHaveBeenCalled());
     expect(useStrategyStore.getState().location).toBe('大阪府大阪市北区1-2-3');
@@ -369,4 +370,58 @@ describe('候補の編集（承認前に値を直して、直した値を保存�
     expect((screen.getByRole('button', { name: APPROVE }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('従業員数は1以上の数字で入力してください')).toBeTruthy();
   });
+});
+
+test('EDINETと公式Webと会社名不明の資料が混在しても、公開情報を先に保存できる', async () => {
+  const { buildWebProfileCandidate } = require('@/lib/autofill/publicCandidate') as typeof import('@/lib/autofill/publicCandidate');
+  const web = buildWebProfileCandidate({
+    query: '日本製罐株式会社',
+    contentKind: '原文',
+    confirmedOn: '2026-12-30',
+    facts: [{ text: '会社名: 日本製罐株式会社', sources: [{ title: '会社概要', url: 'https://example.jp' }] }],
+  });
+  if (web.status !== 'FOUND') throw new Error('expected FOUND');
+  web.candidate.policy = { entries: [{ key: 'mission', text: '缶を届ける', kind: '原文', source: 'https://example.jp' }], targets: [] };
+  mockFetch.mockImplementation(async (url: string) => {
+    if (url.endsWith('/identify')) return jsonRes(identifyFound());
+    if (url.endsWith('/report')) return jsonRes(reportFound());
+    if (url.endsWith('/web')) return jsonRes({ status: 'FOUND', candidate: web.candidate });
+    if (url.endsWith('/import')) return jsonRes({
+      success: true,
+      documentProfiles: [
+        { fileName: 'verified.xlsx', profile: { companyName: { value: '日本製罐株式会社', where: 'verified.xlsx' } } },
+        { fileName: 'anonymous.csv', profile: {} },
+      ],
+      candidates: [
+        { kind: 'companyPL', year: 2026, confidence: 0.9, source: 'verified.xlsx', sheetUnit: '円', fields: { tax: 0 } },
+        { kind: 'companyPL', year: 2026, confidence: 0.9, source: 'anonymous.csv', sheetUnit: '円', fields: { interest: 123 } },
+      ],
+    });
+    throw new Error(url);
+  });
+  setStore({ mission: '' });
+  render(<CandidatePanel allowPolicy />);
+  const input = screen.getByLabelText('資料を添付');
+  const button = screen.getByRole('button', { name: /ここにファイルをドラッグ/ });
+  const excel = new File(['table'], 'verified.xlsx');
+  const csv = new File(['grid'], 'anonymous.csv');
+  const pdf = new File(['%PDF'], 'remove.pdf');
+  fireEvent.change(input, { target: { files: [excel, pdf] } });
+  fireEvent.drop(button, { dataTransfer: { files: [excel, csv] } });
+  expect(screen.getAllByText(excel.name)).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'remove.pdfを削除' }));
+  await fetchFor('日本製罐');
+  const request = mockFetch.mock.calls.find(([url]) => String(url).endsWith('/import'))![1];
+  expect(request.headers).toMatchObject({ 'X-Company-Id': 'co-a', 'X-Strategy-Id': 'st-a' });
+  expect(request.body.getAll('files')).toEqual([excel, csv]);
+  expect(screen.queryByRole('checkbox')).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: APPROVE }));
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+  const state = useStrategyStore.getState();
+  expect(state.mission).toBe('缶を届ける');
+  expect(state.financePL?.find((row) => row.year === 2026)).toMatchObject({ revenue: 11442246000, tax: 0 });
+  expect(state.financePL?.find((row) => row.year === 2026)?.interest).toBeUndefined();
+  expect((screen.getByRole('button', { name: APPROVE }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole('checkbox', { name: /添付資料が対象企業/ })).toBeTruthy();
 });

@@ -1,3 +1,4 @@
+import { profileCandidateValue } from '@/lib/autofill/filingCandidates';
 import 'server-only';
 import { collectSite } from '@/lib/autofill/officialSite';
 import { documentInputs } from './documentInputs';
@@ -159,14 +160,15 @@ async function webProfile(
     const site = await viaSite(source.url);
     if (site) return site;
   }
-  const { businessContent, industry, location, employees } = found.candidate.profileExtra;
-  if (businessContent?.source.source !== 'WEB' || !businessContent.source.url.startsWith('https://')) return null;
+  const { candidate } = found;
+  const { businessContent } = candidate.profileExtra;
+  if (businessContent?.source.source !== 'WEB' || !businessContent.source.url.startsWith('https://') || !profileCandidateValue(candidate, 'businessContent')) return null;
   return {
-    business: { text: businessContent.value.slice(0, 1600), source: { kind: 'WEB', url: businessContent.source.url } },
+    business: { text: ('【AI要約】' + businessContent.value).slice(0, 1600), source: { kind: 'WEB', url: businessContent.source.url } },
     inputs: {
-      industry: industry?.value,
-      location: location?.value.trim().slice(0, 180) || undefined,
-      employees: employees?.value,
+      industry: profileCandidateValue(candidate, 'industry') as string | undefined,
+      location: (profileCandidateValue(candidate, 'location') as string | undefined)?.trim().slice(0, 180),
+      employees: profileCandidateValue(candidate, 'employees') as number | undefined,
     },
   };
 }

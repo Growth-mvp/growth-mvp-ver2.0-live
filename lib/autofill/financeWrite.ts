@@ -1,6 +1,6 @@
 /* 財務の反映：store の損益（financePL）と貸借（financeBS）の行を、年度ごとに結び付けて計画を適用し、
  * 変わった配列だけを返す。既存の行や項目は、計画が指定したものだけを変える。 */
-import { BS_KEYS, PL_KEYS, type CurrentFinanceRow, type FilingApplyPlan, type FinanceKey } from './filingCandidates';
+import { BS_KEYS, PL_KEYS, hasFinanceValue, type CurrentFinanceRow, type FilingApplyPlan, type FinanceKey } from './filingCandidates';
 
 type PlRow = { year: number; revenue?: number | null; operatingIncome?: number | null; netIncome?: number | null } & Record<string, unknown>;
 type BsRow = { year: number; totalAssets?: number | null; netAssets?: number | null; cash?: number | null; interestBearingDebt?: number | null } & Record<string, unknown>;
@@ -29,7 +29,7 @@ export function splitFinanceWrite(plan: FilingApplyPlan, pl: PlRow[], bs: BsRow[
     if (!row) continue;
     for (const k of applied.keys) {
       const value = row[k];
-      if (value === undefined || value === null) continue;
+      if (!hasFinanceValue(value)) continue;
       if (PL_KEYS.some(x=>x===k)) changedPl.set(applied.year, { ...changedPl.get(applied.year), [k]: value });
       if (BS_KEYS.some(x=>x===k)) changedBs.set(applied.year, { ...changedBs.get(applied.year), [k]: value });
     }

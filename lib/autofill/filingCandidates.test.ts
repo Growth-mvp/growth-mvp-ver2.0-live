@@ -151,3 +151,44 @@ describe('反映の計画：既存の入力は守り、承認された項目・�
     expect(plan.financeSkipped).toContainEqual({ year: 2022, key: 'operatingIncome', reason: 'no_candidate' });
   });
 });
+
+test('年度と企業情報の上書きでも、全社・事業別PL/BSの取得できない値を維持し、ゼロを保存する', () => {
+  const base = buildFilingCandidate({ doc: DOC, facts, fetchedAt: NOW, amendedFromDocId: null });
+  const source = base.finance.find((row) => row.year === 2026)!.revenue!;
+  const candidate = {
+    ...base,
+    profileExtra: {
+      location: { ...base.profileExtra.location!, value: '  ' },
+      employees: { ...base.profileExtra.employees!, value: 0 },
+      businessContent: { ...base.profileExtra.businessContent!, value: null },
+    },
+    finance: [{
+      year: 2026,
+      revenue: { ...source, value: 0 },
+      operatingIncome: { ...source, value: null },
+      totalAssets: { ...source, value: '' },
+      netAssets: { ...source, value: 0 },
+    }],
+    segments: { periodEnd: null, issues: [], items: [
+      { name: '事業A', memberCode: 'a', byYear: [{ year: 2026, sales: 0, operatingIncome: undefined, netIncome: '' }] },
+    ] },
+    segmentBS: [{ name: '事業A', byYear: [{ year: 2026, totalAssets: null, equity: 0 }] }],
+  } as unknown as typeof base;
+  const plan = planFilingApply({
+    current: { ...EMPTY, location: '東京都', employees: '5', businessContent: '現行の事業内容' },
+    currentFinance: [{ year: 2026, revenue: 1, operatingIncome: 2, totalAssets: 3, netAssets: 4 }],
+    candidate,
+    selectedProfile: ['location', 'employees', 'businessContent'],
+    overwriteProfile: ['location', 'employees', 'businessContent'],
+    selectedYears: [2026],
+    overwriteYears: [2026],
+    currentSegmentPL: { 事業A: [{ year: 2026, revenue: 10, operatingIncome: 20, netIncome: 30 }] },
+    currentSegmentBS: { 事業A: [{ year: 2026, totalAssets: 40, equity: 50 }] },
+    segmentPlNames: ['事業A'],
+    segmentBsNames: ['事業A'],
+  });
+  expect(plan.profilePatch).toEqual({ employees: '0' });
+  expect(plan.financeRows).toEqual([{ year: 2026, revenue: 0, operatingIncome: 2, totalAssets: 3, netAssets: 0 }]);
+  expect(plan.segmentPlPatch).toEqual({ 事業A: [{ year: 2026, revenue: 0, operatingIncome: 20, netIncome: 30 }] });
+  expect(plan.segmentBsPatch).toEqual({ 事業A: [{ year: 2026, totalAssets: 40, equity: 0 }] });
+});

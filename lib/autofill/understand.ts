@@ -292,6 +292,7 @@ segments:[{excerpt,name,summary:240文字以内,mainProductsServices:配列,keyC
         name,
         memberCode: name,
         summary,
+        summaryKind: '要約',
         mainProductsServices,
         keyCustomers,
         expansionScope: expansionScope ?? undefined,

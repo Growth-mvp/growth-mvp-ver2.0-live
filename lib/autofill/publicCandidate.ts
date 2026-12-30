@@ -6,6 +6,8 @@ import { consolidationOfSource, mergeProfiles } from '@/utils/stage1/importers/p
 import type { FieldCandidate, SourceRef, Consolidation } from './companyCandidates';
 import {
   BUSINESS_CONTENT_MAX,
+  financeEvidenceKey,
+  type FinanceTable,
   PL_KEYS,
   BS_KEYS,
   SEGMENT_BS_KEYS,
@@ -24,6 +26,7 @@ import { mapEdinetIndustry } from './industryMap';
 
 export type PublicCandidate = ApplicableCandidate & {
   origin: 'WEB' | 'DOCUMENT';
+  requiresCompanyReview?: boolean;
   sources: SourceRef[];
 };
 
@@ -65,6 +68,7 @@ export function buildWebProfileCandidate(args: {
   query: string;
   facts: ReadonlyArray<WebFact>;
   confirmedOn: string;
+  contentKind?: '原文' | 'AI要約';
 }): PublicCandidateResult {
   const picked = new Map<string, { value: string; source: SourceRef }>();
   const conflicts = new Set<string>();
@@ -79,7 +83,7 @@ export function buildWebProfileCandidate(args: {
     if (!prev) {
       picked.set(label, {
         value,
-        source: { source: 'WEB', url: src.url, title: src.title, confirmedOn: args.confirmedOn, verified: false },
+        source: { source: 'WEB', url: src.url, title: src.title, confirmedOn: args.confirmedOn, verified: false, contentKind: args.contentKind ?? 'AI要約' },
       });
     } else if (SINGLE_VALUE_LABELS.includes(label) && prev.value !== value) {
       conflicts.add(label);
@@ -101,6 +105,7 @@ export function buildWebProfileCandidate(args: {
   if (location)
     profileExtra.location = {
       value: location.value,
+        ...(conflicts.has('所在地') ? { requiresSourceReview: true } : {}),
       source: location.source,
       fiscalYear: null,
       consolidation: 'NOT_APPLICABLE',
@@ -110,7 +115,8 @@ export function buildWebProfileCandidate(args: {
   if (employees) {
     const n = parseEmployees(employees.value);
     if (n !== null)
-      profileExtra.employees = { value: n, source: employees.source, fiscalYear: null, consolidation: 'UNKNOWN' };
+      profileExtra.employees = { value: n,
+        ...(conflicts.has('従業員数') ? { requiresSourceReview: true } : {}), source: employees.source, fiscalYear: null, consolidation: 'UNKNOWN' };
     else issues.push('従業員数は人数として読み取れなかったため、未入力のまま');
   }
 
@@ -120,6 +126,7 @@ export function buildWebProfileCandidate(args: {
     if (mapped.status === 'MAPPED')
       profileExtra.industry = {
         value: mapped.value,
+        ...(conflicts.has('業種') ? { requiresSourceReview: true } : {}),
         source: industry.source,
         fiscalYear: null,
         consolidation: 'NOT_APPLICABLE',
@@ -176,7 +183,7 @@ export type DocumentInput = {
   understanding?: import('./understand').Understanding;
 };
 
-/** 項目の単位を円に換算する係数。単位表記が無い項目は円と仮定し（承認画面で確認させる）、対応していない単位は null */
+/** 項目の単位を円に換算する係数。単位表記が無い項目は原資料の金額を表示し反映を保留する、対応していない単位は null */
 function yenFactor(c: Stage1ImportCandidate, field: string): { factor: number; unit: string | null } | null {
   const unit = c.fieldUnits?.[field] ?? c.sheetUnit ?? null;
   if (unit === null) return { factor: 1, unit: null };
@@ -194,7 +201,7 @@ function docSource(fileName: string, fetchedAt: string): SourceRef {
 }
 
 /** 資料の読み取り結果から、基本情報・財務（PL・BS）・事業別財務の候補を作る。
- * 単位が確認できた金額は円に換算する。単位表記が無い金額は円と仮定し、承認画面で確認させる。対応していない単位は取り込まない */
+ * 単位が確認できた金額は円に換算する。単位表記が無い金額は原資料の金額を表示し反映を保留する。対応していない単位は取り込まない */
 export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResult {
   const analysis = args.understanding;
   if (analysis?.review.length)
@@ -263,45 +270,62 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
       return { ...c, segmentName: canonical };
     }),
   };
-  const id = (c: Stage1ImportCandidate, k: string) => JSON.stringify([c.kind, c.segmentName?.trim(), c.year, k]);
-  for (const c of args.candidates) {
-    for (const [k, raw] of Object.entries(c.fields)) {
-      const f = yenFactor(c, k);
-      if (!f || typeof raw !== 'number' || (!f.unit && args.autoPilotCompany)) continue;
-      const key = id(c, k);
-      const v = Math.round(raw * f.factor);
-      if (!Number.isSafeInteger(v)) continue;
-      if (values.has(key)) {
-        if (values.get(key) !== v) {
-          conflicts.add(key);
-          if (
-            c.segmentName &&
-            c.year != null &&
-            (PL_KEYS.some((f) => f === k) || SEGMENT_BS_KEYS.some((f) => f === k))
-          ) {
-            const field = k as FinanceKey;
-            segmentConflicts.set(segmentCellKey(c.segmentName, c.year, field), {
-              name: c.segmentName,
-              year: c.year,
-              field,
-              amounts: [values.get(key)!, v],
-              refs: [evidence[key].ref, c.source ?? '資料'],
-            });
-          } else
-            issues.push('要確認：' + key + ' ' + values.get(key) + '円 / ' + v + '円（' + (c.source ?? '資料') + '）');
-        }
-        continue;
+  const id = (c: Stage1ImportCandidate, k: string) =>
+    financeEvidenceKey(c.kind as FinanceTable, c.segmentName?.trim() ?? null, c.year!, k as FinanceKey);
+  const isForecast = (c: Stage1ImportCandidate) => /計画|予算|予想|見込|forecast|budget/i.test([c.source, c.sourceRef].join(' '));
+  const needsReview = (c: Stage1ImportCandidate, k: string) =>
+    !yenFactor(c, k)?.unit || c.requiresSourceReview || (!c.checked && c.confidence < LOW_CONFIDENCE) || isForecast(c);
+  const financeReview = new Set<string>();
+  const amounts = args.candidates.flatMap((c) =>
+    Object.entries(c.fields).flatMap(([k, raw]) => {
+      if (typeof raw !== 'number') return [];
+      if (!Number.isInteger(c.year) || c.year! < 1900 || c.year! > 2200) {
+        financeReview.add(`${c.source ?? '資料'}：年度を確認できない金額`);
+        return [];
       }
-      values.set(key, v);
-      evidence[key] = {
-        raw,
-        ...(c.requiresSourceReview ? { requiresSourceReview: true } : {}),
-        unit: f.unit,
-        ref: [c.source, c.fieldRefs?.[k] ?? c.sourceRef].filter(Boolean).join(' '),
-        fetchedAt: args.fetchedAt,
-        consolidation: c.scope ?? consolidationOfSource([c.source, c.sourceRef].join(' ')),
-      };
+      return [{ c, k, raw }];
+    }),
+  ).sort((a, b) => Number(!!needsReview(a.c, a.k)) - Number(!!needsReview(b.c, b.k)));
+  const selected = new Map<string, Stage1ImportCandidate>();
+  for (const { c, k, raw } of amounts) {
+    const f = yenFactor(c, k);
+    if (!f || (!f.unit && args.autoPilotCompany)) continue;
+    const key = id(c, k);
+    const v = Math.round(raw * f.factor);
+    if (!Number.isSafeInteger(v)) continue;
+    const requiresSourceReview = !!needsReview(c, k);
+    const prior = evidence[key];
+    if (prior) {
+      if (Boolean(prior.requiresSourceReview) !== requiresSourceReview || values.get(key) === v) continue;
+      conflicts.add(key);
+      if (!requiresSourceReview && c.segmentName && (PL_KEYS.some((field) => field === k) || SEGMENT_BS_KEYS.some((field) => field === k))) {
+        const field = k as FinanceKey;
+        segmentConflicts.set(segmentCellKey(c.segmentName, c.year!, field), {
+          name: c.segmentName,
+          year: c.year!,
+          field,
+          amounts: [values.get(key)!, v],
+          refs: [prior.ref, c.source ?? '資料'],
+        });
+      } else {
+        issues.push('要確認：' + key + ' ' + values.get(key) + '円 / ' + v + '円（' + (c.source ?? '資料') + '）');
+      }
+      continue;
     }
+    selected.set(key, c);
+    values.set(key, v);
+    evidence[key] = {
+      raw,
+      ...(requiresSourceReview ? { requiresSourceReview: true, reviewable: !!f.unit && !isForecast(c) } : {}),
+      unit: f.unit,
+      ref: [c.source, c.fieldRefs?.[k] ?? c.sourceRef].filter(Boolean).join(' '),
+      fetchedAt: args.fetchedAt,
+      consolidation: c.scope ?? consolidationOfSource([c.source, c.sourceRef].join(' ')),
+    };
+  }
+  for (const key of conflicts) {
+    evidence[key].requiresSourceReview = true;
+    evidence[key].reviewable = false;
   }
   issues.push(...[...segmentConflicts.values()].map(segmentConflictMessage));
   args = {
@@ -311,14 +335,8 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
       fields: Object.fromEntries(
         Object.entries(c.fields).filter(([k]) => {
           const key = id(c, k);
-          const raw = c.fields[k];
-          if (typeof raw === 'number' && !Number.isSafeInteger(Math.round(raw * (yenFactor(c, k)?.factor ?? 1))))
-            return false;
-          return (
-            (!c.segmentName || !conflicts.has(key)) &&
-            (values.has(key) || (!args.autoPilotCompany && !yenFactor(c, k))) &&
-            (!args.autoPilotCompany || (!conflicts.has(key) && yenFactor(c, k)?.unit))
-          );
+          return (selected.get(key) === c && (!conflicts.has(key) || (!c.segmentName && !args.autoPilotCompany))) ||
+            (!args.autoPilotCompany && !yenFactor(c, k));
         }),
       ),
     })),
@@ -356,10 +374,8 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
       }
       if (f.unit === null) unitsUnconfirmed.add(fileName);
       else if (f.unit !== '円') unitsConverted.add(`${fileName}（${f.unit}→円）`);
-      if (row[k] !== undefined) {
-        conflicted ||= conflicts.has(id(c, k));
-        continue;
-      }
+      conflicted ||= conflicts.has(id(c, k));
+      if (row[k] !== undefined) continue;
       const cand: FieldCandidate<number> = {
         value: Math.round(v * f.factor),
         source: ref,
@@ -408,8 +424,12 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
   for (const detail of analysis?.items ?? []) {
     if (args.autoPilotCompany && detail.proposed) continue;
     const prior = segmentItems.find((i) => i.name === detail.name);
-    if (prior) Object.assign(prior, { ...detail, ...prior, summary: prior.summary || detail.summary });
-    else segmentItems.push(detail);
+    if (prior && !detail.requiresSourceReview) {
+      const summaryKind = prior.summary ? prior.summaryKind : detail.summaryKind;
+      Object.assign(prior, { ...detail, ...prior, proposed: false, summary: prior.summary || detail.summary, summaryKind });
+    } else if (!prior) {
+      segmentItems.push(detail);
+    }
   }
   const segments =
     segmentItems.length > 0
@@ -478,6 +498,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
     if (mapped.status === 'MAPPED')
       profileExtra.industry = {
         value: mapped.value,
+        ...(conflicts.has('業種') ? { requiresSourceReview: true } : {}),
         source: docSource(merged.industry.where, args.fetchedAt),
         fiscalYear: null,
         consolidation: 'NOT_APPLICABLE',
@@ -505,7 +526,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
   if (unitsConverted.size > 0) issues.push(`単位を換算して円で取り込みました：${[...unitsConverted].join('、')}`);
   if (unitsUnconfirmed.size > 0)
     issues.push(
-      `金額の単位が明示されていない資料（${[...unitsUnconfirmed].join('、')}）は、円単位で記載されていることを承認前に確認してください`,
+      `金額の単位が明示されていない資料（${[...unitsUnconfirmed].join('、')}）の金額は反映を保留しました`,
     );
   if (consolidations.has('UNKNOWN') || consolidations.size === 0)
     issues.push('連結・単体は資料の名称から判断できないため、未確認として扱う');
@@ -530,7 +551,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
   if (!hasAny) {
     return {
       status: 'NOT_CONFIRMED',
-      message: `資料から取り込める内容がありませんでした${unitsUnsupported.size > 0 ? '（対応していない単位が明示されています）' : ''}。`,
+      message: `資料から取り込める内容がありませんでした${unitsUnsupported.size > 0 ? '（対応していない単位が明示されています）' : ''}。${[...financeReview].join('。')}`,
     };
   }
 
@@ -539,6 +560,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
     candidate: {
       origin: 'DOCUMENT',
       evidence,
+      financeReview: [...financeReview, ...[...unitsUnsupported].map((unit) => `対応していない金額単位（${unit}）`)],
       segmentConflicts: [...segmentConflicts.values()],
       policy: analysis?.policy,
       filer: { name: merged.companyName ? String(merged.companyName.value) : '', secCode: null, edinetCode: null },

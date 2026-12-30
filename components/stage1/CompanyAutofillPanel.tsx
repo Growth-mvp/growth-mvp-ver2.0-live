@@ -1,5 +1,6 @@
 'use client';
 
+import ManagementAttachments from '@/components/ui/ManagementAttachments';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStrategyStore } from '@/store/strategyStore';
 import type { FinancePLRow } from '@/types/strategy';
@@ -10,11 +11,11 @@ import { useAutofillStore, type AutofillCandidate, type PendingAutofill } from '
 import { combineFinance, splitFinanceWrite, summaryFollowsPL } from '@/lib/autofill/financeWrite';
 import { PL_KEYS } from '@/lib/autofill/filingCandidates';
 import { approvedEvidence } from '@/lib/autofill/approvedEvidence';
-import { applyPolicy, enrichSegments, policyLabels } from '@/lib/autofill/management';
+import { applyPolicy, enrichSegments, hasPolicyChanges, policyLabels } from '@/lib/autofill/management';
 import { collectManagement } from '@/lib/autofill/intakeClient';
 import { type IdentifyCandidate, type PipelineProgress } from '@/lib/autofill/client';
 import { normalizeCompanyName } from '@/lib/autofill/edinetIdentify';
-import { buildApplyReport, formatApplyReportText, FINANCE_SHORT_LABEL, type ApplyReport } from '@/lib/autofill/applyReport';
+import { buildApplyReport, formatApplyReportText, FINANCE_SHORT_LABEL, summarizeAcquisition, type ApplyReport } from '@/lib/autofill/applyReport';
 import {
   BS_FINANCE_KEYS,
   FINANCE_KEYS,
@@ -23,6 +24,10 @@ import {
   PROFILE_KEYS,
   PROFILE_LABEL,
   planFilingApply,
+  canApplyFinanceCell,
+  financeTableOf,
+  hasFinanceValue,
+  profileCandidateValue,
   type ApplicableCandidate,
   type CurrentFilingProfile,
   type FinanceKey,
@@ -66,35 +71,24 @@ const isPublic = (c: AutofillCandidate): c is PublicCandidate => 'origin' in c;
 
 function targetLabel(c: AutofillCandidate): string {
   if (!isPublic(c)) return `${c.filer.name}（証券コード ${c.filer.secCode ?? '未確認'}・${c.docTypeCode === '130' ? '訂正有価証券報告書' : '有価証券報告書'} ${c.docId}）`;
-  if (c.origin === 'WEB') return `${c.filer.name}（公開情報・出典${c.sources.length}件・出典未照合）`;
+  if (c.origin === 'WEB') return `${c.filer.name}（公開情報・出典${c.sources.length}件）`;
   return `取り込んだ資料（${c.sources.map((s) => (s.source === 'DOCUMENT' ? s.fileName : '')).filter(Boolean).join('、') || '資料名未確認'}）`;
 }
 
-function sourceText(s: SourceRef): string {
-  if (s.source === 'WEB') return `${s.title}（${s.url}）・確認日 ${s.confirmedOn}・出典未照合（原文を確認していない要約）`;
-  if (s.source === 'DOCUMENT') return `資料：${s.fileName}（利用者が取り込んだ資料）`;
-  return `EDINET ${s.docId}`;
+function Source({ source: s }: { source: SourceRef }) {
+  if (s.source === 'WEB') return (
+    <>
+      <a href={/^https?:\/\//i.test(s.url) ? s.url : undefined} target="_blank" rel="noreferrer" className="text-blue-800 underline">{s.title}</a>
+      {' ・'}{s.confirmedOn} {s.contentKind === '原文' ? '・公式サイト' : '・AI要約'}
+    </>
+  );
+  if (s.source === 'DOCUMENT') return <>資料：{s.fileName}</>;
+  return <>EDINET {s.docId}</>;
 }
 
 function candidateRaw(k: ProfileKey, c: ApplicableCandidate): string {
-  switch (k) {
-    case 'companyName':
-      return c.profile.fields.companyName?.value ?? '';
-    case 'ticker':
-      return c.profile.fields.ticker?.value ?? '';
-    case 'fiscalYearEnd':
-      return c.profile.fields.fiscalYearEnd?.value ?? '';
-    case 'isListed':
-      return c.profile.fields.isListed?.value === true ? 'true' : '';
-    case 'location':
-      return c.profileExtra.location?.value ?? '';
-    case 'employees':
-      return c.profileExtra.employees ? String(c.profileExtra.employees.value) : '';
-    case 'businessContent':
-      return c.profileExtra.businessContent?.value ?? '';
-    case 'industry':
-      return c.profileExtra.industry?.value ?? '';
-  }
+  const value = profileCandidateValue(c, k);
+  return value === undefined ? '' : String(value);
 }
 
 function currentRaw(k: ProfileKey, c: CurrentFilingProfile): string {
@@ -106,7 +100,7 @@ function currentRaw(k: ProfileKey, c: CurrentFilingProfile): string {
 function displayRaw(k: ProfileKey, raw: string): string {
   if (!raw) return '';
   if (k === 'fiscalYearEnd') return `${raw}月`;
-  if (k === 'isListed') return '上場';
+  if (k === 'isListed') return raw === 'true' ? '上場' : '非上場';
   if (k === 'employees') return `${raw}名`;
   if (k === 'industry') return getIndustryLabel(raw, { full: true });
   if (k === 'businessContent' && Array.from(raw).length > DISPLAY_TEXT_MAX) return `${Array.from(raw).slice(0, DISPLAY_TEXT_MAX).join('')}…`;
@@ -130,27 +124,27 @@ function existingFinance(year: number, k: FinanceKey, pl: ReadonlyArray<Existing
   const table = BS_FINANCE_KEYS.includes(k) ? bs : pl;
   const row = table.find((r) => r.year === year) as unknown as Record<string, unknown> | undefined;
   const v = row?.[k];
-  return typeof v === 'number' ? v : undefined;
+  return hasFinanceValue(v) ? v : undefined;
 }
 
 type FinanceCell = { value: number; status: RowStatus; registered?: number };
 type FinanceYearView = { year: number; cells: Partial<Record<FinanceKey, FinanceCell>>; hasEmpty: boolean; hasDiffers: boolean };
 
 function financeYearViews(c: ApplicableCandidate, pl: ReadonlyArray<ExistingYearRow>, bs: ReadonlyArray<ExistingYearRow>): FinanceYearView[] {
-  return c.finance.map((y) => {
+  return c.finance.flatMap((y) => {
     const cells: Partial<Record<FinanceKey, FinanceCell>> = {};
     let hasEmpty = false;
     let hasDiffers = false;
     for (const k of FINANCE_KEYS) {
       const cand = y[k];
-      if (!cand) continue;
+      if (!cand || !canApplyFinanceCell(c, financeTableOf(k), null, y.year, k)) continue;
       const registered = existingFinance(y.year, k, pl, bs);
       const status: RowStatus = registered === undefined ? 'empty' : registered === cand.value ? 'same' : 'differs';
       if (status === 'empty') hasEmpty = true;
       if (status === 'differs') hasDiffers = true;
       cells[k] = { value: cand.value, status, registered };
     }
-    return { year: y.year, cells, hasEmpty, hasDiffers };
+    return Object.keys(cells).length ? [{ year: y.year, cells, hasEmpty, hasDiffers }] : [];
   });
 }
 
@@ -164,7 +158,8 @@ const toggle = <T,>(list: T[], v: T): T[] => (list.includes(v) ? list.filter((x)
 
 /** 登録中の企業と取得対象の企業が違うか（取り違え防止）。登録中の情報が空なら違いとはしない */
 export function differsFromRegistered(registeredName: string, registeredTicker: string, candidate: Pick<ApplicableCandidate, 'filer'>): boolean {
-  const nameDiffers = registeredName.trim() !== '' && normalizeCompanyName(registeredName) !== normalizeCompanyName(candidate.filer.name);
+  const nameDiffers = registeredName.trim() !== '' && candidate.filer.name.trim() !== '' &&
+    normalizeCompanyName(registeredName) !== normalizeCompanyName(candidate.filer.name);
   const tickerDiffers = registeredTicker.trim() !== '' && candidate.filer.secCode !== null && registeredTicker.trim() !== candidate.filer.secCode;
   return nameDiffers || tickerDiffers;
 }
@@ -206,10 +201,8 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
   const [officialUrl,setUrl]=useState('');
   const [files,setFiles]=useState<File[]>([]);
   const controller=useRef<AbortController|null>(null);
-  const fileInput=useRef<HTMLInputElement>(null);
   useEffect(()=>{
     setText(storedName);setFiles([]);setUrl('');setView(null);setDone(null);setError(null);setNotice(null);setBusy(false);setAmbiguous(null);
-    if(fileInput.current) fileInput.current.value='';
     return ()=>controller.current?.abort();
   },[companyId,strategyId]);
   useEffect(()=>{if(storedName) setText(storedName);},[storedName]);
@@ -226,15 +219,14 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
   const [otherCompanyOk, setOtherCompanyOk] = useState(false);
   const [done, setDone] = useState<ApplyReport | null>(null);
   const [edits, setEdits] = useState<CandidateEdits>({});
-  const [webChecked, setWebChecked] = useState(false);
-  const [sourceReviewed, setSourceReviewed] = useState(false);
+  const [reviewedCells, setReviewedCells] = useState<string[]>([]);
 
   useEffect(() => {
     if (!pending) return;
     if (pending.companyId !== companyId || pending.strategyId !== strategyId) return;
     setView(pending);
     setMissingPeriods([]);
-    setNotice('取得した候補です。内容を確認して承認してください。');
+    setNotice(null);
     setPending(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, companyId, strategyId]);
@@ -244,11 +236,19 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
     setOverYears([]);
     setOtherCompanyOk(false);
     setEdits({});
-    setWebChecked(false);
-    setSourceReviewed(false);
+    setReviewedCells([]);
   }, [view]);
 
-  const candidate = useMemo(() => (view ? applyCandidateEdits(view.candidate, edits) : null), [view, edits]);
+  const candidate = useMemo(() => {
+    if (!view || view.companyId !== companyId || view.strategyId !== strategyId) return null;
+    const next = applyCandidateEdits(view.candidate, edits);
+    if (reviewedCells.length) {
+      next.evidence = Object.fromEntries(Object.entries(next.evidence ?? {}).map(([key, item]) =>
+        [key, item.reviewable && reviewedCells.includes(key) ? { ...item, reviewedByUser: true } : item]));
+    }
+    return next;
+  }, [view, edits, reviewedCells, companyId, strategyId]);
+  const policyChanges = useStrategyStore((state) => allowPolicy && hasPolicyChanges(state, candidate?.policy));
 
   const selection = useMemo(() => {
     if (!candidate) return null;
@@ -258,37 +258,40 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
       return { key: k, cand, cur, status: profileStatus(k, cand, cur) };
     });
     const years = financeYearViews(candidate, financePL, financeBS);
-    const segNew = (candidate.segments?.items.some((i) => i.name) ?? false) && storedSegments.length === 0;
-    const segKept = (candidate.segments?.items.some((i) => i.name) ?? false) && storedSegments.length > 0;
+    const hasSegmentNames = candidate.segments?.items.some((i) => i.name?.trim() && !i.requiresSourceReview);
+    const segNew = Boolean(hasSegmentNames && storedSegments.length === 0);
+    const segKept = Boolean(hasSegmentNames && storedSegments.length > 0);
     const profileTargets = profile.filter((r) => r.status === 'empty' || r.status === 'differs').map((r) => r.key);
     const yearTargets = years.filter((y) => y.hasEmpty || y.hasDiffers).map((y) => y.year);
-    const candidateSegNames = (candidate.segments?.items ?? []).flatMap((i) => (i.name ? [i.name] : []));
+    const candidateSegNames = (candidate.segments?.items ?? []).flatMap((i) => (i.name?.trim() && !i.requiresSourceReview ? [i.name] : []));
     const segPlNames = segNew ? candidateSegNames : candidateSegNames.filter((n) => storedSegments.some((s) => s.name === n));
     const segPl = segPlNames.flatMap((name) => {
       const item = candidate.segments?.items.find((i) => i.name === name);
-      return (item?.byYear ?? []).map((y) => {
+      return (item?.byYear ?? []).flatMap((y) => {
         const row = (storedSegmentPL[name] ?? []).find((r) => r.year === y.year);
         const cell = (value: number | undefined, registered: number | undefined): SegmentPLCell | undefined =>
-          value === undefined ? undefined : { value, registered, status: registered === undefined ? 'empty' : registered === value ? 'same' : 'differs' };
-        return {name,year:y.year,cells:PL_KEYS.map(k=>cell(k==='revenue'?y.sales:y[k],row?.[k]))};
+          !hasFinanceValue(value) ? undefined : { value, registered, status: registered === undefined ? 'empty' : registered === value ? 'same' : 'differs' };
+        const cells = PL_KEYS.map((k) => canApplyFinanceCell(candidate, 'segmentPL', name, y.year, k)
+          ? cell(k === 'revenue' ? y.sales : y[k], hasFinanceValue(row?.[k]) ? row[k] : undefined) : undefined);
+        return cells.some(Boolean) ? [{ name, year: y.year, cells }] : [];
       });
     });
     const segPlHasEmpty = segPl.some((r) => r.cells.some((c) => c?.status === 'empty'));
     const segPlOverwrite = segPl.some((r) => r.cells.some((c) => c?.status === 'differs') && overYears.includes(r.year));
     const candidateBsNames = (candidate.segmentBS ?? []).map((s) => s.name);
-    const segBsNames = segNew ? candidateBsNames : candidateBsNames.filter((n) => storedSegments.some((s) => s.name === n));
+    const segBsNames = segNew ? candidateBsNames.filter((n) => candidateSegNames.includes(n)) : candidateBsNames.filter((n) => storedSegments.some((s) => s.name === n));
     const segBs = segBsNames.flatMap((name) => {
       const item = candidate.segmentBS?.find((s) => s.name === name);
-      return (item?.byYear ?? []).map((y) => {
+      return (item?.byYear ?? []).flatMap((y) => {
         const row = (storedSegmentBS[name] ?? []).find((r) => r.year === y.year);
         const cells: Partial<Record<SegmentBSKey, SegmentPLCell>> = {};
         for (const k of SEGMENT_BS_KEYS) {
           const value = y[k];
-          if (value === undefined) continue;
+          if (!hasFinanceValue(value) || !canApplyFinanceCell(candidate, 'segmentBS', name, y.year, k)) continue;
           const registered = typeof row?.[k] === 'number' ? (row[k] as number) : undefined;
           cells[k] = { value, registered, status: registered === undefined ? 'empty' : registered === value ? 'same' : 'differs' };
         }
-        return { name, year: y.year, cells };
+        return Object.keys(cells).length ? [{ name, year: y.year, cells }] : [];
       });
     });
     const allSegBsCells = segBs.flatMap((r) => Object.values(r.cells));
@@ -297,15 +300,17 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
     const details=enrichSegments(storedSegments,candidate);
     const applyCount =
       (details.some((s,i)=>s!==storedSegments[i])?1:0)+
-      (allowPolicy && (candidate.policy?.entries.some(e=>(e.kind!=='要確認' || e.requiresSourceReview) && e.kind!=='未開示')||candidate.policy?.targets.length)?1:0)+
+      (policyChanges ? 1 : 0) +
       profile.filter((r) => r.status === 'empty' || (r.status === 'differs' && overProfile.includes(r.key))).length +
       years.filter((y) => y.hasEmpty || (y.hasDiffers && overYears.includes(y.year))).length +
       (segNew ? 1 : 0) +
       (segPlHasEmpty || segPlOverwrite ? 1 : 0) +
       (segBsHasEmpty || segBsOverwrite ? 1 : 0);
-    const differCount = profile.filter((r) => r.status === 'differs').length + years.filter((y) => y.hasDiffers).length;
-    return { profile, years, segNew, segKept, profileTargets, yearTargets, applyCount, differCount, segPlNames, segPl, segBsNames, segBs };
-  }, [candidate, allowPolicy, current, financePL, financeBS, storedSegments, storedSegmentPL, storedSegmentBS, overProfile, overYears]);
+    const hasDifferences = profile.some((r) => r.status === 'differs') || years.some((y) => y.hasDiffers) ||
+      segPl.some((r) => r.cells.some((cell) => cell?.status === 'differs')) ||
+      allSegBsCells.some((cell) => cell?.status === 'differs');
+    return { profile, years, segNew, segKept, profileTargets, yearTargets, applyCount, hasDifferences, segPlNames, segPl, segBsNames, segBs };
+  }, [candidate, policyChanges, current, financePL, financeBS, storedSegments, storedSegmentPL, storedSegmentBS, overProfile, overYears]);
 
   if (process.env.NEXT_PUBLIC_STAGE1_AUTOFILL_DISABLED === 'true') return null;
 
@@ -343,7 +348,7 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
       });
       if(signal.aborted)return;
       if (result.status === 'FOUND') {
-        setView({ companyId, strategyId, fetchedAt: result.fetchedAt, candidate: result.candidate });
+        setView({ companyId, strategyId, fetchedAt: result.fetchedAt, candidate: result.candidate, documentReview: result.documentReview });
         setMissingPeriods(result.missingPeriods);
         setNotice(null);
       } else if (result.status === 'AMBIGUOUS') {
@@ -361,15 +366,19 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
   };
 
   const fromDocument = candidate !== null && isPublic(candidate) && candidate.origin === 'DOCUMENT';
-  const mismatch = candidate ? fromDocument || differsFromRegistered(storedName, storedTicker, candidate) : false;
-  const nothingToApply = selection ? selection.applyCount === 0 : true;
-  const webUnverified = candidate !== null && (isPublic(candidate) && candidate.origin === 'WEB' || candidate.sources?.some(s=>s.source==='WEB'));
-  const needsSourceReview = candidate && (
-    Object.values(candidate.evidence ?? {}).some(e => e.requiresSourceReview) ||
-    candidate.segments?.items.some(item => item.requiresSourceReview) ||
-    (allowPolicy && candidate.policy?.entries.some(item => item.requiresSourceReview))
-  );
-  const approveDisabled = (needsSourceReview && !sourceReviewed) || Boolean(disabled) || saving || (mismatch && !otherCompanyOk) || nothingToApply || !editsAreValid(edits) || (webUnverified && !webChecked);
+  const mismatch = candidate ? differsFromRegistered(storedName, storedTicker, candidate) : false;
+  const companyReview = mismatch || Boolean(candidate && isPublic(candidate) &&
+    candidate.origin === 'DOCUMENT' && (candidate.requiresCompanyReview || !candidate.filer.name.trim()));
+  const mismatchBlocked = companyReview && !otherCompanyOk;
+  const nothingToApply = !selection?.applyCount;
+  const approveDisabled = Boolean(disabled) || saving || mismatchBlocked || nothingToApply || !editsAreValid(edits);
+  const acquisition = candidate ? summarizeAcquisition(candidate, missingPeriods) : null;
+
+  function openDocumentReview() {
+    if (!view?.documentReview) return;
+    setMissingPeriods([]);
+    setView({ ...view, candidate: view.documentReview, documentReview: undefined });
+  }
 
   const cancelView = () => {
     setView(null);
@@ -377,8 +386,8 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
   };
 
   const approve = async () => {
-    if (!view || !selection || approveDisabled) return;
-    const toApply = applyCandidateEdits(view.candidate, edits);
+    if (!view || !candidate || !selection || approveDisabled) return;
+    const toApply = candidate;
     const before = useStrategyStore.getState();
     if ((before.companyId ?? null) !== view.companyId || (before.strategyId ?? null) !== view.strategyId) {
       setError('企業が切り替わったため、反映しません。候補を取得し直してください');
@@ -386,7 +395,7 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
       return;
     }
     if (before.dirty) {
-      setError('ほかに未保存の変更があるため、反映しません。画面左下の「全体保存」で保存してから、もう一度承認してください。');
+      setError('ほかに未保存の変更があるため、反映しません。画面左下の「全体保存」で保存してから、もう一度お試しください。');
       return;
     }
     setSaving(true);
@@ -463,8 +472,8 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
         storeNow.setSegmentBS(mergedBs, Object.keys(plan.segmentBsPatch));
       }
 
-      now.recordIntakeSources?.(approvedEvidence(view.candidate,now,useStrategyStore.getState()));
-      if(allowPolicy) applyPolicy(now,toApply.policy,sourceReviewed);
+      now.recordIntakeSources?.(approvedEvidence(toApply,now,useStrategyStore.getState()));
+      const policyApplied = allowPolicy && applyPolicy(now, toApply.policy);
       const res = await useStrategyStore.getState().saveStrategyData({ reason: 'stage1:autofill-approve' });
       if (useStrategyStore.getState().companyId!==view.companyId || useStrategyStore.getState().strategyId!==view.strategyId) return;
       if (!res.ok) {
@@ -474,8 +483,11 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
       }
 
       const report = buildApplyReport({ plan, candidate: toApply, missingPeriods });
+      if (enriched.some((item, index) => item !== initial[index])) report.applied.push('事業概要');
+      if (policyApplied) report.applied.push('経営理念・MVV・経営方針など（STAGE2）');
       setDone(report);
-      setView(null);
+      if (view.documentReview) openDocumentReview();
+      else setView(null);
       const ticket = openCeoChatRequest(useCeoChatStore.getState().ownerKey);
       if (ticket) {
         const content = formatApplyReportText({ companyName: toApply.filer.name || '取り込んだ資料', report });
@@ -487,8 +499,6 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
       setSaving(false);
     }
   };
-
-  const mismatchBlocked = mismatch && !otherCompanyOk;
 
   return (
     <div className="space-y-2 rounded-md border border-zinc-200 bg-bluegray-mist p-2 text-sm">
@@ -502,11 +512,8 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
         <label className="text-xs">公式Webサイト（任意）
           <input type="url" value={officialUrl} disabled={disabled||busy||saving} className="ml-1 w-56 rounded border px-2 py-1" placeholder="https://…" onChange={e=>setUrl(e.target.value)}/>
         </label>
-        <label className="text-xs">資料を添付
-          <input ref={fileInput} type="file" multiple accept=".pdf,.xlsx,.xls,.csv" disabled={disabled||busy||saving} className="block max-w-60 py-1" onChange={e=>setFiles(Array.from(e.target.files??[]))}/>
-          会社案内・決算書・中計など（PDF・Excel・CSV、複数可）
-        </label>
-        {files.length>0 && <button type="button" disabled={busy||saving} onClick={()=>{setFiles([]);if(fileInput.current)fileInput.current.value='';}}>添付を解除</button>}
+        <ManagementAttachments className="w-full max-w-sm" key={JSON.stringify([companyId, strategyId])}
+          files={files} onChange={setFiles} disabled={disabled || busy || saving} />
         {busy && <button type="button" onClick={()=>controller.current?.abort()}>キャンセル</button>}
         <button type="button" className="rounded bg-accent-action px-3 py-2 text-white" onClick={fetchCandidates} disabled={disabled || busy || saving}>
           {busy ? '取得中…' : '経営情報を取得する'}
@@ -537,279 +544,38 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
         </div>
       ) : null}
 
-      {candidate && view && selection ? (
+      {candidate && view && selection && acquisition ? (
         <div className="space-y-2 rounded border bg-white p-2 text-xs">
-          <div className="font-medium text-slate-800">候補を確認・承認・保存</div>
-          {webUnverified ? (
-            <div className="rounded border border-caution/40 bg-caution-soft p-2 text-caution">
-              出典未照合：公開情報にはAIの要約を含む場合があります。要約の全項目についてシステムは出典の原文を照合していません。出典のURLを開いて内容を確認するまで、反映できません。
-              <label className="mt-1 flex items-start gap-2">
-                <input type="checkbox" className="mt-0.5" checked={webChecked} onChange={(e) => setWebChecked(e.target.checked)} disabled={disabled || saving} />
-                （本人の確認）出典のURLを開き、反映する内容が原文に書かれていることを、利用者として確認しました
-              </label>
-            </div>
-          ) : null}
-          <div>
-            取得対象：<span className="font-medium">{targetLabel(candidate)}</span>
-          </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-600">
-            <span>企業基本情報 {selection.profile.filter(p=>p.cand!=null).length}件</span>
-            <span>事業名・概要 {candidate.segments?.items.length||'未取得'}</span>
-            <span>全社財務 {candidate.finance.length}期</span>
-            <span>事業別財務 {selection.segPl.length+selection.segBs.length}行</span>
-            <span>理念・MVV・方針 {candidate.policy?.entries.length||'未取得'}</span>
-            <span>業績目標 {candidate.policy?.targets.length||'未取得'}</span>
-          </div>
-          {candidate.segments?.items.map(i=><p key={i.memberCode}>{i.proposed?'【AI区分案】':''}{i.name}　{i.summary} {[...i.mainProductsServices??[],...i.keyCustomers??[]].join('・')} {i.expansionScope}</p>)}
-          {candidate.policy && !!(candidate.policy.entries.length+candidate.policy.targets.length) && <div className="space-y-1 rounded bg-slate-50 p-2">
-            <strong>STAGE2 {allowPolicy?'未入力欄に反映（要確認を除く）':'反映は管理者のみ'}</strong>
-            {candidate.policy.entries.map(e=><p key={e.key}>{policyLabels[e.key]}【{e.kind}】{e.text} <small>{e.source} {e.basis}</small></p>)}
-            {candidate.policy.targets.map(t=><p key={t.dueYear+t.label}>{t.dueYear}年 {t.scope}{t.label}目標 {t.base}{t.unit} {t.source}</p>)}
-          </div>}
-          {candidate.evidence && <details><summary>原資料の金額と取得元</summary>{Object.entries(candidate.evidence).map(([k,v])=><p key={k}>{k} {v.raw}{v.unit??'単位未確認'} {v.consolidation} {v.ref} {v.requiresSourceReview?'【要確認のAI読取】':''}</p>)}</details>}
-          {needsSourceReview && <label className="flex items-start gap-2 rounded border p-2">
-            <input type="checkbox" checked={sourceReviewed} disabled={disabled || saving} onChange={e=>setSourceReviewed(e.target.checked)} />
-            要確認のAI読取を原資料と照合しました。会社名、財務の年度・連結区分・単位・符号、および引用内容を確認済みです。
-          </label>}
-          {mismatch ? (
+          <h3 className="text-sm font-semibold text-slate-800">経営情報の取得が完了しました</h3>
+          <dl className="grid gap-x-5 gap-y-1 sm:grid-cols-2">
+            {acquisition.categories.map(({ label, status, detail }) => (
+              <div key={label} className="flex items-baseline justify-between gap-2 rounded bg-slate-50 px-2 py-1">
+                <dt>{label}</dt>
+                <dd className={status === '取得済み' ? 'font-medium text-success' : 'text-slate-600'}>
+                  {status}{detail && `（${detail}）`}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {acquisition.hasHeldItems && (
+            <p className="text-caution">要確認の項目は反映を保留します。対象は取得結果の詳細で確認できます。</p>
+          )}
+          {view.documentReview && (
+            <p className="text-caution">
+              確認が必要な添付資料があります。
+              {nothingToApply ? (
+                <button type="button" className="ml-2 text-blue-800 underline" onClick={openDocumentReview}>資料の候補を確認する</button>
+              ) : '反映・保存後に資料の候補を確認できます。'}
+            </p>
+          )}
+          {companyReview && (
             <label className="flex items-start gap-2 rounded border border-caution/40 bg-caution-soft p-2 text-caution">
               <input type="checkbox" className="mt-0.5" checked={otherCompanyOk} onChange={(e) => setOtherCompanyOk(e.target.checked)} disabled={disabled || saving} />
               {fromDocument
-                ? `取り込んだ資料が、登録中の企業（${storedName || '未入力'}）の資料であることを確認しました。金額がある場合は円換算後の値を確認し、単位表記のない資料では金額が円単位で記載されていることを確認しました。`
-                : `登録中の企業（${storedName || '未入力'}）と取得対象の企業が異なります。取得対象の企業の情報として反映することを確認しました。`}
+                ? `${mismatch ? `資料の会社名は「${candidate.filer.name}」です。 ` : ''}添付資料が対象企業（${storedName || candidate.filer.name || text}）の資料であることを確認しました。`
+                : `取得対象（${candidate.filer.name}）と登録中の企業（${storedName}）の違いを確認しました。`}
             </label>
-          ) : null}
-          <div className="text-slate-600">
-            未入力の項目は一括で反映します。登録済みと同じ項目は変えません
-            {selection.differCount > 0 ? `。登録済みと違う ${selection.differCount} 件は、「上書き」を選んだものだけ反映します` : ''}。
-          </div>
-
-          <div className="font-medium">企業情報</div>
-          <table className="w-full">
-            <tbody>
-              {selection.profile.map((r) => (
-                <tr key={r.key} className="border-t align-top">
-                  <th className="w-20 whitespace-nowrap py-1 pr-2 text-left font-medium text-slate-600">{PROFILE_LABEL[r.key]}</th>
-                  <td className="break-all py-1 pr-2">
-                    {isEditableKey(r.key) && (r.cand !== '' || edits[r.key] !== undefined) ? (
-                      <input
-                        aria-label={`編集（${PROFILE_LABEL[r.key]}）`}
-                        className="w-full rounded border px-1 py-0.5"
-                        value={edits[r.key] ?? r.cand}
-                        onChange={(e) => setEdits((prev) => ({ ...prev, [r.key as EditableKey]: e.target.value }))}
-                        disabled={disabled || saving}
-                      />
-                    ) : (
-                      displayRaw(r.key, r.cand) || <span className="text-slate-400">取得できず</span>
-                    )}
-                    {r.key === 'employees' && edits.employees !== undefined && !editsAreValid(edits) ? (
-                      <div className="text-danger">従業員数は1以上の数字で入力してください</div>
-                    ) : null}
-                  </td>
-                  <td className="whitespace-nowrap py-1 text-right">
-                    {r.status === 'none' ? <span className="text-slate-400">―</span> : null}
-                    {r.status === 'empty' ? '未入力 → 反映' : null}
-                    {r.status === 'same' ? <span className="text-slate-500">登録済みと同じ</span> : null}
-                    {r.status === 'differs' ? (
-                      <div className="space-y-0.5">
-                        <div className="text-bluegray-deep">登録中：{displayRaw(r.key, r.cur)}</div>
-                        <label className="flex items-center justify-end gap-1 text-bluegray-deep">
-                          <input
-                            type="checkbox"
-                            aria-label={`上書き（${PROFILE_LABEL[r.key]}）`}
-                            checked={overProfile.includes(r.key)}
-                            onChange={() => setOverProfile((l) => toggle(l, r.key))}
-                            disabled={disabled || saving || mismatchBlocked}
-                          />
-                          上書き
-                        </label>
-                      </div>
-                    ) : null}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          {selection.years.length > 0 ? (
-            <>
-              <div className="font-medium">財務（直近5期・円）</div>
-              <div className="overflow-x-auto">
-                <table className="w-full whitespace-nowrap">
-                  <thead>
-                    <tr className="text-left text-slate-500">
-                      <th className="py-1 pr-3 font-normal">年度</th>
-                      {FINANCE_KEYS.map((k) => (
-                        <th key={k} className="py-1 pr-3 text-right font-normal" title={k === 'netIncome' ? '親会社株主に帰属する当期純利益' : undefined}>
-                          {FINANCE_SHORT_LABEL[k]}
-                        </th>
-                      ))}
-                      <th className="w-px py-1 pl-2 text-left font-normal">扱い</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selection.years.map((y) => (
-                      <tr key={y.year} className="border-t align-top">
-                        <td className="py-1 pr-3 font-medium">{y.year}年度</td>
-                        {FINANCE_KEYS.map((k) => {
-                          const cell = y.cells[k];
-                          return (
-                            <td key={k} className="py-1 pr-3 text-right tabular-nums">
-                              {cell ? (
-                                <>
-                                  {yenText(cell.value)}
-                                  {cell.status === 'differs' ? <div className="text-bluegray-deep">登録中 {yenText(cell.registered)}</div> : null}
-                                </>
-                              ) : (
-                                <span className="text-slate-400">未取得</span>
-                              )}
-                            </td>
-                          );
-                        })}
-                        <td className="w-px py-1 pl-2">
-                          {y.hasDiffers ? (
-                            <label className="flex items-center gap-1 text-bluegray-deep">
-                              <input
-                                type="checkbox"
-                                aria-label={`上書き（${y.year}年度）`}
-                                checked={overYears.includes(y.year)}
-                                onChange={() => setOverYears((l) => toggle(l, y.year))}
-                                disabled={disabled || saving || mismatchBlocked}
-                              />
-                              上書き{y.hasEmpty ? '（未入力分は反映）' : ''}
-                            </label>
-                          ) : y.hasEmpty ? (
-                            '未入力 → 反映'
-                          ) : (
-                            <span className="text-slate-500">登録済みと同じ</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          ) : null}
-
-          {selection.segPl.length > 0 ? (
-            <>
-              <div className="font-medium">事業別PL（直近5期・円）</div>
-              <div className="overflow-x-auto">
-                <table className="w-full whitespace-nowrap">
-                  <thead>
-                    <tr className="text-left text-slate-500">
-                      <th className="py-1 pr-3 font-normal">事業</th>
-                      <th className="py-1 pr-3 font-normal">年度</th>
-                      {PL_KEYS.map(k=><th key={k} className="py-1 pr-3 text-right font-normal">{FINANCE_SHORT_LABEL[k]}</th>)}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selection.segPl.map((r) => (
-                      <tr key={`${r.name}-${r.year}`} className="border-t align-top">
-                        <td className="py-1 pr-3 font-medium">{r.name}</td>
-                        <td className="py-1 pr-3">{r.year}年度</td>
-                        {r.cells.map((c, i) => (
-                          <td key={i} className="py-1 pr-3 text-right tabular-nums">
-                            {c ? yenText(c.value) : <span className="text-slate-400">未取得</span>}
-                            {c?.status === 'differs' ? <div className="text-bluegray-deep">登録中 {yenText(c.registered)}</div> : null}
-                            {c?.status === 'same' ? <div className="text-slate-500">登録済みと同じ</div> : null}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          ) : null}
-          {selection.segBs.length > 0 ? (
-            <>
-              <div className="font-medium">事業部別BS（円）</div>
-              <div className="overflow-x-auto">
-                <table className="w-full whitespace-nowrap">
-                  <thead>
-                    <tr className="text-left text-slate-500">
-                      <th className="py-1 pr-3 font-normal">事業</th>
-                      <th className="py-1 pr-3 font-normal">年度</th>
-                      {SEGMENT_BS_KEYS.map((k) => (
-                        <th key={k} className="py-1 pr-3 text-right font-normal">
-                          {SEGMENT_BS_LABEL[k]}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selection.segBs.map((r) => (
-                      <tr key={`${r.name}-${r.year}`} className="border-t align-top">
-                        <td className="py-1 pr-3 font-medium">{r.name}</td>
-                        <td className="py-1 pr-3">{r.year}年度</td>
-                        {SEGMENT_BS_KEYS.map((k) => {
-                          const c = r.cells[k];
-                          return (
-                            <td key={k} className="py-1 pr-3 text-right tabular-nums">
-                              {c ? yenText(c.value) : <span className="text-slate-400">未取得</span>}
-                              {c?.status === 'differs' ? <div className="text-bluegray-deep">登録中 {yenText(c.registered)}</div> : null}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          ) : null}
-          {selection.segNew && candidate.segments ? (
-            <>
-              <div className="font-medium">事業セグメント（直近期・円）</div>
-              <ul className="space-y-0.5">
-                {candidate.segments.items
-                  .filter((s) => s.name)
-                  .map((s) => (
-                    <li key={s.memberCode} className="flex flex-wrap gap-x-3">
-                      <span className="font-medium">{s.name}</span>
-                      <span className="whitespace-nowrap">売上高 {yenText(s.sales)}</span>
-                      <span className="whitespace-nowrap">営業利益 {yenText(s.operatingIncome)}</span>
-                    </li>
-                  ))}
-              </ul>
-            </>
-          ) : selection.segKept ? (
-            <div className="space-y-0.5 text-slate-500">
-              <div>事業セグメント：登録済みのため変更しません</div>
-              {selection.segPlNames.length === 0 ? (
-                <div>資料の事業名（{candidate.segments?.items.map((i) => i.name).filter(Boolean).join('、')}）が登録中の事業名と一致しないため、事業別PLは反映しません</div>
-              ) : null}
-            </div>
-          ) : null}
-
-          <details className="text-[11px] text-slate-600">
-            <summary className="cursor-pointer">出典・注意（{candidate.issues.length}件）</summary>
-            <div className="mt-1">
-              {candidate.sources?.length ? (
-                <>
-                  <div>取得元（金額は円で表示）：</div>
-                  <ul className="list-disc pl-5">
-                    {candidate.sources.map((s) => (
-                      <li key={s.source === 'WEB' ? s.url : s.source === 'DOCUMENT' ? s.fileName : s.docId}>{sourceText(s)}</li>
-                    ))}
-                  </ul>
-                </>
-              ) : (
-                <>
-                  {!isPublic(candidate) && <>取得元：{candidate.filer.name}（EDINET {candidate.filer.edinetCode}）・書類 {candidate.docId}・期末 {candidate.periodEnd ?? '未確認'}・金額の単位は円
-                  {candidate.amendedFromDocId ? `・元の書類 ${candidate.amendedFromDocId} より後の訂正を採用` : ''}</>}
-                </>
-              )}
-            </div>
-            <ul className="list-disc pl-5">
-              {candidate.issues.map((t) => (
-                <li key={t}>{t}</li>
-              ))}
-            </ul>
-          </details>
-
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -817,14 +583,305 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
               onClick={approve}
               disabled={approveDisabled}
             >
-              承認して反映・保存
+              反映して保存する
             </button>
             <button type="button" className="rounded border px-3 py-1.5 text-xs" onClick={cancelView} disabled={saving}>
               取り消す
             </button>
-            {nothingToApply && !mismatchBlocked ? <span className="text-slate-600">反映する項目はありません（すべて登録済みと同じです）</span> : null}
-            {mismatchBlocked ? <span className="text-caution">上の確認（チェック）を入れると承認できます</span> : null}
+            {nothingToApply && !mismatchBlocked && (
+              <span className="text-slate-600">
+                {selection.hasDifferences ? '上書きする項目は「取得結果の詳細」で選べます' : '反映できる新しい項目はありません'}
+              </span>
+            )}
           </div>
+          <details key={view.fetchedAt + (companyReview ? '-company-review' : '')}>
+            <summary className="cursor-pointer font-medium">取得結果の詳細</summary>
+            <div className="mt-2 space-y-2">
+              <div>取得対象：<span className="font-medium">{targetLabel(candidate)}</span></div>
+              <p className="text-slate-600">未入力の項目と、上書きを選んだ項目を反映します。</p>
+              {candidate.segments?.items.map((i) => (
+                <p key={i.memberCode}>
+                  {i.requiresSourceReview ? '【保留】' : ''}{i.proposed ? '【AI区分案】' : ''}{i.name}
+                  {' '}{i.summaryKind ? '【AI要約】' : ''}{i.summary}
+                  {' '}{[...i.mainProductsServices ?? [], ...i.keyCustomers ?? []].join('・')} {i.expansionScope}
+                </p>
+              ))}
+              {candidate.policy && !!(candidate.policy.entries.length + candidate.policy.targets.length) && (
+                <div className="space-y-1 rounded bg-slate-50 p-2">
+                  <strong>STAGE2 {allowPolicy ? '未入力欄に反映' : '反映は管理者のみ'}</strong>
+                  {candidate.policy.entries.map((e) => <p key={e.key}>{policyLabels[e.key]}【{e.kind}】{e.text} <small>{e.source} {e.basis}</small></p>)}
+                  {candidate.policy.targets.map((t) => <p key={t.dueYear + t.label}>{t.dueYear}年 {t.scope}{t.label}目標 {t.base}{t.unit} {t.source}</p>)}
+                </div>
+              )}
+              {acquisition.financeReview.length > 0 && (
+                <ul className="list-disc pl-5 text-caution">
+                  {acquisition.financeReview.map((item) => <li key={item}>{item}</li>)}
+                </ul>
+              )}
+              {candidate.evidence && Object.keys(candidate.evidence).length > 0 && (
+                <details>
+                  <summary className="cursor-pointer">原資料の金額と取得元</summary>
+                  {Object.entries(candidate.evidence).map(([k, v]) => {
+                    const [, name, year, field] = JSON.parse(k) as [string, string | null, number, FinanceKey];
+                    const caption = `${name ? name + ' ' : ''}${year}年度 ${FINANCE_SHORT_LABEL[field]}`;
+                    const held = (v.requiresSourceReview && !v.reviewedByUser) || !v.unit;
+                    const scope = v.consolidation === 'CONSOLIDATED' ? '連結'
+                      : v.consolidation === 'NON_CONSOLIDATED' ? '単体' : '連結区分未確認';
+                    return (
+                      <div key={k} className="py-1">
+                        <p>{caption} {v.raw.toLocaleString('ja-JP')}{v.unit ?? '（単位未確認）'} {scope} {v.ref} {held ? '【保留】' : ''}</p>
+                        {v.reviewable && (
+                          <label className="flex items-center gap-1">
+                            <input type="checkbox" checked={reviewedCells.includes(k)} disabled={disabled || saving || mismatchBlocked}
+                              aria-label={`${caption}の原資料を確認済み`}
+                              onChange={() => setReviewedCells((list) => toggle(list, k))} />
+                            この項目の年度・単位・符号を原資料で確認しました
+                          </label>
+                        )}
+                      </div>
+                    );
+                  })}
+                </details>
+              )}
+
+              <div className="font-medium">企業情報</div>
+              <table className="w-full">
+                <tbody>
+                  {selection.profile.map((r) => (
+                    <tr key={r.key} className="border-t align-top">
+                      <th className="w-20 whitespace-nowrap py-1 pr-2 text-left font-medium text-slate-600">{PROFILE_LABEL[r.key]}</th>
+                      <td className="break-all py-1 pr-2">
+                        {isEditableKey(r.key) && (r.cand !== '' || edits[r.key] !== undefined) ? (
+                          <input
+                            aria-label={`編集（${PROFILE_LABEL[r.key]}）`}
+                            className="w-full rounded border px-1 py-0.5"
+                            value={edits[r.key] ?? r.cand}
+                            onChange={(e) => setEdits((prev) => ({ ...prev, [r.key as EditableKey]: e.target.value }))}
+                            disabled={disabled || saving}
+                          />
+                        ) : (
+                          displayRaw(r.key, r.cand) || <span className="text-slate-400">取得できず</span>
+                        )}
+                        {r.key === 'employees' && edits.employees !== undefined && !editsAreValid(edits) ? (
+                          <div className="text-danger">従業員数は1以上の数字で入力してください</div>
+                        ) : null}
+                      </td>
+                      <td className="whitespace-nowrap py-1 text-right">
+                        {r.status === 'none' ? <span className="text-slate-400">―</span> : null}
+                        {r.status === 'empty' ? '未入力 → 反映' : null}
+                        {r.status === 'same' ? <span className="text-slate-500">登録済みと同じ</span> : null}
+                        {r.status === 'differs' ? (
+                          <div className="space-y-0.5">
+                            <div className="text-bluegray-deep">登録中：{displayRaw(r.key, r.cur)}</div>
+                            <label className="flex items-center justify-end gap-1 text-bluegray-deep">
+                              <input
+                                type="checkbox"
+                                aria-label={`上書き（${PROFILE_LABEL[r.key]}）`}
+                                checked={overProfile.includes(r.key)}
+                                onChange={() => setOverProfile((l) => toggle(l, r.key))}
+                                disabled={disabled || saving || mismatchBlocked}
+                              />
+                              上書き
+                            </label>
+                          </div>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              {selection.years.length > 0 ? (
+                <>
+                  <div className="font-medium">財務（直近5期・円）</div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full whitespace-nowrap">
+                      <thead>
+                        <tr className="text-left text-slate-500">
+                          <th className="py-1 pr-3 font-normal">年度</th>
+                          {FINANCE_KEYS.map((k) => (
+                            <th key={k} className="py-1 pr-3 text-right font-normal" title={k === 'netIncome' ? '親会社株主に帰属する当期純利益' : undefined}>
+                              {FINANCE_SHORT_LABEL[k]}
+                            </th>
+                          ))}
+                          <th className="w-px py-1 pl-2 text-left font-normal">扱い</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selection.years.map((y) => (
+                          <tr key={y.year} className="border-t align-top">
+                            <td className="py-1 pr-3 font-medium">{y.year}年度</td>
+                            {FINANCE_KEYS.map((k) => {
+                              const cell = y.cells[k];
+                              return (
+                                <td key={k} className="py-1 pr-3 text-right tabular-nums">
+                                  {cell ? (
+                                    <>
+                                      {yenText(cell.value)}
+                                      {cell.status === 'differs' ? <div className="text-bluegray-deep">登録中 {yenText(cell.registered)}</div> : null}
+                                    </>
+                                  ) : (
+                                    <span className="text-slate-400">未取得</span>
+                                  )}
+                                </td>
+                              );
+                            })}
+                            <td className="w-px py-1 pl-2">
+                              {y.hasDiffers ? (
+                                <label className="flex items-center gap-1 text-bluegray-deep">
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`上書き（${y.year}年度）`}
+                                    checked={overYears.includes(y.year)}
+                                    onChange={() => setOverYears((l) => toggle(l, y.year))}
+                                    disabled={disabled || saving || mismatchBlocked}
+                                  />
+                                  上書き{y.hasEmpty ? '（未入力分は反映）' : ''}
+                                </label>
+                              ) : y.hasEmpty ? (
+                                '未入力 → 反映'
+                              ) : (
+                                <span className="text-slate-500">登録済みと同じ</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : null}
+
+              {[...new Set([
+                ...selection.segPl.filter((r) => r.cells.some((c) => c?.status === 'differs')).map((r) => r.year),
+                ...selection.segBs.filter((r) => Object.values(r.cells).some((c) => c?.status === 'differs')).map((r) => r.year),
+              ])].filter((year) => !selection.years.some((y) => y.year === year && y.hasDiffers)).map((year) => (
+                <label key={year} className="flex items-center gap-1 text-bluegray-deep">
+                  <input type="checkbox" checked={overYears.includes(year)} aria-label={`上書き（${year}年度）`}
+                    onChange={() => setOverYears((list) => toggle(list, year))} disabled={disabled || saving || mismatchBlocked} />
+                  事業別財務の上書き（{year}年度）
+                </label>
+              ))}
+              {selection.segPl.length > 0 ? (
+                <>
+                  <div className="font-medium">事業別PL（直近5期・円）</div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full whitespace-nowrap">
+                      <thead>
+                        <tr className="text-left text-slate-500">
+                          <th className="py-1 pr-3 font-normal">事業</th>
+                          <th className="py-1 pr-3 font-normal">年度</th>
+                          {PL_KEYS.map(k=><th key={k} className="py-1 pr-3 text-right font-normal">{FINANCE_SHORT_LABEL[k]}</th>)}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selection.segPl.map((r) => (
+                          <tr key={`${r.name}-${r.year}`} className="border-t align-top">
+                            <td className="py-1 pr-3 font-medium">{r.name}</td>
+                            <td className="py-1 pr-3">{r.year}年度</td>
+                            {r.cells.map((c, i) => (
+                              <td key={i} className="py-1 pr-3 text-right tabular-nums">
+                                {c ? yenText(c.value) : <span className="text-slate-400">未取得</span>}
+                                {c?.status === 'differs' ? <div className="text-bluegray-deep">登録中 {yenText(c.registered)}</div> : null}
+                                {c?.status === 'same' ? <div className="text-slate-500">登録済みと同じ</div> : null}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : null}
+              {selection.segBs.length > 0 ? (
+                <>
+                  <div className="font-medium">事業部別BS（円）</div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full whitespace-nowrap">
+                      <thead>
+                        <tr className="text-left text-slate-500">
+                          <th className="py-1 pr-3 font-normal">事業</th>
+                          <th className="py-1 pr-3 font-normal">年度</th>
+                          {SEGMENT_BS_KEYS.map((k) => (
+                            <th key={k} className="py-1 pr-3 text-right font-normal">
+                              {SEGMENT_BS_LABEL[k]}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selection.segBs.map((r) => (
+                          <tr key={`${r.name}-${r.year}`} className="border-t align-top">
+                            <td className="py-1 pr-3 font-medium">{r.name}</td>
+                            <td className="py-1 pr-3">{r.year}年度</td>
+                            {SEGMENT_BS_KEYS.map((k) => {
+                              const c = r.cells[k];
+                              return (
+                                <td key={k} className="py-1 pr-3 text-right tabular-nums">
+                                  {c ? yenText(c.value) : <span className="text-slate-400">未取得</span>}
+                                  {c?.status === 'differs' ? <div className="text-bluegray-deep">登録中 {yenText(c.registered)}</div> : null}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : null}
+              {selection.segNew && candidate.segments ? (
+                <>
+                  <div className="font-medium">事業セグメント（直近期・円）</div>
+                  <ul className="space-y-0.5">
+                    {candidate.segments.items
+                      .filter((s) => s.name && !s.requiresSourceReview)
+                      .map((s) => (
+                        <li key={s.memberCode} className="flex flex-wrap gap-x-3">
+                          <span className="font-medium">{s.name}</span>
+                          <span className="whitespace-nowrap">売上高 {yenText(!s.byYear?.length || canApplyFinanceCell(candidate, 'segmentPL', s.name, s.byYear.at(-1)!.year, 'revenue') ? s.sales : undefined)}</span>
+                          <span className="whitespace-nowrap">営業利益 {yenText(!s.byYear?.length || canApplyFinanceCell(candidate, 'segmentPL', s.name, s.byYear.at(-1)!.year, 'operatingIncome') ? s.operatingIncome : undefined)}</span>
+                        </li>
+                      ))}
+                  </ul>
+                </>
+              ) : selection.segKept ? (
+                <div className="space-y-0.5 text-slate-500">
+                  <div>事業セグメント：登録済みのため変更しません</div>
+                  {selection.segPlNames.length === 0 ? (
+                    <div>資料の事業名（{candidate.segments?.items.map((i) => i.name).filter(Boolean).join('、')}）が登録中の事業名と一致しないため、事業別PLは反映しません</div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <details className="text-[11px] text-slate-600">
+                <summary className="cursor-pointer">出典・注意（{candidate.issues.length}件）</summary>
+                <div className="mt-1">
+                  {candidate.sources?.length ? (
+                    <>
+                      <div>取得元（金額は円で表示）：</div>
+                      <ul className="list-disc pl-5">
+                        {candidate.sources.map((s) => (
+                          <li key={s.source === 'WEB' ? s.url : s.source === 'DOCUMENT' ? s.fileName : s.docId}><Source source={s} /></li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : (
+                    <>
+                      {!isPublic(candidate) && <>取得元：{candidate.filer.name}（EDINET {candidate.filer.edinetCode}）・書類 {candidate.docId}・期末 {candidate.periodEnd ?? '未確認'}・金額の単位は円
+                      {candidate.amendedFromDocId ? `・元の書類 ${candidate.amendedFromDocId} より後の訂正を採用` : ''}</>}
+                    </>
+                  )}
+                </div>
+                <ul className="list-disc pl-5">
+                  {candidate.issues.map((t) => (
+                    <li key={t}>{t}</li>
+                  ))}
+                </ul>
+              </details>
+
+            </div>
+          </details>
         </div>
       ) : null}
 
@@ -832,10 +889,13 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
         <div className="space-y-0.5 rounded border border-success/30 bg-success-soft p-2 text-xs text-success">
           <div className="font-medium">反映し、保存しました</div>
           {done.applied.length > 0 ? <div>反映：{done.applied.join('／')}</div> : null}
-          {done.kept.map((t) => (
-            <div key={t}>{t}</div>
-          ))}
-          {done.unfetched.length > 0 ? <div className="text-slate-700">未取得（推測で補っていません）：{done.unfetched.join('、')}</div> : null}
+          {(done.kept.length > 0 || done.unfetched.length > 0) && (
+            <details>
+              <summary className="cursor-pointer">保存結果の詳細</summary>
+              {done.kept.map((t) => <div key={t}>{t}</div>)}
+              {done.unfetched.length > 0 && <div className="text-slate-700">未取得：{done.unfetched.join('、')}</div>}
+            </details>
+          )}
         </div>
       ) : null}
     </div>
