@@ -55,8 +55,8 @@ export function parseFiscalYearEnd(text: string): { month: number; day: number }
 /** 証券コードは5桁（末尾0）で入るため、4桁に直す */
 export function secCodeOf(raw: string): string | null {
   const s = raw.trim();
-  if (/^\d{4}$/.test(s)) return s;
-  if (/^\d{5}$/.test(s) && s.endsWith('0')) return s.slice(0, 4);
+  if (/^\d[0-9A-Z]\d[0-9A-Z]$/.test(s)) return s;
+  if (/^\d[0-9A-Z]\d[0-9A-Z]0$/.test(s)) return s.slice(0, 4);
   return null;
 }
 

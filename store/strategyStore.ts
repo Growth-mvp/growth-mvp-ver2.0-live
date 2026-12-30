@@ -602,6 +602,7 @@ export type StrategyState = {
     financePL: FinancePLRow[];
     confirmedYears: number[];
   }) => void;
+  recordIntakeSources?: (sources: Record<string,import('@/lib/autofill/filingCandidates').Evidence>) => void;
   setFinanceBS: (rows: FinanceBSRow[]) => void;
   /** confirmedNames のセグメントを円として確定する（セグメントの確定IDを更新する） */
   setSegmentPL: (data: Record<string, FinancePLRow[]>, confirmedNames?: string[]) => void;
@@ -3099,6 +3100,14 @@ export const useStrategyStore = create<StrategyState>()(
         setTimeout(() => get().recomputeValueAnalysis('setFinancePL'), 0);
       },
 
+      recordIntakeSources: (sources) => {
+        if (!Object.keys(sources).length) return;
+        set(s=>{
+          const csv=s.csvFinanceData as {intakeSources?:object}|undefined;
+          if(Array.isArray(csv))return s;
+          return {csvFinanceData:{...csv,intakeSources:{...csv?.intakeSources,...sources}},dirty:true,version:(s.version??0)+1};
+        });
+      },
       setFinanceBS: (rows: FinanceBSRow[]) => {
         // ★ DEBUG：入力ログ（弾き判定用）
         if (DEBUG) console.log('[strategyStore] setFinanceBS input', {

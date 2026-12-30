@@ -30,6 +30,7 @@ export type ReportExtract = {
   facts: ExtractedFacts;
   segments: SegmentExtract;
   disclosures?: SegmentActuals[];
+  policy?: import('./management').Policy;
 };
 
 export type FilerInfo = {
@@ -163,7 +164,8 @@ export function buildMultiYearCandidate(args: { filer: FilerInfo; reports: Repor
     profile,
     profileExtra,
     finance: [...finance.values()].sort((a, b) => a.year - b.year),
-    segments, segmentBS,
+    segments, segmentBS, policy:latest.policy,
+    sources:reports.map(srcOf),
     reports: reportRefs,
     issues,
   };

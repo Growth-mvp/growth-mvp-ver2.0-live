@@ -85,12 +85,14 @@ async function runAutofillPipelineInner(args: {
         amendedFromDocId: string | null;
         facts: ExtractedFacts;
         segments: SegmentExtract;
+        policy?:ReportExtract['policy'];
         disclosures?: ReportExtract['disclosures'];
       };
-      reports.push({ docId: rep.docId, docTypeCode: rep.docTypeCode, periodEnd: rep.periodEnd, submitDate: rep.submitDate, amendedFromDocId: rep.amendedFromDocId, facts: rep.facts, segments: rep.segments, disclosures:rep.disclosures });
+      reports.push({ docId: rep.docId, docTypeCode: rep.docTypeCode, periodEnd: rep.periodEnd, submitDate: rep.submitDate, amendedFromDocId: rep.amendedFromDocId, facts: rep.facts, segments: rep.segments, disclosures:rep.disclosures, policy:rep.policy });
     } else {
       missingPeriods.push(periodEnd);
       if (r.json.status === 'BUDGET_EXCEEDED') {
+        if(reports.length) {missingPeriods.push(...periods.slice(i+1));break;}
         return { status: 'BUDGET_EXCEEDED', message: '書類の確認件数が上限に達したため、途中で止めました。時間をおいて再度依頼してください。' };
       }
     }

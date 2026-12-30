@@ -161,7 +161,7 @@ export function nonYenUnitsBySource(candidates: ReadonlyArray<UnitNotationCandid
   const out: Record<string, string[]> = {};
   for (const c of candidates) {
     if (!MONEY_CANDIDATE_KINDS.has(c.kind)) continue;
-    const labels = [c.sheetUnit, ...Object.values(c.fieldUnits ?? {})].filter((u): u is string => Boolean(u));
+    const labels = [c.sheetUnit, ...Object.values(c.fieldUnits ?? {})].filter((u): u is string => Boolean(u) && u !== '円');
     if (labels.length === 0) continue;
     const key = c.source ?? '';
     out[key] = [...(out[key] ?? []), ...labels];

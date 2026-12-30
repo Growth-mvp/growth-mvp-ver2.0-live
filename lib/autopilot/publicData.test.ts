@@ -20,6 +20,7 @@ jest.mock('@/lib/autofill/edinetDocuments');
 jest.mock('@/lib/autofill/edinetZip');
 jest.mock('@/lib/autofill/xbrlFacts');
 jest.mock('@/lib/autofill/publicSearch');
+jest.mock('@/lib/autofill/officialSite',()=>({collectSite:jest.fn().mockResolvedValue(null)}));
 jest.mock('./readFilingPdf', () => ({ readFilingPdf: jest.fn().mockResolvedValue('') }));
 
 const savedEdinet = process.env.EDINET_API_KEY;
@@ -192,6 +193,7 @@ test('説明文がない報告セグメントも、XBRLラベルと当期の事�
 // S100YK2J, PDF text order reproduced with the relevant rows and captions only.
 test('日本製罐型のPDFからCSVが読めない場合も、両年度・両事業の開示値を円単位で取り込む', async () => {
   jest.mocked(downloadEdinetCsvZip).mockRejectedValue(new Error('CSV unavailable'));
+  jest.mocked(extractFacts).mockImplementationOnce(jest.requireActual('@/lib/autofill/xbrlFacts').extractFacts);
   jest.mocked(readFilingPdf).mockResolvedValue(`
 ３【事業の内容】
 金属缶製造販売事業、不動産賃貸事業を行う。

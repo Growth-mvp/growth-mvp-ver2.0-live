@@ -114,7 +114,7 @@ export const snapshotSchema = z.object({
   business: optionalContext,
   customerSegment: optionalContext,
   segments: z.array(shortText).max(24),
-  principles: z.object({ mission: optionalContext, vision: optionalContext, values: optionalContext, ceoIntent: optionalContext }),
+  principles: z.object({ thought:optionalContext.optional(), mission: optionalContext, vision: optionalContext, values: optionalContext, ceoIntent: optionalContext }),
   targets: z.array(z.object({ label: shortText, value: z.number().finite(), unit: shortText, year: z.number().int().nullable() })).max(20),
   departments: z.array(z.object({
     id: shortText, name: shortText,

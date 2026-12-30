@@ -991,6 +991,7 @@ function CEOIntentSection() {
  * MVVセクション
  * =================================================== */
 function MVVSection() {
+  const thought = useStrategyStore((s: StrategyState) => s.thought ?? '');
   const setMVV = useStrategyStore((s: StrategyState) => s.setMVV);
   const mission = useStrategyStore((s: StrategyState) => s.mission ?? '');
   const vision = useStrategyStore((s: StrategyState) => s.vision ?? '');
@@ -1000,6 +1001,15 @@ function MVVSection() {
     <div data-ai-target="stage2.mvv" className="space-y-4">
       <h3 className="text-lg font-semibold text-gray-800 xl:dark:text-gray-200 mb-4">MVV（ミッション・ビジョン・バリュー）</h3>
 
+      <GlassCard title="経営理念・創業の精神・経営方針" hint="中期経営計画の要点など、戦略の前提にする情報">
+        <AutoResizeTextarea
+          value={thought}
+          onChange={(e) => setMVV({ thought: e.target.value })}
+          className="w-full rounded-xl border border-black/10 px-3 py-3 text-sm"
+          minRows={2}
+          maxRows={24}
+        />
+      </GlassCard>
       <GlassCard title="Mission（ミッション）" hint="会社が存在する理由。短く、覚えやすく。">
         <AutoResizeTextarea
           value={mission}

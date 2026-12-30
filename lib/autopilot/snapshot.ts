@@ -189,6 +189,7 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
     customerSegment: textOf(normalized.customerSegment),
     segments: segments.slice(0, 24),
     principles: {
+      ...(normalized.thought ? {thought:textOf(normalized.thought)}:{}),
       mission: textOf(normalized.mission), vision: textOf(normalized.vision),
       values: textOf(normalized.value), ceoIntent: textOf(normalized.ceoIntent),
     },

@@ -9,6 +9,7 @@ import { getIndustryLabel } from '@/utils/industryTemplates';
 import { useAutofillStore, type AutofillCandidate, type PendingAutofill } from '@/lib/autofill/autofillStore';
 import { combineFinance, splitFinanceWrite, summaryFollowsPL } from '@/lib/autofill/financeWrite';
 import { PL_KEYS } from '@/lib/autofill/filingCandidates';
+import { approvedEvidence } from '@/lib/autofill/approvedEvidence';
 import { applyPolicy, enrichSegments, policyLabels } from '@/lib/autofill/management';
 import { collectManagement } from '@/lib/autofill/intakeClient';
 import { type IdentifyCandidate, type PipelineProgress } from '@/lib/autofill/client';
@@ -232,7 +233,7 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
     if (pending.companyId !== companyId || pending.strategyId !== strategyId) return;
     setView(pending);
     setMissingPeriods([]);
-    setNotice('AI経営コンサルタントが作った候補です。内容を確認して承認してください。');
+    setNotice('取得した候補です。内容を確認して承認してください。');
     setPending(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, companyId, strategyId]);
@@ -294,7 +295,7 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
     const details=enrichSegments(storedSegments,candidate);
     const applyCount =
       (details.some((s,i)=>s!==storedSegments[i])?1:0)+
-      (allowPolicy && (candidate.policy?.entries.some(e=>e.kind!=='要確認')||candidate.policy?.targets.length)?1:0)+
+      (allowPolicy && (candidate.policy?.entries.some(e=>e.kind!=='要確認' && e.kind!=='未開示')||candidate.policy?.targets.length)?1:0)+
       profile.filter((r) => r.status === 'empty' || (r.status === 'differs' && overProfile.includes(r.key))).length +
       years.filter((y) => y.hasEmpty || (y.hasDiffers && overYears.includes(y.year))).length +
       (segNew ? 1 : 0) +
@@ -360,7 +361,7 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
   const fromDocument = candidate !== null && isPublic(candidate) && candidate.origin === 'DOCUMENT';
   const mismatch = candidate ? fromDocument || differsFromRegistered(storedName, storedTicker, candidate) : false;
   const nothingToApply = selection ? selection.applyCount === 0 : true;
-  const webUnverified = candidate !== null && isPublic(candidate) && candidate.origin === 'WEB';
+  const webUnverified = candidate !== null && (isPublic(candidate) && candidate.origin === 'WEB' || candidate.sources?.some(s=>s.source==='WEB'));
   const approveDisabled = Boolean(disabled) || saving || (mismatch && !otherCompanyOk) || nothingToApply || !editsAreValid(edits) || (webUnverified && !webChecked);
 
   const cancelView = () => {
@@ -455,6 +456,7 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
         storeNow.setSegmentBS(mergedBs, Object.keys(plan.segmentBsPatch));
       }
 
+      now.recordIntakeSources?.(approvedEvidence(view.candidate,now,useStrategyStore.getState()));
       if(allowPolicy) applyPolicy(now,toApply.policy);
       const res = await useStrategyStore.getState().saveStrategyData({ reason: 'stage1:autofill-approve' });
       if (useStrategyStore.getState().companyId!==view.companyId || useStrategyStore.getState().strategyId!==view.strategyId) return;
@@ -531,9 +533,9 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
       {candidate && view && selection ? (
         <div className="space-y-2 rounded border bg-white p-2 text-xs">
           <div className="font-medium text-slate-800">候補を確認・承認・保存</div>
-          {candidate && isPublic(candidate) && candidate.origin === 'WEB' ? (
+          {webUnverified ? (
             <div className="rounded border border-caution/40 bg-caution-soft p-2 text-caution">
-              出典未照合：以下はAIが公開情報の検索結果を要約したもので、出典の原文はまだ確認していません。システムは出典の原文を照合していません。出典のURLを開いて内容を確認するまで、反映できません。
+              出典未照合：公開情報にはAIの要約を含む場合があります。要約の全項目についてシステムは出典の原文を照合していません。出典のURLを開いて内容を確認するまで、反映できません。
               <label className="mt-1 flex items-start gap-2">
                 <input type="checkbox" className="mt-0.5" checked={webChecked} onChange={(e) => setWebChecked(e.target.checked)} disabled={disabled || saving} />
                 （本人の確認）出典のURLを開き、反映する内容が原文に書かれていることを、利用者として確認しました
@@ -562,7 +564,7 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
             <label className="flex items-start gap-2 rounded border border-caution/40 bg-caution-soft p-2 text-caution">
               <input type="checkbox" className="mt-0.5" checked={otherCompanyOk} onChange={(e) => setOtherCompanyOk(e.target.checked)} disabled={disabled || saving} />
               {fromDocument
-                ? `取り込んだ資料が、登録中の企業（${storedName || '未入力'}）の決算資料で、金額が円単位で記載されていることを確認しました。`
+                ? `取り込んだ資料が、登録中の企業（${storedName || '未入力'}）の資料であることを確認しました。金額がある場合は円換算後の値を確認し、単位表記のない資料では金額が円単位で記載されていることを確認しました。`
                 : `登録中の企業（${storedName || '未入力'}）と取得対象の企業が異なります。取得対象の企業の情報として反映することを確認しました。`}
             </label>
           ) : null}
@@ -774,7 +776,7 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
           <details className="text-[11px] text-slate-600">
             <summary className="cursor-pointer">出典・注意（{candidate.issues.length}件）</summary>
             <div className="mt-1">
-              {isPublic(candidate) ? (
+              {candidate.sources?.length ? (
                 <>
                   <div>取得元（金額は円で表示）：</div>
                   <ul className="list-disc pl-5">
@@ -785,8 +787,8 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
                 </>
               ) : (
                 <>
-                  取得元：{candidate.filer.name}（EDINET {candidate.filer.edinetCode}）・書類 {candidate.docId}・期末 {candidate.periodEnd ?? '未確認'}・金額の単位は円
-                  {candidate.amendedFromDocId ? `・元の書類 ${candidate.amendedFromDocId} より後の訂正を採用` : ''}
+                  {!isPublic(candidate) && <>取得元：{candidate.filer.name}（EDINET {candidate.filer.edinetCode}）・書類 {candidate.docId}・期末 {candidate.periodEnd ?? '未確認'}・金額の単位は円
+                  {candidate.amendedFromDocId ? `・元の書類 ${candidate.amendedFromDocId} より後の訂正を採用` : ''}</>}
                 </>
               )}
             </div>

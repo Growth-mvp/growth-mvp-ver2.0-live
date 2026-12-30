@@ -40,6 +40,8 @@ export function runDocumentFinance(args: Parameters<typeof runDocumentFinanceInn
 
 async function runDocumentFinanceInner(args: {
   files: File[];
+  companyId?: string;
+  strategyId?: string;
   token: string;
   signal?: AbortSignal;
   now?: () => string;
@@ -50,11 +52,12 @@ async function runDocumentFinanceInner(args: {
   const doFetch = args.fetchImpl ?? fetch;
   const form = new FormData();
   const target=args.autoPilotCompany||args.targetCompany;
+  if(args.autoPilotCompany) form.append('autoPilot','1');
   if(target) form.append('targetCompany',target);
   for (const f of args.files) form.append('files', f);
   const res = await doFetch('/api/stage1/import', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${args.token}` },
+    headers: { Authorization: `Bearer ${args.token}`,...(args.companyId && args.strategyId?{'X-Company-Id':args.companyId,'X-Strategy-Id':args.strategyId}:{}) },
     body: form,
     signal: args.signal,
   });
@@ -67,11 +70,16 @@ async function runDocumentFinanceInner(args: {
   };
   if (!res.ok || json.success === false) throw new Error(String(json.error ?? `import_${res.status}`));
   const fetchedAt = args.now ? args.now() : new Date().toISOString();
-  return buildDocumentCandidate({
+  const input={
     understanding:json.understanding,
     candidates: json.candidates ?? [],
     profiles: (json.documentProfiles ?? []).map((p) => p.profile),
     fetchedAt,
-    autoPilotCompany: args.autoPilotCompany,
-  });
+  };
+  const automatic=buildDocumentCandidate({...input,autoPilotCompany:args.autoPilotCompany});
+  if(args.autoPilotCompany){
+    const manual=buildDocumentCandidate(input);
+    if(manual.status==='FOUND' && (automatic.status!=='FOUND' || JSON.stringify(manual.candidate)!==JSON.stringify(automatic.candidate))) automatic.review=manual.candidate;
+  }
+  return automatic;
 }

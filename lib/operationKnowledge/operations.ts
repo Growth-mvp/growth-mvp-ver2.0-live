@@ -44,7 +44,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'home.autopilot-draft',
     screenIds: ['admin-autopilot'],
     label: 'AutoPilotで一括作成',
-    source: { file: 'components/home/AutoPilot.tsx', line: 482 },
+    source: { file: 'components/home/AutoPilot.tsx', line: 499 },
     purpose: '公開資料と登録実績を使い、STAGE1〜4の通常画面に検討用の入力と草案を作成する。',
     steps: ['管理コンソールの左メニューで「AutoPilot」を開き、「AutoPilotで一括作成」を押す。入力画面が開くだけで、処理は始まらない', '目標年度・売上高・営業利益を入力する。公式サイトと資料は任意で追加する', '「一括作成を開始」を押すと、ボタン近くに確認の吹き出しが出る。内容を読み、「理解して開始」を押すと入力を確認して処理が始まる（「戻る」で取り消せる）', '停止時は「再開する」を押す。ページを再読み込みした場合は、AutoPilotを開いて同じ目標で開始すると、保存済みの全社戦略案と部門案を利用する'],
     conditions: 'AutoPilotが有効な会社の管理者（admin）だけが実行できる。保存済みのSTAGE1論点を確認して全社戦略へ進む。財務情報も論点もない場合はSTAGE1で停止する',
@@ -147,7 +147,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage1.autofill-fetch',
     screenIds: ['stage1'],
     label: '経営情報を取得する',
-    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 503 },
+    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 505 },
     purpose:
       '会社名または証券コード（4桁）から、公開資料（有価証券報告書）の企業情報・業種・直近5期の財務・事業セグメントの候補を作る。候補を作るだけで、入力欄は変わらない。AI経営コンサルタントに「〇〇の基本情報を入力して」と依頼しても、同じ候補を作れる（結果はチャットに出る）。',
     steps: [
@@ -170,7 +170,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage1.autofill-approve',
     screenIds: ['stage1'],
     label: '承認して反映・保存',
-    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 807 },
+    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 809 },
     purpose:
       '候補の内容を入力欄へ反映し、そのまま戦略データを保存する。完了は保存できたことを確認してから表示し、AI経営コンサルタントのチャットに、反映した項目・残した項目・未取得の項目を報告する。',
     steps: [
@@ -187,7 +187,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage1.autofill-review',
     screenIds: ['stage1'],
     label: '候補を確認・承認・保存',
-    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 533 },
+    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 535 },
     purpose:
       'AI経営コンサルタントのチャット（Webから会社情報を取得）やSTAGE1の資料添付や公開資料から作った候補を、出典と確認日を見ながら確認し、必要な値を直してから承認する。承認するまで入力欄は変わらない。',
     steps: [
@@ -467,7 +467,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.attach-documents',
     screenIds: ['stage1'],
     label: '資料を添付',
-    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 496 },
+    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 498 },
     purpose:
       'STAGE1の「資料を添付」から、会社案内や決算書（PDF・Excel・CSV）を読み込み、会社の基本情報・直近5期のPL/BS・事業別財務の候補を作る。会社ナレッジ管理に登録済みの社内資料への質問は検索で扱うため、会話への再添付は不要。解析結果はファイルやDBへキャッシュせず、金額は単位（円・千円・百万円）が確認できたものだけ円に換算する。',
     steps: [
@@ -506,6 +506,17 @@ export const OPERATIONS: readonly OperationEntry[] = [
     save: { kind: 'api', target: '「経営者の思い」欄の既存の自動保存（strategy_data.ceo_intent）' },
   },
   {
+    operationId: 'stage2.complete-inputs',
+    screenIds: ['stage2'],
+    label: '未入力の理念・MVV・強み・弱みをAIで補う',
+    source: { file: 'components/stage2/MissingInputs.tsx', line: 81 },
+    purpose: '保存済みの企業情報、事業概要、財務実績をもとに空欄だけに検討用の原案を入れる。12問や戦略は変更しない。',
+    steps: ['STAGE2の入力タブで「未入力の理念・MVV・強み・弱みをAIで補う」を押す', 'AI提案と検討仮説を確認して必要に応じて編集する'],
+    conditions: '管理者のみ。対象の未入力欄がある場合に表示。未保存の変更がある場合は保存完了後に補完する。',
+    permission: {minRole:'admin',enforcement:'ui-and-api',apiRoute:'app/api/stage2/input-proposal/route.ts',mfaRequired:false,note:'所属企業の管理者のみ'},
+    save: {kind:'api',target:'既存のSTAGE2入力の自動保存'},
+  },
+  {
     operationId: 'stage2.ceo-intent',
     screenIds: ['stage2'],
     label: '経営者の思い',
@@ -520,7 +531,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.swot-input',
     screenIds: ['stage2'],
     label: 'SWOT分析',
-    source: { file: 'app/stage2/page.tsx', line: 1448 },
+    source: { file: 'app/stage2/page.tsx', line: 1458 },
     purpose: 'STAGE2の「SWOT分析」欄に、強み（S）・弱み（W）・機会（O）・脅威（T）を直接入力する。入力すると、戦略データに自動で保存される。',
     steps: [
       '「入力」タブを開き、「SWOT分析」欄を表示する',
@@ -550,7 +561,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.generate-ot',
     screenIds: ['stage2'],
     label: '市場を分析する',
-    source: { file: 'app/stage2/page.tsx', line: 4339 },
+    source: { file: 'app/stage2/page.tsx', line: 4349 },
     purpose: '市場・競争環境・顧客ニーズを調べて機会と脅威を提示する。',
     steps: ['「入力」タブで自社情報を入力する', '「市場を分析する」を押す'],
     conditions: '管理者のみ有効。実行中は無効',
@@ -561,7 +572,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.generate-draft',
     screenIds: ['stage2'],
     label: '全社戦略のたたき台を作成する',
-    source: { file: 'app/stage2/page.tsx', line: 4334 },
+    source: { file: 'app/stage2/page.tsx', line: 4344 },
     purpose: '経営者が編集した課題の内容、MVV、SWOT、財務・事業情報から、ストーリーの下書き（4章）を生成する。',
     steps: [
       '「市場分析」タブで重要な機会・脅威を選ぶ',
@@ -575,7 +586,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.deep-dive',
     screenIds: ['stage2'],
     label: 'AIともう一段掘り下げる',
-    source: { file: 'app/stage2/page.tsx', line: 2034 },
+    source: { file: 'app/stage2/page.tsx', line: 2044 },
     purpose: '対象の4問について、AIが追加の質問を1つ出す。',
     steps: [
       '「戦略議論」タブを開く',
@@ -591,7 +602,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.add-company-target',
     screenIds: ['stage2'],
     label: '+ 新規メトリクスを追加',
-    source: { file: 'app/stage2/page.tsx', line: 1428 },
+    source: { file: 'app/stage2/page.tsx', line: 1438 },
     purpose: '業績目標（売上・営業利益など）を1件追加する。',
     steps: [
       '「入力」タブの「業績目標」を開く',
@@ -606,7 +617,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.edit-final-document',
     screenIds: ['stage2'],
     label: '本文を編集する',
-    source: { file: 'app/stage2/page.tsx', line: 4469 },
+    source: { file: 'app/stage2/page.tsx', line: 4479 },
     purpose: '最終ストーリーの章本文を直接編集し、保存する。',
     steps: ['「最終確定」タブを開く', '「本文を編集する」を押す', '章本文を編集し「保存」を押す'],
     conditions: '管理者のみ。読み取り専用のときは表示されない。確定後も本文は編集できる（直したあと再確定が必要かは画面の表示で確認する）',
@@ -617,7 +628,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.generate-final',
     screenIds: ['stage2'],
     label: '経営戦略を生成',
-    source: { file: 'app/stage2/page.tsx', line: 4402 },
+    source: { file: 'app/stage2/page.tsx', line: 4412 },
     purpose: '4章の最終ストーリーを生成し、結論を作る。',
     steps: ['「戦略議論」タブでたたき台を生成する', '必要に応じて論点に回答する', '「経営戦略を生成」を押す'],
     conditions:
@@ -629,7 +640,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.commit-final-strategy',
     screenIds: ['stage2'],
     label: '全社戦略を確定し、STAGE3へ引き渡す',
-    source: { file: 'app/stage2/page.tsx', line: 4672 },
+    source: { file: 'app/stage2/page.tsx', line: 4682 },
     purpose: '最終ストーリーを確定し、STAGE3への引き渡しデータを作る。',
     steps: [
       '「最終確定」タブで内容を確認する',

@@ -115,7 +115,7 @@ describe('決算期ごとの有価証券報告書の入口', () => {
     expect(json.report.facts.pl.find((p: { year: number }) => p.year === 2026).revenue).toBe(11442246000);
     expect(json.report.segments.items).toHaveLength(2);
     expect(mockDownload).toHaveBeenCalledTimes(1);
-    expect(mockDownload).toHaveBeenCalledWith('S100YK2J', 'test-key');
+    expect(mockDownload).toHaveBeenCalledWith('S100YK2J', 'test-key', expect.any(Function));
   });
 
   it('訂正報告書があれば、その構造化データを採用し、元の書類を示す', async () => {
@@ -125,7 +125,7 @@ describe('決算期ごとの有価証券報告書の入口', () => {
     const json = await (await POST(req(VALID))).json();
     expect(json.report.docId).toBe('S100AMND');
     expect(json.report.amendedFromDocId).toBe('S100YK2J');
-    expect(mockDownload).toHaveBeenCalledWith('S100AMND', 'test-key');
+    expect(mockDownload).toHaveBeenCalledWith('S100AMND', 'test-key', expect.any(Function));
   });
 
   it('見つからなければ NOT_FOUND（取得はしない）', async () => {

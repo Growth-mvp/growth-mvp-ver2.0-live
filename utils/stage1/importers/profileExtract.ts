@@ -148,8 +148,11 @@ export function extractProfileFromPages(pages: ReadonlyArray<Pick<PdfPageText, '
 /** 取込元の名前（シート名・ファイル名）に書かれた連結・単体の区別。書かれていなければ未確認 */
 export function consolidationOfSource(source: string | undefined): ConsolidationHint {
   const s = nfkc(source ?? '');
-  if (/連結/.test(s)) return 'CONSOLIDATED';
-  if (/単体|個別/.test(s)) return 'NON_CONSOLIDATED';
+  const standalone=/非連結|単体|個別|non[- ]?consolidated|standalone/i.test(s);
+  const consolidated=/連結|consolidated/i.test(s.replace(/非連結|non[- ]?consolidated/gi,''));
+  if(standalone && consolidated) return 'UNKNOWN';
+  if (standalone) return 'NON_CONSOLIDATED';
+  if (consolidated) return 'CONSOLIDATED';
   return 'UNKNOWN';
 }
 

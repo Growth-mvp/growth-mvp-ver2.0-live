@@ -49,7 +49,7 @@ export function applyStage1Inputs(state: Stage1State, snapshot: Snapshot): 'appl
   if (!state.employees?.trim() && inputs?.employees !== undefined) profile.employees = String(inputs.employees);
   if (!String(state.fiscalYearEnd ?? '').trim() && inputs?.fiscalYearEnd) profile.fiscalYearEnd = inputs.fiscalYearEnd;
   if (!state.ticker?.trim() && inputs?.ticker) profile.ticker = inputs.ticker;
-  if (state.isListed !== true && inputs?.isListed) profile.isListed = true;
+  if (state.isListed == null && inputs?.isListed) profile.isListed = true;
   if (!state.businessSegments?.length && inputs?.segmentNames?.length) {
     profile.businessSegments = [...new Set(inputs.segmentNames)].map((name) => {
       const disclosure = inputs.segmentActuals?.find((segment) => segmentNameKey(segment.name) === segmentNameKey(name));
@@ -68,8 +68,9 @@ export function applyStage1Inputs(state: Stage1State, snapshot: Snapshot): 'appl
   const bs = mergeFinancialRows<FinanceBSRow>(state.financeBS ?? [], inputs?.bs ?? [], [...BS_KEYS]);
   const segments = profile.businessSegments ?? state.businessSegments ?? [];
   const enrichedSegments = segments.map((segment) => {
-    const found = inputs?.segmentActuals?.find((candidate) => segmentNameKey(candidate.name) === segmentNameKey(segment.name));
-    return fillDetails(segment,found);
+    const key=segmentNameKey(segment.name);
+    const matches=inputs?.segmentActuals?.filter(candidate=>segmentNameKey(candidate.name)===key);
+    return matches?.length===1 && segments.filter(s=>segmentNameKey(s.name)===key).length===1?fillDetails(segment,matches[0]):segment;
   });
   if (enrichedSegments.some((segment, index) => segment !== segments[index])) profile.businessSegments = enrichedSegments;
   const byName = new Map(Object.entries(state.segmentPL ?? {}));

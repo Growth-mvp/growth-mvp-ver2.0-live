@@ -19,7 +19,7 @@ import { normalizeCompanyName } from '@/lib/autofill/edinetIdentify';
 import { NextRequest, NextResponse } from 'next/server';
 import type { Stage1ImportResult, Stage1ImportCandidate } from '@/types/strategy';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { getAuthUserIdFromBearer, requireMembership, assertMinRole } from '@/lib/server/rbacGuard';
+import { getAuthUserIdFromBearer, requireMembership, assertMinRole, resolveCompanyIdFromStrategyId } from '@/lib/server/rbacGuard';
 import { parseCSVTables, parseExcel, detectFileType, type ExtractedTable } from '@/utils/stage1/importers/excelCsvImporter';
 import { nonYenUnitOfLabel } from '@/utils/finance/financeInputUnits';
 import {
@@ -578,9 +578,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     // ★ Step 4: requireMembership
     currentStage = 'membership';
+    const companyId=request.headers.get('x-company-id') || undefined;
+    const strategyId=request.headers.get('x-strategy-id') || undefined;
     let membership;
     try {
-      membership = await requireMembership(admin, userId);
+      membership = await requireMembership(admin, userId,companyId);
       logImportStage(reqId, currentStage, membership ? 'ok' : 'forbidden');
     } catch {
       logImportStage(reqId, currentStage, 'failed');
@@ -609,6 +611,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
 
+    if ((companyId || strategyId) && (!companyId || !strategyId || await resolveCompanyIdFromStrategyId(admin,strategyId)!==companyId)) {
+      return NextResponse.json({success:false,error:'strategy_mismatch',candidates:[]},{status:403});
+    }
     // ★ Step 6: request.formData()
     currentStage = 'form_data';
     let formData;
@@ -632,7 +637,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    const company=String(formData.get('targetCompany')??'').trim().slice(0,100);
+    const company=companyId && strategyId ? String(formData.get('targetCompany')??'').trim().slice(0,100) : '';
     const excerpts:Excerpt[]=[];
     const allCandidates: Stage1ImportCandidate[] = [];
     const documentProfiles: Array<{ fileName: string; profile: DocumentProfile }> = [];
@@ -710,7 +715,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           }
 
           // candidates が 0 の場合のみフォールバック
-          if (candidates.length === 0 && csvTables.length > 0) {
+          if (candidates.length === 0 && csvTables.length > 0 && !/予想|計画|予算|見込|forecast|budget/i.test(text)) {
             const rows = tableToRows(csvTables[0]);
             const localHints: string[] = [];
             const fallback = buildCandidatesFromCsvFallback(rows, file.name, localHints);
@@ -758,7 +763,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             const pdfResult = await parsePdfDynamic(buffer);
             candidates = buildCandidatesFromPdfText(pdfResult.pages).map((c) => ({ ...c, source: file.name }));
             fileProfile = extractProfileFromPages(pdfResult.pages, file.name);
-            if(company && (!fileProfile.companyName || normalizeCompanyName(String(fileProfile.companyName.value))===normalizeCompanyName(company))) {
+            if(company && (fileProfile.companyName ? normalizeCompanyName(String(fileProfile.companyName.value))===normalizeCompanyName(company) : !formData.has('autoPilot'))) {
               excerpts.push(...await pdfExcerpts(buffer,pdfResult.pages,file.name,candidates.some(c=>c.checked)));
             }
             tableHints.push(`${file.name}: PDF（${pdfResult.processedPages}/${pdfResult.totalPages}ページ解析）`);
@@ -777,7 +782,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           continue;
         }
         allCandidates.push(...candidates.map(c=>({...c,companyConfirmed:!!fileProfile.companyName})));
-        documentProfiles.push({ fileName: file.name, profile: fileProfile });
+        if (!formData.has('autoPilot') || fileProfile.companyName) documentProfiles.push({ fileName: file.name, profile: fileProfile });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         logImportStage(reqId, currentStage, 'parse_failed', { fileIndex });

@@ -23,6 +23,7 @@ export type ApplicableCandidate = {
   }>;
   policy?: import('./management').Policy;
   evidence?: Record<string, Evidence>;
+  sources?: SourceRef[];
   finance: FinanceYearCandidate[];
   segments: SegmentsCandidate | null;
   /** 事業部別BS（事業の名称ごと）。資料に事業部別の貸借がある時だけ */
