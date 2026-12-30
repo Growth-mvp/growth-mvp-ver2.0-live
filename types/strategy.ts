@@ -2116,6 +2116,12 @@ export type ImportCandidateKind =
  * - 画面でプレビュー表示し、ユーザーが「適用」で store に反映
  */
 export type Stage1ImportCandidate = {
+  scope?: 'CONSOLIDATED' | 'NON_CONSOLIDATED';
+  checked?: boolean;
+  companyConfirmed?: boolean;
+  requiresSourceReview?: boolean;
+  summary?: string;
+  fieldRefs?: Record<string, string>;
   /** 候補の種別 */
   kind: ImportCandidateKind;
   /** 年度（PLやBSの場合） */

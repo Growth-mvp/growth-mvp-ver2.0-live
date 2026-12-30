@@ -141,6 +141,14 @@ const inputProposalOutput = stage2InputProposalSchema.omit({ answers: true }).ex
   )),
 });
 
+// The manual input tab shares the Stage 2 model and schema without requesting answers or strategy.
+export async function proposeMissingInputs(snapshot: Snapshot, registeredInputs:Record<string,unknown>,signal:AbortSignal) {
+  const schema=stage2InputProposalSchema.omit({answers:true,opportunity:true,threat:true});
+  return generateStage2(schema,'autopilot_stage2_inputs','autopilotStage2',
+    '入力の未記入部分を検討する企業固有の原案。ceoIntentは経営者と議論する原案。本人の発言は創作しない。thoughtは理念・方針。mission,vision,valueに製品・顧客・提供価値を反映。strength,weaknessは登録した実績の年度・数値または事業特性を根拠として文中に明記。既存情報を尊重する。',
+    {snapshot,registeredInputs},signal);
+}
+
 export async function proposeStage2Inputs(snapshot: Snapshot, registeredInputs: Record<string, unknown>, signal: AbortSignal) {
   const { answersByQuestionId, ...proposal } = await generateStage2(
     inputProposalOutput, 'autopilot_stage2_inputs', 'autopilotStage2', `STAGE2の入力欄を補う検討用の原案を作る。

@@ -3,8 +3,8 @@
  * 同じ年度で照合し、一致した時だけ「連結」として扱う。単位は円のみ受け付ける。 */
 import type { CsvRow } from './edinetZip';
 
-export type FiscalYearPoint = { year: number; revenue?: number; operatingIncome?: number; netIncome?: number; totalAssets?: number; netAssets?: number };
-
+import { BS_KEYS, PL_KEYS } from './filingCandidates';
+export type FiscalYearPoint = import('@/types/strategy').FinancePLRow & import('@/types/strategy').FinanceBSRow;
 export type CheckRecord = { metric: string; year: number; summary: number; statement: number; result: 'MATCH' | 'MISMATCH' };
 
 export type ExtractedFacts = {
@@ -21,6 +21,7 @@ export type ExtractedFacts = {
   pl: FiscalYearPoint[];
   bs: FiscalYearPoint[];
   checks: CheckRecord[];
+  standalone?: boolean;
   consolidationConfirmed: boolean;
   issues: string[];
 };
@@ -33,6 +34,12 @@ const SUMMARY = {
 } as const;
 
 const STATEMENT = {
+  cogs:'jppfs_cor:CostOfSales', grossProfit:'jppfs_cor:GrossProfit',
+  sga:'jppfs_cor:SellingGeneralAndAdministrativeExpenses', tax:'jppfs_cor:IncomeTaxes',
+  interest:'jppfs_cor:InterestExpenses', depreciation:'jppfs_cor:DepreciationAndAmortizationOpeCF',
+  cash:'jppfs_cor:CashAndDeposits', ar:'jppfs_cor:NotesAndAccountsReceivableTrade',
+  ap:'jppfs_cor:NotesAndAccountsPayableTrade', inventory:'jppfs_cor:Inventories',
+  fixedAssets:'jppfs_cor:NoncurrentAssets', equity:'jppfs_cor:ShareholdersEquity',
   revenue: 'jppfs_cor:NetSales',
   operatingIncome: 'jppfs_cor:OperatingIncome',
   netIncome: 'jppfs_cor:ProfitLossAttributableToOwnersOfParent',
@@ -85,15 +92,19 @@ export function extractFacts(rows: CsvRow[]): ExtractedFacts {
 
   const summaryValues = new Map<string, number>();
   const statementValues = new Map<string, number>();
-  for (const r of rows) {
+  const standalone = /^(false|0|無)$/i.test(plainValue(rows,'jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI')??'');
+  for (const original of rows) {
+    const r = standalone ? {...original,contextId:original.contextId.replace(/_NonConsolidatedMember$/,''),
+      elementId:original.elementId.replace(/^jppfs_cor:ProfitLoss$/,STATEMENT.netIncome).replace(/^jpcrp_cor:ProfitLossSummaryOfBusinessResults$/,SUMMARY.netIncome)} : original;
+
     const offset = periodOffsetOf(r.contextId);
     if (offset === null || fiscalYear === null) continue;
     const year = fiscalYear - offset;
     const isSummary = Object.values(SUMMARY).includes(r.elementId as never) && r.scope === 'その他';
-    const isStatement = Object.values(STATEMENT).includes(r.elementId as never) && r.scope === '連結';
+    const isStatement = Object.values(STATEMENT).includes(r.elementId as never) && (standalone ? ['個別','非連結'].includes(r.scope) : r.scope==='連結');
     if (!isSummary && !isStatement) continue;
-    const n = numberOf(r.value, r.unit);
-    if (n === null) {
+    const n = r.unit==='円' ? numberOf(r.value,r.unit) : null;
+    if (n === null || !Number.isSafeInteger(n)) {
       if (r.value !== '' && r.value !== '－') issues.push(`単位が円ではない値を除外: ${r.elementId}`);
       continue;
     }
@@ -123,9 +134,10 @@ export function extractFacts(rows: CsvRow[]): ExtractedFacts {
   }
 
   // 照合が取れた時だけ、主要指標（5期）と連結財務諸表（当期・前期）を採用する。取れなければ数値は出さない。
-  if (consolidationConfirmed) {
+  if (consolidationConfirmed || standalone) {
     for (const [key, summary] of summaryValues) {
       const [metric, yearText] = key.split('|');
+      if (standalone) continue;
       (point(Number(yearText)) as Record<string, unknown>)[metric] = summary;
     }
     for (const [key, statement] of statementValues) {
@@ -135,15 +147,12 @@ export function extractFacts(rows: CsvRow[]): ExtractedFacts {
     }
   }
 
-  const pl = [...byYear.values()]
-    .filter((p) => p.revenue !== undefined || p.operatingIncome !== undefined || p.netIncome !== undefined)
-    .map((p) => ({ year: p.year, revenue: p.revenue, operatingIncome: p.operatingIncome, netIncome: p.netIncome }))
-    .sort((a, b) => a.year - b.year);
-  const bs = [...byYear.values()]
-    .filter((p) => p.totalAssets !== undefined || p.netAssets !== undefined)
-    .map((p) => ({ year: p.year, totalAssets: p.totalAssets, netAssets: p.netAssets }))
-    .sort((a, b) => a.year - b.year);
-
+  function split(keys:readonly (keyof FiscalYearPoint)[]) {
+    return [...byYear.values()].filter(p=>keys.some(k=>p[k]!==undefined))
+      .map(p=>({year:p.year,...Object.fromEntries(keys.filter(k=>p[k]!==undefined).map(k=>[k,p[k]]))})).sort((a,b)=>a.year-b.year);
+  }
+  const pl: FiscalYearPoint[]=split(PL_KEYS);
+  const bs: FiscalYearPoint[]=split(BS_KEYS);
   const employeesRow = rows.find((r) => r.elementId === 'jpcrp_cor:NumberOfEmployees' && r.contextId === 'CurrentYearInstant');
   const employees = employeesRow ? numberOf(employeesRow.value, '') : null;
   if (employees !== null) issues.push('従業員数は、連結・単体の区分を書類の要素から確定できない（未確認として扱う）');
@@ -163,7 +172,7 @@ export function extractFacts(rows: CsvRow[]): ExtractedFacts {
     pl,
     bs,
     checks,
-    consolidationConfirmed,
+    standalone, consolidationConfirmed: !standalone && consolidationConfirmed,
     issues,
   };
 }

@@ -656,7 +656,8 @@ export const okrsToKpis = (okrs: any[]) => {
   return names;
 };
 
-type FinanceUnitMetaSource = { financeUnitConfirmed?: FinanceUnitConfirmed };
+type FinanceUnitMetaSource = { financeUnitConfirmed?: FinanceUnitConfirmed; csvFinanceData?:unknown };
+type FinanceCsvMeta = { financeUnitConfirmed?: Record<string, unknown>; intakeSources?: Record<string,unknown> };
 
 /**
  * 財務金額の単位メタを csv_finance_data に保存するための値。
@@ -666,7 +667,7 @@ type FinanceUnitMetaSource = { financeUnitConfirmed?: FinanceUnitConfirmed };
 export function buildFinanceCsvUnitMeta(
   state: FinanceUnitMetaSource,
   existingCsv: Record<string, unknown> = {},
-): { financeUnitConfirmed?: Record<string, unknown> } {
+): FinanceCsvMeta {
   const confirmed: Record<string, unknown> = {
     ...((existingCsv.financeUnitConfirmed ?? {}) as Record<string, unknown>),
   };
@@ -678,7 +679,9 @@ export function buildFinanceCsvUnitMeta(
       if (Array.isArray(incoming[key])) confirmed[key] = normalizeConfirmedSegmentIds(incoming[key]);
     }
   }
-  const meta: { financeUnitConfirmed?: Record<string, unknown> } = {};
+  const meta: FinanceCsvMeta = {};
+  const intake=unwrapCsvFinanceData(state.csvFinanceData).intakeSources;
+  if(intake && typeof intake==='object' && !Array.isArray(intake))meta.intakeSources={...intake};
   if (Object.keys(confirmed).length > 0) meta.financeUnitConfirmed = confirmed;
   return meta;
 }

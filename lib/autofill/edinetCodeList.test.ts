@@ -23,6 +23,7 @@ describe('コードリストの読み取り（一覧の形式）', () => {
   it('決算日（3月31日）と証券コード（5桁→4桁）を取り出す', () => {
     expect(parseFiscalYearEnd('3月31日')).toEqual({ month: 3, day: 31 });
     expect(parseFiscalYearEnd('13月1日')).toBeNull();
+    expect(secCodeOf('130A0')).toBe('130A');
     expect(secCodeOf('59050')).toBe('5905');
     expect(secCodeOf('')).toBeNull();
   });

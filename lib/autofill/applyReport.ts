@@ -1,9 +1,10 @@
 /* 反映・保存が終わった後の結果（反映した項目・変えなかった項目・未取得の項目）を、利用者向けの文章にする。 */
-import { FINANCE_KEYS, PROFILE_LABEL, type ApplicableCandidate, type FilingApplyPlan, type FinanceKey } from './filingCandidates';
+import { FINANCE_LABEL, FINANCE_KEYS, PROFILE_LABEL, type ApplicableCandidate, type FilingApplyPlan, type FinanceKey } from './filingCandidates';
 
 export type ApplyReport = { applied: string[]; kept: string[]; unfetched: string[] };
 
 export const FINANCE_SHORT_LABEL: Record<FinanceKey, string> = {
+  ...FINANCE_LABEL,
   revenue: '売上高',
   operatingIncome: '営業利益',
   netIncome: '純利益',

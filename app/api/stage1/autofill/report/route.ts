@@ -7,24 +7,14 @@ export const maxDuration = 60;
 import { NextResponse } from 'next/server';
 import { authorizeAutofill, isDay, isId } from '@/lib/autofill/serverGuard';
 import { listAnnualDocsForDate } from '@/lib/autofill/edinetDocuments';
-import { downloadEdinetCsvZip } from '@/lib/autofill/edinetDocuments';
+import { loadAnnual } from '@/lib/autofill/loadAnnual';
 import { findAnnualReportForPeriod } from '@/lib/autofill/edinetIdentify';
-import { decodeEdinetText, parseEdinetCsv, readZipEntries } from '@/lib/autofill/edinetZip';
-import { extractFacts } from '@/lib/autofill/xbrlFacts';
 import { extractSegments } from '@/lib/autofill/segments';
 import type { EdinetDocument } from '@/lib/autofill/companyCandidates';
 
 type Body = { companyId?: unknown; strategyId?: unknown; edinetCode?: unknown; periodEnd?: unknown };
 
 const EDINET_CODE = /^E\d{5}$/;
-
-function pickCsv(entries: Array<{ name: string; data: Buffer }>, docId: string) {
-  return (
-    entries.find((e) => /jpcrp.*asr/.test(e.name)) ??
-    entries.find((e) => e.name.toLowerCase().endsWith('.csv') && e.name.includes(docId)) ??
-    entries.find((e) => e.name.toLowerCase().endsWith('.csv'))
-  );
-}
 
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as Body | null;
@@ -63,13 +53,10 @@ export async function POST(req: Request) {
   // 訂正報告書がある時は、その構造化データを採用する（元の書類との関係を示す）
   const doc: EdinetDocument = found.amendments[0] ?? found.annual;
   try {
-    const zip = await downloadEdinetCsvZip(doc.docId, apiKey);
-    const entries = readZipEntries(zip);
-    const csv = pickCsv(entries, doc.docId);
-    if (!csv) throw new Error('csv_not_found');
-    const rows = parseEdinetCsv(decodeEdinetText(csv.data));
-    const facts = extractFacts(rows);
-    const segments = extractSegments(rows, facts.periodEnd);
+    if(doc.edinetCode!==edinetCode) throw Error('filing_mismatch');
+    const {facts,rows,disclosures,policy}=await loadAnnual(doc,periodEnd,apiKey,AbortSignal.any([req.signal,AbortSignal.timeout(18000)]));
+    const segments=extractSegments(rows,facts.periodEnd);
+    segments.names=[];
     return NextResponse.json({
       status: 'FOUND',
       periodEnd,
@@ -81,7 +68,7 @@ export async function POST(req: Request) {
         submitDate: doc.submitDate,
         amendedFromDocId: found.amendments.length > 0 ? found.annual.docId : null,
         facts,
-        segments,
+        segments, disclosures, policy,
       },
     });
   } catch (e: any) {

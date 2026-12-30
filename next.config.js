@@ -24,6 +24,7 @@ const nextConfig = {
   outputFileTracingIncludes: {
     '/api/autopilot': ['./node_modules/pdf-parse/**/*', './node_modules/pdfjs-dist/**/*', './node_modules/@napi-rs/**/*'],
     '/api/stage1/import': ['./node_modules/pdf-parse/**/*', './node_modules/pdfjs-dist/**/*', './node_modules/@napi-rs/**/*'],
+    '/api/stage1/autofill/*': ['./node_modules/pdf-parse/**/*', './node_modules/pdfjs-dist/**/*', './node_modules/@napi-rs/**/*'],
   },
 
   // ✅ ビルド中はESLintエラーを無視（公開を優先）

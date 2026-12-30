@@ -28,7 +28,8 @@ export async function POST(req: Request) {
   const guard = await authorizeAutofill(req, body.companyId, body.strategyId);
   if (!guard.ok) return guard.response;
 
-  const query = parseIdentifyQuery(body.text);
+  const code = /^E\d{5}$/i.test(body.text.trim()) ? body.text.trim().toUpperCase() : '';
+  const query = code ? {name:code, secCode:undefined} : parseIdentifyQuery(body.text);
   if (!query) return NextResponse.json({ status: 'QUERY_UNCLEAR', message: '会社名または証券コード（4桁）を含めてください' });
 
   let index;
@@ -39,7 +40,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'codelist_unavailable' }, { status: 502 });
   }
 
-  const hits = index.search(query);
+  const byCode = code ? index.byEdinetCode(code) : null;
+  const hits = code ? (byCode ? [byCode] : []) : index.search(query);
   await logAuditEvent({
     companyId: guard.auth.companyId,
     actorUserId: guard.auth.userId,

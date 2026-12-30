@@ -89,10 +89,10 @@ import { useVoiceConversation } from '@/hooks/useVoiceConversation';
 import { useGptLiveConversation } from '@/hooks/useGptLiveConversation';
 import { gptLiveAllowedFor } from '@/lib/voice/gptLiveAvailability';
 import { isAttachmentRequest, isAutofillRequest, publicProfileQuery } from '@/lib/autofill/intent';
-import { describeDocumentCandidate } from '@/lib/autofill/documentSummary';
+
 import { useAutofillStore } from '@/lib/autofill/autofillStore';
 import { runAutofillPipeline } from '@/lib/autofill/client';
-import { runDocumentFinance, runPublicProfile } from '@/lib/autofill/publicClient';
+import { runPublicProfile } from '@/lib/autofill/publicClient';
 import { judgeCompanion, type CompanionAction } from '@/lib/companion/companionEngine';
 import { buildCompanionSnapshot } from '@/lib/companion/companionSnapshot';
 import { COMPANION_PROGRESS_CHANGED_EVENT, requestProgressFacts } from '@/lib/companion/companionProgressClient';
@@ -278,68 +278,6 @@ async function requestPublicProfileFromChat(args: {
     return setLast(result.message ?? PUBLIC_PROFILE_MESSAGE[result.status] ?? '公開情報から候補を作れませんでした。');
   } catch {
     setLast('公開情報からの取得に失敗しました。時間をおいて再度お試しください。');
-  }
-}
-
-/** 添付された資料（PDF・Excel・CSV）から財務の候補を作り、STAGE1の承認欄へ渡す（反映はしない） */
-async function requestDocumentFromChat(args: {
-  ticket: Parameters<typeof updateCeoChatMessages>[0];
-  files: File[];
-  companyId: string;
-  strategyId: string;
-  signal: AbortSignal;
-  isStale: () => boolean;
-}): Promise<void> {
-  const setLast = (content: string) => {
-    if (args.isStale()) return;
-    updateCeoChatMessages(args.ticket, (msgs) => [...msgs.slice(0, -1), { role: 'assistant', content }]);
-  };
-  updateCeoChatMessages(args.ticket, (msgs) => [...msgs, { role: 'assistant', content: '資料を読み込んでいます…' }]);
-  try {
-    const { data } = await supabase.auth.getSession();
-    const token = data?.session?.access_token;
-    if (!token) return setLast('ログインが必要です。');
-    const result = await runDocumentFinance({ files: args.files, token, signal: args.signal });
-    if (args.isStale()) return;
-    if (result.status === 'FOUND') {
-      useAutofillStore.getState().setPending({
-        companyId: args.companyId,
-        strategyId: args.strategyId,
-        fetchedAt: new Date().toISOString(),
-        candidate: result.candidate,
-      });
-      const years = result.candidate.finance.map((y) => `${y.year}年度`).join('・');
-      const summary = describeDocumentCandidate(result.candidate);
-      const lead = years
-        ? [
-            `資料から財務の候補を作りました（${years}）。`,
-            'STAGE1の「①企業情報・事業内容」にある候補欄で、資料が登録中の企業のものか確認し、承認すると反映して保存されます。承認するまで入力欄は変わりません。',
-          ]
-        : [
-            '資料から財務の候補は作れませんでした。取得できた項目だけを、STAGE1の候補欄に出しています。',
-            'STAGE1の「①企業情報・事業内容」にある候補欄で確認できます。承認するまで入力欄は変わりません。',
-          ];
-      return setLast(
-        [
-          ...lead,
-          summary.obtained.length > 0 ? `取得できた項目：${summary.obtained.join('、')}` : '',
-          summary.missing.length > 0 ? `取得できなかった項目：${summary.missing.join('、')}` : '',
-          ...result.candidate.issues,
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      );
-    }
-    return setLast(result.message);
-  } catch (e) {
-    const code = e instanceof Error ? e.message : '';
-    setLast(
-      code === 'insufficient_role' || code === 'forbidden'
-        ? '資料の読み込みは管理者または管理職のみ実行できます。'
-        : code === 'parse_failed'
-          ? '資料の解析中にエラーが起きたため、取り込めませんでした。取り込める内容がないという意味ではありません。時間をおいて再度お試しください。'
-          : '資料の読み込みに失敗しました。時間をおいて再度お試しください。',
-    );
   }
 }
 
@@ -726,8 +664,8 @@ export default function CEOChatPanel({ embedded = true }: Props) {
 
   // 会社が切り替わったら、入力と進行中の応答を無効化する。会話履歴の破棄はストア側が行う。
   const activeCompanyIdRef = useRef<string | null>(companyId ?? null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const attachedDocumentsRef = useRef<{ companyId: string; files: File[] } | null>(null);
+
+
   useEffect(() => {
     const nextCompanyId = companyId ?? null;
     if (activeCompanyIdRef.current === nextCompanyId) return;
@@ -1474,12 +1412,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       }
 
       if (isAttachmentRequest(trimmed)) {
-        const attached = attachedDocumentsRef.current;
-        if (latestStrategyId && requestCompanyId && attached?.companyId === requestCompanyId) {
-          await requestDocumentFromChat({ ticket, files: attached.files, companyId: requestCompanyId, strategyId: latestStrategyId, signal: controller.signal, isStale });
-        } else {
-          updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'assistant', content: '取り込み用ファイルが選択されていません。AI経営コンサルタントの入力欄からファイルを選択してください。' }]);
-        }
+        updateCeoChatMessages(ticket, msgs=>[...msgs,{ role:'assistant', content:'STAGE1の「①企業情報・事業内容」で「資料を添付」からファイルを選び、「経営情報を取得する」を押してください。取得後にまとめて確認できます。' }]);
         return true;
       }
 
@@ -1674,31 +1607,6 @@ export default function CEOChatPanel({ embedded = true }: Props) {
   const onSubmit = () => { if (input.trim()) void send(input); };
 
   // ★ Sprint 3A': Shift+Enter で AI診断送信
-  const attachDocuments = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = '';
-    if (files.length === 0 || useCeoChatStore.getState().pending) return;
-    const strategyIdNow = useStrategyStore.getState().strategyId;
-    const requestCompanyId = activeCompanyIdRef.current;
-    if (!strategyIdNow || !requestCompanyId) {
-      setNotice('戦略データを読み込み中です…少々お待ちください。');
-      return;
-    }
-    attachedDocumentsRef.current = { companyId: requestCompanyId, files };
-    const ticket = openCeoChatRequest(ownerKey);
-    const isStale = () => activeCompanyIdRef.current !== requestCompanyId || (ticket !== null && !isCeoChatRequestCurrent(ticket));
-    const controller = new AbortController();
-    askAbortRef.current = controller;
-    setCeoChatPending(ticket, true);
-    updateCeoChatMessages(ticket, (msgs) => [...msgs, { role: 'user', content: `資料を添付：${files.map((f) => f.name).join('、')}` }]);
-    try {
-      await requestDocumentFromChat({ ticket, files, companyId: requestCompanyId, strategyId: strategyIdNow, signal: controller.signal, isStale });
-    } finally {
-      if (askAbortRef.current === controller) askAbortRef.current = null;
-      if (!isStale()) setCeoChatPending(ticket, false);
-    }
-  };
-
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // Mac/Windows の日本語IME入力中は送信しない
     if (e.nativeEvent.isComposing) return;
@@ -2416,23 +2324,6 @@ export default function CEOChatPanel({ embedded = true }: Props) {
               {showTextInput ? 'Enterで送信' : null}
             </span>
             <div className="flex items-center gap-2">
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                disabled={sending || !userOK || shouldWaitForRestore}
-                className="rounded-md px-3 py-2 text-[12px] hover:bg-gray-100 min-h-[2.5rem] sm:min-h-auto disabled:text-gray-400"
-                type="button"
-              >
-                資料を添付
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".pdf,.xlsx,.xls,.csv"
-                multiple
-                className="hidden"
-                aria-label="資料を添付"
-                onChange={attachDocuments}
-              />
               <button
                 onClick={() => { clearCeoChat(); }}
                 className="rounded-md px-3 py-2 text-[12px] hover:bg-gray-100 min-h-[2.5rem] sm:min-h-auto"

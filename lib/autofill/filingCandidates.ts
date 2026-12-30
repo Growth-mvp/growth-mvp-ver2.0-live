@@ -3,16 +3,12 @@
 import type { ExtractedFacts } from './xbrlFacts';
 import { candidateFromDocument, type CompanyProfileCandidate, type Consolidation, type EdinetDocument, type FieldCandidate, type SourceRef } from './companyCandidates';
 
-export type FinanceYearCandidate = {
-  year: number;
-  revenue?: FieldCandidate<number>;
-  operatingIncome?: FieldCandidate<number>;
-  netIncome?: FieldCandidate<number>;
-  totalAssets?: FieldCandidate<number>;
-  netAssets?: FieldCandidate<number>;
-  cash?: FieldCandidate<number>;
-  interestBearingDebt?: FieldCandidate<number>;
-};
+export const PL_KEYS = ['revenue','operatingIncome','netIncome','grossProfit','cogs','sga','depreciation','interest','tax'] as const;
+export const BS_KEYS = ['totalAssets','netAssets','cash','interestBearingDebt','ar','ap','inventory','fixedAssets','investedCapital','equity','nopat'] as const;
+export type FinanceKey = typeof PL_KEYS[number] | typeof BS_KEYS[number];
+export type FinanceYearCandidate = { year: number } & Partial<Record<FinanceKey, FieldCandidate<number>>>;
+export type SegmentDetails = Pick<import('@/types/strategy').BusinessSegment, 'summary'|'mainProductsServices'|'keyCustomers'|'expansionScope'>;
+export type Evidence = { ref: string; raw: number; unit: string | null; consolidation: Consolidation; fetchedAt: string; requiresSourceReview?: boolean };
 
 /** 承認して反映できる候補の共通部分（EDINET・公開情報・資料のいずれからも作れる） */
 export type ApplicableCandidate = {
@@ -25,6 +21,10 @@ export type ApplicableCandidate = {
     businessContent: FieldCandidate<string>;
     industry: FieldCandidate<string>;
   }>;
+  policy?: import('./management').Policy;
+  evidence?: Record<string, Evidence>;
+  segmentConflicts?: import('./segmentConflicts').SegmentConflict[];
+  sources?: SourceRef[];
   finance: FinanceYearCandidate[];
   segments: SegmentsCandidate | null;
   /** 事業部別BS（事業の名称ごと）。資料に事業部別の貸借がある時だけ */
@@ -40,10 +40,10 @@ export type FilingCandidate = ApplicableCandidate & {
   reports: ReportRef[];
 };
 
-export type SegmentYearCandidate = { year: number; sales?: number; operatingIncome?: number };
+export type SegmentYearCandidate = Omit<import('@/types/strategy').FinancePLRow, 'revenue'> & { sales?: number };
 
 /** 事業の名称と、最新期の売上・営業利益（円）。byYear は全期の値（事業別PLの反映に使う） */
-export type SegmentItemCandidate = { name: string | null; memberCode: string; sales?: number; operatingIncome?: number; byYear?: SegmentYearCandidate[] };
+export type SegmentItemCandidate = SegmentDetails & { proposed?: boolean; requiresSourceReview?: boolean; sourceRef?: string; name: string | null; memberCode: string; sales?: number; operatingIncome?: number; byYear?: SegmentYearCandidate[] };
 
 export type SegmentsCandidate = {
   periodEnd: string | null;
@@ -52,7 +52,7 @@ export type SegmentsCandidate = {
 };
 
 /** 事業部別BSの項目（事業部への配賦に必要な項目。SegmentBSRowの項目と同じ） */
-export const SEGMENT_BS_KEYS = ['ar', 'inventory', 'ap', 'fixedAssets', 'interestBearingDebt', 'equity'] as const;
+export const SEGMENT_BS_KEYS = ['totalAssets', 'investedCapital', 'ar', 'inventory', 'ap', 'fixedAssets', 'interestBearingDebt', 'equity'] as const;
 export type SegmentBSKey = (typeof SEGMENT_BS_KEYS)[number];
 export type SegmentBSYearCandidate = { year: number; totalAssets?: number } & Partial<Record<SegmentBSKey, number>>;
 export type SegmentBSCandidate = { name: string; byYear: SegmentBSYearCandidate[] };
@@ -60,12 +60,10 @@ export type SegmentBSCandidate = { name: string; byYear: SegmentBSYearCandidate[
 export type ReportRef = { docId: string; docTypeCode: string | null; periodEnd: string | null; amendedFromDocId: string | null };
 
 export type ProfileKey = 'companyName' | 'ticker' | 'fiscalYearEnd' | 'isListed' | 'location' | 'employees' | 'businessContent' | 'industry';
-export type FinanceKey = 'revenue' | 'operatingIncome' | 'netIncome' | 'totalAssets' | 'netAssets' | 'cash' | 'interestBearingDebt';
-
 export const PROFILE_KEYS: ProfileKey[] = ['companyName', 'ticker', 'fiscalYearEnd', 'isListed', 'location', 'employees', 'businessContent', 'industry'];
-export const FINANCE_KEYS: FinanceKey[] = ['revenue', 'operatingIncome', 'netIncome', 'totalAssets', 'netAssets', 'cash', 'interestBearingDebt'];
+export const FINANCE_KEYS: FinanceKey[] = [...PL_KEYS, ...BS_KEYS];
 /** 貸借対照表（時点）の項目。損益と違い、年度の行の BS 側（financeBS）に保存する */
-export const BS_FINANCE_KEYS: FinanceKey[] = ['totalAssets', 'netAssets', 'cash', 'interestBearingDebt'];
+export const BS_FINANCE_KEYS: FinanceKey[] = [...BS_KEYS];
 
 export const PROFILE_LABEL: Record<ProfileKey, string> = {
   companyName: '会社名',
@@ -79,6 +77,8 @@ export const PROFILE_LABEL: Record<ProfileKey, string> = {
 };
 
 export const FINANCE_LABEL: Record<FinanceKey, string> = {
+  grossProfit:'売上総利益', cogs:'売上原価', sga:'販管費', depreciation:'減価償却費', interest:'支払利息', tax:'法人税等',
+  ar:'売上債権', ap:'仕入債務', inventory:'棚卸資産', fixedAssets:'固定資産', investedCapital:'投下資本', equity:'株主資本', nopat:'NOPAT',
   revenue: '売上高',
   operatingIncome: '営業利益',
   netIncome: '親会社株主に帰属する当期純利益',
@@ -168,7 +168,7 @@ export type CurrentFilingProfile = Record<ProfileKey, string | boolean | undefin
 export type SegmentPatchItem = { name: string; memberCode: string; revenueMillion?: number; profitMillion?: number };
 export type CurrentFinanceRow = { year: number } & Partial<Record<FinanceKey, number | null>>;
 
-export type SegmentPLRowPatch = { year: number; revenue?: number; operatingIncome?: number };
+export type SegmentPLRowPatch = import('@/types/strategy').FinancePLRow;
 export type SegmentPLPatch = Record<string, SegmentPLRowPatch[]>;
 export type SegmentBSPatch = Record<string, Array<{ year: number } & Partial<Record<SegmentBSKey, number>>>>;
 
@@ -305,7 +305,7 @@ function planSegmentRows(args: {
 }): Record<string, Array<{ year: number } & Record<string, unknown>>> | null {
   const patch: Record<string, Array<{ year: number } & Record<string, unknown>>> = {};
   for (const item of args.items) {
-    if (!args.names.includes(item.name)) continue;
+    if (item.name in Object.prototype || !args.names.includes(item.name)) continue;
     const rows = new Map<number, { year: number } & Record<string, unknown>>();
     for (const r of args.current?.[item.name] ?? []) rows.set(r.year, { ...r });
     let changed = false;
@@ -336,7 +336,7 @@ function planSegmentPL(args: {
   overwriteYears: number[];
 }): SegmentPLPatch | null {
   const items: SegmentRowsItem[] = (args.candidate.segments?.items ?? []).flatMap((i) =>
-    i.name ? [{ name: i.name, byYear: (i.byYear ?? []).map((y) => ({ year: y.year, values: { revenue: y.sales, operatingIncome: y.operatingIncome } })) }] : [],
+    i.name ? [{ name: i.name, byYear: (i.byYear ?? []).map((y) => ({ year: y.year, values: Object.fromEntries(PL_KEYS.map(k => [k,k === 'revenue' ? y.sales : y[k]])) })) }] : [],
   );
   return planSegmentRows({ items, current: args.currentSegmentPL, names: args.segmentPlNames ?? [], overwriteYears: args.overwriteYears }) as SegmentPLPatch | null;
 }

@@ -14,6 +14,7 @@ export function runPublicProfile(args: Parameters<typeof runPublicProfileInner>[
 
 async function runPublicProfileInner(args: {
   name: string;
+  officialUrl?: string;
   companyId: string;
   strategyId: string;
   token: string;
@@ -24,7 +25,7 @@ async function runPublicProfileInner(args: {
   const res = await doFetch('/api/stage1/autofill/web', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${args.token}` },
-    body: JSON.stringify({ companyId: args.companyId, strategyId: args.strategyId, name: args.name }),
+    body: JSON.stringify({ companyId: args.companyId, strategyId: args.strategyId, name: args.name, officialUrl:args.officialUrl }),
     signal: args.signal,
   });
   const raw = await res.text();
@@ -39,33 +40,48 @@ export function runDocumentFinance(args: Parameters<typeof runDocumentFinanceInn
 
 async function runDocumentFinanceInner(args: {
   files: File[];
+  companyId?: string;
+  strategyId?: string;
   token: string;
   signal?: AbortSignal;
   now?: () => string;
+  targetCompany?:string;
   autoPilotCompany?: string;
   fetchImpl?: typeof fetch;
 }): Promise<PublicCandidateResult> {
   const doFetch = args.fetchImpl ?? fetch;
   const form = new FormData();
+  const target=args.autoPilotCompany||args.targetCompany;
+  if(args.autoPilotCompany) form.append('autoPilot','1');
+  if(target) form.append('targetCompany',target);
   for (const f of args.files) form.append('files', f);
   const res = await doFetch('/api/stage1/import', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${args.token}` },
+    headers: { Authorization: `Bearer ${args.token}`,...(args.companyId && args.strategyId?{'X-Company-Id':args.companyId,'X-Strategy-Id':args.strategyId}:{}) },
     body: form,
     signal: args.signal,
   });
   const json = (await res.json().catch(() => ({}))) as {
     success?: boolean;
     candidates?: Stage1ImportCandidate[];
+    understanding?:import('./understand').Understanding;
     documentProfiles?: Array<{ fileName: string; profile: DocumentProfile }>;
     error?: string;
+    previewText?: string;
   };
   if (!res.ok || json.success === false) throw new Error(String(json.error ?? `import_${res.status}`));
   const fetchedAt = args.now ? args.now() : new Date().toISOString();
-  return buildDocumentCandidate({
+  const input={
+    understanding:json.understanding,
     candidates: json.candidates ?? [],
     profiles: (json.documentProfiles ?? []).map((p) => p.profile),
     fetchedAt,
-    autoPilotCompany: args.autoPilotCompany,
-  });
+  };
+  const automatic=buildDocumentCandidate({...input,autoPilotCompany:args.autoPilotCompany});
+  if (json.previewText && automatic.status==='FOUND') automatic.candidate.issues.push(json.previewText);
+  if(args.autoPilotCompany){
+    const manual=buildDocumentCandidate(input);
+    if(manual.status==='FOUND' && (automatic.status!=='FOUND' || JSON.stringify(manual.candidate)!==JSON.stringify(automatic.candidate))) automatic.review=manual.candidate;
+  }
+  return automatic;
 }

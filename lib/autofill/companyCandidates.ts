@@ -47,8 +47,8 @@ const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 export function tickerOfSecCode(secCode: string | null): string | null {
   if (!secCode) return null;
   const s = secCode.trim();
-  if (/^\d{4}$/.test(s)) return s;
-  if (/^\d{5}$/.test(s) && s.endsWith('0')) return s.slice(0, 4);
+  if (/^\d[0-9A-Z]\d[0-9A-Z]$/.test(s)) return s;
+  if (/^\d[0-9A-Z]\d[0-9A-Z]0$/.test(s)) return s.slice(0, 4);
   return null;
 }
 

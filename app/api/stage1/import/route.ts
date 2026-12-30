@@ -14,10 +14,13 @@
  * - 1ファイル統合向け matrix（kind,segmentName,item,2019年度,...）を正式対応
  */
 
+import { createHash } from 'node:crypto';
+import { pdfExcerpts, understand, type Excerpt } from '@/lib/autofill/understand';
+import { normalizeCompanyName } from '@/lib/autofill/edinetIdentify';
 import { NextRequest, NextResponse } from 'next/server';
 import type { Stage1ImportResult, Stage1ImportCandidate } from '@/types/strategy';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { getAuthUserIdFromBearer, requireMembership, assertMinRole } from '@/lib/server/rbacGuard';
+import { getAuthUserIdFromBearer, requireMembership, assertMinRole, resolveCompanyIdFromStrategyId } from '@/lib/server/rbacGuard';
 import { parseCSVTables, parseExcel, detectFileType, type ExtractedTable } from '@/utils/stage1/importers/excelCsvImporter';
 import { nonYenUnitOfLabel } from '@/utils/finance/financeInputUnits';
 import {
@@ -576,9 +579,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     // ★ Step 4: requireMembership
     currentStage = 'membership';
+    const companyId=request.headers.get('x-company-id') || undefined;
+    const strategyId=request.headers.get('x-strategy-id') || undefined;
     let membership;
     try {
-      membership = await requireMembership(admin, userId);
+      membership = await requireMembership(admin, userId,companyId);
       logImportStage(reqId, currentStage, membership ? 'ok' : 'forbidden');
     } catch {
       logImportStage(reqId, currentStage, 'failed');
@@ -607,6 +612,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
 
+    if ((companyId || strategyId) && (!companyId || !strategyId || await resolveCompanyIdFromStrategyId(admin,strategyId)!==companyId)) {
+      return NextResponse.json({success:false,error:'strategy_mismatch',candidates:[]},{status:403});
+    }
     // ★ Step 6: request.formData()
     currentStage = 'form_data';
     let formData;
@@ -630,6 +638,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
+    const company=companyId && strategyId ? String(formData.get('targetCompany')??'').trim().slice(0,100) : '';
+    const excerpts: Excerpt[] = [];
+    const uniqueFiles = new Set<string>();
+    const pdfCount = files.filter(file => /\.pdf$/i.test(file.name)).length;
+    const imagesPerPdf = Math.max(1, Math.floor(4 / Math.max(1, pdfCount)));
+    let imagesLeft = 4;
     const allCandidates: Stage1ImportCandidate[] = [];
     const documentProfiles: Array<{ fileName: string; profile: DocumentProfile }> = [];
     const warnings: string[] = [];
@@ -651,6 +665,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       try {
         const arrayBuf = await file.arrayBuffer();
         buffer = Buffer.from(arrayBuf);
+        const digest = createHash('sha256').update(buffer).digest('hex');
+        if (uniqueFiles.has(digest)) continue;
+        uniqueFiles.add(digest);
         logImportStage(reqId, currentStage, 'ok', { fileIndex });
       } catch (bufErr) {
         const errMsg = bufErr instanceof Error ? bufErr.message : String(bufErr);
@@ -706,7 +723,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           }
 
           // candidates が 0 の場合のみフォールバック
-          if (candidates.length === 0 && csvTables.length > 0) {
+          if (candidates.length === 0 && csvTables.length > 0 && !/予想|計画|予算|見込|forecast|budget/i.test(text)) {
             const rows = tableToRows(csvTables[0]);
             const localHints: string[] = [];
             const fallback = buildCandidatesFromCsvFallback(rows, file.name, localHints);
@@ -754,6 +771,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             const pdfResult = await parsePdfDynamic(buffer);
             candidates = buildCandidatesFromPdfText(pdfResult.pages).map((c) => ({ ...c, source: file.name }));
             fileProfile = extractProfileFromPages(pdfResult.pages, file.name);
+            const companyConfirmed = Boolean(fileProfile.companyName &&
+              normalizeCompanyName(String(fileProfile.companyName.value)) === normalizeCompanyName(company));
+            if (company && (companyConfirmed || !fileProfile.companyName)) {
+              const parts = await pdfExcerpts(buffer, pdfResult.pages, file.name, candidates.some(c => c.checked),
+                Math.min(imagesPerPdf, imagesLeft));
+              imagesLeft -= parts.filter(part => part.image).length;
+              excerpts.push(...parts.map(part => {
+                const page = part.ref.match(/ P(\d+)$/)?.[1];
+                return {
+                  ...part,
+                  companyConfirmed,
+                  verifiedCells: candidates.filter(c => c.checked && page && c.sourceRef?.match(/^PDF:P(\d+)\b/)?.[1] === page),
+                };
+              }));
+            }
             tableHints.push(`${file.name}: PDF（${pdfResult.processedPages}/${pdfResult.totalPages}ページ解析）`);
             if (pdfResult.warnings.length > 0) {
               warnings.push(...pdfResult.warnings.map((w) => `${file.name}: ${w}`));
@@ -765,8 +797,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         }
 
         logImportStage(reqId, currentStage, 'parsed', { fileIndex, candidateCount: candidates.length });
-        allCandidates.push(...candidates);
-        documentProfiles.push({ fileName: file.name, profile: fileProfile });
+        if(company && fileProfile.companyName && normalizeCompanyName(String(fileProfile.companyName.value))!==normalizeCompanyName(company)){
+          warnings.push(file.name+'：会社名が異なるため除外しました');
+          continue;
+        }
+        allCandidates.push(...candidates.map(c=>({...c,companyConfirmed:!!fileProfile.companyName})));
+        if (!formData.has('autoPilot') || fileProfile.companyName) documentProfiles.push({ fileName: file.name, profile: fileProfile });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         logImportStage(reqId, currentStage, 'parse_failed', { fileIndex });
@@ -797,7 +833,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    const result: Stage1ImportResult & { documentProfiles: typeof documentProfiles } = {
+    const understanding = excerpts.length ? await understand(company, excerpts, request.signal) : undefined;
+    if (understanding?.reading?.status === 'api_error' || understanding?.reading?.status === 'invalid_result') {
+      warnings.push('AIで資料を照合できませんでした。表や文字から取得した候補を表示します。');
+    }
+    const result: Stage1ImportResult & { documentProfiles: typeof documentProfiles; understanding?:typeof understanding } = {
+      understanding,
       success: true,
       documentProfiles,
       candidates: normalized,
@@ -808,7 +849,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const elapsedMs = Date.now() - startTime;
     logImportStage(reqId, 'response', 'completed', { status: 200, fileCount: files.length, candidateCount: normalized.length, elapsedMs });
 
-    return NextResponse.json(result);
+    return NextResponse.json(result,{headers:{'Cache-Control':'no-store'}});
   } catch {
     const elapsedMs = Date.now() - startTime;
     logImportStage(reqId, currentStage, 'failed', { status: 500, elapsedMs });

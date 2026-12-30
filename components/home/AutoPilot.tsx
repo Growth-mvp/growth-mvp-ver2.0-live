@@ -3,6 +3,8 @@
 import { z, ZodError } from 'zod';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
+import { approvedEvidence } from '@/lib/autofill/approvedEvidence';
+import { applyPolicy } from '@/lib/autofill/management';
 import { applyStage1Inputs } from '@/lib/autopilot/applyStage1';
 import { canRunAutoPilot } from '@/lib/autopilot/permission';
 import { officialUrlSchema, snapshotSchema, type Snapshot } from '@/lib/autopilot/schema';
@@ -10,6 +12,7 @@ import { runStage2WorkingDraft, type StageRequest } from '@/lib/autopilot/stage2
 import { runStage3WorkingDraft, verifyStage3Adoption } from '@/lib/autopilot/stage3WorkingDraft';
 import { applyGoals, goalFieldsSchema, initialGoalFields } from '@/lib/autopilot/goals';
 import { documentInputs } from '@/lib/autopilot/documentInputs';
+import { useAutofillStore } from '@/lib/autofill/autofillStore';
 import { runDocumentFinance } from '@/lib/autofill/publicClient';
 import { AutoPilotPlanSchema } from '@/lib/cascade/stage3StrategyBook';
 import { plannedProjectIdOf } from '@/lib/cascade/stage3Confirm';
@@ -214,27 +217,15 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       if (needsCompanyName || goalsChanged) await save('stage2:autopilot-goals');
 
 
-      const initial = await loadStage1();
-      setSnapshot(initial);
-      setNotices(initial.publicData?.notices ?? []);
-      const state = current();
-      if (state.dirty) throw new Error('「全体保存」で編集中の内容を保存してから再開してください。');
-      let checked = initial;
-      let evidence = initial.publicData;
       let inputsChanged = needsCompanyName || goalsChanged;
-      const applied = applyStage1Inputs(state, initial);
-      if (applied === 'source_changed') throw new Error('会社情報が変わりました。再読み込みしてから再開してください。');
-      if (applied === 'applied') {
-        inputsChanged = true;
-        await save('stage1:autopilot-public-input');
-        checked = await loadStage1(true);
-      }
+      let documentBusiness:NonNullable<Snapshot['publicData']>['business']=null;
       if (files.length) {
         setDetail('添付資料を読み取り中');
+        const baseline=await loadStage1(true);
         const before = current();
         const token = await accessToken();
         const result = await runDocumentFinance({
-          files, autoPilotCompany: name, token, signal: controller.signal,
+          companyId, strategyId, files, autoPilotCompany: name, token, signal: controller.signal,
         }).catch(() => ({
           status: 'NOT_CONFIRMED' as const,
           message: '添付資料を読み取れませんでした。公開情報と登録済みデータで続けます。',
@@ -243,21 +234,53 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
         if (after.dirty || after.revision !== before.revision || after.version !== before.version) {
           throw new Error('資料の読み取り中に会社情報が変わりました。再開してください。');
         }
-        if (result.status === 'FOUND') {
-          const attached = documentInputs(checked, result.candidate);
-          const outcome = applyStage1Inputs(after, attached);
-          if (outcome === 'source_changed') throw new Error('会社情報が変わりました。再読み込みしてから再開してください。');
-          if (outcome === 'applied') {
-            inputsChanged = true;
-            await save('stage1:autopilot-document-input');
-            checked = await loadStage1(true);
+        function holdForReview(candidate:import('@/lib/autofill/publicCandidate').PublicCandidate){
+          const inbox=useAutofillStore.getState();
+          if(inbox.pending) {
+            setNotices(prev=>[...prev,'未確認の資料があります。既存候補を確認後、STAGE1で資料を再取得してください。']);
+            return;
           }
-          if (attached.publicData?.business) {
-            evidence = { ...attached.publicData, ...evidence, business: attached.publicData.business };
-          }
+          inbox.setPending({companyId,strategyId,candidate,fetchedAt:new Date().toISOString()});
+          setNotices(prev=>[...prev,'添付資料の要確認項目をSTAGE1に残しました。画面の再読み込み前に確認してください。']);
+        }
+        if ('review' in result && result.review) holdForReview(result.review);
+        let attached:Snapshot|undefined;
+        if(result.status==='FOUND') {
+          try { attached=documentInputs(baseline,result.candidate); }
+          catch { if(!result.review) holdForReview(result.candidate); }
         } else {
           setNotices((existing) => [...existing, result.message]);
         }
+        if (attached) {
+          const outcome = applyStage1Inputs(after, attached);
+          if (outcome === 'source_changed') throw new Error('会社情報が変わりました。再読み込みしてから再開してください。');
+          if(result.status==='FOUND'&&outcome==='applied') after.recordIntakeSources?.(approvedEvidence(result.candidate,after,current()));
+          const policyChanged=applyPolicy(after,attached.stage1Inputs?.policy);
+          if (outcome === 'applied'||policyChanged) {
+            inputsChanged = true;
+            await save('stage1:autopilot-document-input');
+
+          }
+          if (attached.publicData?.business) {
+            documentBusiness=attached.publicData.business;
+          }
+        }
+      }
+      const initial = await loadStage1();
+      setSnapshot(initial);
+      setNotices(prev=>[...prev,...initial.publicData?.notices??[]]);
+      const state = current();
+      if (state.dirty) throw new Error('「全体保存」で編集中の内容を保存してから再開してください。');
+      let checked = initial;
+      let evidence = initial.publicData;
+      if(documentBusiness) evidence={companyName:name,financials:null,notices:[],...evidence,business:documentBusiness};
+      const applied = applyStage1Inputs(state, initial);
+      if (applied === 'source_changed') throw new Error('会社情報が変わりました。再読み込みしてから再開してください。');
+      const policyChanged=applyPolicy(state,initial.stage1Inputs?.policy);
+      if (applied === 'applied'||policyChanged) {
+        inputsChanged = true;
+        await save('stage1:autopilot-public-input');
+        checked = await loadStage1(true);
       }
       if (checked.suggestedFinancialIssue) {
         const after = current();

@@ -1,0 +1,12 @@
+{
+  "source":"https://www.nihonseikan.co.jp/ir/pdf/20260625_yuho.pdf",
+  "company":"日本製罐株式会社",
+  "years":[2025,2026],
+  "unit":"千円",
+  "companyPL":{"revenue":[11259429,11442246],"cogs":[10407955,10349103],"grossProfit":[851473,1093142],"sga":[1392207,1401006],"operatingIncome":[-540734,-307863],"depreciation":[408562,380179],"interest":[23772,32945],"tax":[62909,72669],"netIncome":[-335325,-346736]},
+  "companyBS":{"cash":[1901368,1784682],"ar":[1881382,1606595],"ap":[2498923,2254384],"fixedAssets":[5882394,6136676],"totalAssets":[12966663,12975874],"equity":[3148642,2791253],"netAssets":[5019990,4856436]},
+  "segments":{
+    "金属缶製造販売事業":{"revenue":[11095694,11278329],"operatingIncome":[-624312,-391504],"depreciation":[369969,340347],"totalAssets":[8892813,8715360]},
+    "不動産賃貸事業":{"revenue":[163735,163917],"operatingIncome":[83578,83641],"depreciation":[38593,39831],"totalAssets":[504506,561675]}
+  }
+}

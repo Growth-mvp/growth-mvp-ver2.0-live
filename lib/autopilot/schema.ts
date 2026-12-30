@@ -1,3 +1,5 @@
+import { policySchema } from '@/lib/autofill/management';
+import { PL_KEYS, BS_KEYS, SEGMENT_BS_KEYS } from '@/lib/autofill/filingCandidates';
 import { z } from 'zod';
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
 
@@ -43,7 +45,13 @@ const webSource = z.object({
 const yen = z.number().int().safe();
 const fiscalYear = z.number().int().min(1900).max(2200);
 
+function moneyFields<K extends string>(keys: readonly K[]) {
+  const optional = yen.optional();
+  return Object.fromEntries(keys.map(k => [k, optional])) as Record<K, typeof optional>;
+}
+
 export const stage1InputsSchema = z.object({
+  policy:policySchema.optional(),
   ticker: z.string().regex(/^[0-9A-Z]{4}$/).optional(),
   fiscalYearEnd: z.string().regex(/^(?:[1-9]|1[0-2])$/).optional(),
   isListed: z.literal(true).optional(),
@@ -54,17 +62,15 @@ export const stage1InputsSchema = z.object({
   segmentActuals: z.array(z.object({
     name: shortText,
     summary: z.string().trim().min(1).max(240).optional(),
+    mainProductsServices: z.array(shortText).max(12).optional(),
+    keyCustomers: z.array(shortText).max(3).optional(),
+    expansionScope: z.enum(['domestic','overseas','both']).optional(),
     rows: z.array(z.object({
-      year: fiscalYear, revenue: yen.optional(), operatingIncome: yen.optional(), totalAssets: yen.optional(),
-      depreciation: yen.nonnegative().optional(),
-    })).max(2),
+      year: fiscalYear, ...moneyFields(PL_KEYS), ...moneyFields(SEGMENT_BS_KEYS),
+    })).max(5),
   })).max(24).optional(),
-  pl: z.array(z.object({
-    year: fiscalYear, revenue: yen.optional(), operatingIncome: yen.optional(), netIncome: yen.optional(),
-  })).max(5).optional(),
-  bs: z.array(z.object({
-    year: fiscalYear, totalAssets: yen.optional(), netAssets: yen.optional(),
-  })).max(5).optional(),
+  pl: z.array(z.object({ year: fiscalYear, ...moneyFields(PL_KEYS) })).max(5).optional(),
+  bs: z.array(z.object({ year: fiscalYear, ...moneyFields(BS_KEYS) })).max(5).optional(),
 });
 
 export const publicDataSchema = z.object({
@@ -91,6 +97,8 @@ export const stage1IssueSchema = z.object({
 
 export const snapshotSchema = z.object({
   stage1Inputs: stage1InputsSchema.optional(),
+  needsPolicy: z.boolean().optional(),
+  needsFinanceData: z.boolean().optional(),
   needsSegmentData: z.boolean().optional(),
   stage1Blockers: z.array(z.string().max(260)).max(75).optional(),
   suggestedFinancialIssue: stage1IssueSchema.optional(),
@@ -106,7 +114,7 @@ export const snapshotSchema = z.object({
   business: optionalContext,
   customerSegment: optionalContext,
   segments: z.array(shortText).max(24),
-  principles: z.object({ mission: optionalContext, vision: optionalContext, values: optionalContext, ceoIntent: optionalContext }),
+  principles: z.object({ thought:optionalContext.optional(), mission: optionalContext, vision: optionalContext, values: optionalContext, ceoIntent: optionalContext }),
   targets: z.array(z.object({ label: shortText, value: z.number().finite(), unit: shortText, year: z.number().int().nullable() })).max(20),
   departments: z.array(z.object({
     id: shortText, name: shortText,

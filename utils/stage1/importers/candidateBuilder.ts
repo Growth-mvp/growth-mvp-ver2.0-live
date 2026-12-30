@@ -1,3 +1,4 @@
+import { statementRows } from './statementRows';
 // /utils/stage1/importers/candidateBuilder.ts
 /**
  * テーブル/テキストから Stage1ImportCandidate を生成
@@ -28,6 +29,8 @@ const PL_FIELD_PATTERNS: Record<string, RegExp[]> = {
 
 /** BS項目のマッピング */
 const BS_FIELD_PATTERNS: Record<string, RegExp[]> = {
+  investedCapital: [/投下資本/i, /invested\s*capital/i],
+  nopat: [/^NOPAT/i, /税引後営業利益/i],
   cash: [/現金?及び?預金?/i, /現預金/i, /cash/i],
   ar: [/売掛金/i, /受取手形/i, /売上債権/i, /accounts?\s*receivable/i, /a\/r/i],
   inventory: [/棚卸資産/i, /商品/i, /製品/i, /inventory/i, /inventories/i],
@@ -153,12 +156,13 @@ function detectSheetUnitFromTable(table: ExtractedTable): string | undefined {
   for (const t of texts) {
     const unit = nonYenUnitInSheetText(t);
     if (unit) return unit;
+    if (/単位\s*[:：]?\s*円/.test(t)) return '円';
   }
   return undefined;
 }
 
-const LONG_YEAR_HEADER = /^(年度|年|決算期|期)$/;
-const LONG_SEGMENT_HEADER = /事業名|事業部名|セグメント名|セグメント/;
+const LONG_YEAR_HEADER = /^(年度|年|決算期|期|fiscal\s*year|year|fy)$/i;
+const LONG_SEGMENT_HEADER = /事業名|事業部名|セグメント名|セグメント|segment|division/i;
 
 function yearOfCell(v: unknown): number | null {
   const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d{4}$/.test(v.trim()) ? Number(v.trim()) : NaN;
@@ -190,7 +194,7 @@ function buildCandidatesFromLongTable(
     const bs = matchField(h, BS_FIELD_PATTERNS);
     return bs ? { field: bs, bs: true } : null;
   };
-  const valueFields = table.headers
+  const valueFields = table.headers.filter(h=>!/予想|計画|予算|見込|forecast|budget/i.test(h))
     .filter((h) => h !== yearHeader && h !== segmentHeader)
     .flatMap((h) => {
       const f = fieldOf(h);
@@ -200,7 +204,8 @@ function buildCandidatesFromLongTable(
 
   const isSegment = scope === 'segment' || segmentHeader !== null;
   const out: Stage1ImportCandidate[] = [];
-  for (const row of table.rows) {
+  for (const [rowIndex,row] of table.rows.entries()) {
+    if(Object.values(row).some(v=>typeof v==='string' && /予想|計画値|予算|見込|forecast|budget/i.test(v))) continue;
     const year = yearOfCell((row as any)[yearHeader]);
     if (year === null) continue;
     const seg = segmentHeader ? String((row as any)[segmentHeader] ?? '').trim() : '';
@@ -215,7 +220,7 @@ function buildCandidatesFromLongTable(
         year,
         fields: { [vf.field]: value },
         confidence: 0.7,
-        sourceRef: `${(table as any).sourceRef}:${vf.header}`,
+        sourceRef: `${table.sourceRef}:${vf.header} R${rowIndex+2} C${table.headers.indexOf(vf.header)+1}`,
         source: table.sourceRef ?? '',
         ...(explicitUnit ? { fieldUnits: { [vf.field]: explicitUnit } } : {}),
         ...(sheetUnit ? { sheetUnit } : {}),
@@ -230,7 +235,10 @@ export function buildCandidatesFromTable(table: ExtractedTable): Stage1ImportCan
   const sheetUnit = detectSheetUnitFromTable(table);
   const candidates: Stage1ImportCandidate[] = [];
 
-  const { scope, segmentName } = detectScopeFromTable(table);
+  const detected = detectScopeFromTable(table);
+  const scope=table.headers.some(h=>LONG_SEGMENT_HEADER.test(h))?'segment':detected.scope;
+  const segmentName=detected.segmentName;
+  if(/予想|計画|予算|見込|forecast|budget/i.test(table.sheetName??'')) return [];
 
   // ★ NEW：シート名から財務諸表種別を検出（PL か BS か）
   const sheetName = String((table as any).sheetName ?? '').trim();
@@ -267,7 +275,7 @@ export function buildCandidatesFromTable(table: ExtractedTable): Stage1ImportCan
     // ★修正：Object.keys()[0] に依存せず、明示的にitemNameColumn を使用
     const itemName = itemNameColumn ? String((row as any)[itemNameColumn] ?? '').trim() : '';
 
-    if (!itemName) {
+    if (!itemName || /予想|計画|予算|見込|forecast|budget/i.test(itemName)) {
       continue;
     }
 
@@ -314,7 +322,7 @@ export function buildCandidatesFromTable(table: ExtractedTable): Stage1ImportCan
             year,
             fields: { [plField]: value },
             confidence: 0.7,
-            sourceRef: `${(table as any).sourceRef}:${itemName}`,
+            sourceRef: `${table.sourceRef}:${itemName} R${rowIdx+2} C${table.headers.indexOf(yearCol.column)+1}`,
             source: table.sourceRef ?? '',
             ...(explicitUnit ? { fieldUnits: { [plField]: explicitUnit } } : {}),
             ...(sheetUnit ? { sheetUnit } : {}),
@@ -337,7 +345,7 @@ export function buildCandidatesFromTable(table: ExtractedTable): Stage1ImportCan
             year,
             fields: { [bsField]: value },
             confidence: 0.7,
-            sourceRef: `${(table as any).sourceRef}:${itemName}`,
+            sourceRef: `${table.sourceRef}:${itemName} R${rowIdx+2} C${table.headers.indexOf(yearCol.column)+1}`,
             source: table.sourceRef ?? '',
             ...(explicitUnit ? { fieldUnits: { [bsField]: explicitUnit } } : {}),
             ...(sheetUnit ? { sheetUnit } : {}),
@@ -349,7 +357,10 @@ export function buildCandidatesFromTable(table: ExtractedTable): Stage1ImportCan
   }
 
   // 同一年度・同一kindの候補をマージ
-  const merged = mergeCandidates(candidates);
+  // 「純資産」と「純資産合計」が競合する場合は合計を先に表示し、異なる値も照合用に残す。
+  const hasTotal = candidates.some(c => c.fields.netAssets !== undefined && c.sourceRef?.includes('純資産合計'));
+  const defer = (c: Stage1ImportCandidate) => Number(c.fields.netAssets !== undefined && !c.sourceRef?.includes('純資産合計'));
+  const merged = mergeCandidates(hasTotal ? candidates.sort((a,b) => defer(a) - defer(b)) : candidates);
 
   // ★ DEBUG：テーブル解析終了
   if (typeof process !== 'undefined' && process.env.NEXT_PUBLIC_DEBUG_HYDRATE === '1') {
@@ -403,6 +414,8 @@ function bsItemsInLine(line: string): Array<{ field: string; value: number }> {
  * PDFテキストから候補を生成（簡易実装）
  */
 export function buildCandidatesFromPdfText(pages: PdfPageText[]): Stage1ImportCandidate[] {
+  const checked = statementRows(pages);
+  if (checked.length) return checked;
   const candidates: Stage1ImportCandidate[] = [];
   const pdfSheetUnit = pages.map((p) => nonYenUnitInSheetText(p.text ?? '')).find((u) => u !== undefined);
 
@@ -502,6 +515,7 @@ function findYearColumns(headers: string[]): Array<{ column: string; year: numbe
 
 
   for (const header of headers) {
+    if(/予想|計画|予算|見込|forecast|budget/i.test(header)) continue;
     let matched = false;
     for (const pattern of YEAR_PATTERNS) {
       const match = header.match(pattern);
@@ -586,8 +600,14 @@ function mergeCandidates(candidates: Stage1ImportCandidate[]): Stage1ImportCandi
   for (const c of candidates) {
     const key = `${c.kind}:${c.year ?? ''}:${c.segmentName ?? ''}`;
     const existing = map.get(key);
+    const refs=Object.fromEntries(Object.keys(c.fields).map(field=>[field,c.sourceRef??'']));
+    if(existing && !c.sourceRef?.startsWith('PDF:') && Object.keys(c.fields).some(k=>existing.fields[k]!==undefined && existing.fields[k]!==c.fields[k])){
+      map.set(key+':'+map.size,{...c,fieldRefs:refs});
+      continue;
+    }
 
     if (existing) {
+      existing.fieldRefs = {...existing.fieldRefs,...refs};
       existing.fields = { ...(existing as any).fields, ...(c as any).fields };
       existing.fieldUnits = { ...(existing.fieldUnits ?? {}), ...(c.fieldUnits ?? {}) };
       existing.sheetUnit = existing.sheetUnit ?? c.sheetUnit;
@@ -596,7 +616,7 @@ function mergeCandidates(candidates: Stage1ImportCandidate[]): Stage1ImportCandi
         (existing as any).sourceRef = `${(existing as any).sourceRef}, ${(c as any).sourceRef}`;
       }
     } else {
-      map.set(key, { ...(c as any) });
+      map.set(key, { ...c,fieldRefs:refs });
     }
   }
 

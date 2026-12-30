@@ -1,6 +1,9 @@
 /* 過去の有価証券報告書（決算期ごと）を1つの候補にまとめる。
  * 年度ごとの値は、その年度の報告書の値を基本にする。後の書類の値が、丸め（百万円単位）を超えて違う時は、
  * 修正（再表示）とみなし、新しい書類の値を採用して注意に残す。直近5期だけを対象にする。 */
+import { combineDisclosures } from './filingDetails';
+import { segmentConflictMessage } from './segmentConflicts';
+import type { SegmentActuals } from '@/lib/autopilot/reportableSegments';
 import type { ExtractedFacts, FiscalYearPoint } from './xbrlFacts';
 import type { SegmentExtract } from './segments';
 import { mapEdinetIndustry } from './industryMap';
@@ -27,6 +30,8 @@ export type ReportExtract = {
   amendedFromDocId: string | null;
   facts: ExtractedFacts;
   segments: SegmentExtract;
+  disclosures?: SegmentActuals[];
+  policy?: import('./management').Policy;
 };
 
 export type FilerInfo = {
@@ -118,13 +123,23 @@ export function buildMultiYearCandidate(args: { filer: FilerInfo; reports: Repor
           issues.push(`${year}年度の${FINANCE_LABEL[k]}：${other.docId}の値（${ov}）が${holder.docId}の値（${value}）と異なる（過去の書類との差）。${holder.docId}の値を採用`);
         }
       }
-      const cand: FieldCandidate<number> = { value, source: { ...srcOf(holder), periodEnd: String(year) }, fiscalYear: year, consolidation: holder.facts.consolidationConfirmed ? ('CONSOLIDATED' as Consolidation) : ('UNKNOWN' as Consolidation) };
+      const cand: FieldCandidate<number> = { value, source: { ...srcOf(holder), periodEnd: String(year) }, fiscalYear: year, consolidation: holder.facts.standalone ? 'NON_CONSOLIDATED' : holder.facts.consolidationConfirmed ? ('CONSOLIDATED' as Consolidation) : ('UNKNOWN' as Consolidation) };
       (entry as unknown as Record<string, FieldCandidate<number>>)[k] = cand;
     }
     if (METRICS.some((k) => (entry as unknown as Record<string, unknown>)[k] !== undefined)) finance.set(year, entry);
   }
 
-  const segments: SegmentsCandidate | null = latest.segments.items.length > 0
+  const disclosed = combineDisclosures(reports.map(r=>r.disclosures??[]), fy);
+  const segmentConflicts = disclosed.flatMap(segment => segment.conflicts ?? []);
+  issues.push(...segmentConflicts.map(segmentConflictMessage));
+  const segmentBS = disclosed.map(({name,rows})=>({name,byYear:rows.filter(r=>r.totalAssets!==undefined).map(({year,totalAssets})=>({year,totalAssets}))})).filter(s=>s.byYear.length);
+  const segments: SegmentsCandidate | null = reports.some(r=>r.disclosures) ? disclosed.length ? {
+    periodEnd:latest.periodEnd,issues:[],items:disclosed.map(({name,summary,rows})=>{
+      const byYear=rows.map(({year,revenue,operatingIncome,depreciation})=>({year,sales:revenue,operatingIncome,depreciation}));
+      const current=byYear.find(r=>r.year===fy);
+      return {name,memberCode:name,summary,byYear,sales:current?.sales,operatingIncome:current?.operatingIncome};
+    })
+  } : null : latest.segments.items.length > 0
     ? {
         periodEnd: latest.segments.periodEnd,
         items: latest.segments.items.map((it, i) => ({
@@ -152,7 +167,8 @@ export function buildMultiYearCandidate(args: { filer: FilerInfo; reports: Repor
     profile,
     profileExtra,
     finance: [...finance.values()].sort((a, b) => a.year - b.year),
-    segments,
+    segments, segmentBS, segmentConflicts, policy:latest.policy,
+    sources:reports.map(srcOf),
     reports: reportRefs,
     issues,
   };

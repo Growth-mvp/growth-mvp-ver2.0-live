@@ -55,6 +55,7 @@ const PRIORITY_KEYWORDS = [
   'セグメント別',
   '事業セグメント',
   '注記',
+  '経営理念', '経営方針', 'メッセージ', '事業の内容', '中期経営計画', 'mission', 'vision', 'value',
   '財務諸表',
   '経営成績',
   '財政状態',
@@ -73,7 +74,7 @@ const PRIORITY_KEYWORDS = [
 ];
 
 /** ページ処理の上限 */
-const MAX_PAGES = 25;
+const MAX_PAGES = 500;
 
 /** 優先ページが見つからない場合のサンプリング数 */
 const FALLBACK_SAMPLE_PAGES = 10;

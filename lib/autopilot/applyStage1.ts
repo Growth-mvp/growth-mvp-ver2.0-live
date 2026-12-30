@@ -1,3 +1,5 @@
+import { fillDetails } from '@/lib/autofill/management';
+import { PL_KEYS, BS_KEYS, SEGMENT_BS_KEYS } from '@/lib/autofill/filingCandidates';
 import { normalizeCompanyName } from '@/lib/autofill/edinetIdentify';
 import { summaryFollowsPL } from '@/lib/autofill/financeWrite';
 import type { StrategyState } from '@/store/strategyStore';
@@ -47,7 +49,7 @@ export function applyStage1Inputs(state: Stage1State, snapshot: Snapshot): 'appl
   if (!state.employees?.trim() && inputs?.employees !== undefined) profile.employees = String(inputs.employees);
   if (!String(state.fiscalYearEnd ?? '').trim() && inputs?.fiscalYearEnd) profile.fiscalYearEnd = inputs.fiscalYearEnd;
   if (!state.ticker?.trim() && inputs?.ticker) profile.ticker = inputs.ticker;
-  if (state.isListed !== true && inputs?.isListed) profile.isListed = true;
+  if (state.isListed == null && inputs?.isListed) profile.isListed = true;
   if (!state.businessSegments?.length && inputs?.segmentNames?.length) {
     profile.businessSegments = [...new Set(inputs.segmentNames)].map((name) => {
       const disclosure = inputs.segmentActuals?.find((segment) => segmentNameKey(segment.name) === segmentNameKey(name));
@@ -62,12 +64,13 @@ export function applyStage1Inputs(state: Stage1State, snapshot: Snapshot): 'appl
   }
 
   const previousPL = state.financePL ?? [];
-  const pl = mergeFinancialRows<FinancePLRow>(previousPL, inputs?.pl ?? [], ['revenue', 'operatingIncome', 'netIncome']);
-  const bs = mergeFinancialRows<FinanceBSRow>(state.financeBS ?? [], inputs?.bs ?? [], ['totalAssets', 'netAssets']);
+  const pl = mergeFinancialRows<FinancePLRow>(previousPL, inputs?.pl ?? [], [...PL_KEYS]);
+  const bs = mergeFinancialRows<FinanceBSRow>(state.financeBS ?? [], inputs?.bs ?? [], [...BS_KEYS]);
   const segments = profile.businessSegments ?? state.businessSegments ?? [];
   const enrichedSegments = segments.map((segment) => {
-    const found = inputs?.segmentActuals?.find((candidate) => segmentNameKey(candidate.name) === segmentNameKey(segment.name));
-    return !segment.summary?.trim() && found?.summary ? { ...segment, summary: found.summary } : segment;
+    const key=segmentNameKey(segment.name);
+    const matches=inputs?.segmentActuals?.filter(candidate=>segmentNameKey(candidate.name)===key);
+    return matches?.length===1 && segments.filter(s=>segmentNameKey(s.name)===key).length===1?fillDetails(segment,matches[0]):segment;
   });
   if (enrichedSegments.some((segment, index) => segment !== segments[index])) profile.businessSegments = enrichedSegments;
   const byName = new Map(Object.entries(state.segmentPL ?? {}));
@@ -79,12 +82,12 @@ export function applyStage1Inputs(state: Stage1State, snapshot: Snapshot): 'appl
     if (segments.filter(({ name }) => segmentNameKey(name) === key).length !== 1) continue;
     const matches = inputs?.segmentActuals?.filter((candidate) => segmentNameKey(candidate.name) === key);
     if (matches?.length !== 1) continue;
-    const merged = mergeFinancialRows(byName.get(segment.name) ?? [], matches[0].rows, ['revenue', 'operatingIncome', 'depreciation']);
+    const merged = mergeFinancialRows(byName.get(segment.name) ?? [], matches[0].rows, [...PL_KEYS]);
     if (merged) {
       byName.set(segment.name, merged);
       changedSegments.push(segment.name);
     }
-    const balance = mergeFinancialRows(segmentBS.get(segment.name) ?? [], matches[0].rows, ['totalAssets']);
+    const balance = mergeFinancialRows(segmentBS.get(segment.name) ?? [], matches[0].rows, [...SEGMENT_BS_KEYS]);
     if (balance) {
       segmentBS.set(segment.name, balance);
       changedBS.push(segment.name);

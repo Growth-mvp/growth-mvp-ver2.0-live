@@ -133,6 +133,10 @@ export async function identifyCompany(
 
 /** 依頼文から、証券コード（4桁）か会社名を取り出す。取り出せなければ null（推測で決めない） */
 export function parseIdentifyQuery(text: string): IdentifyQuery | null {
+  const exact=text.normalize('NFKC').trim();
+  if(/^\d[\dA-Z]\d[\dA-Z]$/i.test(exact))return {secCode:exact.toUpperCase()};
+  const named=/^(.{2,100})の基本情報$/u.exec(exact);
+  if(named && !/\d{4}|証券コード/.test(named[1]))return {name:named[1]};
   const code = /(?<!\d)(\d{4})(?!\d)/.exec(text.normalize('NFKC'));
   if (code) return { secCode: code[1] };
   const intent = /(基本情報|財務|有価証券報告書|有報|会社情報|企業情報|PL|BS|上場企業)/;
@@ -180,7 +184,7 @@ export async function findAnnualReportForPeriod(
 
   let scanned = 0;
   const amendments: EdinetDocument[] = [];
-  const isOwnAnnual = (d: EdinetDocument) => d.docTypeCode === ANNUAL_REPORT_CODE && d.edinetCode === q.edinetCode && d.periodEnd === q.periodEnd;
+  const isOwnAnnual = (d: EdinetDocument) => !d.withdrawn && d.docTypeCode === ANNUAL_REPORT_CODE && d.edinetCode === q.edinetCode && d.periodEnd === q.periodEnd;
   const isOwnAmendment = (d: EdinetDocument) => d.docTypeCode === AMENDED_REPORT_CODE && d.edinetCode === q.edinetCode && d.periodEnd === q.periodEnd && !d.withdrawn;
 
   const scanDays = async (days: string[]): Promise<{ annual: EdinetDocument | null; exhausted: boolean }> => {

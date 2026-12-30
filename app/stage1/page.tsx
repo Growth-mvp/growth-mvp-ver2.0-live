@@ -644,7 +644,7 @@ export default function Stage1Page() {
 
             <SectionCard id="company" title="① 企業情報・事業内容" defaultOpen={false}>
               <ReadOnlyBlock readOnly={!canEdit}>
-                <CompanyAutofillPanel disabled={!canEdit} />
+                <CompanyAutofillPanel disabled={!canEdit} allowPolicy={isAdmin} />
                 <CompanyAndBusinessPanel readOnly={!canEdit} disabled={!canEdit} />
               </ReadOnlyBlock>
             </SectionCard>

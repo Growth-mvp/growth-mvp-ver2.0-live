@@ -255,7 +255,8 @@ export function detectFileType(
 function parseNumber(s: string): number | null {
   if (!s) return null;
 
-  let cleaned = s.trim();
+  let cleaned = s.normalize('NFKC').trim().replace(/^[△▲]/,'-');
+  if(!cleaned || /[$€]/.test(cleaned)) return null;
 
   // 括弧で囲まれている場合はマイナス
   const isNegative = cleaned.startsWith('(') && cleaned.endsWith(')');
@@ -270,6 +271,7 @@ function parseNumber(s: string): number | null {
   cleaned = cleaned.replace(/[−–]/g, '-');
 
   // 数値に変換
+  if (!cleaned) return null;
   const num = Number(cleaned);
   if (Number.isFinite(num)) {
     return isNegative ? -num : num;

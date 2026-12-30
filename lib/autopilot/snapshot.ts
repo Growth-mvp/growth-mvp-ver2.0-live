@@ -170,6 +170,13 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
   ];
   const snapshot = snapshotSchema.safeParse({
     baseRevision: finite(row.revision) ?? undefined,
+    needsPolicy: !normalized.mission?.trim() || !normalized.vision?.trim() || !normalized.value?.trim() || !normalized.ceoIntent?.trim(),
+    needsFinanceData: actuals.length < 5 || actuals.slice(0,5).some(({year})=>{
+      const pl=normalized.financePL?.find(r=>r.year===year);
+      const bs=normalized.financeBS?.find(r=>r.year===year);
+      return pl?.revenue==null || pl.operatingIncome==null || pl.netIncome==null || pl.depreciation==null ||
+        bs?.totalAssets==null || bs.netAssets==null || bs.cash==null;
+    }),
     needsSegmentData,
     stage1Blockers,
     suggestedFinancialIssue,
@@ -182,6 +189,7 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
     customerSegment: textOf(normalized.customerSegment),
     segments: segments.slice(0, 24),
     principles: {
+      ...(normalized.thought ? {thought:textOf(normalized.thought)}:{}),
       mission: textOf(normalized.mission), vision: textOf(normalized.vision),
       values: textOf(normalized.value), ceoIntent: textOf(normalized.ceoIntent),
     },

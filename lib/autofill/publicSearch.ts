@@ -61,6 +61,9 @@ export async function searchPublicCompanyProfile(
   officialUrl?: string,
 ): Promise<PublicSearchResult> {
   const confirmedOn = now.toISOString().slice(0, 10);
+  if(!companyName.trim() || companyName.length>100 || /[\r\n@：:＝=<>!?！？。]|売上高|営業利益|社外秘|機密|入力して|取得して|[0-9,]+\s*(?:円|千円|百万円|億円)/u.test(companyName.normalize('NFKC'))) {
+    return {status:'failed',facts:[],confirmedOn};
+  }
   const params = getResponsesParamsForProcess('ceoChatWebSearch');
   let response: unknown;
   try {

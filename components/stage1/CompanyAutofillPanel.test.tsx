@@ -88,7 +88,7 @@ afterEach(() => {
 
 async function fetchFor(text: string) {
   fireEvent.change(screen.getByRole('textbox', { name: '会社名・証券コード・相談文' }), { target: { value: text } });
-  fireEvent.click(screen.getByRole('button', { name: '候補を取得' }));
+  fireEvent.click(screen.getByRole('button', { name: '経営情報を取得する' }));
   await waitFor(() => expect(screen.getByRole('button', { name: APPROVE })).toBeTruthy());
 }
 
@@ -214,7 +214,7 @@ describe('公開資料からの基本情報の候補（承認するまで反映�
     });
     render(<CandidatePanel />);
     fireEvent.change(screen.getByRole('textbox', { name: '会社名・証券コード・相談文' }), { target: { value: '東洋' } });
-    fireEvent.click(screen.getByRole('button', { name: '候補を取得' }));
+    fireEvent.click(screen.getByRole('button', { name: '経営情報を取得する' }));
     await waitFor(() => expect(screen.getByText(/証券コード（4桁）を付けて/)).toBeTruthy());
     expect(screen.getByText(/東洋水産株式会社/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: APPROVE })).toBeNull();
@@ -227,7 +227,7 @@ describe('公開資料からの基本情報の候補（承認するまで反映�
     routeFetch({ report: async () => { await gate; return reportFound(); } });
     render(<CandidatePanel />);
     fireEvent.change(screen.getByRole('textbox', { name: '会社名・証券コード・相談文' }), { target: { value: '日本製罐' } });
-    fireEvent.click(screen.getByRole('button', { name: '候補を取得' }));
+    fireEvent.click(screen.getByRole('button', { name: '経営情報を取得する' }));
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('有価証券報告書を確認しています'));
     await act(async () => release());
     await waitFor(() => expect(screen.getByRole('button', { name: APPROVE })).toBeTruthy());
@@ -249,9 +249,9 @@ describe('公開資料からの基本情報の候補（承認するまで反映�
     render(<CandidatePanel />);
     await fetchFor('日本製罐');
     act(() => setStore({ companyId: 'co-b', strategyId: 'st-b' }));
-    fireEvent.click(screen.getByRole('button', { name: APPROVE }));
+    expect(screen.queryByRole("button", { name: APPROVE })).toBeNull();
     expect(useStrategyStore.getState().companyName).toBe('');
-    expect(screen.getByRole('alert').textContent).toContain('企業が切り替わったため');
+    expect(screen.queryByText(/日本製罐株式会社/)).toBeNull();
     expect(mockSave).not.toHaveBeenCalled();
   });
 });
