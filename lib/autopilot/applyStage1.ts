@@ -53,7 +53,7 @@ export function applyStage1Inputs(state: Stage1State, snapshot: Snapshot): 'appl
   const segmentNames = new Set(inputs?.segmentNames?.filter((name) => name?.trim()));
   if (!state.businessSegments?.length && segmentNames.size) {
     profile.businessSegments = [...segmentNames].map((name) => {
-      const disclosure = inputs.segmentActuals?.find((segment) => segmentNameKey(segment.name) === segmentNameKey(name));
+      const disclosure = inputs?.segmentActuals?.find((segment) => segmentNameKey(segment.name) === segmentNameKey(name));
       const latest = [...(disclosure?.rows ?? [])].sort((a, b) => b.year - a.year)[0];
       return {
         id: crypto.randomUUID(), name,
