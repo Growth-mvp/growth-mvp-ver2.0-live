@@ -170,6 +170,12 @@ export function makeSnapshot(row: Record<string, unknown>, asOfMonth: string) {
   ];
   const snapshot = snapshotSchema.safeParse({
     baseRevision: finite(row.revision) ?? undefined,
+    needsFinanceData: actuals.length < 5 || actuals.slice(0,5).some(({year})=>{
+      const pl=normalized.financePL?.find(r=>r.year===year);
+      const bs=normalized.financeBS?.find(r=>r.year===year);
+      return pl?.revenue==null || pl.operatingIncome==null || pl.netIncome==null || pl.depreciation==null ||
+        bs?.totalAssets==null || bs.netAssets==null || bs.cash==null;
+    }),
     needsSegmentData,
     stage1Blockers,
     suggestedFinancialIssue,

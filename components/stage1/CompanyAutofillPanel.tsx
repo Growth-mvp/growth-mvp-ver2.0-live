@@ -44,6 +44,7 @@ const ERROR_TEXT: Record<string, string> = {
 
 const DISPLAY_TEXT_MAX = 60;
 const SEGMENT_BS_LABEL: Record<SegmentBSKey, string> = {
+  totalAssets: '総資産', investedCapital: '投下資本',
   ar: '売掛金',
   inventory: '棚卸資産',
   ap: '買掛金',

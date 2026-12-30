@@ -165,6 +165,7 @@ test('説明文がない報告セグメントも、XBRLラベルと当期の事�
     scope: '連結', periodType: '期間', unitId: 'JPY', unit: '円', value: '0', ...fields,
   });
   jest.mocked(parseEdinetCsv).mockReturnValue([
+    csvRow({ contextId:'CurrentYearDuration', elementId:'jpcrp_cor:SegmentInformationTextBlock', value:'報告セグメントの利益は、営業利益ベースの数値です。' }),
     csvRow({ contextId: `CurrentYearDuration_${steel}`, value: '11278329000' }),
     csvRow({ contextId: `CurrentYearDuration_${steel}`, elementId: 'jpcrp_cor:SegmentProfitLoss', label: 'セグメント利益又は損失', value: '-391504000' }),
     csvRow({ contextId: `CurrentYearInstant_${steel}`, elementId: 'jpcrp_cor:SegmentAssets', label: 'セグメント資産', value: '8715360000' }),
@@ -195,6 +196,7 @@ test('日本製罐型のPDFからCSVが読めない場合も、両年度・両�
 ３【事業の内容】
 金属缶製造販売事業、不動産賃貸事業を行う。
 ４【関係会社の状況】
+報告セグメントの利益は、営業利益ベースの数値です。
 -- 72 of 97 --
 （単位：千円）
 報告セグメント

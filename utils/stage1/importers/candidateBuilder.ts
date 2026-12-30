@@ -1,3 +1,4 @@
+import { statementRows } from './statementRows';
 // /utils/stage1/importers/candidateBuilder.ts
 /**
  * テーブル/テキストから Stage1ImportCandidate を生成
@@ -403,6 +404,8 @@ function bsItemsInLine(line: string): Array<{ field: string; value: number }> {
  * PDFテキストから候補を生成（簡易実装）
  */
 export function buildCandidatesFromPdfText(pages: PdfPageText[]): Stage1ImportCandidate[] {
+  const checked = statementRows(pages);
+  if (checked.length) return checked;
   const candidates: Stage1ImportCandidate[] = [];
   const pdfSheetUnit = pages.map((p) => nonYenUnitInSheetText(p.text ?? '')).find((u) => u !== undefined);
 

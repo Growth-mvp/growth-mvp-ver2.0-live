@@ -74,6 +74,7 @@ async function runAutofillPipelineInner(args: {
       edinetCode: filer.edinetCode,
       periodEnd,
     });
+    if (!r.ok && r.status>=500) { missingPeriods.push(periodEnd); continue; }
     if (!r.ok) throw new Error(String(r.json.error ?? `report_${r.status}`));
     if (r.json.status === 'FOUND') {
       const rep = r.json.report as {
@@ -84,8 +85,9 @@ async function runAutofillPipelineInner(args: {
         amendedFromDocId: string | null;
         facts: ExtractedFacts;
         segments: SegmentExtract;
+        disclosures?: ReportExtract['disclosures'];
       };
-      reports.push({ docId: rep.docId, docTypeCode: rep.docTypeCode, periodEnd: rep.periodEnd, submitDate: rep.submitDate, amendedFromDocId: rep.amendedFromDocId, facts: rep.facts, segments: rep.segments });
+      reports.push({ docId: rep.docId, docTypeCode: rep.docTypeCode, periodEnd: rep.periodEnd, submitDate: rep.submitDate, amendedFromDocId: rep.amendedFromDocId, facts: rep.facts, segments: rep.segments, disclosures:rep.disclosures });
     } else {
       missingPeriods.push(periodEnd);
       if (r.json.status === 'BUDGET_EXCEEDED') {

@@ -1,12 +1,9 @@
 /* 財務の反映：store の損益（financePL）と貸借（financeBS）の行を、年度ごとに結び付けて計画を適用し、
  * 変わった配列だけを返す。既存の行や項目は、計画が指定したものだけを変える。 */
-import { BS_FINANCE_KEYS, type CurrentFinanceRow, type FilingApplyPlan, type FinanceKey } from './filingCandidates';
+import { BS_KEYS, PL_KEYS, type CurrentFinanceRow, type FilingApplyPlan, type FinanceKey } from './filingCandidates';
 
 type PlRow = { year: number; revenue?: number | null; operatingIncome?: number | null; netIncome?: number | null } & Record<string, unknown>;
 type BsRow = { year: number; totalAssets?: number | null; netAssets?: number | null; cash?: number | null; interestBearingDebt?: number | null } & Record<string, unknown>;
-
-const PL_KEYS: FinanceKey[] = ['revenue', 'operatingIncome', 'netIncome'];
-const BS_KEYS: FinanceKey[] = BS_FINANCE_KEYS;
 
 export function combineFinance(pl: PlRow[], bs: BsRow[]): CurrentFinanceRow[] {
   const years = new Set<number>([...pl.map((r) => r.year), ...bs.map((r) => r.year)]);
@@ -17,13 +14,8 @@ export function combineFinance(pl: PlRow[], bs: BsRow[]): CurrentFinanceRow[] {
       const b = bs.find((r) => r.year === year);
       return {
         year,
-        revenue: p?.revenue ?? undefined,
-        operatingIncome: p?.operatingIncome ?? undefined,
-        netIncome: p?.netIncome ?? undefined,
-        totalAssets: b?.totalAssets ?? undefined,
-        netAssets: b?.netAssets ?? undefined,
-        cash: b?.cash ?? undefined,
-        interestBearingDebt: b?.interestBearingDebt ?? undefined,
+        ...Object.fromEntries(PL_KEYS.map(k => [k, p?.[k] ?? undefined])),
+        ...Object.fromEntries(BS_KEYS.map(k => [k, b?.[k] ?? undefined])),
       };
     });
 }
@@ -38,8 +30,8 @@ export function splitFinanceWrite(plan: FilingApplyPlan, pl: PlRow[], bs: BsRow[
     for (const k of applied.keys) {
       const value = row[k];
       if (value === undefined || value === null) continue;
-      if (PL_KEYS.includes(k)) changedPl.set(applied.year, { ...changedPl.get(applied.year), [k]: value });
-      if (BS_KEYS.includes(k)) changedBs.set(applied.year, { ...changedBs.get(applied.year), [k]: value });
+      if (PL_KEYS.some(x=>x===k)) changedPl.set(applied.year, { ...changedPl.get(applied.year), [k]: value });
+      if (BS_KEYS.some(x=>x===k)) changedBs.set(applied.year, { ...changedBs.get(applied.year), [k]: value });
     }
   }
 

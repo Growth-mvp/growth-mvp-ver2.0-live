@@ -5,7 +5,7 @@ import type { DocumentProfile } from '@/utils/stage1/importers/profileExtract';
 import { consolidationOfSource, mergeProfiles } from '@/utils/stage1/importers/profileExtract';
 import type { FieldCandidate, SourceRef, Consolidation } from './companyCandidates';
 import {
-  BUSINESS_CONTENT_MAX,
+  BUSINESS_CONTENT_MAX, PL_KEYS, BS_KEYS,
   SEGMENT_BS_KEYS,
   type ApplicableCandidate,
   type FinanceKey,
@@ -31,8 +31,8 @@ const PROFILE_LINE = /^(会社名|所在地|業種|従業員数|事業内容|主
 const SINGLE_VALUE_LABELS = ['会社名', '所在地', '業種', '従業員数'];
 const BUSINESS_LABELS = ['事業内容', '主要商品・サービス', '事業展開地域'] as const;
 const FINANCE_SOURCE_KEYS: Record<'companyPL' | 'companyBS', FinanceKey[]> = {
-  companyPL: ['revenue', 'operatingIncome', 'netIncome'],
-  companyBS: ['totalAssets', 'netAssets', 'cash', 'interestBearingDebt'],
+  companyPL: [...PL_KEYS],
+  companyBS: [...BS_KEYS],
 };
 const YEN_FACTOR: Readonly<Record<string, number>> = { 円: 1, 千円: 1_000, 百万円: 1_000_000 };
 const LOW_CONFIDENCE = 0.7;
@@ -162,24 +162,40 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
     if (names.some((company) => name !== company)) {
       return { status: 'NOT_CONFIRMED', message: '添付資料に対象企業と異なる会社名が見つかりました。' };
     }
-    const candidates = args.candidates.filter((candidate) => candidate.confidence >= LOW_CONFIDENCE).map((candidate) => ({
-      ...candidate,
-      fields: Object.fromEntries(Object.entries(candidate.fields).filter(([key]) => {
-        const unit = yenFactor(candidate, key);
-        return unit?.unit != null;
-      })),
-    }));
-    const scopes = new Set(candidates.filter((candidate) =>
-      (candidate.kind === 'companyPL' || candidate.kind === 'companyBS') && Object.keys(candidate.fields).length
-    ).map((candidate) => consolidationOfSource(candidate.source)));
-    args = {
-      ...args,
-      candidates: scopes.size > 1
-        ? candidates.filter((candidate) => candidate.kind !== 'companyPL' && candidate.kind !== 'companyBS')
-        : candidates,
-    };
+    const candidates = args.candidates.filter(c => (c.checked || c.confidence >= LOW_CONFIDENCE)
+      && !/計画|予算|予想|見込|forecast|budget/i.test([c.source,c.sourceRef].join(' '))
+      && (!c.source || (names.length && (c.scope || consolidationOfSource(c.source) !== 'UNKNOWN'))));
+    const consolidated = candidates.some(c => (c.scope ?? consolidationOfSource(c.source)) === 'CONSOLIDATED');
+    args = { ...args, candidates: candidates.filter(c=>!consolidated || (c.scope ?? consolidationOfSource(c.source)) === 'CONSOLIDATED') };
   }
+  const evidence: NonNullable<ApplicableCandidate['evidence']> = {};
+  const conflicts = new Set<string>();
   const issues: string[] = [];
+  const values = new Map<string, number>();
+  // Compare at field granularity in yen. Never let a duplicate row suppress unrelated fields.
+  const id = (c: Stage1ImportCandidate,k:string) => JSON.stringify([c.kind,c.segmentName?.trim(),c.year,k]);
+  for (const c of args.candidates) {
+    for (const [k,raw] of Object.entries(c.fields)) {
+      const f = yenFactor(c,k);
+      if (!f || typeof raw !== 'number' || (!f.unit && args.autoPilotCompany)) continue;
+      const key=id(c,k);
+      const v=Math.round(raw*f.factor);
+      if (!Number.isSafeInteger(v)) continue;
+      if (values.has(key)) {
+        if(values.get(key)!==v) {
+          conflicts.add(key);
+          issues.push('要確認：'+key+' '+values.get(key)+'円 / '+v+'円（'+(c.source??'資料')+'）');
+        }
+        continue;
+      }
+      values.set(key,v);
+      evidence[key]={raw,unit:f.unit,ref:[c.source,c.fieldRefs?.[k]??c.sourceRef].filter(Boolean).join(' '),fetchedAt:args.fetchedAt,consolidation:c.scope??consolidationOfSource(c.source)};
+    }
+  }
+  args = {...args,candidates:args.candidates.map(c=>({...c,fields:Object.fromEntries(Object.entries(c.fields).filter(([k])=>{
+    const key=id(c,k);
+    return (values.has(key) || (!args.autoPilotCompany && !yenFactor(c,k))) && (!args.autoPilotCompany || (!conflicts.has(key) && yenFactor(c,k)?.unit));
+  }))}))};
   const unitsConverted = new Set<string>();
   const unitsUnsupported = new Set<string>();
   const unitsUnconfirmed = new Set<string>();
@@ -193,7 +209,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
     const year = c.year as number;
     const fileName = c.source ?? '資料';
     const ref = docSource(fileName, args.fetchedAt);
-    const consolidation = consolidationOfSource(c.source);
+    const consolidation = c.scope ?? consolidationOfSource(c.source);
     consolidations.add(consolidation);
     const row = byYear.get(year) ?? { year };
     let used = false;
@@ -208,7 +224,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
       if (f.unit === null) unitsUnconfirmed.add(fileName);
       else if (f.unit !== '円') unitsConverted.add(`${fileName}（${f.unit}→円）`);
       if (row[k] !== undefined) {
-        conflicted = true;
+        conflicted ||= conflicts.has(id(c,k));
         continue;
       }
       const cand: FieldCandidate<number> = { value: Math.round(v * f.factor), source: ref, fiscalYear: year, consolidation };
@@ -225,26 +241,24 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
   const segmentRows = args.candidates.filter((c) => c.kind === 'segmentPL' && c.year !== undefined && c.segmentName);
   const latestSegmentYear = segmentRows.length > 0 ? Math.max(...segmentRows.map((c) => c.year as number)) : null;
   const segmentItems: SegmentItemCandidate[] = [];
-  for (const c of segmentRows.filter((r) => r.year === latestSegmentYear)) {
-    const name = (c.segmentName as string).trim();
-    if (!name || segmentItems.some((s) => s.name === name)) continue;
-    const sales = convertField(c, 'revenue', unitsConverted, unitsUnsupported, unitsUnconfirmed);
-    const op = convertField(c, 'operatingIncome', unitsConverted, unitsUnsupported, unitsUnconfirmed);
-    if (sales === undefined && op === undefined) continue;
-    segmentItems.push({ name, memberCode: name, sales, operatingIncome: op });
-    sources.push(docSource(c.source ?? '資料', args.fetchedAt));
-  }
-  for (const item of segmentItems) {
-    const byYear: SegmentYearCandidate[] = [];
-    for (const c of segmentRows.filter((r) => (r.segmentName as string).trim() === item.name)) {
-      const year = c.year as number;
-      if (byYear.some((y) => y.year === year)) continue;
-      const sales = convertField(c, 'revenue', unitsConverted, unitsUnsupported, unitsUnconfirmed);
-      const operatingIncome = convertField(c, 'operatingIncome', unitsConverted, unitsUnsupported, unitsUnconfirmed);
-      if (sales === undefined && operatingIncome === undefined) continue;
-      byYear.push({ year, sales, operatingIncome });
+  for (const name of new Set(segmentRows.map(c => c.segmentName!.trim()))) {
+    if(!name || name in Object.prototype) continue;
+    const rows = segmentRows.filter(c=>c.segmentName!.trim()===name);
+    const years = new Map<number,SegmentYearCandidate>();
+    for(const c of rows) {
+      const row:SegmentYearCandidate=years.get(c.year!)??{year:c.year!};
+      for(const k of PL_KEYS) {
+        const value=convertField(c,k,unitsConverted,unitsUnsupported,unitsUnconfirmed);
+        if(value===undefined) continue;
+        row[k==='revenue'?'sales':k] ??= value;
+        years.set(row.year,row);
+        sources.push(docSource(c.source??'資料',args.fetchedAt));
+      }
     }
-    item.byYear = byYear.sort((a, b) => a.year - b.year);
+    if(!years.size) continue;
+    const byYear=[...years.values()].sort((a,b)=>a.year-b.year);
+    const {sales,operatingIncome}=byYear[byYear.length-1];
+    segmentItems.push({name,memberCode:name,sales,operatingIncome,byYear,summary:rows.find(r=>r.summary)?.summary});
   }
   const segments = segmentItems.length > 0 ? { periodEnd: latestSegmentYear === null ? null : String(latestSegmentYear), items: segmentItems, issues: [] } : null;
 
@@ -265,7 +279,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
       const extracted = { ...values, ...(totalAssets !== undefined ? { totalAssets } : {}) };
       if (Object.keys(extracted).length === 0) continue;
       const existing = byYear.find((y) => y.year === year);
-      if (existing) Object.assign(existing, extracted);
+      if (existing) Object.assign(existing, {...extracted,...existing});
       else byYear.push({ year, ...extracted });
       sources.push(docSource(c.source ?? '資料', args.fetchedAt));
     }
@@ -314,14 +328,14 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
     if (finding) sources.push(docSource(fileOfWhere(finding.where), args.fetchedAt));
   }
 
-  if (args.candidates.some((c) => c.fields.equity !== undefined)) issues.push('株主資本は純資産と別の項目のため、取り込んでいません（純資産の欄には入れていません）');
+  if (args.candidates.some((c) => c.fields.equity !== undefined)) issues.push('株主資本は純資産とは別の項目として扱います');
   if (unitsUnsupported.size > 0) issues.push(`対応していない単位（${[...unitsUnsupported].filter(Boolean).join('、')}）の金額は取り込んでいません（円・千円・百万円のみ換算します）`);
   if (unitsConverted.size > 0) issues.push(`単位を換算して円で取り込みました：${[...unitsConverted].join('、')}`);
   if (unitsUnconfirmed.size > 0) issues.push(`金額の単位が明示されていない資料（${[...unitsUnconfirmed].join('、')}）は、円単位で記載されていることを承認前に確認してください`);
   if (consolidations.has('UNKNOWN') || consolidations.size === 0) issues.push('連結・単体は資料の名称から判断できないため、未確認として扱う');
   if (consolidations.has('CONSOLIDATED')) issues.push('連結と書かれた取込元の金額は連結として扱う（取込元の名称による）');
   if (consolidations.has('NON_CONSOLIDATED')) issues.push('単体（個別）と書かれた取込元の金額は単体として扱う（取込元の名称による）');
-  if (money.some((c) => c.confidence < LOW_CONFIDENCE)) issues.push('一部の数値はPDFの読み取り精度が低いため、取り込み前に資料と照合してください');
+  if (money.some((c) => !c.checked && c.confidence < LOW_CONFIDENCE)) issues.push('一部の数値はPDFの読み取り精度が低いため、取り込み前に資料と照合してください');
   if (conflicted) issues.push('同じ年度の金額が複数の資料にあるため、先に読んだ資料の値を候補にしました（要確認）');
   if (!merged.companyName) issues.push('資料から会社名を読み取れなかったため、会社名は未入力のまま');
 
@@ -336,7 +350,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
   return {
     status: 'FOUND',
     candidate: {
-      origin: 'DOCUMENT',
+      origin: 'DOCUMENT', evidence,
       filer: { name: merged.companyName ? String(merged.companyName.value) : '', secCode: null, edinetCode: null },
       fiscalYear: finance.length > 0 ? finance[finance.length - 1].year : null,
       profile,

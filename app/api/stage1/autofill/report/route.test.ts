@@ -3,6 +3,7 @@ import path from 'node:path';
 import { makeZip } from '../../../../../lib/autofill/__fixtures__/makeZip';
 
 jest.mock('server-only', () => ({}));
+jest.mock('@/lib/autopilot/readFilingPdf', () => ({readFilingPdf:async()=>''}));
 
 const mockAuthUser = jest.fn();
 const mockMembership = jest.fn();
@@ -26,6 +27,7 @@ jest.mock('@/lib/autofill/edinetDocuments', () => {
   const actual = jest.requireActual('@/lib/autofill/edinetDocuments');
   return {
     ...actual,
+    downloadEdinetFilingZip: async()=>{throw new Error('no label fixture');},
     listAnnualDocsForDate: (...args: unknown[]) => mockListDocs(...args),
     downloadEdinetCsvZip: (...args: unknown[]) => mockDownload(...args),
   };

@@ -1,3 +1,4 @@
+import { PL_KEYS, BS_KEYS, SEGMENT_BS_KEYS } from '@/lib/autofill/filingCandidates';
 import { normalizeCompanyName } from '@/lib/autofill/edinetIdentify';
 import { summaryFollowsPL } from '@/lib/autofill/financeWrite';
 import type { StrategyState } from '@/store/strategyStore';
@@ -62,8 +63,8 @@ export function applyStage1Inputs(state: Stage1State, snapshot: Snapshot): 'appl
   }
 
   const previousPL = state.financePL ?? [];
-  const pl = mergeFinancialRows<FinancePLRow>(previousPL, inputs?.pl ?? [], ['revenue', 'operatingIncome', 'netIncome']);
-  const bs = mergeFinancialRows<FinanceBSRow>(state.financeBS ?? [], inputs?.bs ?? [], ['totalAssets', 'netAssets']);
+  const pl = mergeFinancialRows<FinancePLRow>(previousPL, inputs?.pl ?? [], [...PL_KEYS]);
+  const bs = mergeFinancialRows<FinanceBSRow>(state.financeBS ?? [], inputs?.bs ?? [], [...BS_KEYS]);
   const segments = profile.businessSegments ?? state.businessSegments ?? [];
   const enrichedSegments = segments.map((segment) => {
     const found = inputs?.segmentActuals?.find((candidate) => segmentNameKey(candidate.name) === segmentNameKey(segment.name));
@@ -79,12 +80,12 @@ export function applyStage1Inputs(state: Stage1State, snapshot: Snapshot): 'appl
     if (segments.filter(({ name }) => segmentNameKey(name) === key).length !== 1) continue;
     const matches = inputs?.segmentActuals?.filter((candidate) => segmentNameKey(candidate.name) === key);
     if (matches?.length !== 1) continue;
-    const merged = mergeFinancialRows(byName.get(segment.name) ?? [], matches[0].rows, ['revenue', 'operatingIncome', 'depreciation']);
+    const merged = mergeFinancialRows(byName.get(segment.name) ?? [], matches[0].rows, [...PL_KEYS]);
     if (merged) {
       byName.set(segment.name, merged);
       changedSegments.push(segment.name);
     }
-    const balance = mergeFinancialRows(segmentBS.get(segment.name) ?? [], matches[0].rows, ['totalAssets']);
+    const balance = mergeFinancialRows(segmentBS.get(segment.name) ?? [], matches[0].rows, [...SEGMENT_BS_KEYS]);
     if (balance) {
       segmentBS.set(segment.name, balance);
       changedBS.push(segment.name);

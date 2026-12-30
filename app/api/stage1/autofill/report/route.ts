@@ -7,7 +7,10 @@ export const maxDuration = 60;
 import { NextResponse } from 'next/server';
 import { authorizeAutofill, isDay, isId } from '@/lib/autofill/serverGuard';
 import { listAnnualDocsForDate } from '@/lib/autofill/edinetDocuments';
-import { downloadEdinetCsvZip } from '@/lib/autofill/edinetDocuments';
+import { filingDetails } from '@/lib/autofill/filingDetails';
+import { segmentLabels } from '@/lib/autopilot/reportableSegments';
+import { readFilingPdf } from '@/lib/autopilot/readFilingPdf';
+import { downloadEdinetCsvZip, downloadEdinetFilingZip } from '@/lib/autofill/edinetDocuments';
 import { findAnnualReportForPeriod } from '@/lib/autofill/edinetIdentify';
 import { decodeEdinetText, parseEdinetCsv, readZipEntries } from '@/lib/autofill/edinetZip';
 import { extractFacts } from '@/lib/autofill/xbrlFacts';
@@ -69,7 +72,24 @@ export async function POST(req: Request) {
     if (!csv) throw new Error('csv_not_found');
     const rows = parseEdinetCsv(decodeEdinetText(csv.data));
     const facts = extractFacts(rows);
+    if (facts.periodEnd !== periodEnd || doc.edinetCode !== edinetCode) return NextResponse.json({status:'NOT_CONFIRMED'});
     const segments = extractSegments(rows, facts.periodEnd);
+    const labels = new Map<string,string>();
+    const signal=AbortSignal.any([req.signal,AbortSignal.timeout(12000)]);
+    const filing = await downloadEdinetFilingZip(doc.docId, apiKey, (url,init)=>fetch(url,{...init,signal})).catch(()=>null);
+    const html:string[]=[];
+    if(filing) {
+      for (const entry of readZipEntries(filing)) {
+        if(!entry.name.includes('PublicDoc/')) continue;
+        if(/[-_]lab\.xml$/i.test(entry.name)) for(const [k,v] of segmentLabels(decodeEdinetText(entry.data))) labels.set(k,v);
+        if(/\.html?$/i.test(entry.name)) html.push(decodeEdinetText(entry.data).replace(/<[^>]+>/g,' '));
+      }
+    }
+    const business=facts.businessText || html.join(' ').match(/【事業の内容】([\s\S]{10,6000}?)【関係会社の状況】/u)?.[1] || null;
+    if(business) facts.businessText=business.slice(0,12000);
+    const pdf=await readFilingPdf(doc.docId,signal).catch(()=>'');
+    const disclosures=filingDetails(rows,Number(periodEnd.slice(0,4)),labels,business,pdf);
+    segments.names=[]; // raw members are diagnostic only, never bind by array position
     return NextResponse.json({
       status: 'FOUND',
       periodEnd,
@@ -81,7 +101,7 @@ export async function POST(req: Request) {
         submitDate: doc.submitDate,
         amendedFromDocId: found.amendments.length > 0 ? found.annual.docId : null,
         facts,
-        segments,
+        segments, disclosures,
       },
     });
   } catch (e: any) {
