@@ -8,11 +8,19 @@ import {
   segmentValues,
   type SegmentActuals,
 } from '@/lib/autopilot/reportableSegments';
+import { PL_KEYS, SEGMENT_BS_KEYS } from './filingCandidates';
+import { segmentCellKey, type SegmentConflict } from './segmentConflicts';
 import { operatingBasis } from '@/utils/stage1/importers/statementRows';
 
 /** Merge by unique disclosed name and fiscal year, never by the order of a narrative. */
 export function combineDisclosures(groups: SegmentActuals[][], latest: number) {
   const map = new Map<string, SegmentActuals>();
+  const conflicts = new Map<string, SegmentConflict>();
+  for (const group of groups)
+    for (const segment of group)
+      for (const conflict of segment.conflicts ?? []) {
+        conflicts.set(segmentCellKey(conflict.name, conflict.year, conflict.field), conflict);
+      }
   for (const group of groups)
     for (const { name, summary, rows } of group) {
       const key = segmentNameKey(name);
@@ -20,17 +28,36 @@ export function combineDisclosures(groups: SegmentActuals[][], latest: number) {
       entry.summary ||= summary;
       for (const row of rows) {
         if (row.year > latest || row.year <= latest - 5) continue;
-        const current = entry.rows.find((r) => r.year === row.year);
-        if (!current) entry.rows.push({ ...row });
-        else
-          for (const k of ['operatingIncome', 'depreciation', 'revenue', 'totalAssets'] as const) {
-            if (row[k] !== undefined) current[k] ??= row[k];
+        const current = entry.rows.find((r) => r.year === row.year) ?? { year: row.year };
+        if (!entry.rows.includes(current)) entry.rows.push(current);
+        for (const field of [...PL_KEYS, ...SEGMENT_BS_KEYS]) {
+          const id = segmentCellKey(name, row.year, field);
+          if (conflicts.has(id)) {
+            delete current[field];
+            continue;
           }
+          const incoming = row[field];
+          if (incoming === undefined) continue;
+          const prior = current[field];
+          if (prior !== undefined && prior !== incoming) {
+            conflicts.set(id, { name, year: row.year, field, amounts: [prior, incoming] });
+            delete current[field];
+          } else {
+            current[field] = incoming;
+          }
+        }
       }
       entry.rows.sort((a, b) => a.year - b.year);
       map.set(key, entry);
     }
-  return Array.from(map.values()).slice(0, 24);
+  return Array.from(map.values())
+    .slice(0, 24)
+    .map((segment) => {
+      const blocked = [...conflicts.values()].filter((c) => segmentNameKey(c.name) === segmentNameKey(segment.name));
+      segment.rows = segment.rows.filter((row) => Object.keys(row).length > 1);
+      if (blocked.length) segment.conflicts = blocked;
+      return segment;
+    });
 }
 
 export function filingDetails(

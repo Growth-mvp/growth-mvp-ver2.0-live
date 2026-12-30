@@ -156,3 +156,25 @@ describe('公開情報の候補：出典未照合のまま保存できない', (
     expect((useStrategyStore.getState() as any).companyName).toBe('株式会社サンプル製作所');
   });
 });
+
+test('AI読取の原資料確認をした場合にだけ、画像の金額・方針を反映できる', async () => {
+  const candidate = await documentCandidateFromResponse();
+  const [key, evidence] = Object.entries(candidate.evidence ?? {})[0];
+  candidate.evidence = { [key]: { ...evidence, requiresSourceReview: true } };
+  candidate.policy = {
+    entries: [{ key: 'thought', kind: '要確認', requiresSourceReview: true, text: '固定費の削減を進める', source: '中計 P1' }],
+    targets: [],
+  };
+  setStore({ thought: '' });
+  setPending(candidate);
+  render(<CandidatePanel allowPolicy />);
+  const approval = screen.getByRole('button', { name: APPROVE }) as HTMLButtonElement;
+  fireEvent.click(screen.getByRole('checkbox', { name: DOC_CONFIRM }));
+  expect(approval.disabled).toBe(true);
+  expect(mockSave).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('checkbox', { name: /要確認のAI読取を原資料と照合しました/ }));
+  expect(approval.disabled).toBe(false);
+  fireEvent.click(approval);
+  await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+  expect(useStrategyStore.getState().thought).toBe('【資料を確認したAI読取】固定費の削減を進める');
+});

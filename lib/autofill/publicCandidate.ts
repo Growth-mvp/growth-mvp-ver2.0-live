@@ -17,6 +17,8 @@ import {
   type SegmentItemCandidate,
   type SegmentYearCandidate,
 } from './filingCandidates';
+import { segmentNameKey } from '@/lib/autopilot/reportableSegments';
+import { segmentCellKey, segmentConflictMessage, type SegmentConflict } from './segmentConflicts';
 import { normalizeCompanyName } from './edinetIdentify';
 import { mapEdinetIndustry } from './industryMap';
 
@@ -195,10 +197,15 @@ function docSource(fileName: string, fetchedAt: string): SourceRef {
  * 単位が確認できた金額は円に換算する。単位表記が無い金額は円と仮定し、承認画面で確認させる。対応していない単位は取り込まない */
 export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResult {
   const analysis = args.understanding;
-  if (!args.autoPilotCompany && analysis?.review.length)
+  if (analysis?.review.length)
     args = {
       ...args,
-      candidates: [...args.candidates, ...analysis.review.map((c) => ({ ...c, source: c.sourceRef }))],
+      candidates: [
+        ...args.candidates,
+        ...analysis.review
+          .filter((c) => !args.autoPilotCompany || c.checked)
+          .map((c) => ({ ...c, source: c.sourceRef })),
+      ],
     };
   if (args.autoPilotCompany) {
     const name = normalizeCompanyName(args.autoPilotCompany);
@@ -212,6 +219,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
     }
     const candidates = args.candidates.filter(
       (c) =>
+        !c.requiresSourceReview &&
         (c.checked || c.confidence >= LOW_CONFIDENCE) &&
         !/計画|予算|予想|見込|forecast|budget/i.test([c.source, c.sourceRef].join(' ')) &&
         c.companyConfirmed !== false &&
@@ -238,9 +246,23 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
   }
   const evidence: NonNullable<ApplicableCandidate['evidence']> = {};
   const conflicts = new Set<string>();
+  const segmentConflicts = new Map<string, SegmentConflict>();
   const issues: string[] = [];
   const values = new Map<string, number>();
   // Compare at field granularity in yen. Never let a duplicate row suppress unrelated fields.
+  const alias = new Map<string, string>();
+  args = {
+    ...args,
+    candidates: args.candidates.map((c) => {
+      const name = c.segmentName?.trim();
+      if (!name) return c;
+      const normalized = segmentNameKey(name);
+      if (normalized in Object.prototype) return { ...c, segmentName: undefined, fields: {} };
+      const canonical = alias.get(normalized) ?? name;
+      alias.set(normalized, canonical);
+      return { ...c, segmentName: canonical };
+    }),
+  };
   const id = (c: Stage1ImportCandidate, k: string) => JSON.stringify([c.kind, c.segmentName?.trim(), c.year, k]);
   for (const c of args.candidates) {
     for (const [k, raw] of Object.entries(c.fields)) {
@@ -252,13 +274,28 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
       if (values.has(key)) {
         if (values.get(key) !== v) {
           conflicts.add(key);
-          issues.push('要確認：' + key + ' ' + values.get(key) + '円 / ' + v + '円（' + (c.source ?? '資料') + '）');
+          if (
+            c.segmentName &&
+            c.year != null &&
+            (PL_KEYS.some((f) => f === k) || SEGMENT_BS_KEYS.some((f) => f === k))
+          ) {
+            const field = k as FinanceKey;
+            segmentConflicts.set(segmentCellKey(c.segmentName, c.year, field), {
+              name: c.segmentName,
+              year: c.year,
+              field,
+              amounts: [values.get(key)!, v],
+              refs: [evidence[key].ref, c.source ?? '資料'],
+            });
+          } else
+            issues.push('要確認：' + key + ' ' + values.get(key) + '円 / ' + v + '円（' + (c.source ?? '資料') + '）');
         }
         continue;
       }
       values.set(key, v);
       evidence[key] = {
         raw,
+        ...(c.requiresSourceReview ? { requiresSourceReview: true } : {}),
         unit: f.unit,
         ref: [c.source, c.fieldRefs?.[k] ?? c.sourceRef].filter(Boolean).join(' '),
         fetchedAt: args.fetchedAt,
@@ -266,6 +303,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
       };
     }
   }
+  issues.push(...[...segmentConflicts.values()].map(segmentConflictMessage));
   args = {
     ...args,
     candidates: args.candidates.map((c) => ({
@@ -277,6 +315,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
           if (typeof raw === 'number' && !Number.isSafeInteger(Math.round(raw * (yenFactor(c, k)?.factor ?? 1))))
             return false;
           return (
+            (!c.segmentName || !conflicts.has(key)) &&
             (values.has(key) || (!args.autoPilotCompany && !yenFactor(c, k))) &&
             (!args.autoPilotCompany || (!conflicts.has(key) && yenFactor(c, k)?.unit))
           );
@@ -284,6 +323,10 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
       ),
     })),
   };
+  for (const conflict of segmentConflicts.values()) {
+    const kind = PL_KEYS.some((k) => k === conflict.field) ? 'segmentPL' : 'segmentBS';
+    delete evidence[JSON.stringify([kind, conflict.name, conflict.year, conflict.field])];
+  }
   const unitsConverted = new Set<string>();
   const unitsUnsupported = new Set<string>();
   const unitsUnconfirmed = new Set<string>();
@@ -385,10 +428,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
         const v = convertField(c, k, unitsConverted, unitsUnsupported, unitsUnconfirmed);
         if (v !== undefined) values[k] = v;
       }
-      const totalAssets = args.autoPilotCompany
-        ? convertField(c, 'totalAssets', unitsConverted, unitsUnsupported, unitsUnconfirmed)
-        : undefined;
-      const extracted = { ...values, ...(totalAssets !== undefined ? { totalAssets } : {}) };
+      const extracted = values;
       if (Object.keys(extracted).length === 0) continue;
       const existing = byYear.find((y) => y.year === year);
       if (existing) Object.assign(existing, { ...extracted, ...existing });
@@ -479,6 +519,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
   if (!merged.companyName) issues.push('資料から会社名を読み取れなかったため、会社名は未入力のまま');
 
   const hasAny =
+    segmentConflicts.size ||
     analysis?.policy.entries.length ||
     analysis?.policy.targets.length ||
     finance.length > 0 ||
@@ -498,6 +539,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
     candidate: {
       origin: 'DOCUMENT',
       evidence,
+      segmentConflicts: [...segmentConflicts.values()],
       policy: analysis?.policy,
       filer: { name: merged.companyName ? String(merged.companyName.value) : '', secCode: null, edinetCode: null },
       fiscalYear: finance.length > 0 ? finance[finance.length - 1].year : null,

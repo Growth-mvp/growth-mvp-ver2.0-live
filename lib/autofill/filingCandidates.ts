@@ -8,7 +8,7 @@ export const BS_KEYS = ['totalAssets','netAssets','cash','interestBearingDebt','
 export type FinanceKey = typeof PL_KEYS[number] | typeof BS_KEYS[number];
 export type FinanceYearCandidate = { year: number } & Partial<Record<FinanceKey, FieldCandidate<number>>>;
 export type SegmentDetails = Pick<import('@/types/strategy').BusinessSegment, 'summary'|'mainProductsServices'|'keyCustomers'|'expansionScope'>;
-export type Evidence = { ref: string; raw: number; unit: string | null; consolidation: Consolidation; fetchedAt: string };
+export type Evidence = { ref: string; raw: number; unit: string | null; consolidation: Consolidation; fetchedAt: string; requiresSourceReview?: boolean };
 
 /** 承認して反映できる候補の共通部分（EDINET・公開情報・資料のいずれからも作れる） */
 export type ApplicableCandidate = {
@@ -23,6 +23,7 @@ export type ApplicableCandidate = {
   }>;
   policy?: import('./management').Policy;
   evidence?: Record<string, Evidence>;
+  segmentConflicts?: import('./segmentConflicts').SegmentConflict[];
   sources?: SourceRef[];
   finance: FinanceYearCandidate[];
   segments: SegmentsCandidate | null;
@@ -42,7 +43,7 @@ export type FilingCandidate = ApplicableCandidate & {
 export type SegmentYearCandidate = Omit<import('@/types/strategy').FinancePLRow, 'revenue'> & { sales?: number };
 
 /** 事業の名称と、最新期の売上・営業利益（円）。byYear は全期の値（事業別PLの反映に使う） */
-export type SegmentItemCandidate = SegmentDetails & { proposed?: boolean; sourceRef?: string; name: string | null; memberCode: string; sales?: number; operatingIncome?: number; byYear?: SegmentYearCandidate[] };
+export type SegmentItemCandidate = SegmentDetails & { proposed?: boolean; requiresSourceReview?: boolean; sourceRef?: string; name: string | null; memberCode: string; sales?: number; operatingIncome?: number; byYear?: SegmentYearCandidate[] };
 
 export type SegmentsCandidate = {
   periodEnd: string | null;

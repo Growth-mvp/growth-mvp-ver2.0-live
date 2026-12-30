@@ -118,7 +118,7 @@ export function extractProfileFromPages(pages: ReadonlyArray<Pick<PdfPageText, '
       section = null;
     };
     for (const raw of page.text.split('\n')) {
-      const line = nfkc(raw).trim().replace(/^【本店の所在の場所】/, '所在地:').replace(/^【(会社名|商号)】/, '$1:');
+      const line = nfkc(raw).trim().replace(/^【本店の所在の場所】/, '所在地:').replace(/^【(会社名|商号)】/, '$1:').replace(/^商\s+号\s+/u, '商号:');
       const end = /^【事業年度】.*至\s*\d{4}年(\d{1,2})月/.exec(line);
       if (end) accept(profile, 'fiscalYearEnd', end[1] + '月', where);
       if (!line) continue;

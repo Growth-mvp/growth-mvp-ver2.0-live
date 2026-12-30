@@ -116,3 +116,44 @@ test('標準Excelの純資産合計を表示し、別の純資産行も照合対
     1400, 1240,
   ]);
 });
+
+test('事業別PLとBSの矛盾を保留し、別項目・別年度と同額の単位違いを維持する', () => {
+  const from = (file: string, name: string, unit: string, revenue: number, assets: number) => {
+    const result = buildDocumentCandidate({
+      profiles: [{ companyName: { value: '試験工業', where: file } }],
+      fetchedAt: 'today',
+      candidates: [
+        { kind: 'segmentPL', year: 2026, fields: { revenue, operatingIncome: 0 } },
+        { kind: 'segmentPL', year: 2025, fields: { revenue: 0 } },
+        { kind: 'segmentBS', year: 2026, fields: { totalAssets: assets, inventory: 0 } },
+      ].map((row) => ({
+        ...row,
+        kind: row.kind as 'segmentPL' | 'segmentBS',
+        segmentName: name,
+        source: file,
+        sheetUnit: unit,
+        confidence: 0.7,
+      })),
+    });
+    if (result.status !== 'FOUND') throw Error();
+    return result.candidate;
+  };
+  const a = from('有報.pdf', 'Ａ事業', '千円', 1000, 8000);
+  const b = from('月次.xlsx', 'A事業', '百万円', 3, 7);
+  const c = from('照合.csv', 'A事業', '円', 1000000, 8000000);
+  expect(mergeIntake(a, c).segments?.items[0].sales).toBe(1000000);
+  const merged = mergeIntake(a, b, c);
+  expect(merged.segments?.items[0].byYear).toEqual([
+    { year: 2025, sales: 0 },
+    { year: 2026, operatingIncome: 0 },
+  ]);
+  expect(merged.segments?.items[0].sales).toBeUndefined();
+  expect(merged.segmentBS?.[0].byYear).toEqual([{ year: 2026, inventory: 0 }]);
+  expect(merged.segmentConflicts).toEqual([
+    expect.objectContaining({ field: 'revenue', amounts: [1000000, 3000000], refs: ['有報.pdf', '月次.xlsx'] }),
+    expect.objectContaining({ field: 'totalAssets', amounts: [8000000, 7000000], refs: ['有報.pdf', '月次.xlsx'] }),
+  ]);
+  const retried = mergeIntake(merged, c);
+  expect(retried.segments?.items[0].sales).toBeUndefined();
+  expect(retried.segmentBS?.[0].byYear[0].totalAssets).toBeUndefined();
+});

@@ -11,7 +11,7 @@ import {
   buildDocumentCandidate,
 } from './publicCandidate';
 import { mergePolicy } from './management';
-import { understand, type Excerpt } from './understand';
+import { pdfExcerpts, understand, type Excerpt } from './understand';
 import { mergeIntake } from './mergeIntake';
 import { buildCandidatesFromPdfText } from '@/utils/stage1/importers/candidateBuilder';
 import { extractProfileFromPages } from '@/utils/stage1/importers/profileExtract';
@@ -64,7 +64,7 @@ async function download(u: URL, signal: AbortSignal) {
   let bytes = 0;
   for await (const chunk of res) {
     bytes += chunk.length;
-    if (bytes > (pdf ? 8000000 : 1200000)) throw Error('size');
+    if (bytes > (pdf ? 10 * 1024 * 1024 : 1200000)) throw Error('size');
     chunks.push(chunk);
   }
   const body = Buffer.concat(chunks);
@@ -81,6 +81,7 @@ export function readHtml(html: string, url: URL) {
     main.replace(/<img\b[^>]*alt=["']([^"']+)["'][^>]*>/gi, ' $1 ').replace(/<\/(?:p|tr|h[1-6]|div|li)>/gi, ' ¶ '),
   ).replace(/\s*¶\s*/g, '\n');
   const facts: WebFact[] = [];
+  const policyRows: string[] = [];
   const segments: SegmentItemCandidate[] = [];
   for (const row of main.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
     const [key, v] = Array.from(row[1].matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi), (m) =>
@@ -93,6 +94,16 @@ export function readHtml(html: string, url: URL) {
       .replace(/^主な事業内容$/, '事業内容')
       .replace(/^(?:商号|法人名|社名)$/, '会社名')
       .replace(/^本社所在地$/, '所在地');
+    const policyLabel = label.replace(/\s+/g, '');
+    if (
+      /^(経営理念|企業理念|社是|創業の精神|経営方針|中期経営計画|ミッション|バリュー|Mission|Vision|Values?)$/i.test(
+        policyLabel,
+      )
+    ) {
+      policyRows.push(policyLabel + ': ' + v);
+    } else if (/^(?:グループ経営|経営)?ビジョン$/.test(policyLabel)) {
+      policyRows.push('ビジョン: ' + v);
+    }
     const value =
       label === '会社名'
         ? v.split(/[（(]|(?<=会社)\s+(?=[a-zA-Z])/)[0].trim()
@@ -130,7 +141,7 @@ export function readHtml(html: string, url: URL) {
       if (
         link.origin !== url.origin ||
         link.search ||
-        !/会社概要|事業(内容|紹介|概要)|製品|サービス|理念|方針|ビジョン|メッセージ|中期経営|決算短信|有価証券報告書|会社案内|IR情報|profile|philosophy|business|mission|vision|values/i.test(
+        !/会社概要|事業(内容|紹介|概要)|製品|サービス|理念|方針|ビジョン|メッセージ|中期経営|決算短信|有価証券報告書|会社案内|IR情報|corporateprofile|company_jp|profile|philosophy|business|mission|vision|values/i.test(
           extractBodyText(m[2]) + ' ' + link.pathname,
         )
       )
@@ -140,14 +151,14 @@ export function readHtml(html: string, url: URL) {
       continue;
     }
   }
-  return { facts, segments, links, text, ref };
+  return { facts, segments, links, text: [...policyRows, text].join('\n'), ref };
 }
 
 export async function collectSite(
   company: string,
   raw: string,
   signal: AbortSignal,
-  load = download,
+  load: (url: URL, signal: AbortSignal) => Promise<string | Buffer> = download,
 ): Promise<PublicCandidate | null> {
   const start = siteUrl(raw);
   const first = await load(start, signal);
@@ -213,8 +224,8 @@ export async function collectSite(
         candidates: buildCandidatesFromPdfText(report).map((c) => ({ ...c, source: href })),
       });
       if (doc.status === 'FOUND') reports.push(doc.candidate);
-      for (const page of report.filter((p) => /理念|経営方針|中期経営計画/.test(p.text)).slice(0, 3))
-        parts.push({ ref: href + ' P' + page.pageNumber, text: page.text });
+      const relevant = await pdfExcerpts(data, report, href, true, 2);
+      parts.push(...relevant.slice(0, 6).map((part) => ({ ...part, companyConfirmed: true })));
     } catch {
       signal.throwIfAborted();
     }

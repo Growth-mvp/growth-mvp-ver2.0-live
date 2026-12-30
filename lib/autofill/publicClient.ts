@@ -67,6 +67,7 @@ async function runDocumentFinanceInner(args: {
     understanding?:import('./understand').Understanding;
     documentProfiles?: Array<{ fileName: string; profile: DocumentProfile }>;
     error?: string;
+    previewText?: string;
   };
   if (!res.ok || json.success === false) throw new Error(String(json.error ?? `import_${res.status}`));
   const fetchedAt = args.now ? args.now() : new Date().toISOString();
@@ -77,6 +78,7 @@ async function runDocumentFinanceInner(args: {
     fetchedAt,
   };
   const automatic=buildDocumentCandidate({...input,autoPilotCompany:args.autoPilotCompany});
+  if (json.previewText && automatic.status==='FOUND') automatic.candidate.issues.push(json.previewText);
   if(args.autoPilotCompany){
     const manual=buildDocumentCandidate(input);
     if(manual.status==='FOUND' && (automatic.status!=='FOUND' || JSON.stringify(manual.candidate)!==JSON.stringify(automatic.candidate))) automatic.review=manual.candidate;

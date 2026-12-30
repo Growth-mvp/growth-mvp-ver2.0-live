@@ -46,7 +46,13 @@ export async function listEdinetDocumentsForDate(
   const url = `${EDINET_DOCUMENTS_URL}?date=${encodeURIComponent(date)}&type=2&Subscription-Key=${encodeURIComponent(apiKey)}`;
   const res = await fetchImpl(url, { method: 'GET' });
   if (!res.ok) throw new EdinetHttpError(res.status);
-  return parseEdinetDocuments(await res.json());
+  const body = (await res.json()) as { results?: unknown; metadata?: { status?: unknown; message?: unknown } };
+  if (!Array.isArray(body?.results)) {
+    const denied = /subscription key|access denied/i.test(String(body?.metadata?.message ?? ''));
+    const code = Number(body?.metadata?.status);
+    throw new EdinetHttpError(denied ? 403 : Number.isInteger(code) && code >= 400 && code <= 599 ? code : 502);
+  }
+  return parseEdinetDocuments(body);
 }
 
 function dayList(from: string, to: string): string[] {
@@ -99,12 +105,20 @@ export function findDocumentsForTicker(docs: EdinetDocument[], ticker: string): 
 export const EDINET_DOCUMENT_URL = 'https://api.edinet-fsa.go.jp/api/v2/documents';
 
 /** 書類の構造化データ（CSVを含むzip）を1回だけ取得する。再試行はしない */
-export async function downloadEdinetCsvZip(docId: string, apiKey: string, fetchImpl: typeof fetch = fetch): Promise<Buffer> {
+export async function downloadEdinetCsvZip(
+  docId: string,
+  apiKey: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Buffer> {
   return downloadEdinetZip(docId, apiKey, 5, fetchImpl);
 }
 
 /** 提出本文のZIP。セグメントの正式名称をXBRLラベル定義から確認するために使う。 */
-export function downloadEdinetFilingZip(docId: string, apiKey: string, fetchImpl: typeof fetch = fetch): Promise<Buffer> {
+export function downloadEdinetFilingZip(
+  docId: string,
+  apiKey: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Buffer> {
   return downloadEdinetZip(docId, apiKey, 1, fetchImpl);
 }
 

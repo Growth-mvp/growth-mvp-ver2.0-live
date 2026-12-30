@@ -7,6 +7,8 @@ import { getCodeListIndex } from '@/lib/autofill/edinetCodeList';
 import { listAnnualDocsForDate } from '@/lib/autofill/edinetDocuments';
 import { findAnnualReportForPeriod, normalizeCompanyName, recentPeriodEnds } from '@/lib/autofill/edinetIdentify';
 import { loadAnnual } from '@/lib/autofill/loadAnnual';
+import { segmentNameKey } from './reportableSegments';
+import { segmentConflictMessage } from '@/lib/autofill/segmentConflicts';
 import { combineDisclosures } from '@/lib/autofill/filingDetails';
 import { mapEdinetIndustry } from '@/lib/autofill/industryMap';
 
@@ -18,7 +20,14 @@ const SOURCE_BUDGET_MS = 25_000;
 const UNAVAILABLE = 'EDINETから照合済みの財務実績を取得できませんでした。';
 
 async function edinetData(companyName: string, needSegments: boolean, needBusiness: boolean, signal: AbortSignal) {
-  const none = { business: null, financials: null, inputs: undefined, segmentSource: null };
+  const none = {
+    business: null,
+    financials: null,
+    inputs: undefined,
+    segmentSource: null,
+    disclosedSegments: [] as ReturnType<typeof combineDisclosures>,
+    disclosureYear: undefined as number | undefined,
+  };
   const apiKey = process.env.EDINET_API_KEY;
   if (!apiKey) return { ...none, notice: 'EDINET APIが未設定のため、公開財務を取得できませんでした。' };
   const fetchBounded: typeof fetch = (input, init) => fetch(input, { ...init, signal, cache: 'no-store' });
@@ -111,6 +120,8 @@ async function edinetData(companyName: string, needSegments: boolean, needBusine
     financials: actuals.length ? { source, actuals } : null,
     segmentSource: names.length ? { source, names } : null,
     notice: actuals.length ? null : UNAVAILABLE,
+    disclosedSegments: segmentActuals,
+    disclosureYear: year,
   };
 }
 
@@ -179,6 +190,8 @@ export async function collectPublicData(
           inputs: undefined,
           segmentSource: null,
           notice: UNAVAILABLE,
+          disclosedSegments: [],
+          disclosureYear: undefined,
         }))
       : Promise.resolve(null),
     needBusiness || snapshot.needsPolicy || officialUrl
@@ -188,12 +201,33 @@ export async function collectPublicData(
   requestSignal.throwIfAborted();
   const business =
     (officialUrl ? web?.business : undefined) ?? (needBusiness ? (filing?.business ?? web?.business ?? null) : null);
+  const webSegments = web?.inputs.segmentActuals ?? [];
+  const filingSegments = filing?.disclosedSegments ?? [];
+  const fiscalYear = filing?.disclosureYear;
+  const matchedWebSegments = filingSegments.length
+    ? webSegments.filter((s) => filingSegments.some((f) => segmentNameKey(f.name) === segmentNameKey(s.name)))
+    : webSegments;
+  const segmentRows = fiscalYear
+    ? combineDisclosures([filingSegments, matchedWebSegments], fiscalYear)
+    : matchedWebSegments;
+  const segmentNotices = fiscalYear
+    ? (segmentRows as ReturnType<typeof combineDisclosures>).flatMap((s) =>
+        (s.conflicts ?? []).map(segmentConflictMessage),
+      )
+    : [];
+  const detailedSegments = segmentRows.map((segment) =>
+    fillDetails(
+      segment,
+      webSegments.find((s) => segmentNameKey(s.name) === segmentNameKey(segment.name)),
+    ),
+  );
   const parsed = publicDataSchema.safeParse({
     companyName: snapshot.companyName,
     business,
     financials: needFinance ? (filing?.financials ?? null) : null,
     reportableSegments: filing?.segmentSource ?? undefined,
     notices: [
+      ...segmentNotices,
       needFinance ? filing?.notice : null,
       officialUrl && !web?.business ? '指定の公式サイトでは会社情報を確認できませんでした。' : null,
       needBusiness && !business ? '公開資料から対象企業の事業内容を確認できませんでした。' : null,
@@ -203,21 +237,15 @@ export async function collectPublicData(
         : null,
     ]
       .filter(Boolean)
-      .slice(0, 4),
+      .slice(0, 4)
+      .map((notice) => notice!.slice(0, 180)),
   });
   if (!parsed.success) return undefined;
   const inputs = stage1InputsSchema.safeParse({
     ...filing?.inputs,
     policy: mergePolicy(web?.inputs.policy, filing?.inputs?.policy),
     segmentNames: filing?.inputs?.segmentNames?.length ? filing.inputs.segmentNames : web?.inputs.segmentNames,
-    segmentActuals: filing?.inputs?.segmentActuals?.length
-      ? filing.inputs.segmentActuals.map((s) =>
-          fillDetails(
-            s,
-            web?.inputs.segmentActuals?.find((x) => x.name === s.name),
-          ),
-        )
-      : web?.inputs.segmentActuals,
+    segmentActuals: detailedSegments,
     pl: needFinance ? (filing?.inputs?.pl ?? web?.inputs.pl) : undefined,
     bs: needFinance ? (filing?.inputs?.bs ?? web?.inputs.bs) : undefined,
     industry: filing?.inputs?.industry ?? web?.inputs.industry,

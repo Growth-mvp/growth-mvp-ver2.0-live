@@ -2,6 +2,7 @@
  * 年度ごとの値は、その年度の報告書の値を基本にする。後の書類の値が、丸め（百万円単位）を超えて違う時は、
  * 修正（再表示）とみなし、新しい書類の値を採用して注意に残す。直近5期だけを対象にする。 */
 import { combineDisclosures } from './filingDetails';
+import { segmentConflictMessage } from './segmentConflicts';
 import type { SegmentActuals } from '@/lib/autopilot/reportableSegments';
 import type { ExtractedFacts, FiscalYearPoint } from './xbrlFacts';
 import type { SegmentExtract } from './segments';
@@ -129,6 +130,8 @@ export function buildMultiYearCandidate(args: { filer: FilerInfo; reports: Repor
   }
 
   const disclosed = combineDisclosures(reports.map(r=>r.disclosures??[]), fy);
+  const segmentConflicts = disclosed.flatMap(segment => segment.conflicts ?? []);
+  issues.push(...segmentConflicts.map(segmentConflictMessage));
   const segmentBS = disclosed.map(({name,rows})=>({name,byYear:rows.filter(r=>r.totalAssets!==undefined).map(({year,totalAssets})=>({year,totalAssets}))})).filter(s=>s.byYear.length);
   const segments: SegmentsCandidate | null = reports.some(r=>r.disclosures) ? disclosed.length ? {
     periodEnd:latest.periodEnd,issues:[],items:disclosed.map(({name,summary,rows})=>{
@@ -164,7 +167,7 @@ export function buildMultiYearCandidate(args: { filer: FilerInfo; reports: Repor
     profile,
     profileExtra,
     finance: [...finance.values()].sort((a, b) => a.year - b.year),
-    segments, segmentBS, policy:latest.policy,
+    segments, segmentBS, segmentConflicts, policy:latest.policy,
     sources:reports.map(srcOf),
     reports: reportRefs,
     issues,

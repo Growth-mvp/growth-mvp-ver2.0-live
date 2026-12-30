@@ -103,7 +103,7 @@ export function statementRows(pages: PdfPageText[]): Candidate[] {
     const op = operatingBasis(all);
     for (const item of filingSegmentTable(all, names, year)) {
       for (const { year: y, revenue, operatingIncome, totalAssets, depreciation } of item.rows) {
-        const page = pages.find((p) => p.text.includes('外部顧客への売上高') && p.text.includes('至' + ' ' + y + '年'));
+        const page = pages.find((p) => /外部顧客へ(?:の)?\s*売上高/u.test(p.text) && p.text.includes('至' + ' ' + y + '年'));
         const sourceRef = page ? 'PDF:P' + page.pageNumber : 'PDF:セグメント情報';
         const common = {
           segmentName: item.name,

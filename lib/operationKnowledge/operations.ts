@@ -147,7 +147,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage1.autofill-fetch',
     screenIds: ['stage1'],
     label: '経営情報を取得する',
-    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 505 },
+    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 512 },
     purpose:
       '会社名または証券コード（4桁）から、公開資料（有価証券報告書）の企業情報・業種・直近5期の財務・事業セグメントの候補を作る。候補を作るだけで、入力欄は変わらない。AI経営コンサルタントに「〇〇の基本情報を入力して」と依頼しても、同じ候補を作れる（結果はチャットに出る）。',
     steps: [
@@ -170,12 +170,13 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage1.autofill-approve',
     screenIds: ['stage1'],
     label: '承認して反映・保存',
-    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 809 },
+    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 820 },
     purpose:
       '候補の内容を入力欄へ反映し、そのまま戦略データを保存する。完了は保存できたことを確認してから表示し、AI経営コンサルタントのチャットに、反映した項目・残した項目・未取得の項目を報告する。',
     steps: [
       '候補の「企業情報」「財務（直近5期）」「事業セグメント」を確認する。未入力の項目は一括で反映される',
       '登録済みと違う項目は、「上書き」を入れたものだけ反映される。登録済みと同じ項目は変えない',
+      '要確認のAI読取は原資料と照合して確認欄にチェックする。事業別財務が複数資料で異なる場合は出典・注意で対象項目を確認する',
       '「承認して反映・保存」を押す。保存できると「反映し、保存しました」と表示される',
     ],
     conditions:
@@ -187,7 +188,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage1.autofill-review',
     screenIds: ['stage1'],
     label: '候補を確認・承認・保存',
-    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 535 },
+    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 542 },
     purpose:
       'AI経営コンサルタントのチャット（Webから会社情報を取得）やSTAGE1の資料添付や公開資料から作った候補を、出典と確認日を見ながら確認し、必要な値を直してから承認する。承認するまで入力欄は変わらない。',
     steps: [
@@ -467,7 +468,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.attach-documents',
     screenIds: ['stage1'],
     label: '資料を添付',
-    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 498 },
+    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 505 },
     purpose:
       'STAGE1の「資料を添付」から、会社案内や決算書（PDF・Excel・CSV）を読み込み、会社の基本情報・直近5期のPL/BS・事業別財務の候補を作る。会社ナレッジ管理に登録済みの社内資料への質問は検索で扱うため、会話への再添付は不要。解析結果はファイルやDBへキャッシュせず、金額は単位（円・千円・百万円）が確認できたものだけ円に換算する。',
     steps: [

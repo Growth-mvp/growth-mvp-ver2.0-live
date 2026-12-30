@@ -5,10 +5,18 @@ import { getOpenAIModelParamsForProcess } from '@/lib/modelConfig';
 import { policyKeys, mergePolicy, type Policy } from './management';
 import { PL_KEYS, BS_KEYS, type SegmentItemCandidate } from './filingCandidates';
 import type { Stage1ImportCandidate } from '@/types/strategy';
+import { filingOverview } from '@/lib/autopilot/filingSegmentTable';
+import { segmentNameKey } from '@/lib/autopilot/reportableSegments';
 import { normalizeCompanyName } from './edinetIdentify';
 import type { PdfPageText } from '@/utils/stage1/importers/pdfImporter';
 
-export type Excerpt = { ref: string; text: string; image?: string };
+export type Excerpt = {
+  ref: string;
+  text: string;
+  image?: string;
+  companyConfirmed?: boolean;
+  verifiedCells?: Stage1ImportCandidate[];
+};
 const excerpt = z.number().int().nonnegative();
 const brief = z.string().trim().min(1).max(180);
 const parsed = z.object({
@@ -52,7 +60,52 @@ const parsed = z.object({
     )
     .default([]),
 });
-export type Understanding = { policy: Policy; items: SegmentItemCandidate[]; review: Stage1ImportCandidate[] };
+type ModelCell = z.infer<typeof parsed.shape.cells>[number];
+type ReadingStatus = 'skipped' | 'completed' | 'api_error' | 'invalid_result';
+export type Understanding = {
+  policy: Policy;
+  items: SegmentItemCandidate[];
+  review: Stage1ImportCandidate[];
+  reading?: {
+    status: ReadingStatus;
+    model?: string;
+    elapsedMs?: number;
+    promptTokens?: number;
+    cachedTokens?: number;
+    completionTokens?: number;
+  };
+};
+
+export function resolveModelCell(cell: ModelCell, part: Excerpt): Stage1ImportCandidate {
+  const pl = PL_KEYS.some((k) => k === cell.field);
+  const kind = cell.segment ? (pl ? 'segmentPL' : 'segmentBS') : pl ? 'companyPL' : 'companyBS';
+  const scope = cell.scope === '連結' ? 'CONSOLIDATED' : 'NON_CONSOLIDATED';
+  // Check against the independently parsed row on this page, including column year, segment, scope and sign.
+  const source = part.verifiedCells?.find(
+    (row) =>
+      row.checked &&
+      row.year === cell.year &&
+      row.kind === kind &&
+      row.segmentName === (cell.segment ?? undefined) &&
+      row.scope === scope &&
+      (row.fieldUnits?.[cell.field] ?? row.sheetUnit) === cell.unit &&
+      row.fields[cell.field] === cell.raw,
+  );
+  return {
+    kind,
+    year: cell.year,
+    segmentName: cell.segment ?? undefined,
+    sheetUnit: cell.unit,
+    scope,
+    fields: { [cell.field]: cell.raw },
+    sourceRef: part.ref + ' ' + (source?.fieldRefs?.[cell.field] ?? source?.sourceRef ?? cell.label),
+    companyConfirmed: part.companyConfirmed === true,
+    checked: Boolean(source),
+    // Model-only readings require source review irrespective of numerical confidence.
+    requiresSourceReview: !source,
+    confidence: 0.3,
+  };
+}
 const squeeze = (s: string) => s.normalize('NFKC').replace(/\s/g, '');
 export function directPolicy(parts: Excerpt[]): Policy {
   const entries: Policy['entries'] = [];
@@ -63,12 +116,15 @@ export function directPolicy(parts: Excerpt[]): Policy {
     const values = /私たちが目指すもの[\s　]+([^\n]{5,250})/.exec(text);
     if (values && /Our Values/i.test(text) && !/^Our/i.test(values[1]))
       entries.push({ key: 'value', kind: '原文', text: values[1], source });
+    const philosophy =
+      /(?:^|\n)「[^「」\n]{1,45}理\s*念」は、[^▶]{20,680}?(?:道しるべ[^。]*。|凝縮されています。)/u.exec(text);
+    if (philosophy) entries.push({ key: 'thought', kind: '原文', text: philosophy[0].trim(), source });
     const definition =
       /「[^「」\n]{1,45}(?:ビジョン|Vision)」とは、[^。\n]{5,240}。(?:\s*[^。\n]{4,180}。){0,2}/iu.exec(text);
     if (definition) entries.push({ key: 'vision', kind: '原文', text: definition[0], source });
     for (const line of text.split('\n')) {
       const hit =
-        /^(?:【)?(経営理念|創業の精神|経営方針|中期経営計画|ミッション|ビジョン|バリュー|Mission|Vision|Values?)(?:】|\s*[:：])\s*(.{3,1200})$/i.exec(
+        /^(?:【)?(経営理念|企業理念|社是|創業の精神|経営方針|中期経営計画|ミッション|ビジョン|バリュー|Mission|Vision|Values?)(?:】|\s*[:：])\s*(.{3,1200})$/i.exec(
           line.trim(),
         );
       if (hit) {
@@ -104,15 +160,39 @@ export function directPolicy(parts: Excerpt[]): Policy {
   return mergePolicy({ entries, targets });
 }
 
-export async function understand(company: string, parts: Excerpt[], signal: AbortSignal): Promise<Understanding> {
-  const policy = directPolicy(parts);
-  const result: Understanding = { policy, items: [], review: [] };
-  if (!parts.length || !company || !process.env.OPENAI_API_KEY) return result;
-  const input = parts
-    .filter((p) => p.image)
-    .slice(0, 4)
-    .concat(parts.filter((p) => !p.image))
+export function documentHeadings(parts: Excerpt[]): SegmentItemCandidate[] {
+  const segments = new Map<string, SegmentItemCandidate>();
+  for (const { ref, text, companyConfirmed } of parts) {
+    if (companyConfirmed === false) continue;
+    const names = Array.from(text.matchAll(/^【\s*([^】\r\n]{2,48}事業)\s*】$/gmu), (m) => m[1].trim());
+    if (!names.length) continue;
+    const summaries = filingOverview(text, names);
+    for (const name of names) {
+      const key = segmentNameKey(name);
+      const summary = summaries.get(key);
+      if (!segments.has(key) && summary) segments.set(key, { name, memberCode: name, summary, sourceRef: ref });
+    }
+  }
+  return [...segments.values()];
+}
+
+export async function understand(
+  company: string,
+  parts: Excerpt[],
+  signal: AbortSignal,
+  options: { useModel?: boolean } = {},
+): Promise<Understanding> {
+  const policy = directPolicy(parts.filter((p) => p.companyConfirmed !== false));
+  const result: Understanding = { policy, items: documentHeadings(parts), review: [], reading: { status: 'skipped' } };
+  if (options.useModel === false || !parts.length || !company || !process.env.OPENAI_API_KEY) return result;
+  // Page rendering and prompt selection share the reference, so an image page is sent once.
+  const images = parts.filter((p) => p.image).slice(0, 4);
+  const represented = new Set(images.map((p) => p.ref));
+  const input = images
+    .concat(parts.filter((p) => !represented.has(p.ref)).map((p) => ({ ...p, image: undefined })))
     .slice(0, 16);
+  const started = performance.now();
+  result.reading = { status: 'api_error' };
   try {
     const client = new OpenAI({ maxRetries: 0 });
     const completion = await client.chat.completions.create(
@@ -141,30 +221,41 @@ segments:[{excerpt,name,summary:240文字以内,mainProductsServices:配列,keyC
       },
       { signal, timeout: 26000 },
     );
+    const usage = completion.usage;
+    result.reading = {
+      status: 'invalid_result',
+      model: completion.model,
+      promptTokens: usage?.prompt_tokens,
+      cachedTokens: usage?.prompt_tokens_details?.cached_tokens,
+      completionTokens: usage?.completion_tokens,
+    };
     const raw = JSON.parse(completion.choices[0].message.content ?? '{}');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
     for (const key of ['entries', 'segments', 'cells'] as const) {
       const validator = parsed.shape[key].removeDefault().element;
       raw[key] = Array.isArray(raw[key]) ? raw[key].filter((item: unknown) => validator.safeParse(item).success) : [];
     }
     const data = parsed.parse(raw);
     if (normalizeCompanyName(company) !== normalizeCompanyName(data.company)) return result;
+    result.reading.status = 'completed';
     for (const { excerpt, key, text, basis } of data.entries) {
       const part = input[excerpt];
       if (!part || (!part.image && !squeeze(part.text).includes(squeeze(basis)))) continue;
       const exact = squeeze(part.text).includes(squeeze(text));
+      const requiresSourceReview = part.companyConfirmed === false || Boolean(part.image && !exact);
       policy.entries.push({
         key,
         text,
         basis,
         source: part.ref,
-        kind:
-          part.image && !exact
-            ? '要確認'
-            : key === 'strength' || key === 'weakness'
-              ? 'AI提案'
-              : exact
-                ? '原文'
-                : '要約',
+        ...(requiresSourceReview ? { requiresSourceReview: true } : {}),
+        kind: requiresSourceReview
+          ? '要確認'
+          : key === 'strength' || key === 'weakness'
+            ? 'AI提案'
+            : exact
+              ? '原文'
+              : '要約',
       });
     }
     for (const {
@@ -178,7 +269,17 @@ segments:[{excerpt,name,summary:240文字以内,mainProductsServices:配列,keyC
     } of data.segments) {
       const part = input[excerpt];
       if (!part || name in Object.prototype) continue;
-      const verified = official && squeeze(part.text).includes(squeeze(name));
+      const deterministic = result.items.find(
+        (item) => item.name && segmentNameKey(item.name) === segmentNameKey(name),
+      );
+      if (deterministic) {
+        deterministic.mainProductsServices = mainProductsServices.filter((product) =>
+          squeeze(part.text).includes(squeeze(product)),
+        );
+        deterministic.keyCustomers = keyCustomers.filter((customer) => squeeze(part.text).includes(squeeze(customer)));
+        continue;
+      }
+      const verified = official && part.companyConfirmed !== false && squeeze(part.text).includes(squeeze(name));
       result.items.push({
         name,
         memberCode: name,
@@ -187,34 +288,35 @@ segments:[{excerpt,name,summary:240文字以内,mainProductsServices:配列,keyC
         keyCustomers,
         expansionScope: expansionScope ?? undefined,
         proposed: !verified,
+        requiresSourceReview: part.companyConfirmed === false || Boolean(part.image && !verified),
         sourceRef: part.ref,
       });
     }
     for (const cell of data.cells) {
       const part = input[cell.excerpt];
       if (!part) continue;
-      const pl = PL_KEYS.some((k) => k === cell.field);
-      result.review.push({
-        kind: cell.segment ? (pl ? 'segmentPL' : 'segmentBS') : pl ? 'companyPL' : 'companyBS',
-        year: cell.year,
-        segmentName: cell.segment ?? undefined,
-        sheetUnit: cell.unit,
-        sourceRef: part.ref + ' ' + cell.label,
-        scope: cell.scope === '連結' ? 'CONSOLIDATED' : 'NON_CONSOLIDATED',
-        confidence: 0.3,
-        fields: { [cell.field]: cell.raw },
-      });
+      result.review.push(resolveModelCell(cell, part));
     }
     result.policy = mergePolicy(policy);
   } catch {
     signal.throwIfAborted();
+  } finally {
+    result.reading.elapsedMs = Math.round(performance.now() - started);
   }
   return result;
 }
 
-export async function pdfExcerpts(buffer: Buffer, pages: PdfPageText[], file: string, verified: boolean) {
+export async function pdfExcerpts(
+  buffer: Buffer,
+  pages: PdfPageText[],
+  file: string,
+  verified: boolean,
+  renderLimit = 4,
+) {
   const selected = pages.filter((p) =>
-    /経営理念|経営方針|事業の内容|セグメントの概要|使命|中期経営計画|mission|vision|value/i.test(p.text),
+    /理念|経営方針|事業の内容|【[^】\n]{2,48}事業\s*】|セグメントの概要|使命|ビジョン|中期経営計画|mission|vision|value/i.test(
+      p.text,
+    ),
   );
   const parts: Excerpt[] = [...new Set([...selected, ...pages.filter((p) => p.isPriority)])]
     .slice(0, 12)
@@ -229,12 +331,12 @@ export async function pdfExcerpts(buffer: Buffer, pages: PdfPageText[], file: st
       : verified
         ? []
         : pages.filter((p) => /損益計算書|貸借対照表|セグメント情報|売上高/.test(p.text));
+    const imageCount = Math.min(renderLimit, visual.length);
     const partial = [
       ...new Set(
         Array.from(
-          { length: Math.min(4, visual.length) },
-          (_, i) =>
-            visual[Math.round(((visual.length - 1) * i) / Math.max(1, Math.min(4, visual.length) - 1))].pageNumber,
+          { length: imageCount },
+          (_, i) => visual[Math.round(((visual.length - 1) * i) / Math.max(1, imageCount - 1))].pageNumber,
         ),
       ),
     ];

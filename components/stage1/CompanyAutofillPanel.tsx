@@ -227,6 +227,7 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
   const [done, setDone] = useState<ApplyReport | null>(null);
   const [edits, setEdits] = useState<CandidateEdits>({});
   const [webChecked, setWebChecked] = useState(false);
+  const [sourceReviewed, setSourceReviewed] = useState(false);
 
   useEffect(() => {
     if (!pending) return;
@@ -244,6 +245,7 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
     setOtherCompanyOk(false);
     setEdits({});
     setWebChecked(false);
+    setSourceReviewed(false);
   }, [view]);
 
   const candidate = useMemo(() => (view ? applyCandidateEdits(view.candidate, edits) : null), [view, edits]);
@@ -295,7 +297,7 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
     const details=enrichSegments(storedSegments,candidate);
     const applyCount =
       (details.some((s,i)=>s!==storedSegments[i])?1:0)+
-      (allowPolicy && (candidate.policy?.entries.some(e=>e.kind!=='要確認' && e.kind!=='未開示')||candidate.policy?.targets.length)?1:0)+
+      (allowPolicy && (candidate.policy?.entries.some(e=>(e.kind!=='要確認' || e.requiresSourceReview) && e.kind!=='未開示')||candidate.policy?.targets.length)?1:0)+
       profile.filter((r) => r.status === 'empty' || (r.status === 'differs' && overProfile.includes(r.key))).length +
       years.filter((y) => y.hasEmpty || (y.hasDiffers && overYears.includes(y.year))).length +
       (segNew ? 1 : 0) +
@@ -362,7 +364,12 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
   const mismatch = candidate ? fromDocument || differsFromRegistered(storedName, storedTicker, candidate) : false;
   const nothingToApply = selection ? selection.applyCount === 0 : true;
   const webUnverified = candidate !== null && (isPublic(candidate) && candidate.origin === 'WEB' || candidate.sources?.some(s=>s.source==='WEB'));
-  const approveDisabled = Boolean(disabled) || saving || (mismatch && !otherCompanyOk) || nothingToApply || !editsAreValid(edits) || (webUnverified && !webChecked);
+  const needsSourceReview = candidate && (
+    Object.values(candidate.evidence ?? {}).some(e => e.requiresSourceReview) ||
+    candidate.segments?.items.some(item => item.requiresSourceReview) ||
+    (allowPolicy && candidate.policy?.entries.some(item => item.requiresSourceReview))
+  );
+  const approveDisabled = (needsSourceReview && !sourceReviewed) || Boolean(disabled) || saving || (mismatch && !otherCompanyOk) || nothingToApply || !editsAreValid(edits) || (webUnverified && !webChecked);
 
   const cancelView = () => {
     setView(null);
@@ -457,7 +464,7 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
       }
 
       now.recordIntakeSources?.(approvedEvidence(view.candidate,now,useStrategyStore.getState()));
-      if(allowPolicy) applyPolicy(now,toApply.policy);
+      if(allowPolicy) applyPolicy(now,toApply.policy,sourceReviewed);
       const res = await useStrategyStore.getState().saveStrategyData({ reason: 'stage1:autofill-approve' });
       if (useStrategyStore.getState().companyId!==view.companyId || useStrategyStore.getState().strategyId!==view.strategyId) return;
       if (!res.ok) {
@@ -559,7 +566,11 @@ export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { d
             {candidate.policy.entries.map(e=><p key={e.key}>{policyLabels[e.key]}【{e.kind}】{e.text} <small>{e.source} {e.basis}</small></p>)}
             {candidate.policy.targets.map(t=><p key={t.dueYear+t.label}>{t.dueYear}年 {t.scope}{t.label}目標 {t.base}{t.unit} {t.source}</p>)}
           </div>}
-          {candidate.evidence && <details><summary>原資料の金額と取得元</summary>{Object.entries(candidate.evidence).map(([k,v])=><p key={k}>{k} {v.raw}{v.unit??'単位未確認'} {v.consolidation} {v.ref}</p>)}</details>}
+          {candidate.evidence && <details><summary>原資料の金額と取得元</summary>{Object.entries(candidate.evidence).map(([k,v])=><p key={k}>{k} {v.raw}{v.unit??'単位未確認'} {v.consolidation} {v.ref} {v.requiresSourceReview?'【要確認のAI読取】':''}</p>)}</details>}
+          {needsSourceReview && <label className="flex items-start gap-2 rounded border p-2">
+            <input type="checkbox" checked={sourceReviewed} disabled={disabled || saving} onChange={e=>setSourceReviewed(e.target.checked)} />
+            要確認のAI読取を原資料と照合しました。会社名、財務の年度・連結区分・単位・符号、および引用内容を確認済みです。
+          </label>}
           {mismatch ? (
             <label className="flex items-start gap-2 rounded border border-caution/40 bg-caution-soft p-2 text-caution">
               <input type="checkbox" className="mt-0.5" checked={otherCompanyOk} onChange={(e) => setOtherCompanyOk(e.target.checked)} disabled={disabled || saving} />

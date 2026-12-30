@@ -45,6 +45,11 @@ describe('EDINETの提出書類一覧の読み取り', () => {
     expect(f).toHaveBeenCalledTimes(1);
   });
 
+  it('HTTP 200で返る購読キーの拒否を空の書類一覧として扱わない', async () => {
+    const f = jsonFetch({metadata:{message:'Access denied due to invalid subscription key.'}});
+    await expect(listEdinetDocumentsForDate('2026-06-20', 'KEY', f)).rejects.toMatchObject({status:403});
+  });
+
   it('項目が欠けた行は捨て、書類ID（docID）のある行だけを読む', () => {
     const docs = parseEdinetDocuments({ results: [ROW({}), ROW({ docID: '' }), 'x', null] });
     expect(docs.map((d) => d.docId)).toEqual(['S1']);

@@ -14,6 +14,7 @@
  * - 1ファイル統合向け matrix（kind,segmentName,item,2019年度,...）を正式対応
  */
 
+import { createHash } from 'node:crypto';
 import { pdfExcerpts, understand, type Excerpt } from '@/lib/autofill/understand';
 import { normalizeCompanyName } from '@/lib/autofill/edinetIdentify';
 import { NextRequest, NextResponse } from 'next/server';
@@ -638,7 +639,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     const company=companyId && strategyId ? String(formData.get('targetCompany')??'').trim().slice(0,100) : '';
-    const excerpts:Excerpt[]=[];
+    const excerpts: Excerpt[] = [];
+    const uniqueFiles = new Set<string>();
+    const pdfCount = files.filter(file => /\.pdf$/i.test(file.name)).length;
+    const imagesPerPdf = Math.max(1, Math.floor(4 / Math.max(1, pdfCount)));
+    let imagesLeft = 4;
     const allCandidates: Stage1ImportCandidate[] = [];
     const documentProfiles: Array<{ fileName: string; profile: DocumentProfile }> = [];
     const warnings: string[] = [];
@@ -660,6 +665,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       try {
         const arrayBuf = await file.arrayBuffer();
         buffer = Buffer.from(arrayBuf);
+        const digest = createHash('sha256').update(buffer).digest('hex');
+        if (uniqueFiles.has(digest)) continue;
+        uniqueFiles.add(digest);
         logImportStage(reqId, currentStage, 'ok', { fileIndex });
       } catch (bufErr) {
         const errMsg = bufErr instanceof Error ? bufErr.message : String(bufErr);
@@ -763,8 +771,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             const pdfResult = await parsePdfDynamic(buffer);
             candidates = buildCandidatesFromPdfText(pdfResult.pages).map((c) => ({ ...c, source: file.name }));
             fileProfile = extractProfileFromPages(pdfResult.pages, file.name);
-            if(company && (fileProfile.companyName ? normalizeCompanyName(String(fileProfile.companyName.value))===normalizeCompanyName(company) : !formData.has('autoPilot'))) {
-              excerpts.push(...await pdfExcerpts(buffer,pdfResult.pages,file.name,candidates.some(c=>c.checked)));
+            const companyConfirmed = Boolean(fileProfile.companyName &&
+              normalizeCompanyName(String(fileProfile.companyName.value)) === normalizeCompanyName(company));
+            if (company && (companyConfirmed || !fileProfile.companyName)) {
+              const parts = await pdfExcerpts(buffer, pdfResult.pages, file.name, candidates.some(c => c.checked),
+                Math.min(imagesPerPdf, imagesLeft));
+              imagesLeft -= parts.filter(part => part.image).length;
+              excerpts.push(...parts.map(part => {
+                const page = part.ref.match(/ P(\d+)$/)?.[1];
+                return {
+                  ...part,
+                  companyConfirmed,
+                  verifiedCells: candidates.filter(c => c.checked && page && c.sourceRef?.match(/^PDF:P(\d+)\b/)?.[1] === page),
+                };
+              }));
             }
             tableHints.push(`${file.name}: PDF（${pdfResult.processedPages}/${pdfResult.totalPages}ページ解析）`);
             if (pdfResult.warnings.length > 0) {
@@ -813,7 +833,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    const understanding=excerpts.length?await understand(company,excerpts,request.signal):undefined;
+    const understanding = excerpts.length ? await understand(company, excerpts, request.signal) : undefined;
+    if (understanding?.reading?.status === 'api_error' || understanding?.reading?.status === 'invalid_result') {
+      warnings.push('AIで資料を照合できませんでした。表や文字から取得した候補を表示します。');
+    }
     const result: Stage1ImportResult & { documentProfiles: typeof documentProfiles; understanding?:typeof understanding } = {
       understanding,
       success: true,

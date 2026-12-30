@@ -3,7 +3,8 @@ import type { CsvRow } from '@/lib/autofill/edinetZip';
 export type SegmentActuals = {
   name: string;
   summary?: string;
-  rows: Array<{ year: number; revenue?: number; operatingIncome?: number; totalAssets?: number; depreciation?: number }>;
+  conflicts?: import('@/lib/autofill/segmentConflicts').SegmentConflict[];
+  rows: Array<Pick<import('@/types/strategy').FinancePLRow, 'year'> & Partial<Record<import('@/lib/autofill/filingCandidates').FinanceKey, number>>>;
 };
 
 const REPORTABLE_MEMBER = /(?:^|[_:])([A-Za-z][A-Za-z0-9]*ReportableSegmentsMember)(?=_|$)/;
@@ -30,6 +31,16 @@ function uniqueNames(values: string[]): string[] {
 
 /** Extract unquoted named operations only from a declaration with an explicit count. */
 export function describedReportableNames(text: string): string[] {
+  const overview = text.normalize('NFKC').match(/報告セグメントの概要([\s\S]{1,6000}?)(?=報告セグメントごとの売上高)/u)?.[1];
+  const declaredCount = overview?.match(/([一二三四五六七八九十0-9]+)つ\s*を報告セグメントと/u)?.[1];
+  if (overview && declaredCount) {
+    const count = Number(declaredCount) || '一二三四五六七八九十'.indexOf(declaredCount) + 1;
+    const names = uniqueNames([...overview.matchAll(/^([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ーA-Za-z0-9]{2,48}事業)[ \t]*:/gmu)].map(m => m[1]));
+    if (count > 0 && names.length === count) return names;
+    const declared = overview.replace(/\s+/gu,'').split('。').find(sentence => /つを報告セグメントと/u.test(sentence));
+    const quoted = uniqueNames([...declared?.matchAll(/「([^」]{2,60}事業)」/gu) ?? []].map(m => m[1]));
+    if (count > 0 && quoted.length === count) return quoted;
+  }
   for (const sentence of plainText(text).replace(/\s+/gu, '').split('。')) {
     const declaration = /^(.*?)(?:の)?([一二三四五六七八九十0-9０-９]+)つを報告セグメントと/u.exec(sentence);
     if (!declaration) continue;

@@ -24,6 +24,7 @@ export const policySchema = z.object({
         source,
         kind: z.enum(['原文', '要約', 'AI提案', '要確認', '未開示']),
         basis: z.string().max(500).optional(),
+        requiresSourceReview: z.boolean().optional(),
       }),
     )
     .max(40),
@@ -72,15 +73,16 @@ export function mergePolicy(...parts: (Policy | undefined)[]): Policy {
 }
 
 /** Approval and AutoPilot share this missing-only write. Never touches answers or strategic decisions. */
-export function applyPolicy(state: StrategyState, policy?: Policy) {
+export function applyPolicy(state: StrategyState, policy?: Policy, sourceReviewed = false) {
   if (!policy) return false;
   const mvv: Parameters<StrategyState['setMVV']>[0] = {};
   const swot: Parameters<StrategyState['setSWOT']>[0] = {};
-  for (const { key, text, kind, basis } of mergePolicy(policy).entries) {
-    if (state[key]?.trim() || kind === '要確認' || kind === '未開示') continue;
+  for (const { key, text, kind, basis, requiresSourceReview } of mergePolicy(policy).entries) {
+    if (state[key]?.trim() || kind === '未開示' || (kind === '要確認' && !(requiresSourceReview && sourceReviewed)))
+      continue;
     if (key === 'strength' || key === 'weakness')
       swot[key] = '【検討仮説】' + text + (basis ? '（根拠：' + basis + '）' : '');
-    else mvv[key] = kind === '原文' ? text : '【' + kind + '】' + text;
+    else mvv[key] = kind === '原文' ? text : '【' + (kind === '要確認' ? '資料を確認したAI読取' : kind) + '】' + text;
   }
   const targets = [...(state.companyTargets ?? [])];
   for (const t of mergePolicy(policy).targets) {

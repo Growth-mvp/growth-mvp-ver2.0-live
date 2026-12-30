@@ -18,7 +18,7 @@ test('利益指標の定義が確認できないセグメント利益は営業�
   expect(result[0].rows).toEqual([{ year: 2026, revenue: 40 }]);
 });
 
-test('5期を名前・年度・項目で統合し、別年度の資産とゼロを守る', () => {
+test('5期を名前・年度・項目で統合し、不一致の項目だけ保留する', () => {
   const result = combineDisclosures(
     [
       [{ name: 'Ａ', rows: [{ year: 2026, revenue: 0 }] }],
@@ -37,8 +37,12 @@ test('5期を名前・年度・項目で統合し、別年度の資産とゼロ�
   );
   expect(result[0].rows).toEqual([
     { year: 2022, revenue: 22 },
-    { year: 2026, revenue: 0, totalAssets: 8 },
+    { year: 2026, totalAssets: 8 },
   ]);
+  expect(result[0].conflicts).toEqual([{ name: 'A', year: 2026, field: 'revenue', amounts: [0, 5] }]);
+  expect(
+    combineDisclosures([result, [{ name: 'A', rows: [{ year: 2026, revenue: 5 }] }]], 2026)[0].rows.at(-1)?.revenue,
+  ).toBeUndefined();
 });
 
 test('不一致項目だけを自動登録から外し、別表の販管費・在庫・支払利息を残す', () => {
