@@ -3,6 +3,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+import { collectSite,siteUrl } from '@/lib/autofill/officialSite';
 import OpenAI from 'openai';
 import { NextResponse } from 'next/server';
 import { logAuditEvent } from '@/lib/server/auditLog';
@@ -10,7 +11,7 @@ import { authorizeAutofill, isId } from '@/lib/autofill/serverGuard';
 import { searchPublicCompanyProfile } from '@/lib/autofill/publicSearch';
 import { buildWebProfileCandidate } from '@/lib/autofill/publicCandidate';
 
-type Body = { companyId?: unknown; strategyId?: unknown; name?: unknown };
+type Body = { companyId?: unknown; strategyId?: unknown; name?: unknown;officialUrl?:unknown };
 
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as Body | null;
@@ -27,11 +28,16 @@ export async function POST(req: Request) {
   const guard = await authorizeAutofill(req, body.companyId, body.strategyId);
   if (!guard.ok) return guard.response;
 
+  const name = body.name.trim();
+  if(typeof body.officialUrl==='string' && body.officialUrl) {
+    try{siteUrl(body.officialUrl);}catch{return NextResponse.json({error:'invalid_url'},{status:400});}
+    const candidate=await collectSite(name,body.officialUrl,req.signal).catch(()=>null);
+    if(candidate) return NextResponse.json({status:'FOUND',candidate,fetchedAt:new Date().toISOString()});
+  }
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) return NextResponse.json({ error: 'web_search_not_configured' }, { status: 503 });
 
-  const name = body.name.trim();
-  const search = await searchPublicCompanyProfile(new OpenAI({ apiKey }), name);
+  const search = await searchPublicCompanyProfile(new OpenAI({ apiKey }), name,undefined,undefined,typeof body.officialUrl==='string'?body.officialUrl:undefined);
   await logAuditEvent({
     companyId: guard.auth.companyId,
     actorUserId: guard.auth.userId,
@@ -47,5 +53,7 @@ export async function POST(req: Request) {
 
   const built = buildWebProfileCandidate({ query: name, facts: search.facts, confirmedOn: search.confirmedOn });
   if (built.status !== 'FOUND') return NextResponse.json({ status: 'NOT_CONFIRMED', message: built.message });
-  return NextResponse.json({ status: 'FOUND', candidate: built.candidate, fetchedAt: new Date().toISOString() });
+  const source=built.candidate.profile.fields.companyName?.source;
+  const site=!body.officialUrl && source?.source==='WEB' ? await collectSite(name,source.url,req.signal).catch(()=>null):null;
+  return NextResponse.json({ status: 'FOUND', candidate: site??built.candidate, fetchedAt: new Date().toISOString() });
 }

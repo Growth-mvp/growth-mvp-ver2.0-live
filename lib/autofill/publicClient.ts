@@ -14,6 +14,7 @@ export function runPublicProfile(args: Parameters<typeof runPublicProfileInner>[
 
 async function runPublicProfileInner(args: {
   name: string;
+  officialUrl?: string;
   companyId: string;
   strategyId: string;
   token: string;
@@ -24,7 +25,7 @@ async function runPublicProfileInner(args: {
   const res = await doFetch('/api/stage1/autofill/web', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${args.token}` },
-    body: JSON.stringify({ companyId: args.companyId, strategyId: args.strategyId, name: args.name }),
+    body: JSON.stringify({ companyId: args.companyId, strategyId: args.strategyId, name: args.name, officialUrl:args.officialUrl }),
     signal: args.signal,
   });
   const raw = await res.text();
@@ -42,11 +43,14 @@ async function runDocumentFinanceInner(args: {
   token: string;
   signal?: AbortSignal;
   now?: () => string;
+  targetCompany?:string;
   autoPilotCompany?: string;
   fetchImpl?: typeof fetch;
 }): Promise<PublicCandidateResult> {
   const doFetch = args.fetchImpl ?? fetch;
   const form = new FormData();
+  const target=args.autoPilotCompany||args.targetCompany;
+  if(target) form.append('targetCompany',target);
   for (const f of args.files) form.append('files', f);
   const res = await doFetch('/api/stage1/import', {
     method: 'POST',
@@ -57,12 +61,14 @@ async function runDocumentFinanceInner(args: {
   const json = (await res.json().catch(() => ({}))) as {
     success?: boolean;
     candidates?: Stage1ImportCandidate[];
+    understanding?:import('./understand').Understanding;
     documentProfiles?: Array<{ fileName: string; profile: DocumentProfile }>;
     error?: string;
   };
   if (!res.ok || json.success === false) throw new Error(String(json.error ?? `import_${res.status}`));
   const fetchedAt = args.now ? args.now() : new Date().toISOString();
   return buildDocumentCandidate({
+    understanding:json.understanding,
     candidates: json.candidates ?? [],
     profiles: (json.documentProfiles ?? []).map((p) => p.profile),
     fetchedAt,

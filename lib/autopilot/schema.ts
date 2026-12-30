@@ -1,3 +1,4 @@
+import { policySchema } from '@/lib/autofill/management';
 import { PL_KEYS, BS_KEYS, SEGMENT_BS_KEYS } from '@/lib/autofill/filingCandidates';
 import { z } from 'zod';
 import { STAGE2_QUESTIONS_12 } from '@/lib/stage2/questions12';
@@ -50,6 +51,7 @@ function moneyFields<K extends string>(keys: readonly K[]) {
 }
 
 export const stage1InputsSchema = z.object({
+  policy:policySchema.optional(),
   ticker: z.string().regex(/^[0-9A-Z]{4}$/).optional(),
   fiscalYearEnd: z.string().regex(/^(?:[1-9]|1[0-2])$/).optional(),
   isListed: z.literal(true).optional(),

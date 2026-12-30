@@ -19,14 +19,15 @@ export function documentInputs(snapshot: Snapshot, candidate: PublicCandidate): 
     }) };
   });
   const inputs = stage1InputsSchema.parse({
+    policy:candidate.policy,
     location: profileExtra.location?.value.slice(0, 180),
     industry: profileExtra.industry?.value,
     employees: profileExtra.employees?.value,
     fiscalYearEnd: candidate.profile.fields.fiscalYearEnd?.value,
     pl: finance.slice(-5).map(row => ({year:row.year, ...Object.fromEntries(PL_KEYS.map(k=>[k,row[k]?.value]))})),
     bs: finance.slice(-5).map(row => ({year:row.year, ...Object.fromEntries(BS_KEYS.map(k=>[k,row[k]?.value]))})),
-    segmentNames: names.length ? names : undefined,
-    segmentActuals,
+    segmentNames: names.length ? names.slice(0,24) : undefined,
+    segmentActuals:segmentActuals.slice(0,24),
   });
   return {
     ...snapshot,

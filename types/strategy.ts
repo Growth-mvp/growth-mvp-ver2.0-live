@@ -2118,6 +2118,7 @@ export type ImportCandidateKind =
 export type Stage1ImportCandidate = {
   scope?: 'CONSOLIDATED' | 'NON_CONSOLIDATED';
   checked?: boolean;
+  companyConfirmed?: boolean;
   summary?: string;
   fieldRefs?: Record<string, string>;
   /** 候補の種別 */

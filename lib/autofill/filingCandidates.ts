@@ -21,6 +21,7 @@ export type ApplicableCandidate = {
     businessContent: FieldCandidate<string>;
     industry: FieldCandidate<string>;
   }>;
+  policy?: import('./management').Policy;
   evidence?: Record<string, Evidence>;
   finance: FinanceYearCandidate[];
   segments: SegmentsCandidate | null;
@@ -40,7 +41,7 @@ export type FilingCandidate = ApplicableCandidate & {
 export type SegmentYearCandidate = Omit<import('@/types/strategy').FinancePLRow, 'revenue'> & { sales?: number };
 
 /** 事業の名称と、最新期の売上・営業利益（円）。byYear は全期の値（事業別PLの反映に使う） */
-export type SegmentItemCandidate = SegmentDetails & { name: string | null; memberCode: string; sales?: number; operatingIncome?: number; byYear?: SegmentYearCandidate[] };
+export type SegmentItemCandidate = SegmentDetails & { proposed?: boolean; sourceRef?: string; name: string | null; memberCode: string; sales?: number; operatingIncome?: number; byYear?: SegmentYearCandidate[] };
 
 export type SegmentsCandidate = {
   periodEnd: string | null;

@@ -1,3 +1,4 @@
+import { fillDetails } from '@/lib/autofill/management';
 import { PL_KEYS, BS_KEYS, SEGMENT_BS_KEYS } from '@/lib/autofill/filingCandidates';
 import { normalizeCompanyName } from '@/lib/autofill/edinetIdentify';
 import { summaryFollowsPL } from '@/lib/autofill/financeWrite';
@@ -68,7 +69,7 @@ export function applyStage1Inputs(state: Stage1State, snapshot: Snapshot): 'appl
   const segments = profile.businessSegments ?? state.businessSegments ?? [];
   const enrichedSegments = segments.map((segment) => {
     const found = inputs?.segmentActuals?.find((candidate) => segmentNameKey(candidate.name) === segmentNameKey(segment.name));
-    return !segment.summary?.trim() && found?.summary ? { ...segment, summary: found.summary } : segment;
+    return fillDetails(segment,found);
   });
   if (enrichedSegments.some((segment, index) => segment !== segments[index])) profile.businessSegments = enrichedSegments;
   const byName = new Map(Object.entries(state.segmentPL ?? {}));

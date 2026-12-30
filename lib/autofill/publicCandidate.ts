@@ -134,6 +134,7 @@ export type DocumentInput = {
   profiles: ReadonlyArray<DocumentProfile>;
   fetchedAt: string;
   autoPilotCompany?: string;
+  understanding?: import('./understand').Understanding;
 };
 
 /** 項目の単位を円に換算する係数。単位表記が無い項目は円と仮定し（承認画面で確認させる）、対応していない単位は null */
@@ -156,15 +157,17 @@ function docSource(fileName: string, fetchedAt: string): SourceRef {
 /** 資料の読み取り結果から、基本情報・財務（PL・BS）・事業別財務の候補を作る。
  * 単位が確認できた金額は円に換算する。単位表記が無い金額は円と仮定し、承認画面で確認させる。対応していない単位は取り込まない */
 export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResult {
+  const analysis=args.understanding;
+  if (!args.autoPilotCompany && analysis?.review.length) args={...args,candidates:[...args.candidates,...analysis.review.map(c=>({...c,source:c.sourceRef}))]};
   if (args.autoPilotCompany) {
     const name = normalizeCompanyName(args.autoPilotCompany);
     const names = args.profiles.flatMap((profile) => profile.companyName ? [normalizeCompanyName(String(profile.companyName.value))] : []);
-    if (names.some((company) => name !== company)) {
+    if (!names.length || names.some((company) => name !== company)) {
       return { status: 'NOT_CONFIRMED', message: '添付資料に対象企業と異なる会社名が見つかりました。' };
     }
     const candidates = args.candidates.filter(c => (c.checked || c.confidence >= LOW_CONFIDENCE)
       && !/計画|予算|予想|見込|forecast|budget/i.test([c.source,c.sourceRef].join(' '))
-      && (!c.source || (names.length && (c.scope || consolidationOfSource(c.source) !== 'UNKNOWN'))));
+      && c.companyConfirmed!==false && (!c.source || (names.length && (c.scope || consolidationOfSource(c.source) !== 'UNKNOWN'))));
     const consolidated = candidates.some(c => (c.scope ?? consolidationOfSource(c.source)) === 'CONSOLIDATED');
     args = { ...args, candidates: candidates.filter(c=>!consolidated || (c.scope ?? consolidationOfSource(c.source)) === 'CONSOLIDATED') };
   }
@@ -260,6 +263,12 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
     const {sales,operatingIncome}=byYear[byYear.length-1];
     segmentItems.push({name,memberCode:name,sales,operatingIncome,byYear,summary:rows.find(r=>r.summary)?.summary});
   }
+  for(const detail of analysis?.items??[]){
+    if (args.autoPilotCompany && detail.proposed) continue;
+    const prior=segmentItems.find(i=>i.name===detail.name);
+    if(prior) Object.assign(prior,{...detail,...prior,summary:prior.summary||detail.summary});
+    else segmentItems.push(detail);
+  }
   const segments = segmentItems.length > 0 ? { periodEnd: latestSegmentYear === null ? null : String(latestSegmentYear), items: segmentItems, issues: [] } : null;
 
   const segmentBS: SegmentBSCandidate[] = [];
@@ -339,7 +348,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
   if (conflicted) issues.push('同じ年度の金額が複数の資料にあるため、先に読んだ資料の値を候補にしました（要確認）');
   if (!merged.companyName) issues.push('資料から会社名を読み取れなかったため、会社名は未入力のまま');
 
-  const hasAny = finance.length > 0 || segments !== null || segmentBS.length > 0 || Object.keys(profile.fields).length > 0 || Object.keys(profileExtra).length > 0;
+  const hasAny = analysis?.policy.entries.length || analysis?.policy.targets.length || finance.length > 0 || segments !== null || segmentBS.length > 0 || Object.keys(profile.fields).length > 0 || Object.keys(profileExtra).length > 0;
   if (!hasAny) {
     return {
       status: 'NOT_CONFIRMED',
@@ -350,7 +359,7 @@ export function buildDocumentCandidate(args: DocumentInput): PublicCandidateResu
   return {
     status: 'FOUND',
     candidate: {
-      origin: 'DOCUMENT', evidence,
+      origin: 'DOCUMENT', evidence, policy:analysis?.policy,
       filer: { name: merged.companyName ? String(merged.companyName.value) : '', secCode: null, edinetCode: null },
       fiscalYear: finance.length > 0 ? finance[finance.length - 1].year : null,
       profile,

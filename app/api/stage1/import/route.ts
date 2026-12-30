@@ -14,6 +14,8 @@
  * - 1ファイル統合向け matrix（kind,segmentName,item,2019年度,...）を正式対応
  */
 
+import { pdfExcerpts, understand, type Excerpt } from '@/lib/autofill/understand';
+import { normalizeCompanyName } from '@/lib/autofill/edinetIdentify';
 import { NextRequest, NextResponse } from 'next/server';
 import type { Stage1ImportResult, Stage1ImportCandidate } from '@/types/strategy';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
@@ -630,6 +632,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
+    const company=String(formData.get('targetCompany')??'').trim().slice(0,100);
+    const excerpts:Excerpt[]=[];
     const allCandidates: Stage1ImportCandidate[] = [];
     const documentProfiles: Array<{ fileName: string; profile: DocumentProfile }> = [];
     const warnings: string[] = [];
@@ -754,6 +758,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             const pdfResult = await parsePdfDynamic(buffer);
             candidates = buildCandidatesFromPdfText(pdfResult.pages).map((c) => ({ ...c, source: file.name }));
             fileProfile = extractProfileFromPages(pdfResult.pages, file.name);
+            if(company && (!fileProfile.companyName || normalizeCompanyName(String(fileProfile.companyName.value))===normalizeCompanyName(company))) {
+              excerpts.push(...await pdfExcerpts(buffer,pdfResult.pages,file.name,candidates.some(c=>c.checked)));
+            }
             tableHints.push(`${file.name}: PDF（${pdfResult.processedPages}/${pdfResult.totalPages}ページ解析）`);
             if (pdfResult.warnings.length > 0) {
               warnings.push(...pdfResult.warnings.map((w) => `${file.name}: ${w}`));
@@ -765,7 +772,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         }
 
         logImportStage(reqId, currentStage, 'parsed', { fileIndex, candidateCount: candidates.length });
-        allCandidates.push(...candidates);
+        if(company && fileProfile.companyName && normalizeCompanyName(String(fileProfile.companyName.value))!==normalizeCompanyName(company)){
+          warnings.push(file.name+'：会社名が異なるため除外しました');
+          continue;
+        }
+        allCandidates.push(...candidates.map(c=>({...c,companyConfirmed:!!fileProfile.companyName})));
         documentProfiles.push({ fileName: file.name, profile: fileProfile });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -797,7 +808,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    const result: Stage1ImportResult & { documentProfiles: typeof documentProfiles } = {
+    const understanding=excerpts.length?await understand(company,excerpts,request.signal):undefined;
+    const result: Stage1ImportResult & { documentProfiles: typeof documentProfiles; understanding?:typeof understanding } = {
+      understanding,
       success: true,
       documentProfiles,
       candidates: normalized,
@@ -808,7 +821,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const elapsedMs = Date.now() - startTime;
     logImportStage(reqId, 'response', 'completed', { status: 200, fileCount: files.length, candidateCount: normalized.length, elapsedMs });
 
-    return NextResponse.json(result);
+    return NextResponse.json(result,{headers:{'Cache-Control':'no-store'}});
   } catch {
     const elapsedMs = Date.now() - startTime;
     logImportStage(reqId, currentStage, 'failed', { status: 500, elapsedMs });
