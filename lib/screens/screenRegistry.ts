@@ -29,8 +29,8 @@ export const SCREENS: readonly ScreenEntry[] = [
   { id: 'home', helpEnabled: true, pathname: '/', label: 'トップページ', area: 'home', navVisible: true, status: 'active', note: '保存済みの論点を確認してから全社戦略へ進む' },
 
   { id: 'stage0', helpEnabled: true, pathname: '/stage0', label: 'STAGE0 アイスブレイク', area: 'stage', stage: 0, navVisible: true, status: 'active' },
-  { id: 'stage1', helpEnabled: true, pathname: '/stage1', label: 'STAGE1 会社の現状はどうか', area: 'stage', stage: 1, navVisible: true, status: 'active' },
-  { id: 'stage2', helpEnabled: true, pathname: '/stage2', label: 'STAGE2 会社は何を目指すのか', area: 'stage', stage: 2, navVisible: true, status: 'active' },
+  { id: 'stage1', note:'経営情報を取得する（資料添付・公式サイト・有報）', helpEnabled: true, pathname: '/stage1', label: 'STAGE1 会社の現状はどうか', area: 'stage', stage: 1, navVisible: true, status: 'active' },
+  { id: 'stage2', note:'管理者は入力タブで未入力の理念・MVV・強み・弱みをAIで補完可能', helpEnabled: true, pathname: '/stage2', label: 'STAGE2 会社は何を目指すのか', area: 'stage', stage: 2, navVisible: true, status: 'active' },
   { id: 'stage3', helpEnabled: true, pathname: '/cascade', label: 'STAGE3 各部門の役割は何か', area: 'stage', stage: 3, navVisible: true, status: 'active', note: '全社論点の候補を確認し、確定したプロジェクトを採用先に記録できる' },
   { id: 'stage3-redirect', lifecycle: 'legacy', pathname: '/stage3', label: 'STAGE3（旧ルート）', area: 'stage', stage: 3, navVisible: false, status: 'redirect', redirectTo: '/cascade' },
   { id: 'stage4', helpEnabled: true, pathname: '/okr', label: 'STAGE4 現場は何をするのか', area: 'stage', stage: 4, navVisible: true, status: 'active', note: '全社論点の候補を確認し、保存済みの実行計画を採用先に記録できる。AIの変更案は表示中の施策を照合する' },

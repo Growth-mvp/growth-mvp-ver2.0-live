@@ -97,6 +97,7 @@ export const stage1IssueSchema = z.object({
 
 export const snapshotSchema = z.object({
   stage1Inputs: stage1InputsSchema.optional(),
+  needsPolicy: z.boolean().optional(),
   needsFinanceData: z.boolean().optional(),
   needsSegmentData: z.boolean().optional(),
   stage1Blockers: z.array(z.string().max(260)).max(75).optional(),

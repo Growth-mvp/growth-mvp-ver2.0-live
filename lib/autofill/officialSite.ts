@@ -51,10 +51,12 @@ export function readHtml(html:string,url:URL) {
   const facts:WebFact[]=[];
   const segments:SegmentItemCandidate[]=[];
   for(const row of main.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)){
-    const [key,v]=Array.from(row[1].matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi),m=>extractBodyText(m[1]));
+    const [key,v]=Array.from(row[1].matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi),m=>extractBodyText(m[1].replace(/<br\s*\/?>/gi,' ')));
     if(!v) continue;
-    const label=key.replace(/^(?:商号|法人名|社名)$/,'会社名').replace(/^本社所在地$/,'所在地');
-    const value=label==='会社名'?v.split(/[（(]/)[0].trim():label==='所在地'?v.split(/MAP|〒|TEL/)[0].trim():v;
+    const label=key.replace(/\s*[（(].*$/,'').replace(/^従業員$/,'従業員数').replace(/^主な事業内容$/,'事業内容').replace(/^(?:商号|法人名|社名)$/,'会社名').replace(/^本社所在地$/,'所在地');
+    const value=label==='会社名'?v.split(/[（(]|(?<=会社)\s+(?=[a-zA-Z])/)[0].trim()
+      : label==='所在地'?v.replace(/^〒\d{3}-\d{4}\s*/,'').split(/MAP|TEL|代表番号|アクセス/)[0].trim()
+      : label==='従業員数'?v.match(/連結\s*([\d,]+\s*[名人])/u)?.[1]??v:v;
     if(/^(会社名|所在地|事業内容|業種|従業員数)$/.test(label)) facts.push({text:label+': '+value,sources:[{url:ref,title:'会社概要'}]});
   }
   for(const a of main.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/gi)){

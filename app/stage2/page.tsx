@@ -1,6 +1,7 @@
 // /app/stage2/page.tsx
 'use client';
 import { resolvePortfolioForStrategy } from '@/lib/stage1/businessPortfolio';
+import MissingInputs from '@/components/stage2/MissingInputs';
 import StrategyGuard from '@/app/StrategyGuard';
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
@@ -4272,6 +4273,7 @@ function Stage2PageContent({ readOnly = false, disabled = false }: { readOnly?: 
             {activeTab === 'input' && (
               <ReadOnlyBlock readOnly={readOnly}>
               <div className="space-y-6">
+                {!readOnly && <MissingInputs />}
                 <CEOIntentSection />
 
                 <div className="rounded-2xl border border-black/10 bg-white/70 xl:dark:bg-white/5 shadow-sm backdrop-blur-md p-6">

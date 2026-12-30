@@ -7,7 +7,7 @@ import { normalizeCompanyName } from './edinetIdentify';
 /** Caller passes preferred source first. Different named issuers must never contribute. */
 export function mergeIntake<T extends AutofillCandidate>(first:T,...others:AutofillCandidate[]):T {
   const all=[first,...others].filter(c=>!c.filer.name || !first.filer.name || normalizeCompanyName(first.filer.name)===normalizeCompanyName(c.filer.name));
-  const out=structuredClone(first);
+  const out={...first,profile:{...first.profile}};
   out.issues=all.flatMap(c=>c.issues);
   out.policy=mergePolicy(...all.map(c=>c.policy));
   out.evidence=Object.assign({},...all.slice().reverse().map(c=>c.evidence));
@@ -31,7 +31,7 @@ export function mergeIntake<T extends AutofillCandidate>(first:T,...others:Autof
     for(const i of c.segments?.items??[]) {
       if(!i.name || i.name in Object.prototype || (preferOfficial && i.proposed)) continue;
       const key=segmentNameKey(i.name);
-      const item=fillDetails(items.get(key)??{...i,byYear:[]},i);
+      const item:SegmentItemCandidate=fillDetails(items.get(key)??{...i,byYear:[]},i);
       const rows=item.byYear??=[];
       for(const r of i.byYear??[]) {
         let row=rows.find(y=>y.year===r.year);

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStrategyStore } from '@/store/strategyStore';
 import type { FinancePLRow } from '@/types/strategy';
 import { openCeoChatRequest, updateCeoChatMessages, useCeoChatStore } from '@/store/ceoChatStore';
@@ -8,7 +8,10 @@ import { supabase } from '@/utils/supabase/client';
 import { getIndustryLabel } from '@/utils/industryTemplates';
 import { useAutofillStore, type AutofillCandidate, type PendingAutofill } from '@/lib/autofill/autofillStore';
 import { combineFinance, splitFinanceWrite, summaryFollowsPL } from '@/lib/autofill/financeWrite';
-import { runAutofillPipeline, type IdentifyCandidate, type PipelineProgress, type PipelineResult } from '@/lib/autofill/client';
+import { PL_KEYS } from '@/lib/autofill/filingCandidates';
+import { applyPolicy, enrichSegments, policyLabels } from '@/lib/autofill/management';
+import { collectManagement } from '@/lib/autofill/intakeClient';
+import { type IdentifyCandidate, type PipelineProgress } from '@/lib/autofill/client';
 import { normalizeCompanyName } from '@/lib/autofill/edinetIdentify';
 import { buildApplyReport, formatApplyReportText, FINANCE_SHORT_LABEL, type ApplyReport } from '@/lib/autofill/applyReport';
 import {
@@ -165,7 +168,7 @@ export function differsFromRegistered(registeredName: string, registeredTicker: 
   return nameDiffers || tickerDiffers;
 }
 
-export default function CompanyAutofillPanel({ disabled }: { disabled?: boolean }) {
+export default function CompanyAutofillPanel({ disabled,allowPolicy=false }: { disabled?: boolean;allowPolicy?:boolean }) {
   const companyId = useStrategyStore((s) => s.companyId ?? null);
   const strategyId = useStrategyStore((s) => s.strategyId ?? null);
   const storedName = useStrategyStore((s) => s.companyName ?? '');
@@ -198,7 +201,17 @@ export default function CompanyAutofillPanel({ disabled }: { disabled?: boolean 
     [storedName, storedTicker, storedFiscalEnd, storedListed, storedLocation, storedEmployees, storedBusiness, storedIndustry],
   );
 
-  const [text, setText] = useState('');
+  const [text, setText] = useState(storedName);
+  const [officialUrl,setUrl]=useState('');
+  const [files,setFiles]=useState<File[]>([]);
+  const controller=useRef<AbortController|null>(null);
+  const fileInput=useRef<HTMLInputElement>(null);
+  useEffect(()=>{
+    setText(storedName);setFiles([]);setUrl('');setView(null);setDone(null);setError(null);setNotice(null);setBusy(false);setAmbiguous(null);
+    if(fileInput.current) fileInput.current.value='';
+    return ()=>controller.current?.abort();
+  },[companyId,strategyId]);
+  useEffect(()=>{if(storedName) setText(storedName);},[storedName]);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [progress, setProgress] = useState<PipelineProgress | null>(null);
@@ -254,11 +267,11 @@ export default function CompanyAutofillPanel({ disabled }: { disabled?: boolean 
         const row = (storedSegmentPL[name] ?? []).find((r) => r.year === y.year);
         const cell = (value: number | undefined, registered: number | undefined): SegmentPLCell | undefined =>
           value === undefined ? undefined : { value, registered, status: registered === undefined ? 'empty' : registered === value ? 'same' : 'differs' };
-        return { name, year: y.year, revenue: cell(y.sales, row?.revenue), operatingIncome: cell(y.operatingIncome, row?.operatingIncome) };
+        return {name,year:y.year,cells:PL_KEYS.map(k=>cell(k==='revenue'?y.sales:y[k],row?.[k]))};
       });
     });
-    const segPlHasEmpty = segPl.some((r) => [r.revenue, r.operatingIncome].some((c) => c?.status === 'empty'));
-    const segPlOverwrite = segPl.some((r) => [r.revenue, r.operatingIncome].some((c) => c?.status === 'differs') && overYears.includes(r.year));
+    const segPlHasEmpty = segPl.some((r) => r.cells.some((c) => c?.status === 'empty'));
+    const segPlOverwrite = segPl.some((r) => r.cells.some((c) => c?.status === 'differs') && overYears.includes(r.year));
     const candidateBsNames = (candidate.segmentBS ?? []).map((s) => s.name);
     const segBsNames = segNew ? candidateBsNames : candidateBsNames.filter((n) => storedSegments.some((s) => s.name === n));
     const segBs = segBsNames.flatMap((name) => {
@@ -278,7 +291,10 @@ export default function CompanyAutofillPanel({ disabled }: { disabled?: boolean 
     const allSegBsCells = segBs.flatMap((r) => Object.values(r.cells));
     const segBsHasEmpty = allSegBsCells.some((c) => c?.status === 'empty');
     const segBsOverwrite = segBs.some((r) => Object.values(r.cells).some((c) => c?.status === 'differs') && overYears.includes(r.year));
+    const details=enrichSegments(storedSegments,candidate);
     const applyCount =
+      (details.some((s,i)=>s!==storedSegments[i])?1:0)+
+      (allowPolicy && (candidate.policy?.entries.some(e=>e.kind!=='要確認')||candidate.policy?.targets.length)?1:0)+
       profile.filter((r) => r.status === 'empty' || (r.status === 'differs' && overProfile.includes(r.key))).length +
       years.filter((y) => y.hasEmpty || (y.hasDiffers && overYears.includes(y.year))).length +
       (segNew ? 1 : 0) +
@@ -286,7 +302,7 @@ export default function CompanyAutofillPanel({ disabled }: { disabled?: boolean 
       (segBsHasEmpty || segBsOverwrite ? 1 : 0);
     const differCount = profile.filter((r) => r.status === 'differs').length + years.filter((y) => y.hasDiffers).length;
     return { profile, years, segNew, segKept, profileTargets, yearTargets, applyCount, differCount, segPlNames, segPl, segBsNames, segBs };
-  }, [candidate, current, financePL, financeBS, storedSegments, storedSegmentPL, storedSegmentBS, overProfile, overYears]);
+  }, [candidate, allowPolicy, current, financePL, financeBS, storedSegments, storedSegmentPL, storedSegmentBS, overProfile, overYears]);
 
   if (process.env.NEXT_PUBLIC_STAGE1_AUTOFILL_DISABLED === 'true') return null;
 
@@ -304,19 +320,25 @@ export default function CompanyAutofillPanel({ disabled }: { disabled?: boolean 
       setError('会社名または証券コード（4桁）を入力してください');
       return;
     }
+    controller.current?.abort();
+    const task=controller.current=new AbortController();
+    const signal=task.signal;
     setBusy(true);
     setProgress({ step: 0, total: 1, label: '準備しています' });
     try {
       const { data } = await supabase.auth.getSession();
       const token = data?.session?.access_token ?? null;
       if (!token) throw new Error('unauthorized');
-      const result: PipelineResult = await runAutofillPipeline({
+      if(signal.aborted)return;
+      const result = await collectManagement({
+        files,officialUrl:officialUrl.trim()||undefined,signal,
         text: text.trim(),
         companyId,
         strategyId,
         token,
-        onProgress: setProgress,
+        onProgress:p=>{if(!signal.aborted)setProgress(p);},
       });
+      if(signal.aborted)return;
       if (result.status === 'FOUND') {
         setView({ companyId, strategyId, fetchedAt: result.fetchedAt, candidate: result.candidate });
         setMissingPeriods(result.missingPeriods);
@@ -327,11 +349,11 @@ export default function CompanyAutofillPanel({ disabled }: { disabled?: boolean 
         setNotice(result.message);
       }
     } catch (e) {
+      if(signal.aborted)return;
       const code = e instanceof Error ? e.message : '';
       setError(ERROR_TEXT[code] ?? '公開資料の取得に失敗しました。時間をおいて再度お試しください');
     } finally {
-      setBusy(false);
-      setProgress(null);
+      if(controller.current===task){setBusy(false);setProgress(null);}
     }
   };
 
@@ -402,6 +424,9 @@ export default function CompanyAutofillPanel({ disabled }: { disabled?: boolean 
           profit: s.profitMillion,
         }));
       }
+      const initial=(profileWrite.businessSegments as typeof storedSegments|undefined)??now.businessSegments??[];
+      const enriched=enrichSegments(initial,toApply);
+      if(enriched.some((v,i)=>v!==initial[i])) profileWrite.businessSegments=enriched;
       if (Object.keys(profileWrite).length > 0) now.setProfile(profileWrite as Parameters<typeof now.setProfile>[0]);
       const written = splitFinanceWrite(plan, pl as never, bs as never);
       if (written.pl) {
@@ -430,7 +455,9 @@ export default function CompanyAutofillPanel({ disabled }: { disabled?: boolean 
         storeNow.setSegmentBS(mergedBs, Object.keys(plan.segmentBsPatch));
       }
 
+      if(allowPolicy) applyPolicy(now,toApply.policy);
       const res = await useStrategyStore.getState().saveStrategyData({ reason: 'stage1:autofill-approve' });
+      if (useStrategyStore.getState().companyId!==view.companyId || useStrategyStore.getState().strategyId!==view.strategyId) return;
       if (!res.ok) {
         setView(null);
         setError(`反映した内容は入力欄に残っていますが、${saveFailureCause(res.reason, res.code)}保存できませんでした。画面左下の「全体保存」で保存してください。`);
@@ -456,14 +483,24 @@ export default function CompanyAutofillPanel({ disabled }: { disabled?: boolean 
 
   return (
     <div className="space-y-2 rounded-md border border-zinc-200 bg-bluegray-mist p-2 text-sm">
-      <div className="font-medium text-slate-800">公開資料（有価証券報告書）から基本情報を取得</div>
+      <div className="font-medium text-slate-800">経営情報を取得する</div>
+      <p className="text-xs text-slate-600">公開情報やお手持ちの資料から、企業情報・財務データ・経営理念などを自動入力します。</p>
       <div className="flex flex-wrap items-end gap-2">
         <label className="text-xs">
           会社名または証券コード
           <input aria-label="会社名・証券コード・相談文" className="ml-1 w-56 rounded border px-2 py-1" value={text} onChange={(e) => setText(e.target.value)} disabled={disabled || busy || saving} placeholder="例：トヨタ自動車 / 7203" />
         </label>
-        <button type="button" className="rounded border bg-white px-3 py-1 text-xs" onClick={fetchCandidates} disabled={disabled || busy || saving}>
-          {busy ? '取得中…' : '候補を取得'}
+        <label className="text-xs">公式Webサイト（任意）
+          <input type="url" value={officialUrl} disabled={disabled||busy||saving} className="ml-1 w-56 rounded border px-2 py-1" placeholder="https://…" onChange={e=>setUrl(e.target.value)}/>
+        </label>
+        <label className="text-xs">資料を添付
+          <input ref={fileInput} type="file" multiple accept=".pdf,.xlsx,.xls,.csv" disabled={disabled||busy||saving} className="block max-w-60 py-1" onChange={e=>setFiles(Array.from(e.target.files??[]))}/>
+          会社案内・決算書・中計など（PDF・Excel・CSV、複数可）
+        </label>
+        {files.length>0 && <button type="button" disabled={busy||saving} onClick={()=>{setFiles([]);if(fileInput.current)fileInput.current.value='';}}>添付を解除</button>}
+        {busy && <button type="button" onClick={()=>controller.current?.abort()}>キャンセル</button>}
+        <button type="button" className="rounded bg-accent-action px-3 py-2 text-white" onClick={fetchCandidates} disabled={disabled || busy || saving}>
+          {busy ? '取得中…' : '経営情報を取得する'}
         </button>
       </div>
 
@@ -506,6 +543,21 @@ export default function CompanyAutofillPanel({ disabled }: { disabled?: boolean 
           <div>
             取得対象：<span className="font-medium">{targetLabel(candidate)}</span>
           </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-600">
+            <span>企業基本情報 {selection.profile.filter(p=>p.cand!=null).length}件</span>
+            <span>事業名・概要 {candidate.segments?.items.length||'未取得'}</span>
+            <span>全社財務 {candidate.finance.length}期</span>
+            <span>事業別財務 {selection.segPl.length+selection.segBs.length}行</span>
+            <span>理念・MVV・方針 {candidate.policy?.entries.length||'未取得'}</span>
+            <span>業績目標 {candidate.policy?.targets.length||'未取得'}</span>
+          </div>
+          {candidate.segments?.items.map(i=><p key={i.memberCode}>{i.proposed?'【AI区分案】':''}{i.name}　{i.summary} {[...i.mainProductsServices??[],...i.keyCustomers??[]].join('・')} {i.expansionScope}</p>)}
+          {candidate.policy && !!(candidate.policy.entries.length+candidate.policy.targets.length) && <div className="space-y-1 rounded bg-slate-50 p-2">
+            <strong>STAGE2 {allowPolicy?'未入力欄に反映（要確認を除く）':'反映は管理者のみ'}</strong>
+            {candidate.policy.entries.map(e=><p key={e.key}>{policyLabels[e.key]}【{e.kind}】{e.text} <small>{e.source} {e.basis}</small></p>)}
+            {candidate.policy.targets.map(t=><p key={t.dueYear+t.label}>{t.dueYear}年 {t.scope}{t.label}目標 {t.base}{t.unit} {t.source}</p>)}
+          </div>}
+          {candidate.evidence && <details><summary>原資料の金額と取得元</summary>{Object.entries(candidate.evidence).map(([k,v])=><p key={k}>{k} {v.raw}{v.unit??'単位未確認'} {v.consolidation} {v.ref}</p>)}</details>}
           {mismatch ? (
             <label className="flex items-start gap-2 rounded border border-caution/40 bg-caution-soft p-2 text-caution">
               <input type="checkbox" className="mt-0.5" checked={otherCompanyOk} onChange={(e) => setOtherCompanyOk(e.target.checked)} disabled={disabled || saving} />
@@ -636,8 +688,7 @@ export default function CompanyAutofillPanel({ disabled }: { disabled?: boolean 
                     <tr className="text-left text-slate-500">
                       <th className="py-1 pr-3 font-normal">事業</th>
                       <th className="py-1 pr-3 font-normal">年度</th>
-                      <th className="py-1 pr-3 text-right font-normal">売上高</th>
-                      <th className="py-1 pr-3 text-right font-normal">営業利益</th>
+                      {PL_KEYS.map(k=><th key={k} className="py-1 pr-3 text-right font-normal">{FINANCE_SHORT_LABEL[k]}</th>)}
                     </tr>
                   </thead>
                   <tbody>
@@ -645,7 +696,7 @@ export default function CompanyAutofillPanel({ disabled }: { disabled?: boolean 
                       <tr key={`${r.name}-${r.year}`} className="border-t align-top">
                         <td className="py-1 pr-3 font-medium">{r.name}</td>
                         <td className="py-1 pr-3">{r.year}年度</td>
-                        {([r.revenue, r.operatingIncome] as const).map((c, i) => (
+                        {r.cells.map((c, i) => (
                           <td key={i} className="py-1 pr-3 text-right tabular-nums">
                             {c ? yenText(c.value) : <span className="text-slate-400">未取得</span>}
                             {c?.status === 'differs' ? <div className="text-bluegray-deep">登録中 {yenText(c.registered)}</div> : null}

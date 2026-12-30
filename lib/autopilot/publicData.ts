@@ -1,4 +1,7 @@
 import 'server-only';
+import { collectSite } from '@/lib/autofill/officialSite';
+import { documentInputs } from './documentInputs';
+import { fillDetails } from '@/lib/autofill/management';
 import OpenAI from 'openai';
 import { getCodeListIndex } from '@/lib/autofill/edinetCodeList';
 import { downloadEdinetCsvZip, downloadEdinetFilingZip, listAnnualDocsForDate } from '@/lib/autofill/edinetDocuments';
@@ -95,13 +98,30 @@ async function edinetData(companyName: string, needSegments: boolean, needBusine
   };
 }
 
-async function webProfile(companyName: string, officialUrl?: string): Promise<{ business: PublicData['business']; inputs: Stage1Inputs } | null> {
+async function webProfile(companyName: string, signal:AbortSignal, officialUrl?: string): Promise<{ business: PublicData['business']; inputs: Stage1Inputs } | null> {
+  async function viaSite(url:string) {
+    const site=await collectSite(companyName,url,signal).catch(()=>null);
+    if(!site) return null;
+    if(site.segments) site.segments.items=site.segments.items.filter(i=>!i.proposed);
+    const inputs=documentInputs({companyName} as Snapshot,site).stage1Inputs!;
+    const text=site.profileExtra.businessContent?.value;
+    return {inputs,business:text?{text:text.slice(0,1600),source:{kind:'WEB' as const,url}}:null};
+  }
+  if(officialUrl) {
+    const site=await viaSite(officialUrl);
+    if(site) return site;
+  }
   const key = process.env.OPENAI_API_KEY;
   if (!key) return null;
   const result = await searchPublicCompanyProfile(new OpenAI({ apiKey: key }), companyName, undefined, undefined, officialUrl);
   if (result.status !== 'completed') return null;
   const found = buildWebProfileCandidate({ query: companyName, facts: result.facts, confirmedOn: result.confirmedOn });
   if (found.status !== 'FOUND') return null;
+  const source=found.candidate.profile.fields.companyName?.source;
+  if(!officialUrl && source?.source==='WEB'){
+    const site=await viaSite(source.url);
+    if(site) return site;
+  }
   const { businessContent, industry, location, employees } = found.candidate.profileExtra;
   if (businessContent?.source.source !== 'WEB' || !businessContent.source.url.startsWith('https://')) return null;
   return {
@@ -118,14 +138,14 @@ export async function collectPublicData(snapshot: Snapshot, requestSignal: Abort
   const needBusiness = !snapshot.business;
   const needFinance = snapshot.needsFinanceData ?? !snapshot.actuals.length;
   const needSegments = snapshot.needsSegmentData ?? !snapshot.segments.length;
-  if (!needBusiness && !needFinance && !needSegments && !officialUrl) return undefined;
+  if (!needBusiness && !needFinance && !needSegments && !snapshot.needsPolicy && !officialUrl) return undefined;
 
   const lookupSignal = AbortSignal.any([requestSignal, AbortSignal.timeout(SOURCE_BUDGET_MS)]);
   const [filing, web] = await Promise.all([
     (needBusiness || needFinance || needSegments) ? edinetData(snapshot.companyName, needSegments, needBusiness, lookupSignal).catch(() => ({
       business: null, financials: null, inputs: undefined, segmentSource: null, notice: UNAVAILABLE,
     })) : Promise.resolve(null),
-    (needBusiness || officialUrl) ? webProfile(snapshot.companyName, officialUrl).catch(() => null) : Promise.resolve(null),
+    (needBusiness || snapshot.needsPolicy || officialUrl) ? webProfile(snapshot.companyName, lookupSignal, officialUrl).catch(() => null) : Promise.resolve(null),
   ]);
   requestSignal.throwIfAborted();
   const business = (officialUrl ? web?.business : undefined) ?? (needBusiness ? filing?.business ?? web?.business ?? null : null);
@@ -145,8 +165,11 @@ export async function collectPublicData(snapshot: Snapshot, requestSignal: Abort
   if (!parsed.success) return undefined;
   const inputs = stage1InputsSchema.safeParse({
     ...filing?.inputs,
-    pl: needFinance ? filing?.inputs?.pl : undefined,
-    bs: needFinance ? filing?.inputs?.bs : undefined,
+    policy:web?.inputs.policy,
+    segmentNames:filing?.inputs?.segmentNames?.length?filing.inputs.segmentNames:web?.inputs.segmentNames,
+    segmentActuals:filing?.inputs?.segmentActuals?.length ? filing.inputs.segmentActuals.map(s=>fillDetails(s,web?.inputs.segmentActuals?.find(x=>x.name===s.name))) : web?.inputs.segmentActuals,
+    pl: needFinance ? filing?.inputs?.pl ?? web?.inputs.pl : undefined,
+    bs: needFinance ? filing?.inputs?.bs ?? web?.inputs.bs : undefined,
     industry: filing?.inputs?.industry ?? web?.inputs.industry,
     location: filing?.inputs?.location ?? web?.inputs.location,
     employees: filing?.inputs?.employees ?? web?.inputs.employees,

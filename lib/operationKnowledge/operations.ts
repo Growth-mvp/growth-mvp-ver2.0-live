@@ -44,7 +44,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'home.autopilot-draft',
     screenIds: ['admin-autopilot'],
     label: 'AutoPilotで一括作成',
-    source: { file: 'components/home/AutoPilot.tsx', line: 475 },
+    source: { file: 'components/home/AutoPilot.tsx', line: 482 },
     purpose: '公開資料と登録実績を使い、STAGE1〜4の通常画面に検討用の入力と草案を作成する。',
     steps: ['管理コンソールの左メニューで「AutoPilot」を開き、「AutoPilotで一括作成」を押す。入力画面が開くだけで、処理は始まらない', '目標年度・売上高・営業利益を入力する。公式サイトと資料は任意で追加する', '「一括作成を開始」を押すと、ボタン近くに確認の吹き出しが出る。内容を読み、「理解して開始」を押すと入力を確認して処理が始まる（「戻る」で取り消せる）', '停止時は「再開する」を押す。ページを再読み込みした場合は、AutoPilotを開いて同じ目標で開始すると、保存済みの全社戦略案と部門案を利用する'],
     conditions: 'AutoPilotが有効な会社の管理者（admin）だけが実行できる。保存済みのSTAGE1論点を確認して全社戦略へ進む。財務情報も論点もない場合はSTAGE1で停止する',
@@ -146,13 +146,13 @@ export const OPERATIONS: readonly OperationEntry[] = [
   {
     operationId: 'stage1.autofill-fetch',
     screenIds: ['stage1'],
-    label: '候補を取得',
-    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 353 },
+    label: '経営情報を取得する',
+    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 503 },
     purpose:
       '会社名または証券コード（4桁）から、公開資料（有価証券報告書）の企業情報・業種・直近5期の財務・事業セグメントの候補を作る。候補を作るだけで、入力欄は変わらない。AI経営コンサルタントに「〇〇の基本情報を入力して」と依頼しても、同じ候補を作れる（結果はチャットに出る）。',
     steps: [
-      '「① 企業情報・事業内容」を開き、「公開資料（有価証券報告書）から基本情報を取得」の欄に、会社名または証券コード（4桁）を入れる',
-      '「候補を取得」を押す。進行状況（会社の特定、決算期ごとの報告書の確認）が表示される',
+      '「① 企業情報・事業内容」を開き、「経営情報を取得する」の欄に、会社名または証券コードを入れ、必要に応じ公式Webサイトと資料を指定する',
+      '「経営情報を取得する」を押す。進行状況（会社の特定、決算期ごとの報告書の確認）が表示される',
       '候補の「企業情報」「財務」「事業セグメント」を確認する（取得元の書類は「出典・注意」で見られる）',
     ],
     conditions:
@@ -170,7 +170,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage1.autofill-approve',
     screenIds: ['stage1'],
     label: '承認して反映・保存',
-    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 755 },
+    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 807 },
     purpose:
       '候補の内容を入力欄へ反映し、そのまま戦略データを保存する。完了は保存できたことを確認してから表示し、AI経営コンサルタントのチャットに、反映した項目・残した項目・未取得の項目を報告する。',
     steps: [
@@ -187,9 +187,9 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage1.autofill-review',
     screenIds: ['stage1'],
     label: '候補を確認・承認・保存',
-    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 495 },
+    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 533 },
     purpose:
-      'AI経営コンサルタントのチャット（Webから会社情報を取得・資料を添付）や公開資料から作った候補を、出典と確認日を見ながら確認し、必要な値を直してから承認する。承認するまで入力欄は変わらない。',
+      'AI経営コンサルタントのチャット（Webから会社情報を取得）やSTAGE1の資料添付や公開資料から作った候補を、出典と確認日を見ながら確認し、必要な値を直してから承認する。承認するまで入力欄は変わらない。',
     steps: [
       '候補の「取得対象」と「出典・注意」で、取得元（公式サイトのURL・確認日、または資料名）を確認する',
       '項目の値を直す場合は、その欄を編集する（空にすると、その項目は反映しない。従業員数は1以上の数字）',
@@ -433,7 +433,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.end-ceo-consultation',
     screenIds: [],
     label: 'クリア',
-    source: { file: 'components/CEOChatPanel.tsx', line: 2441 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 2332 },
     purpose: '表示中のAI相談を終了し、画面上の会話を消す。送信中なら通信を中断し、遅れて届いた応答を破棄する。',
     steps: ['AI経営コンサルタントの「クリア」を押す。チャットを閉じるときも会話を終了して消す'],
     conditions: '会話はアプリ内で永続保存しない。アプリ内の画面遷移、チャットの終了、ログアウト、会社切替、ブラウザーの戻る・進む、再読込でメモリ上の会話を消す。タブを隠した時はテキスト会話を残し、音声入力・読み上げ・ライブ音声接続だけを停止する',
@@ -467,12 +467,12 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.attach-documents',
     screenIds: ['stage1'],
     label: '資料を添付',
-    source: { file: 'components/CEOChatPanel.tsx', line: 2425 },
+    source: { file: 'components/stage1/CompanyAutofillPanel.tsx', line: 496 },
     purpose:
-      'AI経営コンサルタントのチャット欄の「資料を添付」から、会社案内や決算書（PDF・Excel・CSV）を読み込み、会社の基本情報・直近5期のPL/BS・事業別財務の候補を作る。会社ナレッジ管理に登録済みの社内資料への質問は検索で扱うため、会話への再添付は不要。解析結果はファイルやDBへキャッシュせず、金額は単位（円・千円・百万円）が確認できたものだけ円に換算する。',
+      'STAGE1の「資料を添付」から、会社案内や決算書（PDF・Excel・CSV）を読み込み、会社の基本情報・直近5期のPL/BS・事業別財務の候補を作る。会社ナレッジ管理に登録済みの社内資料への質問は検索で扱うため、会話への再添付は不要。解析結果はファイルやDBへキャッシュせず、金額は単位（円・千円・百万円）が確認できたものだけ円に換算する。',
     steps: [
-      'AI経営コンサルタントのチャット欄の下の「資料を添付」から、PDF・Excel・CSVを選ぶ',
-      '「資料を読み込んでいます…」の後に出る案内を読む（読み取れなかった項目・単位・連結単体の注意が出る）',
+      'STAGE1の「①企業情報・事業内容」の「資料を添付」から、PDF・Excel・CSVを選ぶ',
+      '「経営情報を取得する」を押し、取得結果を見る（読み取れなかった項目・単位・連結単体の注意が出る）',
       'STAGE1の候補欄（「候補を確認・承認・保存」）で、資料が登録中の企業のものか、金額が円単位かを確認して承認する',
       'アップロードした原文と未承認候補は解析処理・画面表示の間だけ扱い、資料解析用ファイルやDBには保存しない',
       '承認した値はSTAGE1の入力データとして保存される',
@@ -494,7 +494,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.ceo-intent-reflect',
     screenIds: ['stage2'],
     label: 'STAGE2に反映',
-    source: { file: 'app/stage2/page.tsx', line: 971 },
+    source: { file: 'app/stage2/page.tsx', line: 975 },
     purpose: 'AI経営コンサルタントの相談から、経営者ご自身の思いを「経営者の思い」欄の末尾に入れる。',
     steps: [
       '右側のAI経営コンサルタントに相談する',
@@ -509,7 +509,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.ceo-intent',
     screenIds: ['stage2'],
     label: '経営者の思い',
-    source: { file: 'app/stage2/page.tsx', line: 969 },
+    source: { file: 'app/stage2/page.tsx', line: 968 },
     purpose: '経営者の思い（原点・譲れない価値観・実現したい未来など）を入力する。ストーリーのたたき台は、この内容をもとに作られる。',
     steps: ['STAGE2の「入力」タブを開く', '「経営者の思い」の欄に、原点・譲れない価値観・実現したい未来などを書く（箇条書きでもよい）'],
     conditions: '管理者のみ編集できる。入力内容は自動で保存される',
@@ -520,7 +520,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.swot-input',
     screenIds: ['stage2'],
     label: 'SWOT分析',
-    source: { file: 'app/stage2/page.tsx', line: 1444 },
+    source: { file: 'app/stage2/page.tsx', line: 1448 },
     purpose: 'STAGE2の「SWOT分析」欄に、強み（S）・弱み（W）・機会（O）・脅威（T）を直接入力する。入力すると、戦略データに自動で保存される。',
     steps: [
       '「入力」タブを開き、「SWOT分析」欄を表示する',
@@ -550,7 +550,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.generate-ot',
     screenIds: ['stage2'],
     label: '市場を分析する',
-    source: { file: 'app/stage2/page.tsx', line: 4437 },
+    source: { file: 'app/stage2/page.tsx', line: 4339 },
     purpose: '市場・競争環境・顧客ニーズを調べて機会と脅威を提示する。',
     steps: ['「入力」タブで自社情報を入力する', '「市場を分析する」を押す'],
     conditions: '管理者のみ有効。実行中は無効',
@@ -561,7 +561,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.generate-draft',
     screenIds: ['stage2'],
     label: '全社戦略のたたき台を作成する',
-    source: { file: 'app/stage2/page.tsx', line: 4332 },
+    source: { file: 'app/stage2/page.tsx', line: 4334 },
     purpose: '経営者が編集した課題の内容、MVV、SWOT、財務・事業情報から、ストーリーの下書き（4章）を生成する。',
     steps: [
       '「市場分析」タブで重要な機会・脅威を選ぶ',
@@ -575,7 +575,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.deep-dive',
     screenIds: ['stage2'],
     label: 'AIともう一段掘り下げる',
-    source: { file: 'app/stage2/page.tsx', line: 2030 },
+    source: { file: 'app/stage2/page.tsx', line: 2034 },
     purpose: '対象の4問について、AIが追加の質問を1つ出す。',
     steps: [
       '「戦略議論」タブを開く',
@@ -591,7 +591,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.add-company-target',
     screenIds: ['stage2'],
     label: '+ 新規メトリクスを追加',
-    source: { file: 'app/stage2/page.tsx', line: 1424 },
+    source: { file: 'app/stage2/page.tsx', line: 1428 },
     purpose: '業績目標（売上・営業利益など）を1件追加する。',
     steps: [
       '「入力」タブの「業績目標」を開く',
@@ -606,7 +606,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.edit-final-document',
     screenIds: ['stage2'],
     label: '本文を編集する',
-    source: { file: 'app/stage2/page.tsx', line: 4619 },
+    source: { file: 'app/stage2/page.tsx', line: 4469 },
     purpose: '最終ストーリーの章本文を直接編集し、保存する。',
     steps: ['「最終確定」タブを開く', '「本文を編集する」を押す', '章本文を編集し「保存」を押す'],
     conditions: '管理者のみ。読み取り専用のときは表示されない。確定後も本文は編集できる（直したあと再確定が必要かは画面の表示で確認する）',
@@ -617,7 +617,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.generate-final',
     screenIds: ['stage2'],
     label: '経営戦略を生成',
-    source: { file: 'app/stage2/page.tsx', line: 4553 },
+    source: { file: 'app/stage2/page.tsx', line: 4402 },
     purpose: '4章の最終ストーリーを生成し、結論を作る。',
     steps: ['「戦略議論」タブでたたき台を生成する', '必要に応じて論点に回答する', '「経営戦略を生成」を押す'],
     conditions:
@@ -629,7 +629,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'stage2.commit-final-strategy',
     screenIds: ['stage2'],
     label: '全社戦略を確定し、STAGE3へ引き渡す',
-    source: { file: 'app/stage2/page.tsx', line: 4811 },
+    source: { file: 'app/stage2/page.tsx', line: 4672 },
     purpose: '最終ストーリーを確定し、STAGE3への引き渡しデータを作る。',
     steps: [
       '「最終確定」タブで内容を確認する',
@@ -1765,7 +1765,7 @@ export const OPERATIONS: readonly OperationEntry[] = [
     operationId: 'common.companion-toggle',
     screenIds: [],
     label: '積極支援モード',
-    source: { file: 'components/CEOChatPanel.tsx', line: 2249 },
+    source: { file: 'components/CEOChatPanel.tsx', line: 2157 },
     purpose: 'AI経営コンサルタントから必要に応じて提案するか（積極支援モード）、相談や依頼にだけ応じるか（相談対応モード）を切り替える。相談対応モードでも、通常の相談や操作支援は使える。',
     steps: ['AI経営コンサルタントのパネル上部の「積極支援モード（オン）」を押す', 'もう一度押すと「相談対応モード（オフ）」になる。相談対応モードでは、提案は出ない'],
     conditions: '既定は積極支援モード（管理者・管理職・一般利用者）。全社向けの進行案内と節目の助言は管理者だけ。管理職と一般利用者への提案は担当の範囲（所属部門・担当プロジェクト）に限る。担当プロジェクトが無い一般利用者には、業務の相談を申し出る案内を1回だけ出す。設定はブラウザごとに記録され、利用者が選んだ設定は既定より優先する。提案は全種類を合わせて原則1日1件。同じ提案は状況が変わるまで出さない。相談の送信中や入力中、未保存の編集中は出さない',

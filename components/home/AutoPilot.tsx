@@ -3,6 +3,7 @@
 import { z, ZodError } from 'zod';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
+import { applyPolicy } from '@/lib/autofill/management';
 import { applyStage1Inputs } from '@/lib/autopilot/applyStage1';
 import { canRunAutoPilot } from '@/lib/autopilot/permission';
 import { officialUrlSchema, snapshotSchema, type Snapshot } from '@/lib/autopilot/schema';
@@ -214,23 +215,11 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
       if (needsCompanyName || goalsChanged) await save('stage2:autopilot-goals');
 
 
-      const initial = await loadStage1();
-      setSnapshot(initial);
-      setNotices(initial.publicData?.notices ?? []);
-      const state = current();
-      if (state.dirty) throw new Error('「全体保存」で編集中の内容を保存してから再開してください。');
-      let checked = initial;
-      let evidence = initial.publicData;
       let inputsChanged = needsCompanyName || goalsChanged;
-      const applied = applyStage1Inputs(state, initial);
-      if (applied === 'source_changed') throw new Error('会社情報が変わりました。再読み込みしてから再開してください。');
-      if (applied === 'applied') {
-        inputsChanged = true;
-        await save('stage1:autopilot-public-input');
-        checked = await loadStage1(true);
-      }
+      let documentBusiness:NonNullable<Snapshot['publicData']>['business']=null;
       if (files.length) {
         setDetail('添付資料を読み取り中');
+        const baseline=await loadStage1(true);
         const before = current();
         const token = await accessToken();
         const result = await runDocumentFinance({
@@ -244,20 +233,37 @@ function WorkingDraftPanel({ companyId, strategyId, userId }: { companyId: strin
           throw new Error('資料の読み取り中に会社情報が変わりました。再開してください。');
         }
         if (result.status === 'FOUND') {
-          const attached = documentInputs(checked, result.candidate);
+          const attached = documentInputs(baseline, result.candidate);
           const outcome = applyStage1Inputs(after, attached);
           if (outcome === 'source_changed') throw new Error('会社情報が変わりました。再読み込みしてから再開してください。');
-          if (outcome === 'applied') {
+          const policyChanged=applyPolicy(after,attached.stage1Inputs?.policy);
+          if (outcome === 'applied'||policyChanged) {
             inputsChanged = true;
             await save('stage1:autopilot-document-input');
-            checked = await loadStage1(true);
+
           }
           if (attached.publicData?.business) {
-            evidence = { ...attached.publicData, ...evidence, business: attached.publicData.business };
+            documentBusiness=attached.publicData.business;
           }
         } else {
           setNotices((existing) => [...existing, result.message]);
         }
+      }
+      const initial = await loadStage1();
+      setSnapshot(initial);
+      setNotices(prev=>[...prev,...initial.publicData?.notices??[]]);
+      const state = current();
+      if (state.dirty) throw new Error('「全体保存」で編集中の内容を保存してから再開してください。');
+      let checked = initial;
+      let evidence = initial.publicData;
+      if(documentBusiness) evidence={companyName:name,financials:null,notices:[],...evidence,business:documentBusiness};
+      const applied = applyStage1Inputs(state, initial);
+      if (applied === 'source_changed') throw new Error('会社情報が変わりました。再読み込みしてから再開してください。');
+      const policyChanged=applyPolicy(state,initial.stage1Inputs?.policy);
+      if (applied === 'applied'||policyChanged) {
+        inputsChanged = true;
+        await save('stage1:autopilot-public-input');
+        checked = await loadStage1(true);
       }
       if (checked.suggestedFinancialIssue) {
         const after = current();

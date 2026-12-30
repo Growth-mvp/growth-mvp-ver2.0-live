@@ -1,5 +1,5 @@
 // AutoPilot stores these labels with its proposals; existing saved answers use the same labels.
-const aiProposalPrefix = /^\s*【(?:仮回答|AutoPilot仮案)】/u;
+const aiProposalPrefix = /^\s*【(?:仮回答|AutoPilot仮案|AI提案|検討仮説|要約)】/u;
 export const DEEP_DIVE_BLOCK_HEADER = '【AI深掘りで追加した考え】';
 const answerFields = ['answer', 'value', 'body', 'text', 'response', 'reason'] as const;
 

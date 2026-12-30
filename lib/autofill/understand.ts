@@ -23,6 +23,10 @@ export function directPolicy(parts:Excerpt[]):Policy {
   const entries:Policy['entries']=[];
   const targets:Policy['targets']=[];
   for(const {ref:source,text} of parts){
+    const mission=/私たちの使命[\s　]+([^\n]{3,120}?)[\s　]+私たちが目指すもの/.exec(text);
+    if(mission&&/Our Mission/i.test(text)) entries.push({key:'mission',kind:'原文',text:mission[1],source});
+    const values=/私たちが目指すもの[\s　]+([^\n]{5,250})/.exec(text);
+    if(values&&/Our Values/i.test(text)&&!/^Our/i.test(values[1])) entries.push({key:'value',kind:'原文',text:values[1],source});
     for(const line of text.split('\n')){
       const hit=/^(?:【)?(経営理念|創業の精神|経営方針|中期経営計画|ミッション|ビジョン|バリュー|Mission|Vision|Values?)(?:】|\s*[:：])\s*(.{3,1200})$/i.exec(line.trim());
       if(hit) {
