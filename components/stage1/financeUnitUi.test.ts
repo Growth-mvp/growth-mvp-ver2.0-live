@@ -16,10 +16,11 @@ describe('STAGE1の財務入力画面は単位を選ばない（円で固定）'
     expect(editor).toContain('単位：円');
   });
 
-  it('資料の取込も単位を選ばせず、承認の前に金額が円単位であることの確認を求める', () => {
+  it('資料の取込も単位を選ばせず、単位が不明な金額は保留と表示する', () => {
     expect(approval).not.toContain('FINANCE_INPUT_UNITS');
     expect(approval).not.toContain('setUnitOverrides');
-    expect(approval).toContain('金額が円単位で記載されていることを確認しました');
+    expect(approval).toContain('単位未確認');
+    expect(approval).not.toContain('金額が円単位で記載されていることを確認しました');
   });
 
   it('財務画面は中央の取込欄を持たず、AI経営コンサルタントへの添付を案内する', () => {

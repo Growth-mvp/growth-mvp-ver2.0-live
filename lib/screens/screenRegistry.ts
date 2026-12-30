@@ -29,7 +29,7 @@ export const SCREENS: readonly ScreenEntry[] = [
   { id: 'home', helpEnabled: true, pathname: '/', label: 'トップページ', area: 'home', navVisible: true, status: 'active', note: '保存済みの論点を確認してから全社戦略へ進む' },
 
   { id: 'stage0', helpEnabled: true, pathname: '/stage0', label: 'STAGE0 アイスブレイク', area: 'stage', stage: 0, navVisible: true, status: 'active' },
-  { id: 'stage1', note:'経営情報を取得する（添付・公式サイト・有報の候補を確認して反映）', helpEnabled: true, pathname: '/stage1', label: 'STAGE1 会社の現状はどうか', area: 'stage', stage: 1, navVisible: true, status: 'active' },
+  { id: 'stage1', note:'資料・公式サイト・有報から経営情報を取得し、結果の要約から反映・保存できる', helpEnabled: true, pathname: '/stage1', label: 'STAGE1 会社の現状はどうか', area: 'stage', stage: 1, navVisible: true, status: 'active' },
   { id: 'stage2', note:'管理者は入力タブで未入力の理念・MVV・強み・弱みをAIで補完可能', helpEnabled: true, pathname: '/stage2', label: 'STAGE2 会社は何を目指すのか', area: 'stage', stage: 2, navVisible: true, status: 'active' },
   { id: 'stage3', helpEnabled: true, pathname: '/cascade', label: 'STAGE3 各部門の役割は何か', area: 'stage', stage: 3, navVisible: true, status: 'active', note: '全社論点の候補を確認し、確定したプロジェクトを採用先に記録できる' },
   { id: 'stage3-redirect', lifecycle: 'legacy', pathname: '/stage3', label: 'STAGE3（旧ルート）', area: 'stage', stage: 3, navVisible: false, status: 'redirect', redirectTo: '/cascade' },
@@ -108,7 +108,7 @@ export const SCREENS: readonly ScreenEntry[] = [
   },
 
   { id: 'admin-console', pathname: '/admin', label: '管理コンソール（戦略データ管理）', area: 'admin', requiredRole: 'admin', navVisible:false, status: 'active' },
-  { id: 'admin-autopilot', helpEnabled: true, pathname: '/admin/autopilot', label: 'AutoPilot', area: 'admin', requiredRole: 'admin', navVisible: false, status: 'active', note: '管理者は「AutoPilotで一括作成」から、目標を入力してSTAGE1〜4のたたき台を作成する' },
+  { id: 'admin-autopilot', helpEnabled: true, pathname: '/admin/autopilot', label: 'AutoPilot', area: 'admin', requiredRole: 'admin', navVisible: false, status: 'active', note: '管理者は「AutoPilotで一括作成」から目標を入力し、必要に応じ資料を添付してSTAGE1〜4のたたき台を作成する' },
   { id: 'admin-members', helpEnabled: true, pathname: '/admin/members', label: '管理者専用：メンバー管理', area: 'admin', requiredRole: 'admin', navVisible:true, status: 'active' },
   { id: 'admin-invites', helpEnabled: true, pathname: '/admin/invites', label: '招待', area: 'admin', requiredRole: 'admin', navVisible:false, status: 'active' },
   { id: 'admin-data', pathname: '/admin/data-management', label: 'データ管理', area: 'admin', requiredRole: 'admin', navVisible:false, status: 'active' },

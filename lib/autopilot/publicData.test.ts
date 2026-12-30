@@ -96,7 +96,7 @@ test('部分一致の別法人のEDINET財務は使わず、会社名を確認�
   expect(findAnnualReportForPeriod).not.toHaveBeenCalled();
   expect(result?.evidence.financials).toBeNull();
   expect(result?.evidence.business).toEqual({
-    text: '公開資料の事業内容', source: { kind: 'WEB', url: 'https://example.com' },
+    text: '【AI要約】公開資料の事業内容', source: { kind: 'WEB', url: 'https://example.com' },
   });
 });
 

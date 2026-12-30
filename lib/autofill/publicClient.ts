@@ -2,6 +2,7 @@
 import type { Stage1ImportCandidate } from '@/types/strategy';
 import type { DocumentProfile } from '@/utils/stage1/importers/profileExtract';
 import { buildDocumentCandidate, type PublicCandidate, type PublicCandidateResult } from './publicCandidate';
+import { normalizeCompanyName } from './edinetIdentify';
 import { runAiProcess } from '@/store/aiProcessingStore';
 
 export type PublicProfileResponse =
@@ -71,17 +72,54 @@ async function runDocumentFinanceInner(args: {
   };
   if (!res.ok || json.success === false) throw new Error(String(json.error ?? `import_${res.status}`));
   const fetchedAt = args.now ? args.now() : new Date().toISOString();
-  const input={
-    understanding:json.understanding,
-    candidates: json.candidates ?? [],
-    profiles: (json.documentProfiles ?? []).map((p) => p.profile),
-    fetchedAt,
+  const profiles = json.documentProfiles ?? [];
+  const fileNames = new Set(profiles.map(({ fileName }) => fileName));
+  const namedFiles = new Set([...fileNames].filter((name) =>
+    profiles.filter(({ fileName }) => fileName === name).every(({ profile }) => {
+      const company = normalizeCompanyName(String(profile.companyName?.value ?? ''));
+      return company && (!target || company === normalizeCompanyName(target));
+    })));
+  const pathsByLength = [...fileNames].sort((a, b) => b.length - a.length);
+  const confirmed = (ref?: string) => {
+    if (!ref) return false;
+    const file = pathsByLength.find((name) => ref === name ||
+      (ref.startsWith(name) && /^ P\d+(?:\s|$)/.test(ref.slice(name.length))));
+    return !!file && namedFiles.has(file);
   };
-  const automatic=buildDocumentCandidate({...input,autoPilotCompany:args.autoPilotCompany});
-  if (json.previewText && automatic.status==='FOUND') automatic.candidate.issues.push(json.previewText);
-  if(args.autoPilotCompany){
-    const manual=buildDocumentCandidate(input);
-    if(manual.status==='FOUND' && (automatic.status!=='FOUND' || JSON.stringify(manual.candidate)!==JSON.stringify(automatic.candidate))) automatic.review=manual.candidate;
+  const confirmedRefs = (refs?: string) => !!refs && refs.split('、').every(confirmed);
+  const candidates = json.candidates ?? [];
+  const understanding = json.understanding;
+  const inputFor = (isConfirmed: boolean) => ({
+    fetchedAt,
+    candidates: candidates.filter((c) => (c.companyConfirmed !== false && confirmed(c.source)) === isConfirmed),
+    profiles: profiles.filter(({ fileName }) => namedFiles.has(fileName) === isConfirmed).map(({ profile }) => profile),
+    understanding: understanding && {
+      ...understanding,
+      review: understanding.review.filter((c) => confirmed(c.sourceRef) === isConfirmed),
+      items: understanding.items.filter((i) => confirmed(i.sourceRef) === isConfirmed),
+      policy: {
+        entries: understanding.policy.entries.filter((e) => confirmedRefs(e.source) === isConfirmed),
+        targets: understanding.policy.targets.filter((t) => confirmed(t.source) === isConfirmed),
+      },
+    },
+  });
+  const known = inputFor(true);
+  const result = buildDocumentCandidate({ ...known, autoPilotCompany: args.autoPilotCompany });
+  const unknown = buildDocumentCandidate(inputFor(false));
+  if (unknown.status === 'FOUND') {
+    unknown.candidate.requiresCompanyReview = true;
+    if (result.status !== 'FOUND' && !args.autoPilotCompany) {
+      if (json.previewText) unknown.candidate.issues.push(json.previewText);
+      return unknown;
+    }
+    result.review = unknown.candidate;
+  } else if (args.autoPilotCompany) {
+    const manual = buildDocumentCandidate(known);
+    if (manual.status === 'FOUND' && (result.status !== 'FOUND' || JSON.stringify(manual.candidate) !== JSON.stringify(result.candidate))) {
+      result.review = manual.candidate;
+    }
   }
-  return automatic;
+  if (result.status === 'FOUND' && json.previewText) result.candidate.issues.push(json.previewText);
+  else if (result.status === 'NOT_CONFIRMED' && json.previewText) result.message += ' ' + json.previewText;
+  return result;
 }

@@ -204,7 +204,7 @@ export async function collectSite(
     facts.unshift({ text: '会社名: ' + registered, sources: [{ title: '公式サイト', url: raw }] });
   }
   const now = new Date().toISOString();
-  const profile = buildWebProfileCandidate({ query: company, facts, confirmedOn: now.slice(0, 10) });
+  const profile = buildWebProfileCandidate({ query: company, facts, confirmedOn: now.slice(0, 10), contentKind: '原文' });
   if (profile.status !== 'FOUND') return null;
   const candidate = profile.candidate;
   const parts: Excerpt[] = pages.map(({ ref, text }) => ({ ref, text }));

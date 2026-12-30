@@ -18,11 +18,12 @@ export type EdinetDocument = {
 
 export type SourceRef =
   | { source: 'EDINET'; docId: string; docTypeCode: string | null; periodEnd: string | null; fetchedAt: string }
-  | { source: 'WEB'; url: string; title: string; confirmedOn: string; verified: false }
+  | { source: 'WEB'; url: string; title: string; confirmedOn: string; verified: false; contentKind?: '原文' | 'AI要約' }
   | { source: 'DOCUMENT'; fileName: string; periodEnd: string | null; fetchedAt: string };
 
 export type FieldCandidate<T> = {
   value: T;
+  requiresSourceReview?: boolean;
   source: SourceRef;
   fiscalYear: number | null;
   consolidation: Consolidation;

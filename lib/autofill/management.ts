@@ -72,20 +72,37 @@ export function mergePolicy(...parts: (Policy | undefined)[]): Policy {
   };
 }
 
-/** Approval and AutoPilot share this missing-only write. Never touches answers or strategic decisions. */
-export function applyPolicy(state: StrategyState, policy?: Policy, sourceReviewed = false) {
-  if (!policy) return false;
+type PolicyState = Pick<StrategyState, typeof policyKeys[number] | 'companyTargets'>;
+
+function policyPatch(state: PolicyState, policy?: Policy) {
   const mvv: Parameters<StrategyState['setMVV']>[0] = {};
   const swot: Parameters<StrategyState['setSWOT']>[0] = {};
-  for (const { key, text, kind, basis, requiresSourceReview } of mergePolicy(policy).entries) {
-    if (state[key]?.trim() || kind === '未開示' || (kind === '要確認' && !(requiresSourceReview && sourceReviewed)))
+  const merged = mergePolicy(policy);
+  for (const { key, text, kind, basis, requiresSourceReview } of merged.entries) {
+    if (state[key]?.trim() || !text.trim() || requiresSourceReview || kind === '未開示' || kind === '要確認')
       continue;
     if (key === 'strength' || key === 'weakness')
       swot[key] = '【検討仮説】' + text + (basis ? '（根拠：' + basis + '）' : '');
-    else mvv[key] = kind === '原文' ? text : '【' + (kind === '要確認' ? '資料を確認したAI読取' : kind) + '】' + text;
+    else mvv[key] = kind === '原文' ? text : '【' + kind + '】' + text;
   }
+  const targets = merged.targets.filter((t) =>
+    Number.isFinite(t.base) && t.source.trim() &&
+    !state.companyTargets?.some((x) => x.label.replace(/^(連結|単体)/, '').replace(/^売上$/, '売上高') === t.label));
+  return { mvv, swot, targets };
+}
+
+export function hasPolicyChanges(state: PolicyState, policy?: Policy) {
+  const { mvv, swot, targets } = policyPatch(state, policy);
+  return Object.keys(mvv).length > 0 || Object.keys(swot).length > 0 || targets.length > 0;
+}
+
+/** Approval and AutoPilot share this missing-only write. Never touches answers or strategic decisions. */
+export function applyPolicy(state: StrategyState, policy?: Policy) {
+  if (!policy) return false;
+  const patch = policyPatch(state, policy);
+  const { mvv, swot } = patch;
   const targets = [...(state.companyTargets ?? [])];
-  for (const t of mergePolicy(policy).targets) {
+  for (const t of patch.targets) {
     if (targets.some((x) => x.label.replace(/^(連結|単体)/, '').replace(/^売上$/, '売上高') === t.label)) continue;
     targets.push({
       id: crypto.randomUUID(),
@@ -107,7 +124,7 @@ export function applyPolicy(state: StrategyState, policy?: Policy, sourceReviewe
 export function fillDetails<T extends SegmentDetails>(before: T, details?: SegmentDetails): T {
   if (!details) return before;
   const patch: SegmentDetails = {};
-  if (!before.summary?.trim() && details.summary) patch.summary = details.summary;
+  if (!before.summary?.trim() && details.summary?.trim()) patch.summary = details.summary;
   if (!before.keyCustomers?.length && details.keyCustomers?.length) patch.keyCustomers = details.keyCustomers;
   if (!before.mainProductsServices?.length && details.mainProductsServices?.length)
     patch.mainProductsServices = details.mainProductsServices;
@@ -118,9 +135,14 @@ export function fillDetails<T extends SegmentDetails>(before: T, details?: Segme
 export function enrichSegments(segments: BusinessSegment[], candidate: ApplicableCandidate) {
   return segments.map((segment) => {
     const key = segmentNameKey(segment.name);
-    const hits = candidate.segments?.items.filter((i) => i.name && segmentNameKey(i.name) === key);
+    const hits = candidate.segments?.items.filter((i) => i.name && !i.requiresSourceReview && segmentNameKey(i.name) === key);
     return hits?.length === 1 && segments.filter((s) => segmentNameKey(s.name) === key).length === 1
-      ? fillDetails(segment, hits[0])
+      ? fillDetails(segment, {
+        ...hits[0],
+        summary: hits[0].summary && (hits[0].proposed || hits[0].summaryKind)
+          ? `【${hits[0].proposed ? 'AI区分案' : 'AI要約'}】${hits[0].summary}`
+          : hits[0].summary,
+      })
       : segment;
   });
 }

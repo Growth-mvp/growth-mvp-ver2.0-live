@@ -50,3 +50,14 @@ describe('財務の反映：既存の行を壊さず、計画の項目だけを�
     expect(out.pl).toEqual([{ year: 2022, revenue: 10 }, { year: 2026, revenue: 1 }]);
   });
 });
+
+test('書き込む計画に含まれていても空値を除き、既存の他の項目を残す', () => {
+  const plan = emptyPlan({
+    financeRows: [{ year: 2026, revenue: 0, operatingIncome: null, netAssets: 0, totalAssets: '' as unknown as number }],
+    financeApplied: [{ year: 2026, keys: ['revenue', 'operatingIncome', 'netAssets', 'totalAssets'] }],
+  });
+  expect(splitFinanceWrite(plan, [{ year: 2026, operatingIncome: 100 }], [{ year: 2026, totalAssets: 500 }])).toEqual({
+    pl: [{ year: 2026, revenue: 0, operatingIncome: 100 }],
+    bs: [{ year: 2026, netAssets: 0, totalAssets: 500 }],
+  });
+});

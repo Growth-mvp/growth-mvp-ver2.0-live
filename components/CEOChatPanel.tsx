@@ -269,9 +269,8 @@ async function requestPublicProfileFromChat(args: {
       return setLast(
         [
           `「${result.candidate.filer.name}」の公開情報から候補を作りました（出典と確認日を付けています）。`,
-          'STAGE1の「①企業情報・事業内容」にある候補欄で内容と出典を確認し、承認すると反映して保存されます。承認するまで入力欄は変わりません。',
+          'STAGE1の「①企業情報・事業内容」で取得状況を確認し、「反映して保存する」を押してください。出典は「取得結果の詳細」で開けます。',
           '取得できなかった項目は未入力のままです（推測で補っていません）。',
-          '出典の原文はまだ確認していません（出典未照合）。承認画面で出典のURLを開いて内容を確認してから承認してください。',
         ].join('\n'),
       );
     }
@@ -1412,7 +1411,7 @@ export default function CEOChatPanel({ embedded = true }: Props) {
       }
 
       if (isAttachmentRequest(trimmed)) {
-        updateCeoChatMessages(ticket, msgs=>[...msgs,{ role:'assistant', content:'STAGE1の「①企業情報・事業内容」で「資料を添付」からファイルを選び、「経営情報を取得する」を押してください。取得後にまとめて確認できます。' }]);
+        updateCeoChatMessages(ticket, msgs=>[...msgs,{ role:'assistant', content:'STAGE1の「①企業情報・事業内容」で資料をドラッグ＆ドロップするか、クリックしてファイルを選び、「経営情報を取得する」を押してください。取得後にまとめて確認できます。' }]);
         return true;
       }
 

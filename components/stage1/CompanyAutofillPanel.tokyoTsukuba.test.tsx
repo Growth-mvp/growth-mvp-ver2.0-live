@@ -14,8 +14,7 @@ const { useStrategyStore } = require('@/store/strategyStore') as typeof import('
 const { useAutofillStore } = require('@/lib/autofill/autofillStore') as typeof import('@/lib/autofill/autofillStore');
 const { useCeoChatStore } = require('@/store/ceoChatStore') as typeof import('@/store/ceoChatStore');
 
-const APPROVE = '承認して反映・保存';
-const DOC_CONFIRM = /金額が円単位で記載されていることを確認しました/;
+const APPROVE = '反映して保存する';
 
 const mockSave = jest.fn();
 
@@ -82,7 +81,11 @@ describe('東つくば地域サービスの資料（千円表記）：承認→�
     setPending(tokyoTsukubaCandidate());
     const first = render(<CandidatePanel />);
     await waitFor(() => expect(screen.getByRole('button', { name: APPROVE })).toBeTruthy());
-    fireEvent.click(screen.getByRole('checkbox', { name: DOC_CONFIRM }));
+    fireEvent.click(screen.getByText('取得結果の詳細'));
+    fireEvent.click(screen.getByText('原資料の金額と取得元'));
+    for (const cell of screen.getAllByRole('checkbox', { name: /の原資料を確認済み/ })) {
+      fireEvent.click(cell);
+    }
     fireEvent.click(screen.getByRole('button', { name: APPROVE }));
     await waitFor(() => expect(screen.getByText('反映し、保存しました')).toBeTruthy());
     expect(mockSave).toHaveBeenCalledTimes(1);
@@ -119,12 +122,15 @@ describe('東つくば地域サービスの資料（千円表記）：承認→�
     setPending(tokyoTsukubaCandidate());
     render(<CandidatePanel />);
     await waitFor(() => expect(screen.getByRole('button', { name: APPROVE })).toBeTruthy());
+    fireEvent.click(screen.getByText('取得結果の詳細'));
+    fireEvent.click(screen.getByText('原資料の金額と取得元'));
+    fireEvent.click(screen.getByRole('checkbox', { name: '2024年度 売上高の原資料を確認済み' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '2024年度 営業利益の原資料を確認済み' }));
     expect(screen.getByText(/登録中 999円/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('checkbox', { name: DOC_CONFIRM }));
     fireEvent.click(screen.getByRole('button', { name: APPROVE }));
     await waitFor(() => expect(screen.getByText('反映し、保存しました')).toBeTruthy());
 
     const s = useStrategyStore.getState() as any;
-    expect(s.financePL.find((r: any) => r.year === 2024)).toMatchObject({ revenue: 999, operatingIncome: 3_400_000 });
+    expect(s.financePL).toEqual([{ year: 2024, revenue: 999, operatingIncome: 3_400_000 }]);
   });
 });

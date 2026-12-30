@@ -1,6 +1,10 @@
 import type { AutofillCandidate } from './autofillStore';
 import {
   FINANCE_KEYS,
+  canApplyFinanceCell,
+  financeEvidenceKey,
+  financeTableOf,
+  hasFinanceValue,
   type FinanceKey,
   PL_KEYS,
   SEGMENT_BS_KEYS,
@@ -23,34 +27,31 @@ export function mergeIntake<T extends AutofillCandidate>(first: T, ...others: Au
   const out = { ...first, profile: { ...first.profile } };
   if (issuer) out.filer = issuer;
   out.issues = [...new Set(all.flatMap((c) => c.issues))];
+  out.financeReview = [...new Set(all.flatMap((c) => c.financeReview ?? []))];
   out.sources = uniqueSources(all.flatMap((c) => c.sources ?? []));
   out.policy = mergePolicy(...all.map((c) => c.policy));
-  out.evidence = Object.assign(
-    {},
-    ...all
-      .slice()
-      .reverse()
-      .map((c) => c.evidence),
-  );
-  out.profile.fields = Object.assign(
-    {},
-    ...all
-      .slice()
-      .reverse()
-      .map((c) => c.profile.fields),
-  );
-  out.profileExtra = Object.assign(
-    {},
-    ...all
-      .slice()
-      .reverse()
-      .map((c) => c.profileExtra),
-  );
+  out.evidence = {};
+  out.profile.fields = {};
+  out.profileExtra = {};
+  // Prefer an eligible field when an earlier source contains an empty or held reading.
+  for (const c of all.slice().reverse()) {
+    for (const [key, field] of Object.entries(c.profile.fields)) {
+      if (field && !field.requiresSourceReview && (typeof field.value === 'boolean' || field.value?.trim())) {
+        Object.assign(out.profile.fields, { [key]: field });
+      }
+    }
+    for (const [key, field] of Object.entries(c.profileExtra)) {
+      if (field && !field.requiresSourceReview && (typeof field.value === 'string' ? field.value.trim() : hasFinanceValue(field.value))) {
+        Object.assign(out.profileExtra, { [key]: field });
+      }
+    }
+  }
   const finance = new Map<number, FinanceYearCandidate>();
   const items = new Map<string, SegmentItemCandidate>();
   const bs = new Map<string, SegmentBSCandidate>();
   const conflicts = new Map<string, SegmentConflict>();
-  const sources = new Map<string, string>();
+  const sources = new Map<string, { ref: string; usable: boolean }>();
+  const companySources = new Map<string, { usable: boolean; authoritative: boolean }>();
   for (const c of all)
     for (const conflict of c.segmentConflicts ?? []) {
       conflicts.set(segmentCellKey(conflict.name, conflict.year, conflict.field), conflict);
@@ -67,10 +68,11 @@ export function mergeIntake<T extends AutofillCandidate>(first: T, ...others: Au
   ) {
     const cell = segmentCellKey(name, row.year, field);
     if (conflicts.has(cell)) return;
-    if (amount === undefined) return;
+    if (!hasFinanceValue(amount)) return;
     const originKey = JSON.stringify([kind, rawName, row.year, field]);
     const finalKey = JSON.stringify([kind, name, row.year, field]);
     const evidence = source.evidence?.[originKey];
+    const usable = canApplyFinanceCell(source, kind, rawName, row.year, field);
     const firstSource = source.sources?.[0];
     const sourceLabel =
       firstSource?.source === 'DOCUMENT'
@@ -80,17 +82,19 @@ export function mergeIntake<T extends AutofillCandidate>(first: T, ...others: Au
           : firstSource?.docId;
     const ref = evidence?.ref || ('docId' in source ? source.docId : sourceLabel) || '資料';
     const prior = row[column];
-    if (prior === undefined) {
+    const previous = sources.get(cell);
+    if (prior === undefined || (!previous?.usable && usable)) {
       Object.assign(row, { [column]: amount });
-      sources.set(cell, ref);
-      if (evidence && out.evidence) out.evidence[finalKey] = evidence;
-    } else if (prior !== amount) {
+      sources.set(cell, { ref, usable });
+      if (evidence) out.evidence![finalKey] = evidence;
+      else delete out.evidence![finalKey];
+    } else if (prior !== amount && previous?.usable === usable) {
       conflicts.set(cell, {
         name,
         year: row.year,
         field,
         amounts: [prior, amount],
-        refs: [sources.get(cell) ?? '資料', ref],
+        refs: [previous.ref, ref],
       });
       delete row[column];
       if (out.evidence) delete out.evidence[finalKey];
@@ -100,26 +104,48 @@ export function mergeIntake<T extends AutofillCandidate>(first: T, ...others: Au
   for (const c of all) {
     for (const r of c.finance) {
       const row: FinanceYearCandidate = finance.get(r.year) ?? { year: r.year };
-      const scopes = (r: FinanceYearCandidate) =>
-        FINANCE_KEYS.map((k) => r[k]?.consolidation).filter((v) => v === 'CONSOLIDATED' || v === 'NON_CONSOLIDATED');
-      if (new Set([...scopes(row), ...scopes(r)]).size > 1) {
+      const scopes = (r: FinanceYearCandidate, source?: AutofillCandidate) =>
+        FINANCE_KEYS.filter((k) => source
+          ? canApplyFinanceCell(source, financeTableOf(k), null, r.year, k)
+          : companySources.get(financeEvidenceKey(financeTableOf(k), null, r.year, k))?.usable)
+          .map((k) => r[k]?.consolidation).filter((v) => v === 'CONSOLIDATED' || v === 'NON_CONSOLIDATED');
+      if (new Set([...scopes(row), ...scopes(r, c)]).size > 1) {
         out.issues.push(r.year + '年は連結と単体が混在するため、別の表の値を足していません。');
         continue;
       }
       for (const k of FINANCE_KEYS) {
         const prior = row[k],
           incoming = r[k];
-        if (!incoming) continue;
-        if (prior && prior.value !== incoming.value)
+        if (!incoming || !hasFinanceValue(incoming.value)) continue;
+        const table = financeTableOf(k);
+        const id = financeEvidenceKey(table, null, r.year, k);
+        const evidence = c.evidence?.[id];
+        const usable = canApplyFinanceCell(c, table, null, r.year, k);
+        const authoritative = incoming.source.source === 'EDINET';
+        const previous = companySources.get(id);
+        if (!prior || (usable && !previous?.usable) ||
+            (usable && authoritative && !previous?.authoritative) ||
+            (usable && !previous?.authoritative && prior.consolidation === 'UNKNOWN' && incoming.consolidation !== 'UNKNOWN')) {
+          row[k] = incoming;
+          companySources.set(id, { usable, authoritative });
+          if (evidence && !authoritative) out.evidence![id] = evidence;
+          else delete out.evidence![id];
+        } else if (previous?.usable && usable && prior.value !== incoming.value && !previous.authoritative && evidence) {
+          const current = out.evidence![id];
+          if (current) out.evidence![id] = { ...current, requiresSourceReview: true, reviewable: false };
           out.issues.push('要確認 ' + r.year + ' ' + k + '：' + prior.value + '円 / ' + incoming.value + '円');
-        if (!prior || (prior.consolidation === 'UNKNOWN' && incoming.consolidation !== 'UNKNOWN')) row[k] = incoming;
+        }
+
       }
       finance.set(row.year, row);
     }
     for (const i of c.segments?.items ?? []) {
       if (!i.name || i.name in Object.prototype || (preferOfficial && i.proposed)) continue;
       const key = segmentNameKey(i.name);
-      const item: SegmentItemCandidate = fillDetails(items.get(key) ?? { ...i, byYear: [] }, i);
+      const existing = items.get(key);
+      const item: SegmentItemCandidate = existing?.requiresSourceReview && !i.requiresSourceReview
+        ? fillDetails({ ...i, byYear: existing.byYear ?? [] }, i)
+        : fillDetails(existing ?? { ...i, byYear: [] }, i.requiresSourceReview ? undefined : i);
       const rows = (item.byYear ??= []);
       for (const r of i.byYear ?? []) {
         let row = rows.find((y) => y.year === r.year);
@@ -151,6 +177,13 @@ export function mergeIntake<T extends AutofillCandidate>(first: T, ...others: Au
         for (const k of SEGMENT_BS_KEYS) mergeAmount('segmentBS', item.name, b.name, row, k, k, r[k], c);
       }
       bs.set(key, item);
+    }
+  }
+  for (const c of all) {
+    for (const [id, evidence] of Object.entries(c.evidence ?? {})) {
+      const [, name] = JSON.parse(id);
+      if (name === null && companySources.get(id)?.authoritative) continue;
+      if (!out.evidence![id] && evidence.requiresSourceReview) out.evidence![id] = { ...evidence, reviewable: false };
     }
   }
   out.segmentConflicts = [...conflicts.values()];

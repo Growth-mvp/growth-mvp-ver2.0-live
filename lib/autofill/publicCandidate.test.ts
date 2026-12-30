@@ -78,7 +78,7 @@ const build = (candidates: Stage1ImportCandidate[], profiles: Parameters<typeof 
   buildDocumentCandidate({ candidates, profiles, fetchedAt: '2026-11-20T00:00:00.000Z' });
 
 describe('資料から候補を作る（単位の換算・連結単体・事業別財務）', () => {
-  it('単位の表記が無い資料は円と仮定し、承認画面で円単位を確認させる', () => {
+  it('単位の表記が無い数値は元の金額を表示し、反映を保留する', () => {
     const r = build([
       money({ kind: 'companyPL', year: 2025, fields: { revenue: 1000000, operatingIncome: 100000 } }),
       money({ kind: 'companyBS', year: 2025, fields: { totalAssets: 5000000, netAssets: 2000000 } }),
@@ -95,7 +95,7 @@ describe('資料から候補を作る（単位の換算・連結単体・事業�
       totalAssets: { value: 5000000 },
       netAssets: { value: 2000000 },
     });
-    expect(c.issues.some((t) => t.includes('FY2025.xlsx') && t.includes('円単位で記載されていることを承認前に確認'))).toBe(true);
+    expect(c.issues.some((t) => t.includes('FY2025.xlsx') && t.includes('の金額は反映を保留'))).toBe(true);
   });
 
   it('千円・百万円と明示された金額は、円に換算して取り込む', () => {
@@ -117,7 +117,7 @@ describe('資料から候補を作る（単位の換算・連結単体・事業�
     expect(r.message).toContain('取り込める');
   });
 
-  it('同じ年度の値が別の資料にある時は、先に読んだ値を使い、要確認と示す', () => {
+  it('同じ年度の値が別の資料で異なる場合は、確認用に先に読んだ値を表示する', () => {
     const r = build([
       money({ kind: 'companyPL', year: 2025, source: 'a.csv', fields: { revenue: 100 } }),
       money({ kind: 'companyPL', year: 2025, source: 'b.csv', fields: { revenue: 999 } }),

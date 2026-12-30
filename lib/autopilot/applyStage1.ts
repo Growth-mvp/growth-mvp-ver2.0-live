@@ -1,5 +1,5 @@
 import { fillDetails } from '@/lib/autofill/management';
-import { PL_KEYS, BS_KEYS, SEGMENT_BS_KEYS } from '@/lib/autofill/filingCandidates';
+import { PL_KEYS, BS_KEYS, SEGMENT_BS_KEYS, hasFinanceValue } from '@/lib/autofill/filingCandidates';
 import { normalizeCompanyName } from '@/lib/autofill/edinetIdentify';
 import { summaryFollowsPL } from '@/lib/autofill/financeWrite';
 import type { StrategyState } from '@/store/strategyStore';
@@ -21,7 +21,7 @@ function mergeFinancialRows<T extends { year: number }>(current: T[], incoming: 
   for (const next of incoming) {
     const row = rows.get(next.year) ?? ({ year: next.year } as T);
     for (const key of keys) {
-      if (row[key] != null || next[key] == null) continue;
+      if (hasFinanceValue(row[key]) || !hasFinanceValue(next[key])) continue;
       row[key] = next[key];
       rows.set(row.year, row);
       changed = true;
@@ -43,22 +43,23 @@ export function applyStage1Inputs(state: Stage1State, snapshot: Snapshot): 'appl
   }
 
   const profile: Parameters<StrategyState['setProfile']>[0] = {};
-  if (!state.businessContent?.trim() && business?.text) profile.businessContent = business.text;
-  if (!state.industry?.trim() && inputs?.industry) profile.industry = inputs.industry;
-  if (!state.location?.trim() && inputs?.location) profile.location = inputs.location;
-  if (!state.employees?.trim() && inputs?.employees !== undefined) profile.employees = String(inputs.employees);
-  if (!String(state.fiscalYearEnd ?? '').trim() && inputs?.fiscalYearEnd) profile.fiscalYearEnd = inputs.fiscalYearEnd;
-  if (!state.ticker?.trim() && inputs?.ticker) profile.ticker = inputs.ticker;
+  if (!state.businessContent?.trim() && business?.text?.trim()) profile.businessContent = business.text;
+  if (!state.industry?.trim() && inputs?.industry?.trim()) profile.industry = inputs.industry;
+  if (!state.location?.trim() && inputs?.location?.trim()) profile.location = inputs.location;
+  if (!state.employees?.trim() && hasFinanceValue(inputs?.employees)) profile.employees = String(inputs.employees);
+  if (!String(state.fiscalYearEnd ?? '').trim() && inputs?.fiscalYearEnd?.trim()) profile.fiscalYearEnd = inputs.fiscalYearEnd;
+  if (!state.ticker?.trim() && inputs?.ticker?.trim()) profile.ticker = inputs.ticker;
   if (state.isListed == null && inputs?.isListed) profile.isListed = true;
-  if (!state.businessSegments?.length && inputs?.segmentNames?.length) {
-    profile.businessSegments = [...new Set(inputs.segmentNames)].map((name) => {
-      const disclosure = inputs.segmentActuals?.find((segment) => segmentNameKey(segment.name) === segmentNameKey(name));
+  const segmentNames = new Set(inputs?.segmentNames?.filter((name) => name?.trim()));
+  if (!state.businessSegments?.length && segmentNames.size) {
+    profile.businessSegments = [...segmentNames].map((name) => {
+      const disclosure = inputs?.segmentActuals?.find((segment) => segmentNameKey(segment.name) === segmentNameKey(name));
       const latest = [...(disclosure?.rows ?? [])].sort((a, b) => b.year - a.year)[0];
       return {
         id: crypto.randomUUID(), name,
-        ...(disclosure?.summary ? { summary: disclosure.summary } : {}),
-        ...(latest?.revenue !== undefined ? { revenue: latest.revenue / 1_000_000 } : {}),
-        ...(latest?.operatingIncome !== undefined ? { profit: latest.operatingIncome / 1_000_000 } : {}),
+        ...(disclosure?.summary?.trim() ? { summary: disclosure.summary } : {}),
+        ...(hasFinanceValue(latest?.revenue) ? { revenue: latest.revenue / 1_000_000 } : {}),
+        ...(hasFinanceValue(latest?.operatingIncome) ? { profit: latest.operatingIncome / 1_000_000 } : {}),
       };
     });
   }

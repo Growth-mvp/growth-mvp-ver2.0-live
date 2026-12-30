@@ -8,7 +8,8 @@ export const BS_KEYS = ['totalAssets','netAssets','cash','interestBearingDebt','
 export type FinanceKey = typeof PL_KEYS[number] | typeof BS_KEYS[number];
 export type FinanceYearCandidate = { year: number } & Partial<Record<FinanceKey, FieldCandidate<number>>>;
 export type SegmentDetails = Pick<import('@/types/strategy').BusinessSegment, 'summary'|'mainProductsServices'|'keyCustomers'|'expansionScope'>;
-export type Evidence = { ref: string; raw: number; unit: string | null; consolidation: Consolidation; fetchedAt: string; requiresSourceReview?: boolean };
+export type FinanceTable = 'companyPL' | 'companyBS' | 'segmentPL' | 'segmentBS';
+export type Evidence = { ref: string; raw: number; unit: string | null; consolidation: Consolidation; fetchedAt: string; requiresSourceReview?: boolean; reviewable?: boolean; reviewedByUser?: boolean };
 
 /** 承認して反映できる候補の共通部分（EDINET・公開情報・資料のいずれからも作れる） */
 export type ApplicableCandidate = {
@@ -23,6 +24,7 @@ export type ApplicableCandidate = {
   }>;
   policy?: import('./management').Policy;
   evidence?: Record<string, Evidence>;
+  financeReview?: string[];
   segmentConflicts?: import('./segmentConflicts').SegmentConflict[];
   sources?: SourceRef[];
   finance: FinanceYearCandidate[];
@@ -43,7 +45,7 @@ export type FilingCandidate = ApplicableCandidate & {
 export type SegmentYearCandidate = Omit<import('@/types/strategy').FinancePLRow, 'revenue'> & { sales?: number };
 
 /** 事業の名称と、最新期の売上・営業利益（円）。byYear は全期の値（事業別PLの反映に使う） */
-export type SegmentItemCandidate = SegmentDetails & { proposed?: boolean; requiresSourceReview?: boolean; sourceRef?: string; name: string | null; memberCode: string; sales?: number; operatingIncome?: number; byYear?: SegmentYearCandidate[] };
+export type SegmentItemCandidate = SegmentDetails & { proposed?: boolean; summaryKind?: '要約'; requiresSourceReview?: boolean; sourceRef?: string; name: string | null; memberCode: string; sales?: number; operatingIncome?: number; byYear?: SegmentYearCandidate[] };
 
 export type SegmentsCandidate = {
   periodEnd: string | null;
@@ -185,22 +187,45 @@ export type FilingApplyPlan = {
   financeSkipped: Array<{ year: number; key: FinanceKey; reason: 'already_filled' | 'no_candidate' | 'same_value' }>;
 };
 
-function isEmpty(v: unknown): boolean {
-  if (v === undefined || v === null) return true;
-  if (typeof v === 'string') return v.trim() === '';
-  if (typeof v === 'number') return false;
-  return false;
+export function hasFinanceValue(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
 }
 
-function candidateValueOf(c: ApplicableCandidate, key: ProfileKey): string | boolean | number | undefined {
-  if (key === 'companyName') return c.profile.fields.companyName?.value;
-  if (key === 'ticker') return c.profile.fields.ticker?.value;
-  if (key === 'fiscalYearEnd') return c.profile.fields.fiscalYearEnd?.value;
-  if (key === 'isListed') return c.profile.fields.isListed?.value;
-  if (key === 'location') return c.profileExtra.location?.value;
-  if (key === 'employees') return c.profileExtra.employees?.value;
-  if (key === 'industry') return c.profileExtra.industry?.value;
-  return c.profileExtra.businessContent?.value;
+function validFinanceYear(year: number): boolean {
+  return Number.isInteger(year) && year >= 1900 && year <= 2200;
+}
+
+export function financeEvidenceKey(table: FinanceTable, name: string | null, year: number, field: FinanceKey) {
+  return JSON.stringify([table, name, year, field]);
+}
+
+/** 資料の保留フラグは表示、保存計画、AutoPilotのすべてで同じように扱う。 */
+export function canApplyFinanceCell(
+  candidate: ApplicableCandidate, table: FinanceTable, name: string | null, year: number, field: FinanceKey,
+): boolean {
+  if (!validFinanceYear(year)) return false;
+  const cell = name === null ? candidate.finance.find((row) => row.year === year)?.[field] : undefined;
+  if (cell && (!hasFinanceValue(cell.value) || cell.fiscalYear !== year || cell.source.source === 'WEB')) return false;
+  if (cell?.source.source === 'EDINET') return true;
+  const evidence = candidate.evidence?.[financeEvidenceKey(table, name, year, field)];
+  if (!evidence) return cell?.source.source !== 'DOCUMENT';
+  return ['円', '千円', '百万円'].includes(evidence.unit ?? '') &&
+    (!evidence.requiresSourceReview || Boolean(evidence.reviewable && evidence.reviewedByUser));
+}
+
+export function profileCandidateValue(c: ApplicableCandidate, key: ProfileKey): string | boolean | number | undefined {
+  const field = key in c.profile.fields
+    ? c.profile.fields[key as keyof typeof c.profile.fields]
+    : c.profileExtra[key as keyof typeof c.profileExtra];
+  if (field?.requiresSourceReview) return undefined;
+  const value = field?.value;
+  if (key === 'employees') return hasFinanceValue(value) ? value : undefined;
+  if (key === 'isListed') return typeof value === 'boolean' ? value : undefined;
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+export function financeTableOf(field: FinanceKey): 'companyPL' | 'companyBS' {
+  return BS_FINANCE_KEYS.includes(field) ? 'companyBS' : 'companyPL';
 }
 
 /** 承認された項目だけを反映する。入力済みの項目は、上書きを選んだ時だけ変える。財務は年度ごとに判断する */
@@ -232,17 +257,22 @@ export function planFilingApply(args: {
   const profileSkipped: FilingApplyPlan['profileSkipped'] = [];
   for (const key of PROFILE_KEYS) {
     if (!args.selectedProfile.includes(key)) continue;
-    const value = candidateValueOf(args.candidate, key);
+    const value = profileCandidateValue(args.candidate, key);
     if (value === undefined) {
       profileSkipped.push({ key, reason: 'no_candidate' });
       continue;
     }
-    const filled = key === 'isListed' ? args.current.isListed === true : !isEmpty(args.current[key]);
+    const existing = args.current[key];
+    const filled = key === 'isListed' ? existing === true : typeof existing === 'string' && existing.trim() !== '';
     if (filled && !args.overwriteProfile.includes(key)) {
       profileSkipped.push({ key, reason: 'already_filled' });
       continue;
     }
     profilePatch[key] = key === 'employees' ? String(value) : (value as string | boolean);
+    if (key === 'businessContent' && args.candidate.profileExtra.businessContent?.source.source === 'WEB' &&
+        args.candidate.profileExtra.businessContent.source.contentKind === 'AI要約') {
+      profilePatch[key] = '【AI要約】' + value;
+    }
     profileApplied.push(key);
   }
 
@@ -256,12 +286,12 @@ export function planFilingApply(args: {
     const keys: FinanceKey[] = [];
     for (const k of FINANCE_KEYS) {
       const cand = y[k];
-      if (!cand) {
+      if (!cand || !canApplyFinanceCell(args.candidate, financeTableOf(k), null, y.year, k)) {
         financeSkipped.push({ year: y.year, key: k, reason: 'no_candidate' });
         continue;
       }
       const existing = row[k];
-      if (existing !== undefined && existing !== null) {
+      if (hasFinanceValue(existing)) {
         if (existing === cand.value) {
           financeSkipped.push({ year: y.year, key: k, reason: 'same_value' });
           continue;
@@ -311,17 +341,21 @@ function planSegmentRows(args: {
     let changed = false;
     for (const y of item.byYear) {
       const row = rows.get(y.year) ?? { year: y.year };
+      let rowChanged = false;
       for (const [k, v] of Object.entries(y.values)) {
-        if (v === undefined) continue;
+        if (!hasFinanceValue(v)) continue;
         const existing = row[k];
-        if (typeof existing === 'number') {
+        if (hasFinanceValue(existing)) {
           if (existing === v) continue;
           if (!args.overwriteYears.includes(y.year)) continue;
         }
         row[k] = v;
+        rowChanged = true;
+      }
+      if (rowChanged) {
+        rows.set(y.year, row);
         changed = true;
       }
-      rows.set(y.year, row);
     }
     if (changed) patch[item.name] = [...rows.values()].sort((a, b) => a.year - b.year);
   }
@@ -336,7 +370,7 @@ function planSegmentPL(args: {
   overwriteYears: number[];
 }): SegmentPLPatch | null {
   const items: SegmentRowsItem[] = (args.candidate.segments?.items ?? []).flatMap((i) =>
-    i.name ? [{ name: i.name, byYear: (i.byYear ?? []).map((y) => ({ year: y.year, values: Object.fromEntries(PL_KEYS.map(k => [k,k === 'revenue' ? y.sales : y[k]])) })) }] : [],
+    i.name ? [{ name: i.name, byYear: (i.byYear ?? []).map((y) => ({ year: y.year, values: Object.fromEntries(PL_KEYS.map((k) => [k, canApplyFinanceCell(args.candidate, 'segmentPL', i.name, y.year, k) ? (k === 'revenue' ? y.sales : y[k]) : undefined])) })) }] : [],
   );
   return planSegmentRows({ items, current: args.currentSegmentPL, names: args.segmentPlNames ?? [], overwriteYears: args.overwriteYears }) as SegmentPLPatch | null;
 }
@@ -350,7 +384,7 @@ function planSegmentBS(args: {
 }): SegmentBSPatch | null {
   const items: SegmentRowsItem[] = (args.candidate.segmentBS ?? []).map((s) => ({
     name: s.name,
-    byYear: s.byYear.map((y) => ({ year: y.year, values: Object.fromEntries(SEGMENT_BS_KEYS.map((k) => [k, y[k]])) })),
+    byYear: s.byYear.map((y) => ({ year: y.year, values: Object.fromEntries(SEGMENT_BS_KEYS.map((k) => [k, canApplyFinanceCell(args.candidate, 'segmentBS', s.name, y.year, k) ? y[k] : undefined])) })),
   }));
   return planSegmentRows({ items, current: args.currentSegmentBS, names: args.segmentBsNames ?? [], overwriteYears: args.overwriteYears }) as SegmentBSPatch | null;
 }
@@ -361,12 +395,17 @@ function planSegments(args: { candidate: ApplicableCandidate; selectedSegments?:
   skipped: FilingApplyPlan['segmentsSkipped'];
 } {
   if (!args.selectedSegments) return { patch: null, skipped: 'not_selected' };
-  const items = (args.candidate.segments?.items ?? []).filter((i) => i.name);
+  const items = (args.candidate.segments?.items ?? []).filter((i) => i.name?.trim() && !i.requiresSourceReview);
   if (items.length === 0) return { patch: null, skipped: 'no_candidate' };
   if ((args.currentSegmentCount ?? 0) > 0 && !args.overwriteSegments) return { patch: null, skipped: 'already_filled' };
-  const toMillion = (v: number | undefined) => (v === undefined ? undefined : v / 1_000_000);
+  const toMillion = (v: number | undefined) => (hasFinanceValue(v) ? v / 1_000_000 : undefined);
   return {
-    patch: items.map((i) => ({ name: i.name as string, memberCode: i.memberCode, revenueMillion: toMillion(i.sales), profitMillion: toMillion(i.operatingIncome) })),
+    patch: items.map((i) => {
+      const latest = i.byYear?.at(-1);
+      const amount = (key: 'revenue' | 'operatingIncome', value?: number) =>
+        !latest || canApplyFinanceCell(args.candidate, 'segmentPL', i.name, latest.year, key) ? toMillion(value) : undefined;
+      return { name: i.name as string, memberCode: i.memberCode, revenueMillion: amount('revenue', i.sales), profitMillion: amount('operatingIncome', i.operatingIncome) };
+    }),
     skipped: null,
   };
 }
